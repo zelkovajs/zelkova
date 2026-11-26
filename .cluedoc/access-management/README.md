@@ -46,6 +46,7 @@ The roles file of the application defines the application roles. Identity stores
 - [Identity](../identity/README.md) — gives the status, the system role and the application roles of each account.
 - [Logger](../logger/README.md) — records each denial as an access denial entry.
 - [System store](../system-store/README.md) — keeps the connection credentials of the adapters.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — defines the operations, the data clients and the adapters that access management checks and opens.
 - [Workflow runs](../workflow-runs/README.md) — checks the permissions of a workflow before it admits a run.
 - [Web server](../web-server/README.md) — opens one permission scope for each request.
 
