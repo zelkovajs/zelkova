@@ -2314,7 +2314,7 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
-**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds without missing a change by more than a moment. User adapters use this to relay questions and results.
+**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. `settle` does not answer when a queued run starts, so a client that shows the start polls a `queued` run with a shorter wait. User adapters use this to relay questions and results.
 
 **Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
@@ -2841,7 +2841,7 @@ The console has no tables and stores nothing in the browser except what the brow
 
 **Starting a run.** The workflow page renders a form from the workflow's input schema, validates it in the browser for quick feedback, and posts it with a fresh `Idempotency-Key` per form submission, so a double click starts one run. The response's run ID opens the run detail page.
 
-**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30` while the run is unfinished, and refreshes steps and logs when the status changes. It shows:
+**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30` while the run is unfinished, and refreshes steps and logs when the status changes. `runs.settle` does not answer when a queued run starts. So while the run is `queued`, the page uses `?wait=1`, and the start shows within a second. It shows:
 
 - the status, timings, and cancel reason;
 - each step with its attempts and, for the starter and administrators, its saved result;

@@ -171,6 +171,21 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('acceptance 12: a queued run starts, and the run page shows running within a few seconds', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    const status = page.locator('[data-run-status]');
+    await expect.poll(() => status.getAttribute('data-run-status')).toBe('queued');
+    // The poll is open now. Before issue 57, the start showed only after the 30-second wait.
+    await page.waitForTimeout(500);
+
+    const started = Date.now();
+    await instance.start(id);
+    await status.and(page.locator('[data-run-status="running"]')).waitFor({ timeout: 3_000 });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('a double click on Start starts one run', async () => {
     const { page } = await signedIn(instance.bob);
     const before = instance.executor.enqueued.length;

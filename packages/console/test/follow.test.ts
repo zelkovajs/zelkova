@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunStatus, RunView } from '../src/app/api.js';
-import { ERROR_PAUSE_MS, FOLLOW_WAIT_SECONDS, QUICK_ANSWER_PAUSE_MS, followRun } from '../src/app/follow.js';
+import { ERROR_PAUSE_MS, FOLLOW_WAIT_SECONDS, QUEUED_WAIT_SECONDS, QUICK_ANSWER_PAUSE_MS, followRun } from '../src/app/follow.js';
 
 function run(status: RunStatus): RunView {
   return {
@@ -54,13 +54,25 @@ async function follow(initial: RunStatus, answers: { result: RunStatus | Error; 
 
 describe('followRun', () => {
   it('long-polls with wait=30 until the run finishes', async () => {
-    const result = await follow('queued', [
+    const result = await follow('running', [
       { result: 'running', ms: 30_000 },
       { result: 'running', ms: 30_000 },
       { result: 'succeeded', ms: 1_200 },
     ]);
     expect(result.waits).toEqual([FOLLOW_WAIT_SECONDS, FOLLOW_WAIT_SECONDS, FOLLOW_WAIT_SECONDS]);
     expect(result.seen).toEqual(['running', 'running', 'succeeded']);
+    expect(result.slept).toEqual([]);
+  });
+
+  it('polls with wait=1 while the run is queued, because settle does not answer when a run starts', async () => {
+    const result = await follow('queued', [
+      { result: 'queued', ms: 1_000 },
+      { result: 'queued', ms: 1_000 },
+      { result: 'running', ms: 1_000 },
+      { result: 'succeeded', ms: 3_000 },
+    ]);
+    expect(result.waits).toEqual([QUEUED_WAIT_SECONDS, QUEUED_WAIT_SECONDS, QUEUED_WAIT_SECONDS, FOLLOW_WAIT_SECONDS]);
+    expect(result.seen).toEqual(['queued', 'queued', 'running', 'succeeded']);
     expect(result.slept).toEqual([]);
   });
 
