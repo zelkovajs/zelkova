@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - examples/*
 minimumReleaseAgeExclude:
   - '@types/node@26.6.11'
   - '@vitest/mocker@5.1.2'

@@ -6,6 +6,8 @@ sources:
   - WHITEPAPER.md
   - docs/decisions/
   - trials/
+  - examples/monthly-sales-report/  # the scenario of milestone 1
+  - docs/milestones/
 ---
 
 # Zelkova
@@ -139,6 +141,12 @@ The [application module](./application/README.md) starts each part in the order 
 ### Tests
 
 The automated tests use an embedded PostgreSQL in memory. They never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
+
+### The scenario of milestone 1
+
+The example project `monthly-sales-report` is the scenario of the first milestone. It has one data context over a PostgreSQL table of sales, one tool, one role and one workflow. The workflow loads the sales of one month in a step, and a model drafts the summary. The draft is the result of the run.
+
+Two tests run the example. The unit test uses a fake context and a scripted model. The scenario test uses the real context and the real PostgreSQL adapter on the embedded database, and it checks that the run goes from queued to succeeded. A checklist in the milestone documentation repeats the scenario by hand, with a PostgreSQL server and a real model.
 
 ## Conclusion
 

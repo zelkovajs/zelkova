@@ -27,7 +27,7 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ['test/**/*.test.ts', 'packages/*/test/**/*.test.ts'],
+    include: ['test/**/*.test.ts', 'packages/*/test/**/*.test.ts', 'examples/*/test/**/*.test.ts'],
     passWithNoTests: false,
     // The first test of a file starts PGlite, which takes several seconds on a busy machine.
     testTimeout: 30_000,
