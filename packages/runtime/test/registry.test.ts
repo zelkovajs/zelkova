@@ -123,7 +123,11 @@ describe('NonRetryableError', () => {
 describe('resolveRuntimeSettings', () => {
   it('applies the defaults of the spec', () => {
     expect(resolveRuntimeSettings()).toEqual({
+      maxRunning: 10,
       defaultRunTimeoutMs: 3_600_000,
+      defaultStepTimeoutMs: 300_000,
+      defaultRetry: { attempts: 3, initialMs: 1_000, maxMs: 300_000 },
+      maxStepResultBytes: 4 * 1024 * 1024,
       defaultRetentionMs: 30 * 86_400_000,
       maxInputBytes: 1024 * 1024,
       startRate: 60,
@@ -135,5 +139,11 @@ describe('resolveRuntimeSettings', () => {
     expect(() => resolveRuntimeSettings({ startRate: 0 })).toThrow(/router.startRate/);
     expect(() => resolveRuntimeSettings({ defaultRunTimeout: '0s' })).toThrow(/runtime.defaultRunTimeout/);
     expect(() => resolveRuntimeSettings({ defaultRetention: 'soon' as '1d' })).toThrow(/runtime.defaultRetention/);
+    expect(() => resolveRuntimeSettings({ maxRunning: 0 })).toThrow(/runtime.maxRunning/);
+    expect(() => resolveRuntimeSettings({ defaultStepTimeout: '0ms' })).toThrow(/runtime.defaultStepTimeout/);
+    expect(() => resolveRuntimeSettings({ defaultRetry: { attempts: 0 } })).toThrow(/runtime.defaultRetry.attempts/);
+    expect(() => resolveRuntimeSettings({ defaultRetry: { initial: '10s', max: '1s' } })).toThrow(/runtime.defaultRetry.max/);
+    // A partial retry setting keeps the defaults of the other fields.
+    expect(resolveRuntimeSettings({ defaultRetry: { attempts: 5 } }).defaultRetry).toEqual({ attempts: 5, initialMs: 1_000, maxMs: 300_000 });
   });
 });

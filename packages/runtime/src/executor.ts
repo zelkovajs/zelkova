@@ -15,9 +15,9 @@ export interface QueuedRun {
 }
 
 /**
- * The engine under the runtime. Issue #15 implements it on DBOS Transact 5.7: one
+ * The engine under the runtime. `dbosExecutor` implements it on DBOS Transact 5.7: one
  * DBOS workflow and one queue named `<workflow>@<version>` for each workflow. The
- * testing module can implement it in memory, as decision 0001 states.
+ * `memoryExecutor` implements it in memory for the tests, as decision 0001 states.
  */
 export interface Executor {
   /**
