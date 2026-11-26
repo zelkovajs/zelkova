@@ -1,0 +1,28 @@
+# Hawky review settings. The workflow holds the two gate settings:
+# `fail-on-severity` and `fail-on-incomplete`. The action reads the other
+# settings from this file by default.
+#
+# A batch that Hawky cannot recover after an error or a truncated answer is a
+# batch that nobody reviewed. A gate that passes on a partial review reports
+# "reviewed" about files that nobody read. So the run fails. Do not lower the
+# gate to fix such a failure. Make the batches smaller.
+#
+# The default batch is about 120,000 characters. That size fits the input
+# budget but not always the output budget. A batch of heavily commented files
+# can ask for more findings than one reply holds, and Hawky then loses the
+# whole batch. A smaller batch splits the work and drops nothing.
+max_chars_per_batch: 20000
+
+# Do not add an `exclude` list. An agent merges a pull request when the checks
+# pass. A file that Hawky skips then merges with no review. A filter by file type
+# cannot work either, because no list holds every text file type. Markdown, for
+# example, holds the agent rules of this repository.
+#
+# The built-in list stays on. It skips lockfiles, generated code, minified
+# output and binaries. These files hold no logic to review, and a large one can
+# fill a batch.
+exclude_defaults: true
+
+# Do not set `max_files`. It caps how many files Hawky reviews and drops the
+# rest. A large change then passes while Hawky did not read part of it. Batch
+# size is the only bound to set, because it splits work and does not discard it.
