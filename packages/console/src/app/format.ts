@@ -26,8 +26,9 @@ export function formatDuration(from: string | null, to: string | null): string |
   const ms = new Date(to).getTime() - new Date(from).getTime();
   if (!Number.isFinite(ms) || ms < 0) return null;
   if (ms < 1_000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`;
+  // Each part rounds down, so a part never shows 60 seconds.
+  if (ms < 60_000) return `${(Math.floor(ms / 100) / 10).toFixed(1)} s`;
   const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1_000);
+  const seconds = Math.floor((ms % 60_000) / 1_000);
   return `${minutes} min ${seconds} s`;
 }

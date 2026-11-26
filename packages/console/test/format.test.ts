@@ -17,6 +17,8 @@ describe('formatDuration', () => {
     expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:00:00.250Z')).toBe('250 ms');
     expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:00:01.500Z')).toBe('1.5 s');
     expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:03:04.000Z')).toBe('3 min 4 s');
+    expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:00:59.960Z')).toBe('59.9 s');
+    expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:01:59.500Z')).toBe('1 min 59 s');
     expect(formatDuration('2026-11-26T00:00:00.000Z', null)).toBeNull();
   });
 });

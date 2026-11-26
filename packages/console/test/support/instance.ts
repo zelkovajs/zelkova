@@ -74,13 +74,19 @@ export interface Instance {
 /** Builds the console with Vite into a new directory, and returns the directory. */
 export async function buildConsole(): Promise<string> {
   const outDir = await mkdtemp(join(tmpdir(), 'zelkova-console-build-'));
-  await build({
-    configFile: join(packageDir, 'vite.config.ts'),
-    root: packageDir,
-    mode: 'production',
-    logLevel: 'error',
-    build: { outDir, emptyOutDir: true },
-  });
+  try {
+    await build({
+      configFile: join(packageDir, 'vite.config.ts'),
+      root: packageDir,
+      mode: 'production',
+      logLevel: 'error',
+      build: { outDir, emptyOutDir: true },
+    });
+  } catch (error) {
+    // A failed build must not leave its directory behind.
+    await rm(outDir, { recursive: true, force: true });
+    throw error;
+  }
   return outDir;
 }
 
