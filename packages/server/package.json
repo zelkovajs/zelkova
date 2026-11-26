@@ -1,0 +1,35 @@
+{
+  "name": "@zelkovajs/server",
+  "version": "0.1.0-dev",
+  "description": "The web server of Zelkova: the /v1 API, the sign-in endpoints, the console files and the health checks.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "@zelkovajs/access": "workspace:*",
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/identity": "workspace:*",
+    "@zelkovajs/runtime": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/logger": "workspace:*",
+    "kysely": "0.29.9",
+    "light-my-request": "6.8.1"
+  }
+}
