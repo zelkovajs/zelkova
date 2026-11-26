@@ -134,7 +134,7 @@ export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEn
       if (!served) {
         return Response.json({ code: 'not_found', message: 'Not found.' }, { status: 404 });
       }
-      return auth.handler(request);
+      return withoutSessionToken(await auth.handler(request));
     },
 
     async sessionAccount(headers) {
@@ -145,6 +145,40 @@ export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEn
       return { accountId: result.response.user.id as AccountId, setCookies: result.headers?.getSetCookie() ?? [] };
     },
   };
+}
+
+/**
+ * The response without the session token in its body. Better Auth puts the token in
+ * the body of `sign-in/email` (`token`) and of `get-session` (`session.token`). Page
+ * scripts can read a body, so only the `HttpOnly` cookie carries the token.
+ */
+async function withoutSessionToken(response: Response): Promise<Response> {
+  if (!(response.headers.get('content-type') ?? '').includes('application/json')) return response;
+  const text = await response.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  const headers = new Headers(response.headers);
+  const init = { status: response.status, statusText: response.statusText, headers };
+  if (!isRecord(body) || (!('token' in body) && !(isRecord(body.session) && 'token' in body.session))) {
+    return new Response(text, init);
+  }
+  const clean: Record<string, unknown> = { ...body };
+  delete clean.token;
+  if (isRecord(body.session)) {
+    const session = { ...body.session };
+    delete session.token;
+    clean.session = session;
+  }
+  headers.delete('content-length');
+  return new Response(JSON.stringify(clean), init);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Turns a `ZelkovaError` into the error of Better Auth, so the handler answers with its status. */
