@@ -1,7 +1,7 @@
 {
   "name": "@zelkovajs/testing",
   "version": "0.1.0-dev",
-  "description": "The test tools of Zelkova and the conformance suites that each adapter must pass.",
+  "description": "Test support for Zelkova: the conformance suites that every adapter must pass.",
   "type": "module",
   "files": [
     "dist"
@@ -14,6 +14,10 @@
     "./database": {
       "types": "./dist/database.d.ts",
       "default": "./dist/database.js"
+    },
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "default": "./dist/model.js"
     }
   },
   "scripts": {
@@ -22,10 +26,11 @@
   },
   "dependencies": {
     "@zelkovajs/contracts": "workspace:*",
-    "@zelkovajs/data": "workspace:*"
+    "@zelkovajs/data": "workspace:*",
+    "@zelkovajs/llm": "workspace:*"
   },
   "peerDependencies": {
-    "vitest": "5.1.2"
+    "vitest": "^5.1.2"
   },
   "devDependencies": {
     "vitest": "5.1.2"

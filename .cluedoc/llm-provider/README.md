@@ -46,6 +46,8 @@ The code that exists now is the part that milestone 1 needs. A workflow sends in
 - [System store](../system-store/README.md) — the secret store holds the key of each model.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
+- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter of milestone 1 for the Anthropic API.
+- [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description
 
