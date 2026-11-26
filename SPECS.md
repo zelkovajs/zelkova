@@ -1424,7 +1424,8 @@ export interface Router {
 export interface Runs {
   get(caller: Caller, id: RunId): Promise<RunView>;
   list(caller: Caller, query: { workflow?: string; status?: RunStatus; waiting?: 'mine';
-                                all?: boolean; account?: string; /* an account ID; needs zelkova:runs-all */ cursor?: string; limit?: number }):
+                                all?: boolean; account?: string; /* an account ID; needs zelkova:runs-all */ cursor?: string;
+                                limit?: number /* default 50, at most 200, as each /v1 list */ }):
     Promise<{ items: RunView[]; next?: string }>;
   answer(caller: Caller, id: RunId, answer: { waitId: WaitId; value: unknown }): Promise<RunView>;
   cancel(caller: Caller, id: RunId, reason?: string): Promise<RunView>;

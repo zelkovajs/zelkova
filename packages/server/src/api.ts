@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { NAME_PATTERN, ZelkovaError } from '@zelkovajs/contracts';
 import type { Caller, Clock, InternalRequest, RequestId, RunId } from '@zelkovajs/contracts';
-import { LIST_LIMIT_MAX, RUN_STATUSES } from '@zelkovajs/runtime';
+import { RUN_STATUSES } from '@zelkovajs/runtime';
 import type { RunStatus } from '@zelkovajs/runtime';
 
 import { authenticate, requireSession } from './authenticate.js';
@@ -114,8 +114,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       ...(query.all === 'true' ? { all: true } : {}),
       ...(query.account !== undefined ? { account: query.account } : {}),
       ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
-      // The run service gives at most LIST_LIMIT_MAX items. The client reads the rest with `next`.
-      ...(query.limit !== undefined ? { limit: Math.min(query.limit, LIST_LIMIT_MAX) } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
     });
   });
 
