@@ -1,0 +1,32 @@
+{
+  "name": "@zelkovajs/llm",
+  "version": "0.1.0-dev",
+  "description": "The LLM provider of Zelkova: the only path from a workflow to a model.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/runtime": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/access": "workspace:*",
+    "@zelkovajs/identity": "workspace:*",
+    "kysely": "0.29.9"
+  }
+}
