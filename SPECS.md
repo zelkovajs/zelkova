@@ -769,8 +769,9 @@ export interface Account {
 
 /** Turns credentials into callers. Used only by entry points. */
 export interface Authenticator {
-  /** A browser session (console, web apps). Resolves null when there is no valid session cookie. */
-  session(headers: Headers): Promise<Caller | null>;
+  /** A browser session (console, web apps). Resolves null when there is no valid session cookie.
+   *  When it extends the session, it appends the new cookie to `responseHeaders` as `Set-Cookie`. */
+  session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
   /** An OAuth access token: a client grant, or a service account's client credentials. */
   bearer(token: string, resource: 'api' | 'mcp'): Promise<Caller>;
   /** A registered user adapter acting for one platform user. */

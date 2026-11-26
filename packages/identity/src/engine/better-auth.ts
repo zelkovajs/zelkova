@@ -138,8 +138,11 @@ export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEn
     },
 
     async sessionAccount(headers) {
-      const result = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
-      return result === null ? null : (result.user.id as AccountId);
+      // The hook on `/get-session` puts a new session cookie on the response headers
+      // when it extends the session. `returnHeaders` gives those headers to the caller.
+      const result = await auth.api.getSession({ headers, query: { disableCookieCache: true }, returnHeaders: true });
+      if (result.response === null) return null;
+      return { accountId: result.response.user.id as AccountId, setCookies: result.headers?.getSetCookie() ?? [] };
     },
   };
 }

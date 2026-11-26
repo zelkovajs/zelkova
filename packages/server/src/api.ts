@@ -67,8 +67,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { identity, access, router, runs, store } = modules;
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
-  api.addHook('onRequest', async (request) => {
-    options.setCaller(request, await authenticate(identity.authenticate, origins, request));
+  api.addHook('onRequest', async (request, reply) => {
+    options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
   });
 
   const route = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, handler: Handler): void => {
