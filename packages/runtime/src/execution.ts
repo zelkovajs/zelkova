@@ -123,9 +123,7 @@ export const runHooks: RunHooks = {
   subStep<T>(name: string, fn: () => Promise<T>) {
     return currentFrame('RunHooks.subStep').step(name, fn) as Promise<T>;
   },
-  reserveStep(name) {
-    currentFrame('RunHooks.reserveStep').reserve(name);
-  },
+  reserveStep: (name) => currentFrame('RunHooks.reserveStep').reserve(name),
   autoApproved(tool) {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
   },
