@@ -646,8 +646,16 @@ export interface Logger {
   expireRun(tx: Transaction, runId: RunId, purgeAfter: Timestamp): Promise<void>;
   /** Writes everything buffered; used at shutdown and in tests. */
   flush(): Promise<void>;
-  health(): { status: 'ok' | 'degraded'; buffered: number; droppedLast5m: number };
+  health(): LoggerHealth;
   store: StoreContribution;
+}
+
+export interface LoggerHealth {
+  status: 'ok' | 'degraded';
+  buffered: number;
+  droppedLast5m: number;
+  /** The last failed batch insert; null again after a later batch insert succeeds. */
+  lastWriteError: { at: Timestamp; error: string } | null;
 }
 ```
 
@@ -675,7 +683,7 @@ The logger owns the `logs` table defined in the core contracts.
 
 - When an insert fails, the batch goes back to the front of the buffer and the loop retries with backoff from 1 second up to 30.
 - The buffer holds at most `logs.bufferMax` entries. When it is full, the oldest entries are dropped and counted. A warning goes to standard output at most once a minute while drops continue.
-- `health()` is `degraded` while the buffer is more than half full or anything was dropped in the last 5 minutes. A degraded logger does not make the instance unready; losing log entries is better than refusing work.
+- `health()` is `degraded` while the buffer is more than half full, while anything was dropped in the last 5 minutes, or while `lastWriteError` is set. A failed batch insert sets `lastWriteError` to the time from the logger's clock and the error code or name, never the message, which can hold organization data. The next batch insert that succeeds sets it back to null. A degraded logger does not make the instance unready; losing log entries is better than refusing work.
 - On shutdown, the logger flushes for up to `logs.shutdownFlush`.
 
 **Writes in a transaction.** `writeInTx` encrypts `data` and inserts the entry with the caller's transaction, so the entry commits or rolls back with the change. It adds one insert to that transaction and nothing else.

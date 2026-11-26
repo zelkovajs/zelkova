@@ -1,5 +1,5 @@
 export { createLogger, entryLine } from './logger.js';
-export type { Logger, LoggerHealth, LoggerOptions, RunningLogger } from './logger.js';
+export type { Logger, LoggerHealth, LoggerOptions, LoggerWriteError, RunningLogger } from './logger.js';
 export { LOG_KINDS, META_MAX_KEYS, META_MAX_STRING, cutData, prepareEntry } from './entry.js';
 export type { NewLogEntry, PrepareContext, PreparedEntry } from './entry.js';
 export { LOGGER_MODULE, loggerContribution, loggerMigrations } from './migrations.js';
