@@ -101,6 +101,7 @@ The usual validator of the form library compiles code at run time. The content s
 stateDiagram-v2
     [*] --> Poll: run unfinished
     Poll --> Poll: answer, status unfinished
+    note right of Poll: wait=1 while queued, wait=30 after
     Poll --> Pause: quick answer without a change
     Pause --> Poll: after 2 seconds
     Poll --> Wait: request failed
@@ -109,7 +110,7 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is unfinished. The server answers when the run waits or finishes, or after 30 seconds. So a change shows within a moment, without a reload. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is unfinished. The server answers when the run waits or finishes, or after 30 seconds. So a change shows within a moment, without a reload. The server does not answer when a queued run starts, so the page sends `?wait=1` while the run is `queued`. The lists refresh every 15 seconds while the tab is visible.
 
 ### Errors and safe text
 
