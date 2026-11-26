@@ -53,6 +53,7 @@ The first milestone serves the run endpoints, the account endpoint, the secret e
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
+- [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 
 ## Description
 
