@@ -31,5 +31,7 @@ export default defineConfig({
     passWithNoTests: false,
     // The first test of a file starts PGlite, which takes several seconds on a busy machine.
     testTimeout: 30_000,
+    // A setup hook that makes a PGlite database needs the same time as a test.
+    hookTimeout: 30_000,
   },
 });
