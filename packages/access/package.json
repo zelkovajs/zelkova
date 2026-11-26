@@ -1,0 +1,29 @@
+{
+  "name": "@zelkovajs/access",
+  "version": "0.1.0-dev",
+  "description": "The access management module of Zelkova: the roles file, permission checks and the data adapters.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/identity": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/store": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "kysely": "0.29.9"
+  }
+}
