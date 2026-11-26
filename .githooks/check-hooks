@@ -1,0 +1,29 @@
+#!/bin/sh
+# Check that git can run the tracked hooks. The pre-commit and pre-push hooks
+# both call this script with `sh`, so this script itself needs no mode bit.
+#
+# Git skips a missing or non-executable hook silently and exits 0. So a hook
+# cannot report its own absence. Each hook checks every other hook in the index
+# instead. A commit that drops the mode bit of one hook then fails in the other
+# hook, before the bad mode reaches a fresh clone.
+status=0
+
+for hook in pre-commit pre-push; do
+  mode=$(git ls-files -s ".githooks/$hook" | cut -d' ' -f1)
+  if [ -z "$mode" ]; then
+    echo "check-hooks: git does not track .githooks/$hook. Git skips a missing hook silently." >&2
+    status=1
+  elif [ "$mode" != "100755" ]; then
+    echo "check-hooks: git tracks .githooks/$hook as $mode, not 100755." >&2
+    echo "check-hooks: Run: git update-index --chmod=+x .githooks/$hook" >&2
+    status=1
+  fi
+done
+
+if [ "$(git config core.hooksPath)" != ".githooks" ]; then
+  echo "check-hooks: core.hooksPath is not .githooks." >&2
+  echo "check-hooks: Run: git config core.hooksPath .githooks" >&2
+  status=1
+fi
+
+exit $status

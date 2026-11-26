@@ -1,0 +1,31 @@
+#!/bin/sh
+# Run the checks that the pre-commit hook does not run, such as the build and
+# the typecheck. No remote check repeats these commands, so
+# `git push --no-verify` skips them completely.
+#
+# Replace the command below with the project's own command. Until then, this
+# hook prints a warning, so that a push does not look checked.
+set -e
+
+# A push that only deletes remote branches carries no new revision to check.
+# Git writes one line for each ref: <local ref> <local sha> <remote ref> <remote sha>.
+zero=0000000000000000000000000000000000000000
+new_revision=no
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  if [ "$local_sha" != "$zero" ]; then
+    new_revision=yes
+  fi
+done
+if [ "$new_revision" = no ]; then
+  exit 0
+fi
+
+sh .githooks/check-hooks
+
+CHECK_CMD=""   # For example: pnpm -r build && pnpm -r typecheck
+
+if [ -z "$CHECK_CMD" ]; then
+  echo "pre-push: WARNING: no check command is set in .githooks/pre-push." >&2
+  exit 0
+fi
+sh -c "$CHECK_CMD"

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run lint and the tests before each commit.
+#
+# This directory is tracked on purpose. `core.hooksPath` resolves against the top
+# level of the working tree, so the hooks are present in every worktree.
+#
+# Replace the two commands below with the project's own commands. Until then,
+# this hook prints a warning, so that a commit does not look checked.
+set -e
+sh .githooks/check-hooks
+
+LINT_CMD=""   # For example: pnpm lint
+TEST_CMD=""   # For example: pnpm test
+
+if [ -z "$LINT_CMD" ] || [ -z "$TEST_CMD" ]; then
+  echo "pre-commit: WARNING: no lint or test command is set in .githooks/pre-commit." >&2
+fi
+[ -n "$LINT_CMD" ] && sh -c "$LINT_CMD"
+[ -n "$TEST_CMD" ] && sh -c "$TEST_CMD"
+exit 0

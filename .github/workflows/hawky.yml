@@ -1,0 +1,37 @@
+name: Hawky
+
+on:
+  pull_request:
+    branches: [staging, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: Review
+    runs-on: ubuntu-latest
+    steps:
+      # The action reads the diff from the API. But `config-path` is a path, and
+      # the action needs the file on disk. Without the checkout, the action does
+      # not find `.github/hawky.yml` and uses the defaults without a warning.
+      - uses: actions/checkout@v4
+
+      - uses: KeunwooPark/hawky@v1
+        with:
+          api-key: ${{ secrets.HAWKY_API_KEY }}
+          provider: openai
+          # The URL is a literal, not a `vars.*` value. Anyone with write access
+          # can change a variable with no diff and no review. A wrong URL sends
+          # the live key to another host.
+          base-url: https://api.intfaucet.com/v1
+          model: openai/gpt-5.6-luna
+          reasoning: low
+          mode: review
+          # A high or critical finding blocks the merge. A lower finding stays
+          # visible for the reviewer.
+          fail-on-severity: high
+          # A partial review must fail. `.github/hawky.yml` states the reason.
+          fail-on-incomplete: true
