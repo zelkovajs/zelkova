@@ -7,10 +7,17 @@ import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { envMasterKeyProvider } from '@zelkovajs/store';
+import { createAccess } from '@zelkovajs/access';
+import type { Permission } from '@zelkovajs/contracts';
+import { moduleContributions } from '@zelkovajs/core';
+import { createIdentity } from '@zelkovajs/identity';
+import { createLogger } from '@zelkovajs/logger';
+import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/store';
+import type { MasterKeyProvider } from '@zelkovajs/store';
 
 // The testing module (issue #23) will own the PGlite connection.
 // Until then, the CLI tests read it from the store tests.
+import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../identity/test/support/harness.js';
 import { newPglite, pgliteConnection } from '../../store/test/support/pglite.js';
 import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
 import type { CliContext } from '../src/index.js';
@@ -137,6 +144,99 @@ describe('zelkova accounts create-owner', () => {
     expect(await main(['accounts', 'create-owner', '--email', 'a@example.com', '--name', 'A'], context(withKey()))).toBe(1);
     expect(errors.join('\n')).toContain('Run zelkova migrate');
     expect(await main(['accounts', 'create-owner', '--name', 'A'], context(withKey()))).toBe(2);
+  });
+});
+
+// A built entry file, as `zelkova start` imports it. The application must not start
+// while create-owner reads it, so `start` writes a marker that the test checks.
+const ENTRY = `import { writeFileSync } from 'node:fs';
+import { Zelkova, ZelkovaModule, defineRoles } from '@zelkovajs/core';
+const roles = defineRoles({ 'sales-analyst': ['reports:run', 'crm:read'], approver: ['reports:approve'] });
+class AppModule {}
+ZelkovaModule({ roles })(AppModule);
+const app = await Zelkova.create(AppModule);
+writeFileSync(new URL('./started', import.meta.url), 'yes');
+await app.start();
+`;
+
+/** Accepts the invitation as the owner, and returns the permissions of the owner's session. */
+async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: MasterKeyProvider): Promise<Permission[]> {
+  const store = await openSystemStore({
+    connection: pgliteConnection(pg),
+    masterKeyProvider,
+    contributions: moduleContributions({ databaseUrl: null }),
+    nodeEnv: 'test',
+    out: () => {},
+  });
+  const logger = createLogger({ store, out: () => {} });
+  store.attachLogger(logger);
+  try {
+    const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+    const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: 'correct horse battery' } });
+    expect(accepted.status).toBe(200);
+    const caller = await identity.authenticate.session(new Headers({ cookie: cookiesOf(accepted) }));
+    const declared = new Map<Permission, string[]>(
+      (['reports:run', 'crm:read', 'reports:approve'] as const).map((p) => [p, [`workflow:${p}`]]),
+    );
+    const access = await createAccess({
+      roles: { 'sales-analyst': ['reports:run', 'crm:read'], approver: ['reports:approve'] },
+      declared: { all: () => declared },
+      identity: identity.roles,
+      logger,
+      secrets: store.secrets,
+      out: () => {},
+    });
+    try {
+      return (await access.scope(() => access.explain(caller!))).permissions;
+    } finally {
+      await access.close();
+    }
+  } finally {
+    await logger.close();
+    await store.close();
+  }
+}
+
+describe('zelkova accounts create-owner --role', () => {
+  it('acceptance 1: gives the owner the permissions of the role, without a start of the application', async () => {
+    const key = withKey();
+    await writeFile(join(dir, 'main.js'), ENTRY);
+    expect(await main(['migrate'], context(key))).toBe(0);
+    printed = [];
+    const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner', '--role', 'sales-analyst', '--entry', 'main.js'];
+    expect(await main(args, context(key)), errors.join('\n')).toBe(0);
+    expect(printed[2]).toBe('The owner holds the roles: sales-analyst.');
+    expect(existsSync(join(dir, 'started'))).toBe(false);
+
+    const assigned = await pg.query<{ role: string; assigned_by: string; account_id: string }>(`select * from role_assignments`);
+    expect(assigned.rows).toHaveLength(1);
+    expect(assigned.rows[0]?.assigned_by).toBe(assigned.rows[0]?.account_id);
+
+    const permissions = await permissionsAfterInvitation(printed[1]!, key.masterKeyProvider!);
+    expect(permissions).toEqual(expect.arrayContaining(['reports:run', 'crm:read', 'zelkova:admins']));
+    expect(permissions).not.toContain('reports:approve');
+  });
+
+  it('acceptance 2: exits with the code 2 for an undeclared role, and creates no account', async () => {
+    const key = withKey();
+    await writeFile(join(dir, 'main.js'), ENTRY);
+    expect(await main(['migrate'], context(key))).toBe(0);
+    const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner', '--entry', 'main.js'];
+    expect(await main([...args, '--role', 'sales-analyst', '--role', 'auditor'], context(key))).toBe(2);
+    expect(errors.join('\n')).toContain('does not declare the role "auditor"');
+    expect(errors.join('\n')).not.toContain('"sales-analyst"');
+    expect((await pg.query(`select id from accounts`)).rows).toEqual([]);
+    expect(existsSync(join(dir, 'started'))).toBe(false);
+  });
+
+  it('exits with the code 2 when the entry file does not exist, and reads --entry only with --role', async () => {
+    const key = withKey();
+    expect(await main(['migrate'], context(key))).toBe(0);
+    const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner'];
+    expect(await main([...args, '--role', 'sales-analyst'], context(key))).toBe(2);
+    expect(errors.join('\n')).toContain('dist/main.js');
+    expect(await main([...args, '--entry', 'main.js'], context(key))).toBe(2);
+    expect((await pg.query(`select id from accounts`)).rows).toEqual([]);
   });
 });
 

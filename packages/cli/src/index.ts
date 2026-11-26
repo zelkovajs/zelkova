@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, exitCodeOf } from '@zelkovajs/core';
+import { StartupError, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
 
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
@@ -21,7 +21,8 @@ Commands:
   start [--entry <file>]                         Run the built application
   dev [--src <dir>] [--entry <file>]             Run from source, and restart on changes
   migrate [--status]                             Apply the migrations, or list them
-  accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner`;
+  accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
+      [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file`;
 
 /**
  * Runs one `zelkova` command. Returns the exit code: 0 for success, 1 for a failure
@@ -60,7 +61,7 @@ function usageError(message: string): StartupError {
   return new StartupError(1, [`${message}\n\n${USAGE}`]);
 }
 
-function parse<T extends Record<string, { type: 'string' | 'boolean' }>>(args: readonly string[], options: T) {
+function parse<T extends Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>>(args: readonly string[], options: T) {
   try {
     return parseArgs({ args: [...args], options, allowPositionals: true, strict: true });
   } catch (error) {
@@ -74,12 +75,17 @@ function parse<T extends Record<string, { type: 'string' | 'boolean' }>>(args: r
  */
 async function start(args: readonly string[], context: CliContext): Promise<number | null> {
   const { values } = parse(args, { entry: { type: 'string' } });
-  const entry = resolve(context.cwd, values.entry ?? mainOf(context.cwd) ?? join('dist', 'main.js'));
+  await import(entryUrl(context, values.entry));
+  return null;
+}
+
+/** The URL of the built entry file: `--entry`, else the `main` field of package.json, else `dist/main.js`. */
+function entryUrl(context: CliContext, given: string | undefined): string {
+  const entry = resolve(context.cwd, given ?? mainOf(context.cwd) ?? join('dist', 'main.js'));
   if (!existsSync(entry)) {
     throw new StartupError(2, [`The entry file ${entry} does not exist. Build the application first, or give --entry.`]);
   }
-  await import(pathToFileURL(entry).href);
-  return null;
+  return pathToFileURL(entry).href;
 }
 
 function mainOf(cwd: string): string | undefined {
@@ -119,13 +125,40 @@ async function migrateCommand(args: readonly string[], context: CliContext): Pro
 async function accounts(args: readonly string[], context: CliContext): Promise<number> {
   const [sub, ...rest] = args;
   if (sub !== 'create-owner') throw usageError(`zelkova accounts does not know the command "${sub ?? ''}".`);
-  const { values } = parse(rest, { email: { type: 'string' }, name: { type: 'string' } });
+  const { values } = parse(rest, {
+    email: { type: 'string' },
+    name: { type: 'string' },
+    role: { type: 'string', multiple: true },
+    entry: { type: 'string' },
+  });
   if (values.email === undefined || values.name === undefined) throw usageError('zelkova accounts create-owner needs --email and --name.');
+  const roles = [...new Set(values.role ?? [])];
+  if (roles.length === 0 && values.entry !== undefined) throw usageError('zelkova accounts create-owner reads --entry only with --role.');
   const { config, access } = await bootstrap(context);
+  if (roles.length > 0) await checkDeclaredRoles(context, values.entry, roles);
   const { account, inviteUrl } = await withIdentity(context, config, access, (identity) =>
-    identity.createOwner({ email: values.email!, displayName: values.name! }),
+    identity.createOwner({ email: values.email!, displayName: values.name!, appRoles: roles }),
   );
   context.print(`Created the owner ${account.email ?? account.id}. The invitation URL is valid for 24 hours:`);
   context.print(inviteUrl);
+  if (roles.length > 0) context.print(`The owner holds the roles: ${roles.join(', ')}.`);
   return 0;
+}
+
+/**
+ * Reads the roles file of the application through the entry file, as `zelkova start`
+ * loads the application. The application does not start.
+ * @throws {StartupError} with the exit code 2 for each role that the roles file does not declare.
+ */
+async function checkDeclaredRoles(context: CliContext, entry: string | undefined, roles: readonly string[]): Promise<void> {
+  const url = entryUrl(context, entry);
+  const appModule = await readApplicationModule(() => import(url));
+  const declared = Object.keys(appModule.roles ?? {});
+  const unknown = roles.filter((role) => !declared.includes(role));
+  if (unknown.length > 0) {
+    throw new StartupError(
+      2,
+      unknown.map((role) => `The roles file does not declare the role "${role}". The declared roles are: ${declared.join(', ') || 'none'}.`),
+    );
+  }
 }

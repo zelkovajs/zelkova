@@ -21,6 +21,7 @@ export type {
   StartedApplication,
   ZelkovaApplication,
 } from './application.js';
+export { readApplicationModule } from './inspect.js';
 export { migrateApplication, migrationStatus, moduleContributions, storeAccess } from './bootstrap.js';
 export type { MigrationStatus, StoreAccess, StoreAccessOverride } from './bootstrap.js';
 

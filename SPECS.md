@@ -998,6 +998,8 @@ Better Auth protects its own sensitive columns: passwords are hashed, and two-fa
 
 **First owner.** `zelkova accounts create-owner --email <email> --name <name>` creates an invited account with the system role `owner` and prints an invitation URL valid for 24 hours. It works only while no active owner exists, so it doubles as the recovery path; it needs database access, which already means full trust.
 
+Each `--role <name>` also gives the owner an application role; the option can occur more than once. The command reads the roles file through the application's built entry file, as `zelkova start` does (`--entry`, else `main` in package.json, else `dist/main.js`), and the application does not start. If the roles file does not declare a name, the command stops with exit code 2, names the role, and creates no account. Otherwise the command assigns the roles in the same transaction as the account. No account acts, so `assigned_by` holds the owner's own ID, and the `account.create-owner` admin entry lists the roles.
+
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
 **Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires.
@@ -2976,7 +2978,7 @@ export interface ZelkovaApplication {
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key |
-| `zelkova accounts create-owner --email --name` | Creates the first owner, or a recovery owner when none is active |
+| `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
 | `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret |
 
 ### 3. Data

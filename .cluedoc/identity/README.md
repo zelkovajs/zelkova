@@ -74,8 +74,9 @@ The create-owner logic makes an invited account with the system role "owner". It
 - It works only while no active owner exists.
 - An advisory lock lets only one of two parallel commands create the owner.
 - If an invited account already has the email, the logic makes that account the owner and replaces its open invitations. So a second attempt after an expired invitation works.
+- It can also give the owner application roles. It writes them in the same transaction as the account, and the owner's own ID goes in as the assigner, because no account acts.
 
-The command line tool that calls this logic arrives in a later milestone.
+The `accounts create-owner` command of the [application](../application/README.md) calls this logic. The command checks each role name against the roles file first.
 
 ### Invitations
 

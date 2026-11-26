@@ -44,6 +44,11 @@ export interface RoleReader {
 export interface CreateOwnerInput {
   email: string;
   displayName: string;
+  /**
+   * The application roles of the owner. The caller checks each name against the roles
+   * file. The owner holds each role at once, in the same transaction as the account.
+   */
+  appRoles?: readonly string[];
 }
 
 /**

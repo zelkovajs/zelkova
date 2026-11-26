@@ -30,6 +30,7 @@ import { loadConfig } from './config.js';
 import type { Configuration, Environment } from './config.js';
 import { Container } from './container.js';
 import { ShutdownError, StartupError, problemsOf } from './errors.js';
+import { stopIfReading } from './inspect.js';
 import { moduleOptionsOf } from './module.js';
 import type { Constructor } from './module.js';
 import { standardOutput, writeLine } from './output.js';
@@ -120,6 +121,7 @@ export const Zelkova = {
    * @throws {StartupError} with the exit code 2 and every problem that it found.
    */
   async create(appModule: Constructor | object, options: CreateOptions = {}): Promise<StartedApplication> {
+    stopIfReading(appModule);
     const cwd = options.cwd ?? process.cwd();
     const env = options.env ?? process.env;
     const out = options.out ?? standardOutput;

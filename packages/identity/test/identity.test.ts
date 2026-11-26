@@ -212,6 +212,23 @@ describe('createOwner', () => {
     expect((await send(h.identity, 'GET', `/auth/invite/${tokenOf(second.inviteUrl)}`)).status).toBe(200);
   });
 
+  it('assigns the given application roles in the same transaction, and keeps them on a second run', async () => {
+    const h = await open();
+    const first = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice', appRoles: ['sales-analyst', 'sales-analyst'] });
+    expect(first.account.appRoles).toEqual(['sales-analyst']);
+    const second = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice', appRoles: ['approver', 'sales-analyst'] });
+    expect(second.account.appRoles).toEqual(['approver', 'sales-analyst']);
+    expect(await rows(h, 'select role, assigned_by from role_assignments order by role')).toEqual([
+      { role: 'approver', assigned_by: first.account.id },
+      { role: 'sales-analyst', assigned_by: first.account.id },
+    ]);
+    const entries = await rows(h, "select meta from logs where kind = 'admin' and meta->>'action' = 'account.create-owner'");
+    expect(entries.map((e) => e.meta['roles']).sort()).toEqual(['approver,sales-analyst', 'sales-analyst']);
+    await expect(h.identity.createOwner({ email: 'bob@example.com', displayName: 'Bob', appRoles: [' '] })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+  });
+
   it('refuses an email that belongs to an account that is not invited, and a bad input', async () => {
     const h = await open();
     const { accountId } = await activeAlice(h);

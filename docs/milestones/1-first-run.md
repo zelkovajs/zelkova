@@ -67,17 +67,37 @@ Check each item:
 
 The `crm-db` adapter and the model have no stored secret yet. So the instance starts
 without them, and it prints one line for each: "The adapter is unavailable" and "The
-model is unavailable". Step 5 stores the secrets.
+model is unavailable". Step 6 stores the secrets.
 
-## 4. Sign in as the first owner
+## 4. Give the owner the sales-analyst role
 
-1. Open the invitation URL of step 3 in a browser.
+The owner holds the administrative permissions only. The workflow needs
+`reports:run`, `crm:read` and `model:default`, and the role `sales-analyst` grants
+them. `zelkova accounts create-owner --role` gives the owner that role.
+
+Keep `zelkova dev` running. Run these commands in a second terminal, in
+`examples/monthly-sales-report`:
+
+    export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
+    export ZELKOVA_MASTER_KEY=$(cat .zelkova/dev.key)
+    pnpm exec zelkova accounts create-owner --email owner@example.com --name Owner \
+      --role sales-analyst --entry .zelkova/dev/main.js
+
+`zelkova dev` compiles the application into `.zelkova/dev`. The command reads the
+roles file through that entry file, and it does not start the application.
+
+- [ ] The command prints `The owner holds the roles: sales-analyst.`
+- [ ] The command prints a new invitation URL. The URL of step 3 no longer works.
+
+## 5. Sign in as the first owner
+
+1. Open the invitation URL of step 4 in a browser.
 2. Set the password of the owner. The email is `owner@example.com`.
 3. Sign in at `http://localhost:8080/sign-in`.
 
 - [ ] The console shows the home page after the sign-in.
 
-## 5. Store the two secrets
+## 6. Store the two secrets
 
 Milestone 1 has no console page for secrets. Use the API with a session cookie. Run
 these commands in a second terminal:
@@ -100,15 +120,6 @@ these commands in a second terminal:
 - [ ] Each `PUT` answers with the status 204. Add `-w '%{http_code}\n'` to see it.
 - [ ] `curl -s -b cookies.txt http://localhost:8080/v1/admin/secrets` lists both
       names, without their values.
-
-## 6. Give the owner the sales-analyst role
-
-The owner holds the administrative permissions only. The workflow needs
-`reports:run`, `crm:read` and `model:default`, and the role `sales-analyst` grants
-them. Milestone 1 has no API or page that assigns a role, so use SQL:
-
-    psql "$ZELKOVA_DATABASE_URL" -c "insert into role_assignments (account_id, role, assigned_by)
-      select id, 'sales-analyst', id from accounts where email = 'owner@example.com'"
 
 ## 7. Restart the instance
 
