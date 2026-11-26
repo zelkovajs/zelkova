@@ -1,0 +1,66 @@
+import { randomBytes } from 'node:crypto';
+
+import type { PGlite } from '@electric-sql/pglite';
+import { sql } from 'kysely';
+
+import type { LogEntry } from '@zelkovajs/contracts';
+
+import { envMasterKeyProvider, migrate, openSystemStore } from '../../src/index.js';
+import type { AdminLogWriter, OpenSystemStore, StoreContribution, StoreOptions, Transaction } from '../../src/index.js';
+import { newPglite, pgliteConnection } from './pglite.js';
+
+/** A table for the fake logger, so that its entries commit or roll back with the change. */
+export const fakeLoggerContribution: StoreContribution = {
+  module: 'fakelog',
+  migrations: [
+    {
+      id: '202611260100_fakelog_init',
+      async up(tx) {
+        await sql`create table fake_logs (seq serial primary key, entry jsonb not null)`.execute(tx);
+      },
+    },
+  ],
+};
+
+/** A logger port that inserts each entry in the caller's transaction. */
+export const fakeLogger: AdminLogWriter = {
+  async writeInTx(tx: Transaction, entry) {
+    await sql`insert into fake_logs (entry) values (${JSON.stringify(entry)}::jsonb)`.execute(tx);
+  },
+};
+
+export async function readFakeLogs(store: OpenSystemStore): Promise<Omit<LogEntry, 'id' | 'at'>[]> {
+  const { rows } = await sql<{ entry: Omit<LogEntry, 'id' | 'at'> }>`select entry from fake_logs order by seq`.execute(store.db);
+  return rows.map((row) => row.entry);
+}
+
+export interface Harness {
+  pg: PGlite;
+  lines: string[];
+  options: StoreOptions;
+}
+
+/** A new embedded database and the store options for it. The tests capture each output line. */
+export async function newHarness(contributions: StoreContribution[] = [fakeLoggerContribution]): Promise<Harness> {
+  const pg = await newPglite();
+  const lines: string[] = [];
+  return {
+    pg,
+    lines,
+    options: {
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+      contributions,
+      nodeEnv: 'test',
+      out: (line) => lines.push(line),
+    },
+  };
+}
+
+/** Migrates the database, opens the store and attaches the fake logger. */
+export async function openMigrated(harness: Harness): Promise<OpenSystemStore> {
+  await migrate(harness.options);
+  const store = await openSystemStore(harness.options);
+  store.attachLogger(fakeLogger);
+  return store;
+}

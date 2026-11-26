@@ -1,5 +1,9 @@
+import { fileURLToPath } from 'node:url';
+
 import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
+
+const packagesDir = fileURLToPath(new URL('./packages/', import.meta.url));
 
 // Vitest transforms TypeScript with esbuild by default, and esbuild drops the
 // decorator metadata that dependency injection reads. SWC keeps it.
@@ -14,6 +18,14 @@ export default defineConfig({
     }),
   ],
   oxc: false,
+  resolve: {
+    // A package exports its `dist` files, and the tests run before the build.
+    // So the tests read each workspace package from its `src` files.
+    alias: [
+      { find: /^@zelkovajs\/([a-z-]+)$/, replacement: `${packagesDir}$1/src/index.ts` },
+      { find: /^@zelkovajs\/([a-z-]+)\/([a-z-]+)$/, replacement: `${packagesDir}$1/src/$2.ts` },
+    ],
+  },
   test: {
     include: ['test/**/*.test.ts', 'packages/*/test/**/*.test.ts'],
     passWithNoTests: false,

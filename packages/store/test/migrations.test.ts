@@ -1,0 +1,153 @@
+import { sql } from 'kysely';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { ZelkovaError } from '@zelkovajs/contracts';
+
+import { findPendingMigrations, migrate, migrationChecksum, openSystemStore } from '../src/index.js';
+import type { Migration, StoreContribution, SystemStore } from '../src/index.js';
+import { newHarness } from './support/harness.js';
+import type { Harness } from './support/harness.js';
+
+function table(id: string, name: string): Migration {
+  return {
+    id,
+    async up(tx) {
+      await sql`create table ${sql.table(name)} (id text primary key)`.execute(tx);
+    },
+  };
+}
+
+async function tableExists(harness: Harness, name: string): Promise<boolean> {
+  const result = await harness.pg.query<{ exists: boolean }>('select to_regclass($1) is not null as exists', [name]);
+  return result.rows[0]?.exists === true;
+}
+
+async function appliedIds(harness: Harness): Promise<string[]> {
+  const result = await harness.pg.query<{ id: string }>('select id from schema_migrations order by id', []);
+  return result.rows.map((row) => row.id);
+}
+
+describe('migrations', () => {
+  let harness: Harness;
+  const first = table('202611260200_demo_first', 'demo_first');
+  const second = table('202611260300_demo_second', 'demo_second');
+
+  beforeEach(async () => {
+    harness = await newHarness([]);
+  });
+
+  afterEach(async () => {
+    await harness.pg.close();
+  });
+
+  it('applies each pending migration in ID order and records it with its checksum', async () => {
+    const demo: StoreContribution = { module: 'demo', migrations: [second, first] };
+    const result = await migrate({ ...harness.options, contributions: [demo] });
+
+    expect(result.applied).toEqual(['202611260000_store_init', '202611260200_demo_first', '202611260300_demo_second']);
+    const rows = await harness.pg.query<{ id: string; module: string; checksum: string }>(
+      'select id, module, checksum from schema_migrations order by id',
+      [],
+    );
+    expect(rows.rows[1]).toEqual({ id: first.id, module: 'demo', checksum: migrationChecksum(first) });
+    expect(migrationChecksum(first)).toMatch(/^[0-9a-f]{64}$/);
+
+    const again = await migrate({ ...harness.options, contributions: [demo] });
+    expect(again.applied).toEqual([]);
+  });
+
+  it('acceptance 1: an instance exits and names the migration that the database lacks', async () => {
+    await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
+
+    const newer = { ...harness.options, contributions: [{ module: 'demo', migrations: [first, second] }] };
+    const failure = await openSystemStore(newer).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ZelkovaError);
+    expect((failure as ZelkovaError).message).toContain('202611260300_demo_second');
+    expect((failure as ZelkovaError).message).toContain('zelkova migrate');
+    expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260300_demo_second'] });
+  });
+
+  it('acceptance 1: an instance on an empty database names each missing migration', async () => {
+    const failure = await openSystemStore(harness.options).catch((error: unknown) => error);
+    expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260000_store_init'] });
+  });
+
+  it('acceptance 2: an older instance starts on a database with a migration from a newer version', async () => {
+    await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first, second] }] });
+
+    const older = await openSystemStore({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
+    try {
+      expect((await older.health()).ok).toBe(true);
+    } finally {
+      await older.close();
+    }
+  });
+
+  it('acceptance 4: an edited applied migration stops migrate before it applies anything', async () => {
+    await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
+
+    const edited: Migration = {
+      id: first.id,
+      async up(tx) {
+        await sql`create table demo_first (id text primary key, extra text)`.execute(tx);
+      },
+    };
+    const failure = await migrate({
+      ...harness.options,
+      contributions: [{ module: 'demo', migrations: [edited, second] }],
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ZelkovaError);
+    expect((failure as ZelkovaError).details).toMatchObject({ reason: 'checksum_changed', changed: [first.id] });
+    expect(await tableExists(harness, 'demo_second')).toBe(false);
+    expect(await appliedIds(harness)).toEqual(['202611260000_store_init', first.id]);
+  });
+
+  it('rolls back a failed migration, keeps the earlier ones, and continues on the next run', async () => {
+    let fail = true;
+    const broken: Migration = {
+      id: '202611260300_demo_broken',
+      async up(tx) {
+        await sql`create table demo_broken (id text primary key)`.execute(tx);
+        if (fail) throw new Error('boom');
+      },
+    };
+    const contributions = [{ module: 'demo', migrations: [first, broken] }];
+    const failure = await migrate({ ...harness.options, contributions }).catch((error: unknown) => error);
+
+    expect((failure as ZelkovaError).details).toMatchObject({ migration: broken.id });
+    expect(await tableExists(harness, 'demo_broken')).toBe(false);
+    expect(await appliedIds(harness)).toEqual(['202611260000_store_init', first.id]);
+
+    // The source stays the same. Only the condition outside it changes.
+    fail = false;
+    const result = await migrate({ ...harness.options, contributions });
+    expect(result.applied).toEqual([broken.id]);
+  });
+
+  it('runs the upgrade hooks after all migrations, in the order of the contributions', async () => {
+    const calls: string[] = [];
+    const hook = (name: string) => async (store: SystemStore) => {
+      const pending = await findPendingMigrations(store.db, [{ module: 'demo', migrations: [first, second] }]);
+      calls.push(`${name}:${pending.length}`);
+    };
+    await migrate({
+      ...harness.options,
+      contributions: [
+        { module: 'demo', migrations: [first], upgrade: hook('demo') },
+        { module: 'later', migrations: [second], upgrade: hook('later') },
+      ],
+    });
+    expect(calls).toEqual(['demo:0', 'later:0']);
+  });
+
+  it('refuses two migrations with the same ID, and an ID without the format', async () => {
+    await expect(
+      migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first, first] }] }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(
+      migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [table('first', 'x')] }] }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+});
