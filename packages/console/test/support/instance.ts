@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
-import { z } from 'zod';
 
 import type { AccountId, RunId } from '@zelkovajs/contracts';
 import { createAccess, defineRoles } from '@zelkovajs/access';
@@ -17,7 +16,7 @@ import { createIdentity, identityContribution } from '@zelkovajs/identity';
 import type { IdentityModule } from '@zelkovajs/identity';
 import { createLogger, loggerContribution } from '@zelkovajs/logger';
 import type { RunningLogger } from '@zelkovajs/logger';
-import { Workflow, createRuntime, defineWorkflows, runtimeContribution } from '@zelkovajs/runtime';
+import { createRuntime, defineWorkflows, runtimeContribution } from '@zelkovajs/runtime';
 import type { QueuedRun, RunningRuntime } from '@zelkovajs/runtime';
 import { createServer } from '@zelkovajs/server';
 import type { RunningServer } from '@zelkovajs/server';
@@ -29,6 +28,7 @@ import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs
 // and runtime tests, and the web server on a real local port.
 import { testExecutor } from '../../../runtime/test/support/harness.js';
 import type { TestExecutor } from '../../../runtime/test/support/harness.js';
+import { MonthlySalesReport, Payroll, WeeklyDigest } from '../../../server/test/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
 
 export const PASSWORD = 'correct horse battery';
@@ -39,35 +39,6 @@ const noCrypto: Crypto = {
   encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
   decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
 };
-
-const salesInput = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).describe('The month, for example 2026-10') });
-
-@Workflow({
-  name: 'monthly-sales-report',
-  description: 'Drafts the sales report of one month.',
-  input: salesInput,
-  version: 1,
-  permissions: ['reports:run'],
-})
-export class MonthlySalesReport {
-  async run(): Promise<unknown> {
-    return null;
-  }
-}
-
-@Workflow({ name: 'weekly-digest', description: 'Writes the weekly digest.', input: z.object({}), version: 2, permissions: ['reports:run'] })
-export class WeeklyDigest {
-  async run(): Promise<unknown> {
-    return null;
-  }
-}
-
-@Workflow({ name: 'payroll', description: 'Runs the payroll.', input: z.object({}), version: 1, permissions: ['finance:run'] })
-export class Payroll {
-  async run(): Promise<unknown> {
-    return null;
-  }
-}
 
 export interface Person {
   id: AccountId;
