@@ -57,6 +57,10 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
   if (displayName === '') {
     throw new ZelkovaError('invalid_input', 'The owner needs a name.', { field: 'displayName' });
   }
+  const roles = [...new Set(input.appRoles ?? [])].sort();
+  if (!roles.every((role) => typeof role === 'string' && role.trim() !== '')) {
+    throw new ZelkovaError('invalid_input', 'Each role of the owner needs a name.', { field: 'appRoles' });
+  }
 
   return deps.store.transaction(async (tx) => {
     await sql`select pg_advisory_xact_lock(${advisoryLockKey(OWNER_LOCK)}::bigint)`.execute(tx);
@@ -104,6 +108,15 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
     }
 
     const accountId = row.id as AccountId;
+    // The system assigns the roles, and no account acts. `assigned_by` cannot be null,
+    // so it holds the owner's own ID. The admin entry below records the roles.
+    if (roles.length > 0) {
+      await tx
+        .insertInto('role_assignments')
+        .values(roles.map((role) => ({ account_id: accountId, role, assigned_by: accountId, assigned_at: now })))
+        .onConflict((oc) => oc.columns(['account_id', 'role']).doNothing())
+        .execute();
+    }
     const invitation = await issueInvitation(deps, tx, accountId, null, OWNER_INVITATION_TTL_MS);
     await deps.logger.writeInTx(tx, {
       kind: 'admin',
@@ -114,6 +127,7 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
         invitation: invitation.id,
         before: existing === undefined ? 'none' : `${existing.status}/${existing.system_role}`,
         after: 'invited/owner',
+        roles: roles.join(','),
       },
     });
     const appRoles = await appRolesOf(tx, accountId);

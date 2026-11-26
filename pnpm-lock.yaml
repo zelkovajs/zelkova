@@ -141,6 +141,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.0
         version: 0.6.0
+      '@zelkovajs/access':
+        specifier: workspace:*
+        version: link:../access
 
   packages/console:
     devDependencies:
