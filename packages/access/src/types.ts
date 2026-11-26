@@ -61,7 +61,10 @@ export interface AccessManagement extends AccessCheck {
   require(caller: Caller, permissions: readonly Permission[], options?: { attempt?: string }): Promise<void>;
   /** Runs fn inside a permission cache scope. Entry points wrap each request, and the runtime wraps each run resume. */
   scope<R>(fn: () => Promise<R>): Promise<R>;
-  /** Checks op.requires, then calls fn with only the adapters the operation's context declared. */
+  /**
+   * Checks op.requires, then calls fn with only the adapters the operation's context declared.
+   * While fn runs, `currentAdapterSet()` returns the same set.
+   */
   operation<R>(caller: Caller, op: OperationRef, fn: (adapters: AdapterSet) => Promise<R>): Promise<R>;
   /** For GET /v1/me and the console. */
   explain(caller: Caller): Promise<Explanation>;

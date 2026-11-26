@@ -6,6 +6,7 @@ import type { RoleReader, SystemRole } from '@zelkovajs/identity';
 import type { Logger } from '@zelkovajs/logger';
 import type { SecretStore, StoreContribution } from '@zelkovajs/store';
 
+import { withAdapterSet } from './current.js';
 import { standardOutput, writeLine } from './output.js';
 import type { OutputLine } from './output.js';
 import { SYSTEM_PERMISSIONS, checkRoles, grantsOf, namespaceOf } from './roles.js';
@@ -289,7 +290,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
           return adapters.get(name)?.instance as T;
         },
       };
-      return fn(set);
+      return withAdapterSet(set, fn);
     },
 
     async explain(caller): Promise<Explanation> {
