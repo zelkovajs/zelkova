@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { StartupError, defineConfig, loadConfig } from '../src/index.js';
+import { GIVEN_VALUES, StartupError, defineConfig, loadConfig } from '../src/index.js';
 import { BASE_CONFIG, configFile, newProject } from './support/app.js';
 import type { Project } from './support/app.js';
 
@@ -26,6 +26,19 @@ afterEach(async () => {
 });
 
 describe('configuration', () => {
+  it('reads given values in place of the file, and the ZELKOVA__ variables still win', async () => {
+    const dir = await dirWith({ ...BASE_CONFIG, runtime: { maxRunning: 7 } });
+    const config = await loadConfig({
+      cwd: dir,
+      env: { ZELKOVA__LOGS__BATCH_SIZE: '3' },
+      values: { server: { publicUrl: 'http://localhost' }, runtime: { maxRunning: 100 } },
+    });
+    expect(config.file).toBeNull();
+    expect(config.values.runtime.maxRunning).toBe(100);
+    expect(config.source('runtime.maxRunning')).toEqual({ kind: 'file', file: GIVEN_VALUES });
+    expect(config.values.logs.batchSize).toBe(3);
+  });
+
   it('applies the defaults, then the file, then the ZELKOVA__ variables', async () => {
     const dir = await dirWith({ ...BASE_CONFIG, logs: { batchSize: 50 }, app: { crm: { host: 'a', port: 5432, tls: false } } });
     const config = await loadConfig({

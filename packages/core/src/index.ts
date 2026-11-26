@@ -6,7 +6,7 @@ import 'reflect-metadata';
 export { ZelkovaModule, Injectable, moduleOptionsOf } from './module.js';
 export type { Constructor, ZelkovaModuleOptions } from './module.js';
 export { setting, SettingRef } from './setting.js';
-export { CONFIG_FILE, ENV_PREFIX, defineConfig, envName, loadConfig } from './config.js';
+export { CONFIG_FILE, ENV_PREFIX, GIVEN_VALUES, defineConfig, envName, loadConfig } from './config.js';
 export type { ConfigSource, Configuration, Environment, LoadConfigOptions } from './config.js';
 export { APP_SETTING_DEFAULTS } from './config-schema.js';
 export type { AppSettingsInput, ZelkovaConfig, ZelkovaConfigInput } from './config-schema.js';

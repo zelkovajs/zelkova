@@ -46,6 +46,7 @@ The same module class serves each environment. A value that changes between envi
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the registries of step 2.
 - [LLM provider](../llm-provider/README.md) — the model adapters of step 6.
 - [Web server](../web-server/README.md) — the entry point of step 8.
+- [Testing module](../testing-module/README.md) — starts the application inside a test, with configuration values in place of the file.
 
 ## Description
 
@@ -58,6 +59,8 @@ The configuration comes from three layers. A later layer wins over an earlier on
  2. configuration file   zelkova.config.ts, or the file that ZELKOVA_CONFIG names
  3. variables            ZELKOVA__RUNTIME__MAX_RUNNING  ->  runtime.maxRunning
 ```
+
+The testing module can give the values of layer 2 directly. The application then reads no configuration file.
 
 The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
 

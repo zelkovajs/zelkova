@@ -45,6 +45,13 @@ export interface MemoryExecutor {
   saved(runId: RunId): SavedWorkflow | undefined;
   /** Each saved engine workflow, for a test that reads all of the engine's data. */
   all(): SavedWorkflow[];
+  /** The ID of each run that the engine executes now. A run in a durable sleep executes. */
+  executing(): RunId[];
+  /**
+   * Calls the listener after each execution starts or ends. The testing module uses it
+   * to find when every run waits or ends. Returns the function that removes the listener.
+   */
+  watch(listener: () => void): () => void;
 }
 
 interface EngineWorkflow {
@@ -70,6 +77,11 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
   const workflows = new Map<RunId, EngineWorkflow>();
   const queues = new Map<string, Queue>();
   const idleWaiters: Array<() => void> = [];
+  const executing = new Set<RunId>();
+  const watchers = new Set<() => void>();
+  const changed = (): void => {
+    for (const watcher of [...watchers]) watcher();
+  };
   let host: ExecutorHost | undefined;
   let execution: ReturnType<typeof createRunExecution> | undefined;
   let closed = false;
@@ -116,6 +128,8 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
     wf.status = 'PENDING';
     queue.running += 1;
     active += 1;
+    executing.add(id);
+    changed();
     wf.done = execution!
       .execute(id, durableFor(wf, generation))
       .then(
@@ -134,8 +148,10 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       .finally(() => {
         queue.running -= 1;
         active -= 1;
+        executing.delete(id);
         dispatch();
         checkIdle();
+        changed();
       });
   };
 
@@ -242,5 +258,10 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       return wf === undefined ? undefined : view(wf);
     },
     all: () => [...workflows.values()].map(view),
+    executing: () => [...executing],
+    watch(listener) {
+      watchers.add(listener);
+      return () => watchers.delete(listener);
+    },
   };
 }

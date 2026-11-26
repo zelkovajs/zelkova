@@ -51,7 +51,15 @@ export interface LoadConfigOptions {
   /** The project root. The default is the current directory. */
   cwd?: string;
   env?: Environment;
+  /**
+   * The values of a configuration file. With them, the function reads no file, and
+   * `ZELKOVA_CONFIG` has no effect. The testing module gives them.
+   */
+  values?: Record<string, unknown>;
 }
+
+/** The `file` of a `ConfigSource` for a value that `LoadConfigOptions.values` gave. */
+export const GIVEN_VALUES = '(given values)';
 
 /**
  * Startup step 1. It merges the module defaults, the configuration file and the
@@ -66,12 +74,16 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   const sources = new Map<string, ConfigSource>();
   for (const path of leafPaths(merged)) sources.set(path, { kind: 'default' });
 
-  // Layer 2: the file.
+  // Layer 2: the file, or the values that take its place.
   const named = env['ZELKOVA_CONFIG'];
-  const file = resolve(cwd, named !== undefined && named !== '' ? named : CONFIG_FILE);
+  let file = resolve(cwd, named !== undefined && named !== '' ? named : CONFIG_FILE);
   let fileValues: Record<string, unknown> = {};
   let used: string | null = null;
-  if (existsSync(file)) {
+  if (options.values !== undefined) {
+    file = GIVEN_VALUES;
+    if (!isPlainObject(options.values)) problems.push('The given configuration values are not an object.');
+    else fileValues = structuredCloneSafe(options.values);
+  } else if (existsSync(file)) {
     used = file;
     try {
       const loaded = (await import(pathToFileURL(file).href)) as { default?: unknown };
