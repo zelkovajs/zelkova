@@ -3166,7 +3166,9 @@ export function modelAdapterConformance(make: () => Promise<ModelAdapter>, fake:
 
 No tables of its own. Each testing module creates an embedded PostgreSQL inside the test process (PGlite) and applies every migration to it. Tests never connect to a database server: there is no option to point the testing module at one, so a test cannot touch real data by mistake and needs nothing installed. Recorded model responses are JSON files next to the tests. They hold prompts and responses, so they must contain only test data.
 
-DBOS runs on the same embedded database, reached through PGlite's socket server, which shares PGlite's single connection among the several connections DBOS opens. This pairing is not confirmed: PGlite's documentation says not every use works through the shared connection, and DBOS's own testing guide for TypeScript offers only two modes, unit tests with DBOS mocked and integration tests on a PostgreSQL server. If DBOS cannot run on PGlite, the testing module follows the first mode: it replaces DBOS with a small in-memory engine behind the runtime's own interface, which saves step results, holds waits, and replays on `run.restart()`. Zelkova's own tables still run on PGlite. Tests would then exercise all of Zelkova's rules but not DBOS itself.
+DBOS does not run in the testing module. A trial of DBOS Transact 5.7 on PGlite through PGlite's socket server failed in each supported setup, as [decision 0001](docs/decisions/0001-dbos-on-pglite.md) records. So the testing module follows the first of the two modes in DBOS's own testing guide: it replaces DBOS with a small in-memory engine behind the runtime's own executor interface. The engine saves step results, holds waits, and replays a run on `run.restart()`. Zelkova's own tables still run on PGlite.
+
+The automated tests therefore exercise all of Zelkova's rules, but not DBOS itself. A person checks the behaviour on DBOS by hand on a PostgreSQL server before a milestone ships: retries, saved steps, encryption of what DBOS stores, recovery after a crash, and the instance limit.
 
 ### 4. Behavior
 

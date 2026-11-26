@@ -1003,7 +1003,7 @@ One part stays Zelkova's own. With several instances, DBOS relies on a separate 
 
 Waiting for people fits this model. A run that waits gives up its place and holds no memory. When an answer arrives, Zelkova checks who may give it, records it, and resumes the run, which replays its saved steps and reads the answer. Waits happen only between steps, never inside one, which is why a model call is not wrapped in a step: each of its turns and tool calls is a step, and an approval is a wait between two of them.
 
-Zelkova keeps its own record of each run beside DBOS's. DBOS is given only run IDs and encrypted step results, so organization data stays encrypted at rest, and Zelkova's own record guards the tools that must never run twice. One thing remains to be tried: whether DBOS can connect to the embedded PostgreSQL that tests use, which has a single connection.
+Zelkova keeps its own record of each run beside DBOS's. DBOS is given only run IDs and encrypted step results, so organization data stays encrypted at rest, and Zelkova's own record guards the tools that must never run twice. DBOS does not run on the embedded PostgreSQL that tests use, which has a single connection. So tests run Zelkova's rules on a small in-memory engine, and a person checks DBOS by hand on a PostgreSQL server.
 
 **Versions to recheck.** Better Auth's MCP plugin and the MCP SDK's Tasks module both changed during 2026. The choices above were checked in November 2026 and should be checked again when implementation starts.
 
