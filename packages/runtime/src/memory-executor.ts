@@ -234,6 +234,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       wf.abandon = new AbortController();
       wf.status = 'ENQUEUED';
       // A recovered workflow does not wait in its queue again: DBOS recovery starts it at once.
+      queue.pending = queue.pending.filter((pending) => pending !== runId);
       start(runId, wf, queue);
     },
     saved(runId) {

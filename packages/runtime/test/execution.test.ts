@@ -337,6 +337,18 @@ describe('the wrapper', () => {
     expect(Buffer.from(first.ok, 'base64').toString('utf8')).not.toContain('one');
   });
 
+  it('executes a run once when restart comes soon after the enqueue', async () => {
+    const h = await start();
+    let calls = 0;
+    script = async (_input, ctx) => ctx.step('once', async () => ++calls);
+    const id = await submit(h);
+    // The restart comes soon after the enqueue, possibly before the queue starts the run.
+    await h.memory!.restart(id);
+    await waitUntil(async () => (await status(h, id)) === 'succeeded');
+    await h.memory!.idle();
+    expect(calls).toBe(1);
+  });
+
   it('ends at once when the run is already finished', async () => {
     const h = await start();
     let calls = 0;
