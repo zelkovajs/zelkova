@@ -1,0 +1,38 @@
+{
+  "name": "@zelkovajs/testing",
+  "version": "0.1.0-dev",
+  "description": "Test support for Zelkova: the conformance suites that every adapter must pass.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    },
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "default": "./dist/model.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/data": "workspace:*",
+    "@zelkovajs/llm": "workspace:*"
+  },
+  "peerDependencies": {
+    "vitest": "^5.1.2"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
