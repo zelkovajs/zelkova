@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { ZelkovaError, parseDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts/ids';
-import { DatabaseAdapter } from '@zelkovajs/data';
+import { DatabaseAdapter, isZodSchema } from '@zelkovajs/data';
 import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/data';
 
 import { pgDriver } from './driver.js';
@@ -298,10 +298,6 @@ function compileOperation(name: string, operation: unknown): CompiledOperation |
     spec: { input: spec.input, ...(spec.output === undefined ? {} : { output: spec.output }), effect: spec.effect },
     sql: result.sql,
   };
-}
-
-function isZodSchema(value: unknown): value is z.ZodTypeAny {
-  return typeof value === 'object' && value !== null && '_zod' in value && typeof (value as z.ZodTypeAny).safeParse === 'function';
 }
 
 /** The keys of a `z.object` schema, or `null` for each other schema. */

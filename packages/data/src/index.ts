@@ -25,4 +25,5 @@ export type { ContextDefinition, ContextRegistry, DefineContextsOptions, Operati
 export { PARTIAL_CODES, createData } from './data.js';
 export type { DataModule, DataOptions } from './data.js';
 export { currentCallScope, withCallScope } from './scope.js';
+export { isZodSchema } from './schema.js';
 export type { CallScope } from './scope.js';
