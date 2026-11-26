@@ -86,6 +86,34 @@ importers:
         specifier: workspace:*
         version: link:../testing
 
+  packages/cli:
+    dependencies:
+      '@swc/core':
+        specifier: 1.16.22
+        version: 1.16.22
+      '@zelkovajs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+      '@zelkovajs/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@zelkovajs/logger':
+        specifier: workspace:*
+        version: link:../logger
+      '@zelkovajs/store':
+        specifier: workspace:*
+        version: link:../store
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
+
   packages/console:
     devDependencies:
       '@cfworker/json-schema':
@@ -160,6 +188,55 @@ importers:
       ulid:
         specifier: 3.0.2
         version: 3.0.2
+
+  packages/core:
+    dependencies:
+      '@zelkovajs/access':
+        specifier: workspace:*
+        version: link:../access
+      '@zelkovajs/console':
+        specifier: workspace:*
+        version: link:../console
+      '@zelkovajs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@zelkovajs/data':
+        specifier: workspace:*
+        version: link:../data
+      '@zelkovajs/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@zelkovajs/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@zelkovajs/logger':
+        specifier: workspace:*
+        version: link:../logger
+      '@zelkovajs/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@zelkovajs/server':
+        specifier: workspace:*
+        version: link:../server
+      '@zelkovajs/store':
+        specifier: workspace:*
+        version: link:../store
+      '@zelkovajs/tools':
+        specifier: workspace:*
+        version: link:../tools
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
 
   packages/data:
     dependencies:

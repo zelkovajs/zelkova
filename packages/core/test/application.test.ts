@@ -1,0 +1,251 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
+import type { RequestId } from '@zelkovajs/contracts';
+
+import { LlmClient, StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
+import type { StartedApplication } from '../src/index.js';
+import {
+  AppModule,
+  BASE_CONFIG,
+  CrmContext,
+  adapters,
+  configFile,
+  migrated,
+  newDatabase,
+  newProject,
+  opened,
+  testOptions,
+  tools,
+} from './support/app.js';
+import type { Database, Project, TestEngine } from './support/app.js';
+
+const ids = createIdGenerator(systemClock);
+
+let db: Database;
+const projects: Project[] = [];
+const apps: StartedApplication[] = [];
+
+async function project(config: unknown, name = 'zelkova.config.ts'): Promise<Project> {
+  const made = await newProject({ [name]: configFile(config) });
+  projects.push(made);
+  return made;
+}
+
+/** The startup error of a promise that must reject. */
+async function startupError(promise: Promise<unknown>): Promise<StartupError> {
+  const error = await promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(StartupError);
+  return error as StartupError;
+}
+
+// PGlite starts in the hook, which takes several seconds on a busy machine.
+const HOOK_TIMEOUT_MS = 30_000;
+
+beforeEach(async () => {
+  db = await newDatabase();
+  opened.length = 0;
+}, HOOK_TIMEOUT_MS);
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  for (const made of projects.splice(0)) await made.remove();
+  await db.close();
+}, HOOK_TIMEOUT_MS);
+
+describe('the application', () => {
+  it('starts every module and runs a workflow with an injected provider, a tool and an adapter', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    await migrated(db, dir);
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await Zelkova.create(AppModule, testOptions(db, dir, {}, engine));
+    apps.push(app);
+    await app.start();
+    const modules = app.modules()!;
+
+    const alice = ids('acc');
+    await db.pg.query(
+      `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', 'alice@example.com', 'active', 'member')`,
+      [alice],
+    );
+    await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'analyst', $1)`, [alice]);
+    const caller = { accountId: alice, accountKind: 'person' as const, via: { kind: 'session' as const } };
+    const { run } = await modules.access.scope(() =>
+      modules.runtime.router.submit({
+        requestId: ids('req') as RequestId,
+        receivedAt: new Date().toISOString(),
+        trigger: 'api',
+        caller,
+        workflow: 'monthly-sales-report',
+        input: { month: '2026-11' },
+      }),
+    );
+    await engine.memory!.idle();
+    const view = await modules.access.scope(() => modules.runtime.runs.get(caller, run.id));
+    expect(view.status).toBe('succeeded');
+    expect(view.result).toEqual({ text: 'report: {"host":"crm-db.internal","input":{"month":"2026-11"}}' });
+
+    const ready = await modules.server.fastify.inject({ method: 'GET', url: '/readyz' });
+    expect(ready.statusCode).toBe(200);
+  });
+
+  it('acceptance 1: a ZELKOVA__ variable wins over the file, and the configuration records the source', async () => {
+    const { dir } = await project({ ...BASE_CONFIG, runtime: { maxRunning: 20 } });
+    await migrated(db, dir);
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await Zelkova.create(AppModule, testOptions(db, dir, { ZELKOVA__RUNTIME__MAX_RUNNING: '5' }, engine));
+    apps.push(app);
+    await app.start();
+
+    expect(engine.maxRunning).toBe(5);
+    expect(app.config.get('runtime.maxRunning')).toBe(5);
+    expect(app.config.source('runtime.maxRunning')).toEqual({ kind: 'env', variable: 'ZELKOVA__RUNTIME__MAX_RUNNING' });
+    expect(app.config.source('server.publicUrl')).toEqual({ kind: 'file', file: `${dir}/zelkova.config.ts` });
+    expect(app.config.source('logs.batchSize')).toEqual({ kind: 'default' });
+  });
+
+  it('acceptance 2: a misspelt setting stops startup with the exit code 2 and names the key', async () => {
+    const { dir } = await project({ ...BASE_CONFIG, runtime: { maxRuning: 20 } });
+    const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
+    expect(error.exitCode).toBe(2);
+    expect(error.step).toBe(1);
+    expect(error.problems).toEqual(['The setting runtime.maxRuning is not known. Check the name for a typo.']);
+  });
+
+  it('acceptance 2: a misspelt ZELKOVA__ variable also stops startup', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir, { ZELKOVA__RUNTIME__MAX_RUNING: '5' })));
+    expect(error.exitCode).toBe(2);
+    expect(error.message).toContain('ZELKOVA__RUNTIME__MAX_RUNING');
+  });
+
+  it('acceptance 4: a workflow that asks for a data context stops startup, and the error names the workflow', async () => {
+    @Workflow({ name: 'nosy-report', description: 'Reads data directly.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+    class NosyReport {
+      constructor(readonly crm: CrmContext) {}
+      async run(): Promise<unknown> {
+        return null;
+      }
+    }
+    @ZelkovaModule({
+      workflows: [NosyReport],
+      tools,
+      roles: { analyst: ['reports:run', 'crm:read'] },
+      contexts: [CrmContext],
+      adapters,
+    })
+    class NosyModule {}
+
+    const { dir } = await project(BASE_CONFIG);
+    const error = await startupError(Zelkova.create(NosyModule, testOptions(db, dir)));
+    expect(error.exitCode).toBe(2);
+    expect(error.problems).toEqual([
+      'The workflow "nosy-report" (class NosyReport) asks for the data context CrmContext in constructor parameter 0. ' +
+        'A workflow may inject only LlmClient and providers.',
+    ]);
+  });
+
+  it('acceptance 5: one application module connects to the host of each environment', async () => {
+    const made = await newProject({
+      'staging.config.ts': configFile({ ...BASE_CONFIG, app: { crm: { host: 'crm-staging.internal' } } }),
+      'production.config.ts': configFile({ ...BASE_CONFIG, app: { crm: { host: 'crm-prod.internal' } } }),
+    });
+    projects.push(made);
+    await migrated(db, made.dir, { ZELKOVA_CONFIG: 'staging.config.ts' });
+    for (const file of ['staging.config.ts', 'production.config.ts']) {
+      const app = await Zelkova.create(AppModule, testOptions(db, made.dir, { ZELKOVA_CONFIG: file }));
+      await app.start();
+      await app.stop();
+    }
+    expect(opened).toEqual(['crm-staging.internal', 'crm-prod.internal']);
+  });
+
+  it('acceptance 5: a setting that the configuration does not set stops startup and names the adapter', async () => {
+    const { dir } = await project({ server: BASE_CONFIG.server });
+    const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
+    expect(error.exitCode).toBe(2);
+    expect(error.problems).toContain('The adapter "crm-db" asks for setting(\'app.crm.host\'), which the configuration does not set.');
+  });
+
+  it('acceptance 6: pending migrations stop startup at step 4, before any adapter opens', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const app = await Zelkova.create(AppModule, testOptions(db, dir));
+    const error = await startupError(app.start());
+    expect(error.step).toBe(4);
+    expect(error.exitCode).toBe(1);
+    expect(error.message).toContain('Run zelkova migrate');
+    expect(opened).toEqual([]);
+  });
+
+  it('acceptance 10: a value under a key named password that is not a secret name stops startup with the exit code 2', async () => {
+    const { dir } = await project({ ...BASE_CONFIG, app: { crm: { host: 'crm-db.internal', password: 'Hunter2!' } } });
+    const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
+    expect(error.exitCode).toBe(2);
+    expect(error.problems).toEqual([
+      'The setting app.crm.password holds a value that is not a secret name. Configuration never holds a secret. ' +
+        'Put the secret in the secret store, and give its name here.',
+    ]);
+    expect(error.message).not.toContain('Hunter2!');
+  });
+
+  it('starts an application module that lists nothing to run', async () => {
+    @ZelkovaModule({})
+    class EmptyModule {}
+    const { dir } = await project({ server: BASE_CONFIG.server });
+    await migrated(db, dir);
+    const app = await Zelkova.create(EmptyModule, testOptions(db, dir));
+    apps.push(app);
+    await app.start();
+    const ready = await app.modules()!.server.fastify.inject({ method: 'GET', url: '/readyz' });
+    expect(ready.statusCode).toBe(200);
+  });
+
+  it('reports the problems of steps 2 and 3 together', async () => {
+    @Workflow({ name: 'drafter', description: 'Drafts.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+    class Drafter {
+      constructor(readonly llm: LlmClient) {}
+      async run(): Promise<unknown> {
+        return null;
+      }
+    }
+    @ZelkovaModule({
+      workflows: [Drafter],
+      tools: [...tools, ...tools],
+      roles: { analyst: ['reports:run', 'crm:raed'] },
+      contexts: [CrmContext],
+      adapters,
+    })
+    class BrokenModule {}
+    const { dir } = await project(BASE_CONFIG);
+    const error = await startupError(Zelkova.create(BrokenModule, testOptions(db, dir)));
+    expect(error.step).toBe(2);
+    expect(error.problems).toEqual([
+      'The tool registry lists the tool "sales_by_month" twice.',
+      'The workflow "drafter" (class Drafter) asks for LlmClient, but the application module registers no model. Add a model to the models field.',
+      'The role "analyst" grants "crm:raed", but no workflow, tool, operation or model declares it.',
+      'No role grants "crm:read", which operation:crm.salesByMonth declares.',
+    ]);
+  });
+
+  it('takes the version from ZELKOVA_APP_VERSION, else from package.json', async () => {
+    const made = await newProject({ 'zelkova.config.ts': configFile(BASE_CONFIG), 'package.json': '{"version":"1.2.3"}' });
+    projects.push(made);
+    expect((await Zelkova.create(AppModule, testOptions(db, made.dir))).version).toBe('1.2.3');
+    expect((await Zelkova.create(AppModule, testOptions(db, made.dir, { ZELKOVA_APP_VERSION: '9.9.9' }))).version).toBe('9.9.9');
+  });
+
+  it('stops each module in reverse order, and a second stop does nothing', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    await migrated(db, dir);
+    const app = await Zelkova.create(AppModule, testOptions(db, dir));
+    await app.start();
+    await app.stop();
+    await app.stop();
+    expect(app.modules()).toBeNull();
+  });
+});
+

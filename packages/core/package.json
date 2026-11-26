@@ -1,0 +1,38 @@
+{
+  "name": "@zelkovajs/core",
+  "version": "0.1.0-dev",
+  "description": "The application module of Zelkova: configuration, dependency injection, startup and shutdown. It re-exports what application code imports.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/access": "workspace:*",
+    "@zelkovajs/console": "workspace:*",
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/data": "workspace:*",
+    "@zelkovajs/identity": "workspace:*",
+    "@zelkovajs/llm": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/runtime": "workspace:*",
+    "@zelkovajs/server": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "@zelkovajs/tools": "workspace:*",
+    "kysely": "0.29.9",
+    "reflect-metadata": "0.2.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0"
+  }
+}
