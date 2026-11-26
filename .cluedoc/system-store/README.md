@@ -57,6 +57,8 @@ Each part of the core owns its own tables. The store does not know these tables.
 
 Each migration has an ID that starts with a time stamp, so the IDs sort in apply order. A migration has no "down" step. A fix is a new migration.
 
+A migration has one of two forms. A SQL migration holds a list of SQL statements, and its checksum is the SHA-256 of that list. A code migration holds an `up` function and a `version` string, and its checksum is the SHA-256 of the version. The compiled text of a function is never part of a checksum, because a different compiler or target changes that text.
+
 ```mermaid
 sequenceDiagram
     participant Op as Operator

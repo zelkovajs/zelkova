@@ -4,17 +4,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ZelkovaError } from '@zelkovajs/contracts';
 
 import { findPendingMigrations, migrate, migrationChecksum, openSystemStore } from '../src/index.js';
-import type { Migration, StoreContribution, SystemStore } from '../src/index.js';
+import type { CodeMigration, Migration, StoreContribution, SystemStore } from '../src/index.js';
 import { newHarness } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 function table(id: string, name: string): Migration {
-  return {
-    id,
-    async up(tx) {
-      await sql`create table ${sql.table(name)} (id text primary key)`.execute(tx);
-    },
-  };
+  return { id, sql: [`create table ${name} (id text primary key)`] };
 }
 
 async function tableExists(harness: Harness, name: string): Promise<boolean> {
@@ -87,12 +82,7 @@ describe('migrations', () => {
   it('acceptance 4: an edited applied migration stops migrate before it applies anything', async () => {
     await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
 
-    const edited: Migration = {
-      id: first.id,
-      async up(tx) {
-        await sql`create table demo_first (id text primary key, extra text)`.execute(tx);
-      },
-    };
+    const edited: Migration = { id: first.id, sql: ['create table demo_first (id text primary key, extra text)'] };
     const failure = await migrate({
       ...harness.options,
       contributions: [{ module: 'demo', migrations: [edited, second] }],
@@ -108,6 +98,7 @@ describe('migrations', () => {
     let fail = true;
     const broken: Migration = {
       id: '202611260300_demo_broken',
+      version: '1',
       async up(tx) {
         await sql`create table demo_broken (id text primary key)`.execute(tx);
         if (fail) throw new Error('boom');
@@ -140,6 +131,59 @@ describe('migrations', () => {
       ],
     });
     expect(calls).toEqual(['demo:0', 'later:0']);
+  });
+
+  it('issue 40: the checksum does not depend on the function text', () => {
+    const plain: Migration = { id: first.id, sql: ['create table demo_first (id text primary key)'] };
+    const joined: Migration = { id: first.id, sql: ['create table demo_first ' + '(id text primary key)'] };
+    expect(migrationChecksum(joined)).toBe(migrationChecksum(plain));
+    expect(migrationChecksum(first)).toBe(migrationChecksum(plain));
+
+    // Two function texts, as two compilers can emit them, with the same SQL and version.
+    const statement = 'create table demo_code (id text primary key)';
+    const modern: CodeMigration = {
+      id: '202611260400_demo_code',
+      version: '1',
+      async up(tx) {
+        await sql.raw(statement).execute(tx);
+      },
+    };
+    const legacy: CodeMigration = {
+      id: '202611260400_demo_code',
+      version: '1',
+      up: function (tx) {
+        return sql.raw(statement).execute(tx).then(function () {
+          return undefined;
+        });
+      },
+    };
+    expect(modern.up.toString()).not.toBe(legacy.up.toString());
+    expect(migrationChecksum(legacy)).toBe(migrationChecksum(modern));
+  });
+
+  it('issue 40: a changed SQL statement or version changes the checksum', () => {
+    const edited: Migration = { id: first.id, sql: ['create table demo_first (id text primary key, extra text)'] };
+    expect(migrationChecksum(edited)).not.toBe(migrationChecksum(first));
+
+    const split: Migration = { id: first.id, sql: ['create table demo_first', '(id text primary key)'] };
+    expect(migrationChecksum(split)).not.toBe(migrationChecksum(first));
+
+    const up = async (): Promise<void> => {};
+    expect(migrationChecksum({ id: first.id, version: '1', up })).not.toBe(migrationChecksum({ id: first.id, version: '2', up }));
+  });
+
+  it('refuses a migration without a source for its checksum', async () => {
+    const shapes = [
+      { id: '202611260400_demo_bad', up: async () => {} },
+      { id: '202611260400_demo_bad', version: ' ', up: async () => {} },
+      { id: '202611260400_demo_bad', sql: [] },
+      { id: '202611260400_demo_bad', sql: ['create table x (id text)'], version: '1', up: async () => {} },
+    ];
+    for (const shape of shapes) {
+      await expect(
+        migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [shape as unknown as Migration] }] }),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+    }
   });
 
   it('refuses two migrations with the same ID, and an ID without the format', async () => {

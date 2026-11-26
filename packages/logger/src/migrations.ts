@@ -1,4 +1,3 @@
-import { sql } from 'kysely';
 import type { ColumnType } from 'kysely';
 
 import type { Migration, StoreContribution } from '@zelkovajs/store';
@@ -41,8 +40,8 @@ declare module '@zelkovajs/store' {
 export const loggerMigrations: Migration[] = [
   {
     id: '202611260100_logger_logs',
-    async up(tx) {
-      await sql`create table logs (
+    sql: [
+      `create table logs (
         id           text primary key,
         at           timestamptz not null,
         kind         text not null,
@@ -57,11 +56,11 @@ export const loggerMigrations: Migration[] = [
         meta         jsonb,
         data_enc     bytea,
         purge_after  timestamptz
-      )`.execute(tx);
-      await sql`create index logs_by_run on logs (run_id, at) where run_id is not null`.execute(tx);
-      await sql`create index logs_by_account on logs (account_id, at)`.execute(tx);
-      await sql`create index logs_by_kind on logs (kind, at)`.execute(tx);
-    },
+      )`,
+      `create index logs_by_run on logs (run_id, at) where run_id is not null`,
+      `create index logs_by_account on logs (account_id, at)`,
+      `create index logs_by_kind on logs (kind, at)`,
+    ],
   },
 ];
 
