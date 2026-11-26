@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -31,6 +30,7 @@ import type { Configuration, Environment } from './config.js';
 import { Container } from './container.js';
 import { ShutdownError, StartupError, problemsOf } from './errors.js';
 import { stopIfReading } from './inspect.js';
+import { instanceIdOf } from './instance-id.js';
 import { moduleOptionsOf } from './module.js';
 import type { Constructor } from './module.js';
 import { standardOutput, writeLine } from './output.js';
@@ -52,6 +52,7 @@ export interface ZelkovaApplication {
 
 /** What the executor of the runtime needs from the application. */
 export interface ExecutorDeps {
+  /** The ID of this instance. It stays the same across restarts. DBOS uses it as the executor ID. */
   instanceId: string;
   /** `ZELKOVA_DATABASE_URL`, or `null` when a test gives the connection. */
   databaseUrl: string | null;
@@ -129,10 +130,11 @@ export const Zelkova = {
     // Step 1.
     const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
     const access = storeAccess(config, env, options);
+    const instanceId = instanceIdOf(cwd, env);
 
     // Steps 2 and 3.
     const registries = buildRegistries(appModule, config, out);
-    return createApplication({ options, config, access, registries, version: versionOf(cwd, env), out, env });
+    return createApplication({ options, config, access, registries, version: versionOf(cwd, env), instanceId, out, env });
   },
 };
 
@@ -225,6 +227,8 @@ interface ApplicationParts {
   access: StoreAccess;
   registries: Registries;
   version: string;
+  /** `ZELKOVA_INSTANCE_ID`, else an ID from the host name and the project root. */
+  instanceId: string;
   out: OutputLine;
   env: Environment;
 }
@@ -351,7 +355,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
         });
         const deps: ExecutorDeps = {
-          instanceId: randomUUID(),
+          instanceId: parts.instanceId,
           databaseUrl: access.databaseUrl,
           instantiate: (workflow) => registries.container.get(workflow.target as unknown as Constructor<WorkflowInstance>),
           tools: runtimeTools(tools),
@@ -400,7 +404,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         modules = { store, logger, identity, access: accessModule, llm, runtime, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
-        writeLine(out, 'info', 'Zelkova started.', { version: parts.version, workflows: registries.workflows.all().length });
+        writeLine(out, 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
       } catch (error) {
         await stopModules();
         state = 'stopped';
