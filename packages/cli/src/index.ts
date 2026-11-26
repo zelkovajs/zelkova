@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { StartupError, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
+import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
-import { runDev } from './dev.js';
+import { DEV_DIR, compileProject, runDev } from './dev.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
 export { defaultContext } from './context.js';
@@ -22,7 +24,8 @@ Commands:
   dev [--src <dir>] [--entry <file>]             Run from source, and restart on changes
   migrate [--status]                             Apply the migrations, or list them
   accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
-      [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file`;
+      [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file
+                                                 (without a built entry, it compiles src/main.ts)`;
 
 /**
  * Runs one `zelkova` command. Returns the exit code: 0 for success, 1 for a failure
@@ -81,11 +84,15 @@ async function start(args: readonly string[], context: CliContext): Promise<numb
 
 /** The URL of the built entry file: `--entry`, else the `main` field of package.json, else `dist/main.js`. */
 function entryUrl(context: CliContext, given: string | undefined): string {
-  const entry = resolve(context.cwd, given ?? mainOf(context.cwd) ?? join('dist', 'main.js'));
+  const entry = entryPath(context, given);
   if (!existsSync(entry)) {
     throw new StartupError(2, [`The entry file ${entry} does not exist. Build the application first, or give --entry.`]);
   }
   return pathToFileURL(entry).href;
+}
+
+function entryPath(context: CliContext, given: string | undefined): string {
+  return resolve(context.cwd, given ?? mainOf(context.cwd) ?? join('dist', 'main.js'));
 }
 
 function mainOf(cwd: string): string | undefined {
@@ -146,13 +153,12 @@ async function accounts(args: readonly string[], context: CliContext): Promise<n
 }
 
 /**
- * Reads the roles file of the application through the entry file, as `zelkova start`
- * loads the application. The application does not start.
+ * Reads the roles file of the application through the entry file. The application does
+ * not start. `readApplication` states which entry file the command reads.
  * @throws {StartupError} with the exit code 2 for each role that the roles file does not declare.
  */
 async function checkDeclaredRoles(context: CliContext, entry: string | undefined, roles: readonly string[]): Promise<void> {
-  const url = entryUrl(context, entry);
-  const appModule = await readApplicationModule(() => import(url));
+  const appModule = await readApplication(context, entry);
   const declared = Object.keys(appModule.roles ?? {});
   const unknown = roles.filter((role) => !declared.includes(role));
   if (unknown.length > 0) {
@@ -160,5 +166,29 @@ async function checkDeclaredRoles(context: CliContext, entry: string | undefined
       2,
       unknown.map((role) => `The roles file does not declare the role "${role}". The declared roles are: ${declared.join(', ') || 'none'}.`),
     );
+  }
+}
+
+/**
+ * Reads the application module. If `--entry` is given, or the built entry file exists,
+ * the command imports the built entry file, as `zelkova start` does. Otherwise it
+ * compiles `src` as `zelkova dev` does, into a temporary directory in `.zelkova`. It
+ * imports `src/main.ts` from there, and then deletes the directory.
+ * @throws {StartupError} with the exit code 2 if no built entry file and no `src/main.ts` exist.
+ */
+async function readApplication(context: CliContext, given: string | undefined): Promise<ZelkovaModuleOptions> {
+  const source = resolve(context.cwd, 'src', 'main.ts');
+  if (given !== undefined || existsSync(entryPath(context, given)) || !existsSync(source)) {
+    const url = entryUrl(context, given);
+    return readApplicationModule(() => import(url));
+  }
+  // The directory is in the project, so the compiled files resolve the packages of the project.
+  await mkdir(join(context.cwd, DEV_DIR), { recursive: true, mode: 0o700 });
+  const outDir = await mkdtemp(join(context.cwd, DEV_DIR, 'read-'));
+  try {
+    await compileProject(context.cwd, 'src', outDir);
+    return await readApplicationModule(() => import(pathToFileURL(join(outDir, 'main.js')).href));
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
   }
 }

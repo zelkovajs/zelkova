@@ -81,10 +81,10 @@ Keep `zelkova dev` running. Run these commands in a second terminal, in
     export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
     export ZELKOVA_MASTER_KEY=$(cat .zelkova/dev.key)
     pnpm exec zelkova accounts create-owner --email owner@example.com --name Owner \
-      --role sales-analyst --entry .zelkova/dev/main.js
+      --role sales-analyst
 
-`zelkova dev` compiles the application into `.zelkova/dev`. The command reads the
-roles file through that entry file, and it does not start the application.
+The example has no build output. So the command compiles `src` as `zelkova dev` does,
+and it reads the roles file from the compiled files. It does not start the application.
 
 - [ ] The command prints `The owner holds the roles: sales-analyst.`
 - [ ] The command prints a new invitation URL. The URL of step 3 no longer works.

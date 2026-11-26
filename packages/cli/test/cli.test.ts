@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -159,6 +159,21 @@ writeFileSync(new URL('./started', import.meta.url), 'yes');
 await app.start();
 `;
 
+// The source of a project with no build output. The decorator needs the compile of SWC.
+// The compiled entry is in `.zelkova/<temporary directory>`, so `../../started` is in the project.
+const SOURCE_ROLES = `import { defineRoles } from '@zelkovajs/core';
+export const roles = defineRoles({ 'sales-analyst': ['reports:run', 'crm:read'], approver: ['reports:approve'] });
+`;
+const SOURCE_ENTRY = `import { writeFileSync } from 'node:fs';
+import { Zelkova, ZelkovaModule } from '@zelkovajs/core';
+import { roles } from './roles.js';
+@ZelkovaModule({ roles })
+class AppModule {}
+const app = await Zelkova.create(AppModule);
+writeFileSync(new URL('../../started', import.meta.url), 'yes');
+await app.start();
+`;
+
 /** Accepts the invitation as the owner, and returns the permissions of the owner's session. */
 async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: MasterKeyProvider): Promise<Permission[]> {
   const store = await openSystemStore({
@@ -227,6 +242,38 @@ describe('zelkova accounts create-owner --role', () => {
     expect(errors.join('\n')).not.toContain('"sales-analyst"');
     expect((await pg.query(`select id from accounts`)).rows).toEqual([]);
     expect(existsSync(join(dir, 'started'))).toBe(false);
+  });
+
+  it('acceptance 1 (issue #86): without a build, it compiles the source, gives the owner the role, and leaves no compiled files', async () => {
+    const key = withKey();
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(join(dir, 'src', 'roles.ts'), SOURCE_ROLES);
+    await writeFile(join(dir, 'src', 'main.ts'), SOURCE_ENTRY);
+    expect(await main(['migrate'], context(key))).toBe(0);
+    printed = [];
+    const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner', '--role', 'sales-analyst'];
+    expect(await main(args, context(key)), errors.join('\n')).toBe(0);
+    expect(printed[2]).toBe('The owner holds the roles: sales-analyst.');
+    expect(existsSync(join(dir, 'started'))).toBe(false);
+    expect(existsSync(join(dir, 'dist'))).toBe(false);
+    expect(await readdir(join(dir, '.zelkova'))).toEqual([]);
+
+    const permissions = await permissionsAfterInvitation(printed[1]!, key.masterKeyProvider!);
+    expect(permissions).toEqual(expect.arrayContaining(['reports:run', 'crm:read', 'zelkova:admins']));
+    expect(permissions).not.toContain('reports:approve');
+  });
+
+  it('without a build, it exits with the code 2 for a role that the source does not declare', async () => {
+    const key = withKey();
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(join(dir, 'src', 'roles.ts'), SOURCE_ROLES);
+    await writeFile(join(dir, 'src', 'main.ts'), SOURCE_ENTRY);
+    expect(await main(['migrate'], context(key))).toBe(0);
+    const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner', '--role', 'auditor'];
+    expect(await main(args, context(key))).toBe(2);
+    expect(errors.join('\n')).toContain('does not declare the role "auditor"');
+    expect((await pg.query(`select id from accounts`)).rows).toEqual([]);
+    expect(await readdir(join(dir, '.zelkova'))).toEqual([]);
   });
 
   it('exits with the code 2 when the entry file does not exist, and reads --entry only with --role', async () => {
