@@ -2,10 +2,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 import { ZelkovaError } from '@zelkovajs/contracts';
 
+import { NONCE_LENGTH, TAG_LENGTH } from './crypto.js';
 import type { MasterKeyProvider } from './types.js';
 
-const NONCE_LENGTH = 12;
-const TAG_LENGTH = 16;
 const WRAP_AAD = Buffer.from('zelkova|data_keys|wrapped_key', 'utf8');
 
 /**
