@@ -63,9 +63,9 @@ If a check fails, the provider does not start, and it lists each problem. Then t
 
 ### One model call
 
-A workflow calls the provider directly from the workflow code, with a name for the call. The name is unique in the run, as a step name is. The provider then does these steps:
+A workflow calls the provider directly from the workflow code, with a name for the call. The provider refuses a name that an earlier model call of the run used. It does not yet refuse a name that a step of the run used. The provider then does these steps:
 
-1. It checks that the call is not inside a step, that the name is new in the run, and that the model is in the list.
+1. It checks that the call is not inside a step, that no earlier model call of the run used the name, and that the model is in the list.
 2. It refuses a request that offers tools, until a later milestone adds tools.
 3. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
 4. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues.
