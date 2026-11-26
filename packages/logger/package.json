@@ -1,0 +1,27 @@
+{
+  "name": "@zelkovajs/logger",
+  "version": "0.1.0-dev",
+  "description": "The logger of Zelkova: the record of what happens, in the log entry format of the core contracts.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0"
+  }
+}
