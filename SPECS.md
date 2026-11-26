@@ -1571,7 +1571,7 @@ When identity emits `account.suspended`, the runtime cancels that account's unfi
 
 **The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
 
-Two instances must not run with the same ID at the same moment. Zelkova does not detect it. If it happens, the second instance recovers the runs of the first at launch, and those runs execute on both, as for a slow instance below. Two processes of one project on one host, for example `zelkova dev` and `zelkova start`, get the same default ID. To prevent it, give each instance its own `ZELKOVA_INSTANCE_ID`, for example a Kubernetes StatefulSet pod name. A container gets a new host name when it is made again, so a container deployment also sets `ZELKOVA_INSTANCE_ID`. Without it, a new container recovers the runs of the old one only through the sweeper.
+Two instances must not run with the same ID at the same moment. Otherwise the second instance recovers the runs of the first at launch, and those runs execute on both. So at startup step 4, each instance takes the session advisory lock `zelkova.instance.<instance id>` with `pg_try_advisory_lock`. The lock holds one connection of the pool while the instance runs, and the instance releases it at shutdown, before the store closes. If a different session holds the lock, startup stops with exit code 2 and names the ID and `ZELKOVA_INSTANCE_ID`. Two processes of one project on one host, for example `zelkova dev` and `zelkova start`, get the same default ID, so the second one stops. To run both, give each instance its own `ZELKOVA_INSTANCE_ID`, for example a Kubernetes StatefulSet pod name. A container gets a new host name when it is made again, so a container deployment also sets `ZELKOVA_INSTANCE_ID`. Without it, a new container recovers the runs of the old one only through the sweeper.
 
 A slow instance can be judged lost while it is still working, and its run then executes on two instances for a time. Saved step results keep the two from doing finished work twice, guarded status updates let only one of them move the run forward, and `run_unsafe_calls` stops a never-repeat tool from running twice. A repeat-safe step may run twice, which at-least-once already allows.
 
@@ -1678,6 +1678,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 32 | A waiting run whose instance is killed | Its wait is answered on another instance | The run resumes there; recovering the lost instance did not restart it |
 | 33 | A `running` run whose DBOS workflow has ended in `ERROR` | The sweeper runs | The run is `failed` with `internal` |
 | 34 | An expired run | The retention job deletes it | Its DBOS workflow and saved steps are gone too |
+| 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
 
 ## Tools, data contexts, and adapters
 
@@ -3027,12 +3028,12 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 | Provider | Other providers; nothing that reaches data or models |
 | Adapter | Nothing; it receives its configuration and, through `open`, its credential |
 
-**Startup.** `create` does steps 1 and 2; `start` does the rest. A failure at any step stops the process with exit code 2 for steps 1 to 3 and 1 after.
+**Startup.** `create` does steps 1 and 2; `start` does the rest. A failure at any step stops the process with exit code 2 for steps 1 to 3 and 1 after. One failure at step 4 also gives exit code 2: a different instance holds the lock of the instance ID (see Router and runs, "The instance ID").
 
 1. Load and validate configuration.
 2. Read the application module and build the registries: adapters, models, contexts, tools, workflows, and roles. Each owning module runs its own checks, and all problems are collected.
 3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
-4. Open the system store: connect, refuse pending migrations, unwrap data keys.
+4. Open the system store: connect, refuse pending migrations, unwrap data keys. Then take the lock of the instance ID.
 5. Start the logger, then identity.
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.

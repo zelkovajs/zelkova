@@ -17,8 +17,10 @@ const INSTANCE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
  * characters come from the SHA-256 of the real path of the project root. So each
  * restart of one project on one host gets the same ID.
  *
- * Two instances with the same ID must not run at the same moment. SPECS.md, section
- * "Router and runs", part "Recovery without Conductor", states the limit.
+ * Two instances with the same ID must not run at the same moment. At startup step 4,
+ * the application takes the advisory lock `zelkova.instance.<id>`, so a second
+ * instance with the ID stops. SPECS.md, section "Router and runs", part "The instance
+ * ID", states the rule.
  * @throws {StartupError} at step 1 if `ZELKOVA_INSTANCE_ID` holds a bad value.
  */
 export function instanceIdOf(cwd: string, env: Environment, host: string = hostname()): string {

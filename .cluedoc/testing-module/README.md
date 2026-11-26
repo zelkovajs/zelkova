@@ -73,6 +73,8 @@ The testing module does these steps for each new module:
 
 The configuration of the test takes the place of the configuration file. The testing module sets the instance limit to 100 runs, and the logger writes each entry at once.
 
+The embedded PostgreSQL has one session, so an advisory lock does not block a second client. The PGlite connection gives each pool client its own session for `pg_try_advisory_lock` only. So the lock on the instance ID works in a test, and two applications on one database can show the refusal.
+
 ### The drive of the runs
 
 Nothing runs in the background. Each action of the test drives the affected runs forward, and then returns. The drive ends when each run that executes waits in a sleep, or when no run executes.
