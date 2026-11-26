@@ -25,7 +25,7 @@ One web rule carries over unchanged: the server is the only part with authority,
 
 Zelkova is a core surrounded by five external entities: users, data sources, storage, model providers, and a key store. Each entity is reached through its own adapter layer, so the core never knows which channel, database, file system, model, or key service sits on the other side. This is the ports-and-adapters (hexagonal) pattern: the core defines what it needs, and adapters translate each outside system to it. Users start requests and flow inward; data sources, storage, model providers, and the key store only answer requests from the core.
 
-&#91;embedded content: overview · core and five external entities\]
+![A small core, with an adapter layer to each outside entity](docs/whitepaper/overview.svg)
 
 Shaded boxes are outside Zelkova. Web apps and MCP clients reach the core directly; every other channel, database, file system, model, and key service goes through an adapter.
 
@@ -37,7 +37,7 @@ One deployment serves one organization. Zelkova is multi-user but single-tenant:
 
 The core is everything Zelkova owns and runs. It meets the outside world at three edges: the web server and MCP server on the user side, access management on the data side, and the LLM provider on the model side. Its own state lives in a system store, described under Data, whose master key is held in the key store.
 
-&#91;embedded content: core · intake, runtime, data, and governance\]
+![The core in four groups, with every path between modules](docs/whitepaper/core.svg)
 
 Work flows down through the groups: intake turns calls, conversations, and schedules into requests, the runtime runs them, and governance stands between the runtime and the data. The web server also reaches identity directly, for creating accounts and linking channel accounts. The router, chat session manager, scheduler, and workflows also keep their own state in the system store; those writes are not drawn.
 
@@ -204,7 +204,7 @@ A data context gives tools one domain-shaped view of data that an organization k
 
 Users reach Zelkova through many channels — the built-in console, a web app, an MCP client such as an AI agent or IDE, or a messaging app such as Slack or Discord — but only two protocols enter the core.
 
-&#91;embedded content: users · channels, adapters, entry points\]
+![Every channel ends at one of two entry points](docs/whitepaper/users.svg)
 
 The console, web apps, and MCP clients call the entry points directly; messaging apps go through an adapter, which calls the web server like any other client. Conversational clients send messages to the chat session manager instead of naming a workflow.
 
@@ -293,7 +293,7 @@ Workflows, tools, contexts, and roles are defined in code, so the console shows 
 
 Organizations keep data in many places — several databases, a warehouse, internal APIs. Zelkova reaches all of them through one database module.
 
-&#91;embedded content: data sources · database module, adapters, system store\]
+![Workflows ask a context; adapters reach the systems](docs/whitepaper/data-sources.svg)
 
 The adapters shown are examples; each declares the operations it supports.
 
@@ -307,7 +307,7 @@ Each source is backed by an adapter that declares the named operations it suppor
 
 Files follow the same pattern as data: one storage module in front of many storage adapters, all behind access management.
 
-&#91;embedded content: storage · storage module and adapters\]
+![One storage module in front of every file system](docs/whitepaper/storage.svg)
 
 The adapters are examples; each adds what its system brings beyond the basic file operations.
 
