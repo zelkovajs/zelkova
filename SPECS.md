@@ -798,6 +798,11 @@ export interface RoleReader {
   assignedAppRoles(): Promise<ReadonlyMap<string, number>>;
 }
 
+/** Reads one account, for GET /v1/me. Fails with not_found for an unknown ID. */
+export interface AccountReader {
+  get(accountId: AccountId): Promise<Account>;
+}
+
 export interface LinkedIdentity {
   id: LinkId; accountId: AccountId; provider: string; tenant: string;
   externalId: string; displayName: string | null;
@@ -861,7 +866,7 @@ export interface IdentityAdmin {
 }
 
 export interface IdentityModule {
-  authenticate: Authenticator; roles: RoleReader; links: Links; grants: Grants; admin: IdentityAdmin;
+  authenticate: Authenticator; roles: RoleReader; accounts: AccountReader; links: Links; grants: Grants; admin: IdentityAdmin;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/* and /oauth2/* and the .well-known paths. */
   httpHandler(request: Request): Promise<Response>;
   /** Emits after commit. The router subscribes to cancel or fail the account's runs. */
@@ -878,7 +883,7 @@ export interface IdentityModule {
 | `/oauth2/authorize`, `/oauth2/token`, `/oauth2/revoke`, `/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts |
 | `/.well-known/oauth-authorization-server` | Better Auth | Authorization server metadata |
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
-| `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `roles`, `links`, `grants` |
+| `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
 
 ### 3. Data
@@ -2276,7 +2281,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
-| `GET /v1/me` | Any caller | Account from identity, plus `access.explain` |
+| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain` |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |

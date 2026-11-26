@@ -9,7 +9,7 @@ import type { Transaction } from '@zelkovajs/store';
 import type { AccountsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
 import { issueInvitation } from './invitations.js';
-import type { Account, CreateOwnerInput, RoleReader } from './types.js';
+import type { Account, AccountReader, CreateOwnerInput, RoleReader } from './types.js';
 
 /** `create-owner` holds this advisory lock, so two commands at once create one owner. */
 export const OWNER_LOCK = 'zelkova.identity.owner';
@@ -169,6 +169,20 @@ export function createRoleReader(deps: IdentityDeps): RoleReader {
         .orderBy('role')
         .execute();
       return new Map(rows.map((r) => [r.role, Number(r.count)]));
+    },
+  };
+}
+
+/** Reads one account with its application roles. */
+export function createAccountReader(deps: IdentityDeps): AccountReader {
+  const { db } = deps.store;
+  return {
+    async get(accountId) {
+      const row = await db.selectFrom('accounts').selectAll().where('id', '=', accountId).executeTakeFirst();
+      if (row === undefined) {
+        throw new ZelkovaError('not_found', 'The account does not exist.', { accountId });
+      }
+      return toAccount(row, await appRolesOf(db, accountId));
     },
   };
 }

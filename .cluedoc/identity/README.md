@@ -16,11 +16,13 @@ flowchart TB
     session["Session cookie"]
     caller["Caller for each request"]
     roles["Role reader, for access management"]
+    reader["Account reader, for GET /v1/me"]
 
     owner --> invite --> accept --> session
     signin --> session
     session -->|"each request"| caller
     caller -.-> roles
+    caller -.-> reader
 ```
 
 ## Abstract
@@ -66,6 +68,8 @@ stateDiagram-v2
 | application roles | the names from the roles file |
 
 A person has a lowercase email. A service account always has the system role "member".
+
+The account reader gives one account with all its fields: the name, the email, the status, the roles and the creation time. The web server uses it for `GET /v1/me`. The reader gives no password and no session data, because the accounts table holds neither.
 
 ### The first owner
 

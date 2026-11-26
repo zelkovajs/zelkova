@@ -626,6 +626,29 @@ describe('roles', () => {
   });
 });
 
+describe('accounts', () => {
+  it('reads one account with its fields and its application roles', async () => {
+    const h = await open();
+    const { accountId } = await activeAlice(h);
+    await h.store.db
+      .insertInto('role_assignments')
+      .values({ account_id: accountId, role: 'sales-analyst', assigned_by: accountId })
+      .execute();
+    expect(await h.identity.accounts.get(accountId)).toEqual({
+      id: accountId,
+      kind: 'person',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      serviceName: null,
+      status: 'active',
+      systemRole: 'owner',
+      appRoles: ['sales-analyst'],
+      createdAt: expect.any(String),
+    });
+    await expect(h.identity.accounts.get('acc_01JD3Q0000000000000000000B' as AccountId)).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
 describe('httpHandler', () => {
   it('serves only the paths of milestone 1', async () => {
     const h = await open();

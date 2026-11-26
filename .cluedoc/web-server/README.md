@@ -92,7 +92,7 @@ sequenceDiagram
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view |
 | GET /v1/runs | list the runs of the caller, one page at a time |
 | GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds |
-| GET /v1/me | the account, how it arrived, and its permissions with their sources |
+| GET /v1/me | the account with its name and email, how it arrived, and its permissions with their sources |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
