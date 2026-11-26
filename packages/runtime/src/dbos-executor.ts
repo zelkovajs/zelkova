@@ -1,0 +1,167 @@
+import type { RunId } from '@zelkovajs/contracts';
+import type { StoreContribution } from '@zelkovajs/store';
+
+import { createRunExecution, queueName } from './execution.js';
+import type { Durable, RunExecutionOptions } from './execution.js';
+import type { Executor, ExecutorFactory } from './executor.js';
+import { createInstanceLimiter } from './limiter.js';
+import { runtimeContribution } from './migrations.js';
+import { standardOutput } from './output.js';
+import type { OutputLine } from './output.js';
+
+/** The DBOS application name of Zelkova. */
+export const DBOS_APPLICATION_NAME = 'zelkova';
+/**
+ * The fixed DBOS application version. DBOS then never blocks a run for its own
+ * version check. Zelkova's workflow versions, in the queue names, do that job.
+ */
+export const DBOS_APPLICATION_VERSION = 'zelkova-v0';
+
+/** The only input that DBOS saves for a run. */
+export interface DbosRunInput {
+  runId: RunId;
+}
+
+type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
+
+/** The configuration that the executor gives to `DBOS.setConfig`. */
+export interface DbosConfigUsed {
+  name: string;
+  systemDatabaseUrl: string;
+  executorID: string;
+  applicationVersion: string;
+  runMigrations: false;
+  listenQueues: string[];
+  logLevel?: string;
+}
+
+/**
+ * The part of the static `DBOS` class of `@dbos-inc/dbos-sdk` 5.7 that Zelkova uses.
+ * A unit test gives a fake. Production gives the real class through `loadDbos`.
+ */
+export interface DbosApi {
+  setConfig(config: DbosConfigUsed): void;
+  launch(): Promise<void>;
+  shutdown(): Promise<void>;
+  registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow;
+  registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown>;
+  startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
+  runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
+  sleep(ms: number): Promise<void>;
+  migrate(systemDatabaseUrl: string): Promise<void>;
+}
+
+/** Loads the real DBOS class. The import waits until the first call, so code that never uses DBOS never loads it. */
+export async function loadDbos(): Promise<DbosApi> {
+  const { DBOS } = await import('@dbos-inc/dbos-sdk');
+  return {
+    setConfig: (config) => DBOS.setConfig(config),
+    launch: () => DBOS.launch(),
+    shutdown: () => DBOS.shutdown(),
+    registerWorkflow: (fn, config) => DBOS.registerWorkflow(fn, config),
+    registerQueue: (name, options) => DBOS.registerQueue(name, options),
+    startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
+    runStep: (fn, config) => DBOS.runStep(fn, config),
+    sleep: (ms) => DBOS.sleep(ms),
+    migrate: (url) => DBOS.migrate(url),
+  };
+}
+
+export interface DbosExecutorOptions {
+  /** The ID of this instance. DBOS uses it as the executor ID. */
+  instanceId: string;
+  /** `ZELKOVA_DATABASE_URL`. DBOS keeps its tables in the schema `dbos` of this database. */
+  databaseUrl: string;
+  /** The DBOS log level. The default is the DBOS default. */
+  logLevel?: string;
+  instantiate?: RunExecutionOptions['instantiate'];
+  tools?: RunExecutionOptions['tools'];
+  random?: () => number;
+  out?: OutputLine;
+  /** The DBOS class. The default loads `@dbos-inc/dbos-sdk`. A unit test gives a fake. */
+  dbos?: DbosApi;
+}
+
+/**
+ * The executor on DBOS Transact 5.7. It registers one DBOS workflow and one queue,
+ * both named `<workflow>@<version>`, for each workflow, and listens only to those queues.
+ *
+ * DBOS is one static class in each process, so a process can run one DBOS executor
+ * only. DBOS does not run on PGlite (decision 0001), so the automated tests run the
+ * shared wrapper on `memoryExecutor`, and this file on a fake `DbosApi`.
+ */
+export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
+  return async (host) => {
+    const dbos = options.dbos ?? (await loadDbos());
+    const execution = createRunExecution({
+      host,
+      limiter: createInstanceLimiter(host.settings.maxRunning),
+      out: options.out ?? standardOutput,
+      ...(options.instantiate !== undefined ? { instantiate: options.instantiate } : {}),
+      ...(options.tools !== undefined ? { tools: options.tools } : {}),
+      ...(options.random !== undefined ? { random: options.random } : {}),
+    });
+    const durable: Durable = {
+      // DBOS's own step retries stay off. The wrapper retries by error code.
+      step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
+      sleep: (ms) => dbos.sleep(ms),
+    };
+
+    const registered = new Map<string, DbosWorkflow>();
+    for (const workflow of host.workflows.all()) {
+      const name = queueName(workflow);
+      registered.set(
+        name,
+        dbos.registerWorkflow(async (input) => execution.execute(input.runId, durable), { name }),
+      );
+    }
+
+    dbos.setConfig({
+      name: DBOS_APPLICATION_NAME,
+      systemDatabaseUrl: options.databaseUrl,
+      executorID: options.instanceId,
+      applicationVersion: DBOS_APPLICATION_VERSION,
+      // `zelkova migrate` creates the DBOS tables through `dbosUpgrade`, never the instance startup.
+      runMigrations: false,
+      listenQueues: [...registered.keys()],
+      ...(options.logLevel !== undefined ? { logLevel: options.logLevel } : {}),
+    });
+    await dbos.launch();
+    try {
+      for (const workflow of host.workflows.all()) {
+        await dbos.registerQueue(queueName(workflow), {
+          workerConcurrency: host.settings.maxRunning,
+          ...(workflow.concurrency !== undefined ? { globalConcurrency: workflow.concurrency } : {}),
+        });
+      }
+    } catch (error) {
+      await dbos.shutdown();
+      throw error;
+    }
+
+    const executor: Executor = {
+      async enqueue(run) {
+        const name = queueName({ name: run.workflow, version: run.version });
+        const fn = registered.get(name);
+        if (fn === undefined) throw new Error(`DBOS has no workflow ${name}.`);
+        // The run ID is the DBOS workflow ID, so a second start returns the first workflow.
+        await dbos.startWorkflow(fn, { workflowID: run.runId, queueName: name })({ runId: run.runId });
+      },
+      close: () => dbos.shutdown(),
+    };
+    return executor;
+  };
+}
+
+/** The upgrade hook for `zelkova migrate`: it creates or upgrades the DBOS tables. */
+export function dbosUpgrade(options: { databaseUrl: string; dbos?: DbosApi }): NonNullable<StoreContribution['upgrade']> {
+  return async () => {
+    const dbos = options.dbos ?? (await loadDbos());
+    await dbos.migrate(options.databaseUrl);
+  };
+}
+
+/** The contribution of the runtime to the system store, with the DBOS upgrade hook. */
+export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: DbosApi }): StoreContribution {
+  return { ...runtimeContribution, upgrade: dbosUpgrade(options) };
+}
