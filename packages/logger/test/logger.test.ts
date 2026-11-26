@@ -172,6 +172,12 @@ describe('Logger', () => {
 
     await logger.close();
     expect(await countLogs(store)).toBe(3);
+
+    // The logger drops each write after close, and prints no line for it.
+    const printed = entryLines(harness.lines).length;
+    logger.write(step(4));
+    expect(entryLines(harness.lines)).toHaveLength(printed);
+    expect(logger.health().droppedLast5m).toBe(1);
   });
 
   it('stops the shutdown flush after logs.shutdownFlush, and reports the lost entries', async () => {
@@ -199,6 +205,29 @@ describe('Logger', () => {
     expect(Buffer.byteLength(JSON.stringify(data), 'utf8')).toBe(64 * 1024);
     expect(typeof data).toBe('string');
     expect(data as string).toMatch(/^\{"rows":"xxx/);
+  });
+
+  it('stores no data, and sets meta.truncated, when even an empty string does not fit logs.maxDataBytes', async () => {
+    harness = await newLoggerHarness({ settings: { maxDataBytes: 1, stdout: false } });
+    const { store, logger } = harness;
+
+    logger.write(step(1, { data: 'more than one byte' }));
+    await logger.flush();
+
+    const [row] = await readLogs(store);
+    expect(row?.data_enc).toBeNull();
+    expect(row?.meta).toEqual({ index: 1, truncated: true });
+  });
+
+  it('keeps a meta key named __proto__ as a plain key', async () => {
+    harness = await newLoggerHarness({ settings: { stdout: false } });
+    const { store, logger } = harness;
+
+    logger.write({ kind: 'step', outcome: 'ok', meta: JSON.parse('{"__proto__":"x","a":1}') as Record<string, string> });
+    await logger.flush();
+
+    const [row] = await readLogs(store);
+    expect(row?.meta).toEqual(JSON.parse('{"__proto__":"x","a":1}'));
   });
 
   it('stores small data as it is, encrypted for its own row', async () => {

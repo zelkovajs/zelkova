@@ -1,5 +1,6 @@
-/** Writes one line to standard output. Tests replace it to read the lines. */
-export type OutputLine = (line: string) => void;
+import type { OutputLine } from '@zelkovajs/store';
+
+export type { OutputLine };
 
 export const standardOutput: OutputLine = (line) => {
   process.stdout.write(`${line}\n`);

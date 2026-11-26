@@ -132,6 +132,8 @@ export function createLogger(options: LoggerOptions): RunningLogger {
   const drops: { at: number; count: number }[] = [];
   let droppedSinceWarning = 0;
   let lastWarningAt = Number.NEGATIVE_INFINITY;
+  let linesLostSinceWarning = 0;
+  let lastLineWarningAt = Number.NEGATIVE_INFINITY;
 
   // Each batch insert and each check of the pending lines runs alone, in order.
   let chain: Promise<unknown> = Promise.resolve();
@@ -165,6 +167,18 @@ export function createLogger(options: LoggerOptions): RunningLogger {
       lastWarningAt = now;
       droppedSinceWarning = 0;
     }
+  };
+
+  /** Warns at most once a minute that a standard output line of `writeInTx` is lost. */
+  const warnLostLine = (): void => {
+    const now = clock.now().getTime();
+    linesLostSinceWarning += 1;
+    if (now - lastLineWarningAt < DROP_WARNING_INTERVAL_MS) return;
+    writeLine(out, 'warn', 'Too many writeInTx lines wait for their transactions. The logger did not print the oldest lines.', {
+      lost: linesLostSinceWarning,
+    });
+    lastLineWarningAt = now;
+    linesLostSinceWarning = 0;
   };
 
   /** Drops the oldest entries until the buffer and the batch in flight hold `bufferMax` entries or fewer. */
@@ -298,17 +312,22 @@ export function createLogger(options: LoggerOptions): RunningLogger {
           return;
         }
         const prepared = prepare(input);
-        if (settings.stdout) out(entryLine(prepared.entry));
         if (closed) {
           recordDrop(1);
           return;
         }
+        dropOverflow(1);
+        // The batch in flight can hold all the room. Then the new entry is the one to drop.
+        if (buffer.length + inflight >= settings.bufferMax) {
+          recordDrop(1);
+          return;
+        }
+        if (settings.stdout) out(entryLine(prepared.entry));
         const { entry } = prepared;
         const data =
           entry.data === undefined
             ? Promise.resolve(null)
             : crypto.encrypt(entry.data, dataContext(entry.id)).catch((): typeof ENCRYPTION_FAILED => ENCRYPTION_FAILED);
-        dropOverflow(1);
         buffer.push({ row: toRow(prepared), data });
         if (!backingOff && buffer.length >= settings.batchSize) {
           // Start the insert after `write` returns, so the caller does not wait for it.
@@ -339,7 +358,11 @@ export function createLogger(options: LoggerOptions): RunningLogger {
         // The entry goes to standard output after its transaction commits. The loop asks
         // PostgreSQL for the state of the transaction.
         pendingLines.push({ xid: inserted.xid, line: entryLine(entry) });
-        if (pendingLines.length > settings.bufferMax) pendingLines.shift();
+        if (pendingLines.length > settings.bufferMax) {
+          // The entry is in the database. Only its standard output line is lost.
+          pendingLines.shift();
+          warnLostLine();
+        }
         ensureTimer();
       }
     },

@@ -88,7 +88,7 @@ export function prepareEntry(input: NewLogEntry, context: PrepareContext): Prepa
   }
   if (input.data !== undefined) {
     const { value, truncated } = cutData(input.data, context.maxDataBytes);
-    entry.data = value;
+    if (value !== undefined) entry.data = value;
     if (truncated) entry.meta = { ...entry.meta, truncated: true };
   }
 
@@ -127,7 +127,7 @@ function checkMeta(meta: unknown): NonNullable<LogEntry['meta']> {
   if (keys.filter((key) => key !== 'truncated').length > META_MAX_KEYS) {
     malformed(`The field meta has more than ${META_MAX_KEYS} keys.`);
   }
-  const result: Record<string, string | number | boolean> = {};
+  const result: [string, string | number | boolean][] = [];
   for (const key of keys) {
     const value = (meta as Record<string, unknown>)[key];
     if (typeof value === 'string') {
@@ -137,15 +137,17 @@ function checkMeta(meta: unknown): NonNullable<LogEntry['meta']> {
     } else if (typeof value !== 'boolean') {
       malformed(`The value of meta.${key} is not a string, a number or a boolean.`);
     }
-    result[key] = value as string | number | boolean;
+    result.push([key, value as string | number | boolean]);
   }
-  return result;
+  // `Object.fromEntries` makes own keys. A key such as `__proto__` stays a plain key.
+  return Object.fromEntries(result);
 }
 
 /**
  * Returns the data as it is if its JSON has `maxBytes` bytes or fewer. Otherwise
  * returns the longest start of that JSON, as a string, whose own JSON has `maxBytes`
- * bytes or fewer. The store then holds `maxBytes` bytes or fewer of JSON.
+ * bytes or fewer. The store then holds `maxBytes` bytes or fewer of JSON. If even an
+ * empty string does not fit, returns `undefined`: the entry then has no data.
  */
 export function cutData(data: unknown, maxBytes: number): { value: unknown; truncated: boolean } {
   let json: string | undefined;
@@ -158,6 +160,8 @@ export function cutData(data: unknown, maxBytes: number): { value: unknown; trun
   if (Buffer.byteLength(json, 'utf8') <= maxBytes) return { value: data, truncated: false };
 
   const fits = (length: number): boolean => Buffer.byteLength(JSON.stringify(json.slice(0, length)), 'utf8') <= maxBytes;
+  // An empty string takes 2 bytes of JSON. Below that limit, no data fits.
+  if (!fits(0)) return { value: undefined, truncated: true };
   let low = 0;
   let high = json.length;
   while (low < high) {
