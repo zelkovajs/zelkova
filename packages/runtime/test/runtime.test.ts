@@ -321,6 +321,21 @@ describe('runs.list', () => {
     expect(grant.code).toBe('permission_denied');
   });
 
+  it('issue 47: gives up to LIST_LIMIT_MAX (200) runs on one page, the /v1 maximum', async () => {
+    expect(LIST_LIMIT_MAX).toBe(200);
+    const h = await start({ settings: { startRate: 1_000 } });
+    const alice = sessionCaller(h.alice);
+    for (let i = 0; i < LIST_LIMIT_MAX + 1; i += 1) {
+      await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    }
+    const first = await scoped(h, () => h.runtime.runs.list(alice, { limit: LIST_LIMIT_MAX }));
+    expect(first.items).toHaveLength(LIST_LIMIT_MAX);
+    expect(first.next).toBeDefined();
+    const rest = await scoped(h, () => h.runtime.runs.list(alice, { limit: LIST_LIMIT_MAX, cursor: first.next! }));
+    expect(rest.items).toHaveLength(1);
+    expect(rest.next).toBeUndefined();
+  });
+
   it('refuses a bad cursor, limit, status or account with invalid_input', async () => {
     const h = await start();
     const alice = sessionCaller(h.alice);

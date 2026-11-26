@@ -17,8 +17,8 @@ export const INTERNAL_MESSAGE = 'An internal error occurred.';
 
 /** The page size of `runs.list` without a `limit`. */
 export const LIST_LIMIT_DEFAULT = 50;
-/** The largest page size of `runs.list`. */
-export const LIST_LIMIT_MAX = 100;
+/** The largest page size of `runs.list`. It is the same as the largest `limit` of a `/v1` list. */
+export const LIST_LIMIT_MAX = 200;
 /** How often `runs.settle` reads the run again, in case it misses a notification. */
 export const SETTLE_POLL_MS = 1_000;
 
