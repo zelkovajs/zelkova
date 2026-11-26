@@ -39,7 +39,16 @@ export interface StartableWorkflow {
 
 /** The body of `GET /v1/me`. */
 export interface Me {
-  account: { id: string; kind: string; status: string; systemRole: string; appRoles: string[] };
+  account: {
+    id: string;
+    kind: string;
+    displayName: string;
+    /** A person has an email. A service account has `null`. */
+    email: string | null;
+    status: string;
+    systemRole: string;
+    appRoles: string[];
+  };
   via: string;
   access: { permissions: string[] };
 }

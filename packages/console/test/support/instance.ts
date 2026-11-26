@@ -43,6 +43,7 @@ const noCrypto: Crypto = {
 export interface Person {
   id: AccountId;
   email: string;
+  displayName: string;
   /** The token of the invitation. The person accepts it on the page `/invite/<token>`. */
   inviteToken: string;
 }
@@ -170,7 +171,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   // first and becomes a member at once. Then Alice becomes the owner.
   const invite = async (email: string, displayName: string): Promise<Person> => {
     const { account, inviteUrl } = await identity.createOwner({ email, displayName });
-    return { id: account.id, email, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+    return { id: account.id, email, displayName, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
   };
   const activate = async (person: Person): Promise<void> => {
     const response = await fetch(`${url}/auth/invite/${person.inviteToken}`, {

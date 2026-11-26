@@ -1,14 +1,19 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 
-import { api } from '../client.js';
+import { api, meQuery } from '../client.js';
 import { t } from '../messages.js';
 import { Button } from '../ui/button.js';
 
-/** The frame of each page after sign-in: the header with the navigation, and the page. */
+/**
+ * The frame of each page after sign-in: the header with the navigation and the
+ * signed-in account, and the page.
+ */
 export function Layout() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // The app route loads `GET /v1/me` before this frame shows, so the data is in the cache.
+  const account = useQuery(meQuery).data?.account;
 
   const signOut = async (): Promise<void> => {
     try {
@@ -38,6 +43,15 @@ export function Layout() {
               <Link to="/runs">{t('nav.runs')}</Link>
             </Button>
           </nav>
+          {account !== undefined && (
+            <div role="group" aria-label={t('nav.account')} className="flex min-w-0 flex-col items-end text-right leading-tight">
+              <span className="max-w-48 truncate text-sm font-medium">{account.displayName}</span>
+              {account.email !== null && (
+                // On a narrow screen the email hides, so that the header stays on one line.
+                <span className="hidden max-w-48 truncate text-xs text-muted-foreground sm:block">{account.email}</span>
+              )}
+            </div>
+          )}
           <Button type="button" variant="outline" size="sm" onClick={() => void signOut()}>
             {t('nav.signOut')}
           </Button>

@@ -10,6 +10,7 @@ export const en = {
   'nav.home': 'Home',
   'nav.workflows': 'Workflows',
   'nav.runs': 'Runs',
+  'nav.account': 'Signed-in account',
   'nav.signOut': 'Sign out',
 
   'signIn.title': 'Sign in',
