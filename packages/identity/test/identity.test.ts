@@ -393,6 +393,35 @@ describe('sign-in and sessions', () => {
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).toBeNull();
   });
 
+  it('gives a new session cookie from Authenticator.session when it extends the session', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
+    await activeAlice(h);
+    const cookie = cookiesOf(await signIn(h, PASSWORD));
+
+    // Within 1 day the session does not change, so no cookie comes back.
+    clock.advance(DAY_MS / 2);
+    const unchanged = new Headers();
+    expect(await h.identity.authenticate.session(new Headers({ cookie }), unchanged)).not.toBeNull();
+    expect(unchanged.getSetCookie()).toHaveLength(0);
+
+    clock.advance(DAY_MS / 2 + 60_000);
+    const extended = new Headers();
+    expect(await h.identity.authenticate.session(new Headers({ cookie }), extended)).not.toBeNull();
+    expect(await expiry(h)).toBe(clock.now().getTime() + 7 * DAY_MS);
+    const [setCookie, ...rest] = extended.getSetCookie();
+    expect(rest).toHaveLength(0);
+    expect(setCookie).toMatch(/^__Secure-better-auth\.session_token=/);
+    expect(setCookie).toMatch(/; Max-Age=604800;/);
+    // The new cookie holds the same session, so the next request can use it.
+    expect(await h.identity.authenticate.session(new Headers({ cookie: (setCookie ?? '').split(';')[0] ?? '' }))).not.toBeNull();
+
+    // A call without response headers still extends the session and returns the caller.
+    clock.advance(DAY_MS + 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+    expect(await expiry(h)).toBe(clock.now().getTime() + 7 * DAY_MS);
+  });
+
   it('answers GET /auth/get-session with the Clock, and sends a new cookie when it extends the session', async () => {
     const clock = stepClock(PAST);
     const h = await open({ clock });

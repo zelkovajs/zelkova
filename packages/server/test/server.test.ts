@@ -6,7 +6,8 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Caller, RunId } from '@zelkovajs/contracts';
+import type { Caller, Clock, RunId } from '@zelkovajs/contracts';
+import { createIdentity } from '@zelkovajs/identity';
 import type { Router } from '@zelkovajs/runtime';
 
 import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveServerSettings } from '../src/index.js';
@@ -510,6 +511,58 @@ describe('the /auth mount', () => {
     expect(cookie).not.toBe('');
     const me = await send(h, '/v1/me', { cookie });
     expect(me.json()).toMatchObject({ account: { id: h.alice.id } });
+  });
+
+  it('sends a new session cookie on a /v1 response when identity extends the session', async () => {
+    const h = await open();
+    // A second identity on the same store, with a Clock that the test moves.
+    let now = Date.now();
+    const clock: Clock = {
+      now: () => new Date(now),
+      setTimeout: (callback, ms) => systemClock.setTimeout(callback, ms),
+      sleep: (ms, signal) => systemClock.sleep(ms, signal),
+    };
+    const identity = await createIdentity({ store: h.store, logger: h.logger, settings: { publicUrl: PUBLIC_URL }, clock });
+    const server = h.serverWith({ identity });
+    const signIn = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'bob@example.com', password: PASSWORD },
+      server,
+    });
+    expect(signIn.statusCode).toBe(200);
+    const cookie = cookiesOf(signIn.headers['set-cookie']);
+    const DAY_MS = 24 * 60 * 60 * 1_000;
+
+    // Within 1 day the session does not change, so the response has no cookie.
+    now += DAY_MS / 2;
+    const unchanged = await send(h, '/v1/me', { cookie, server });
+    expect(unchanged.statusCode).toBe(200);
+    expect(unchanged.headers['set-cookie']).toBeUndefined();
+
+    now += DAY_MS / 2 + 60_000;
+    const extended = await send(h, '/v1/me', { cookie, server });
+    expect(extended.statusCode).toBe(200);
+    const setCookie = [extended.headers['set-cookie'] ?? []].flat().map(String);
+    expect(setCookie).toHaveLength(1);
+    expect(setCookie[0]).toMatch(/^__Secure-better-auth\.session_token=/);
+    expect(setCookie[0]).toMatch(/; Max-Age=604800;/);
+    const { rows } = await h.pg.query<{ expires_at: Date }>(
+      'select expires_at from auth_sessions where token = $1',
+      [decodeURIComponent(cookie.split('=')[1] ?? '').split('.')[0]],
+    );
+    expect(rows[0]?.expires_at.getTime()).toBe(now + 7 * DAY_MS);
+
+    // The session row has the new expiry also when a later step refuses the request.
+    now += DAY_MS + 60_000;
+    const refused = await send(h, '/v1/workflows/weekly-digest/runs', {
+      method: 'POST',
+      cookie,
+      origin: 'https://other.example.com',
+      body: { input: {} },
+      server,
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.headers['set-cookie']).toBeDefined();
   });
 
   it('passes the error of identity through', async () => {

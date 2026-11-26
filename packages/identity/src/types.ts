@@ -25,8 +25,12 @@ export interface Account {
  * `session` only. `bearer`, `adapter` and `adapterOnly` arrive in milestones 3 and 4.
  */
 export interface Authenticator {
-  /** A browser session (console, web apps). Resolves null when there is no valid session cookie. */
-  session(headers: Headers): Promise<Caller | null>;
+  /**
+   * A browser session (console, web apps). Resolves null when there is no valid session cookie.
+   * When the call extends the session, it appends the new session cookie to
+   * `responseHeaders` as `Set-Cookie`. The entry point sends those headers with its response.
+   */
+  session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
 }
 
 /** Read side, for access management. */

@@ -1,4 +1,4 @@
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
 import type { Caller } from '@zelkovajs/contracts';
@@ -22,8 +22,8 @@ export function webHeaders(request: FastifyRequest): Headers {
  * It tries each credential in the order of the conventions. Milestone 1 has the
  * session cookie only, so a `Bearer` token is refused.
  *
- * Each /v1 request comes through this one function. So issue #36 can send a new
- * session cookie here when a session extends.
+ * When the session extends, identity gives a new session cookie. This function puts
+ * it on the reply, so the browser keeps the cookie as long as the session row.
  * @throws {ZelkovaError} `unauthenticated` without a valid credential, and
  *   `permission_denied` with `details.reason = 'origin'` for a cookie write from a
  *   different origin.
@@ -32,14 +32,20 @@ export async function authenticate(
   authenticator: Pick<Authenticator, 'session'>,
   origins: ReadonlySet<string>,
   request: FastifyRequest,
+  reply: Pick<FastifyReply, 'header'>,
 ): Promise<Caller> {
   if (request.headers.authorization !== undefined) {
     throw new ZelkovaError('unauthenticated', 'This version of Zelkova accepts only the session cookie.', {
       reason: 'unsupported_credential',
     });
   }
-  const caller = await authenticator.session(webHeaders(request));
+  const responseHeaders = new Headers();
+  const caller = await authenticator.session(webHeaders(request), responseHeaders);
   if (caller === null) throw new ZelkovaError('unauthenticated', 'The request has no valid credential.');
+  // The session row has the new expiry already, so the reply sends the cookie also
+  // when a later step refuses the request.
+  const cookies = responseHeaders.getSetCookie();
+  if (cookies.length > 0) reply.header('set-cookie', cookies);
   if (!SAFE_METHODS.has(request.method) && !originAllowed(origins, request.headers.origin)) {
     throw new ZelkovaError('permission_denied', 'The request comes from an origin that may not use the session cookie.', {
       reason: 'origin',

@@ -80,6 +80,7 @@ sequenceDiagram
 
 - The server makes each request ID. It does not trust an ID from a client.
 - Now the server accepts only the session cookie. It refuses a bearer token.
+- When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
 - A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
 

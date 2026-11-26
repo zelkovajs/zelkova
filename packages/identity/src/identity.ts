@@ -41,9 +41,10 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
 
   return {
     authenticate: {
-      async session(headers): Promise<Caller | null> {
-        const accountId = await engine.sessionAccount(headers);
-        if (accountId === null) return null;
+      async session(headers, responseHeaders): Promise<Caller | null> {
+        const found = await engine.sessionAccount(headers);
+        if (found === null) return null;
+        const { accountId } = found;
         const account = await deps.store.db
           .selectFrom('accounts')
           .select(['kind', 'status'])
@@ -55,6 +56,8 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         if (account.status === 'suspended') {
           throw new ZelkovaError('permission_denied', 'The account is suspended.', { reason: 'suspended' });
         }
+        // If the engine extended the session, the response carries the new cookie.
+        for (const cookie of found.setCookies) responseHeaders?.append('set-cookie', cookie);
         return { accountId, accountKind: account.kind, via: { kind: 'session' } };
       },
     },
