@@ -1,0 +1,27 @@
+{
+  "name": "@zelkovajs/model-anthropic",
+  "version": "0.1.0-dev",
+  "description": "The Anthropic model adapter of Zelkova.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/llm": "workspace:*"
+  },
+  "devDependencies": {
+    "@zelkovajs/testing": "workspace:*"
+  }
+}
