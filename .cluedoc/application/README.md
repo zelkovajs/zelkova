@@ -16,7 +16,7 @@ flowchart TB
         s3["3. Collect the declared permissions, check the roles"]
     end
     subgraph start["Start: steps 4 to 8, exit code 1 on a problem"]
-        s4["4. Open the system store"]
+        s4["4. Open the system store, lock the instance ID"]
         s5["5. Logger, then identity"]
         s6["6. Access management and data adapters, then the LLM provider"]
         s7["7. Data contexts, tools, runtime and executor"]
@@ -66,7 +66,7 @@ The application module validates the merged result once, and then it runs the se
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store. Any other value stops startup, and the error does not show the value.
 
-The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. The [workflow runs](../workflow-runs/README.md) paper states the limit.
+The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. The [workflow runs](../workflow-runs/README.md) paper states the reason.
 
 The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open.
 
@@ -88,7 +88,7 @@ At step 2, the container checks each class without an instance. A class that ask
 
 ### Startup and shutdown
 
-The hero diagram shows the eight startup steps. A problem in steps 1 to 3 gives the exit code 2, because the configuration or the application is not valid. A problem in a later step gives the exit code 1. If the database lacks a migration, startup stops at step 4, before any adapter opens.
+The hero diagram shows the eight startup steps. A problem in steps 1 to 3 gives the exit code 2, because the configuration or the application is not valid. A problem in a later step gives the exit code 1. If the database lacks a migration, startup stops at step 4, before any adapter opens. A held lock on the instance ID is the one exception to the exit codes: it also stops startup at step 4, but with the exit code 2.
 
 Shutdown runs in the reverse order, inside the shutdown timeout of the application:
 
@@ -97,7 +97,8 @@ flowchart LR
     a["Web server stops new requests"] --> b["Runtime hands back its runs"]
     b --> c["Logger flushes"]
     c --> d["Model and data adapters close"]
-    d --> e["Store closes"]
+    d --> f["Lock on the instance ID releases"]
+    f --> e["Store closes"]
 ```
 
 The first stop signal starts the shutdown. A second signal ends the process at once. If the shutdown takes longer than the timeout, the process exits with the code 1.

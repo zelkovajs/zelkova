@@ -14,8 +14,13 @@ import type { StoreConnection } from '@zelkovajs/store';
  * All clients share the session, so an advisory lock does not block a second client.
  * The tests therefore cannot show two `zelkova migrate` commands at once. SPECS.md
  * marks that test as not automated.
+ *
+ * `pg_try_advisory_lock` and its `pg_advisory_unlock` are the one exception. The
+ * connection gives each pool client its own session for them, on all connections to
+ * one PGlite. So a test can start two instances with one instance ID on one database.
  */
 export function pgliteConnection(db: PGlite): StoreConnection {
+  const tryLocks = tryLocksOf(db);
   let queue: Promise<void> = Promise.resolve();
   let holder: object | null = null;
 
@@ -57,6 +62,8 @@ export function pgliteConnection(db: PGlite): StoreConnection {
           }
         },
         async query(text: string, parameters: readonly unknown[]) {
+          const tried = tryLock(tryLocks, owner, text, parameters);
+          if (tried !== null) return tried;
           const command = commandOf(text);
           if (holder === owner) {
             const result = await run(text, parameters);
@@ -100,6 +107,46 @@ export function pgliteConnection(db: PGlite): StoreConnection {
       return { close: () => unsubscribe() };
     },
   };
+}
+
+/** The holder of each key that `pg_try_advisory_lock` took, for each PGlite. */
+const tryLocksByDatabase = new WeakMap<PGlite, Map<string, object>>();
+
+function tryLocksOf(db: PGlite): Map<string, object> {
+  let locks = tryLocksByDatabase.get(db);
+  if (locks === undefined) {
+    locks = new Map();
+    tryLocksByDatabase.set(db, locks);
+  }
+  return locks;
+}
+
+const TRY_LOCK = /^\s*select\s+pg_try_advisory_lock\(\$1::bigint\)(?:\s+as\s+(\w+))?\s*$/i;
+const UNLOCK = /^\s*select\s+pg_advisory_unlock\(\$1::bigint\)(?:\s+as\s+(\w+))?\s*$/i;
+
+/**
+ * Runs `pg_try_advisory_lock` for the client `owner`, or its `pg_advisory_unlock`.
+ * Returns `null` for each other query, and for an unlock of a key that no try took.
+ */
+function tryLock(locks: Map<string, object>, owner: object, text: string, parameters: readonly unknown[]) {
+  const key = String(parameters[0]);
+  const lock = TRY_LOCK.exec(text);
+  if (lock !== null) {
+    const holder = locks.get(key);
+    if (holder === undefined) locks.set(key, owner);
+    return answer(lock[1] ?? 'pg_try_advisory_lock', holder === undefined || holder === owner);
+  }
+  const unlock = UNLOCK.exec(text);
+  if (unlock !== null && locks.has(key)) {
+    const mine = locks.get(key) === owner;
+    if (mine) locks.delete(key);
+    return answer(unlock[1] ?? 'pg_advisory_unlock', mine);
+  }
+  return null;
+}
+
+function answer(column: string, value: boolean) {
+  return { command: 'SELECT', rowCount: 1, rows: [{ [column]: value }] };
 }
 
 function commandOf(text: string): string {

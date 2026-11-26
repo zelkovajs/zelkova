@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect } from 'kysely';
 import { describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
@@ -14,9 +14,11 @@ import {
   readStoreEnvironment,
   resolveStoreSettings,
   toStoreError,
+  tryHoldAdvisoryLock,
 } from '../src/index.js';
-import type { StoreConnection } from '../src/index.js';
+import type { Database, StoreConnection } from '../src/index.js';
 import { newHarness, openMigrated } from './support/harness.js';
+import { newPglite, pgliteConnection } from './support/pglite.js';
 
 /** A connection that records each use and reaches no database. */
 function unreachableConnection(): { connection: StoreConnection; uses: string[] } {
@@ -168,6 +170,31 @@ describe('advisory lock keys', () => {
     expect(k).not.toBe(advisoryLockKey('zelkova.retention'));
     const n = BigInt(k);
     expect(n >= -(2n ** 63n) && n < 2n ** 63n).toBe(true);
+  });
+});
+
+describe('a held advisory lock', () => {
+  it('refuses a second session until the first releases the lock', async () => {
+    const pg = await newPglite();
+    // Two stores on one database, as two instances have.
+    const first = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    const second = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    try {
+      const held = await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1');
+      expect(held).not.toBeNull();
+      expect(await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1')).toBeNull();
+      const other = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-2');
+      expect(other).not.toBeNull();
+      await held!.release();
+      const next = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1');
+      expect(next).not.toBeNull();
+      await next!.release();
+      await other!.release();
+    } finally {
+      await first.destroy();
+      await second.destroy();
+      await pg.close();
+    }
   });
 });
 

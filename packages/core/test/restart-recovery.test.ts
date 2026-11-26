@@ -270,3 +270,48 @@ describe('a restart after a crash', () => {
     expect(dbos.recovered).toEqual([]);
   });
 });
+
+describe('two instances with one instance ID', () => {
+  it('acceptance 35: the second instance on one database stops at step 4 with the exit code 2 and names the ID', async () => {
+    await migrated(db, made.dir);
+    const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
+    const first = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    apps.push(first);
+    await first.start();
+
+    const second = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    const error = await second.start().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(StartupError);
+    expect((error as StartupError).exitCode).toBe(2);
+    expect((error as StartupError).step).toBe(4);
+    expect((error as StartupError).message).toContain('"worker-1"');
+    expect((error as StartupError).message).toContain('ZELKOVA_INSTANCE_ID');
+    expect(second.modules()).toBeNull();
+    // The first instance keeps its lock and keeps running.
+    expect(first.modules()).not.toBeNull();
+  });
+
+  it('lets an instance with a different ID start beside the first', async () => {
+    await migrated(db, made.dir);
+    const first = await Zelkova.create(SlowModule, testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'worker-1' }));
+    apps.push(first);
+    await first.start();
+    const other = await Zelkova.create(SlowModule, testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'worker-2' }));
+    apps.push(other);
+    await expect(other.start()).resolves.toBeUndefined();
+  });
+
+  it('releases the lock at shutdown, so the next instance with the ID starts', async () => {
+    await migrated(db, made.dir);
+    const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
+    const first = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    await first.start();
+    await first.stop();
+    const next = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    apps.push(next);
+    await expect(next.start()).resolves.toBeUndefined();
+  });
+});

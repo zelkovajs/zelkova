@@ -18,8 +18,8 @@ import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from '@zelkova
 import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from '@zelkovajs/runtime';
 import { createServer } from '@zelkovajs/server';
 import type { RunningServer } from '@zelkovajs/server';
-import { openSystemStore } from '@zelkovajs/store';
-import type { MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from '@zelkovajs/store';
+import { openSystemStore, tryHoldAdvisoryLock } from '@zelkovajs/store';
+import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from '@zelkovajs/store';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from '@zelkovajs/tools';
 import type { ToolRegistry } from '@zelkovajs/tools';
 
@@ -287,6 +287,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         stoppers.push({ name: 'store', stop: () => store.close() });
+        const instanceLock = await holdInstanceLock(store, parts.instanceId);
+        stoppers.push({ name: 'instance lock', stop: () => instanceLock.release() });
 
         // Step 5: the logger, then identity.
         step = 5;
@@ -408,6 +410,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
       } catch (error) {
         await stopModules();
         state = 'stopped';
+        if (error instanceof StartupError) throw error;
         throw new StartupError(step, problemsOf(error), { cause: error, exitCode: 1 });
       }
     },
@@ -438,6 +441,24 @@ function createApplication(parts: ApplicationParts): StartedApplication {
     },
   };
   return app;
+}
+
+/**
+ * Step 4: takes the session advisory lock `zelkova.instance.<instance id>`. The lock
+ * stays while the instance runs, so a second instance with the same ID cannot start.
+ * @throws {StartupError} with the exit code 2 if a different instance holds the lock.
+ */
+async function holdInstanceLock(store: OpenSystemStore, instanceId: string): Promise<HeldLock> {
+  const lock = await tryHoldAdvisoryLock(store.db, `zelkova.instance.${instanceId}`);
+  if (lock !== null) return lock;
+  throw new StartupError(
+    4,
+    [
+      `A different instance runs with the instance ID "${instanceId}". ` +
+        'Give each instance its own ZELKOVA_INSTANCE_ID, or stop the other instance.',
+    ],
+    { exitCode: 2 },
+  );
 }
 
 function defaultExecutor(deps: ExecutorDeps): ExecutorFactory {
