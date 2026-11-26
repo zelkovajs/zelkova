@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { defaultSleep, isFinished } from '../api.js';
 import type { RunView } from '../api.js';
 import { api, handleUnauthenticated, runPath, runQuery } from '../client.js';
-import { ErrorMessage, Loading, StatusBadge, ValueText } from '../components.js';
+import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge, ValueText } from '../components.js';
 import { followRun } from '../follow.js';
 import { formatDuration, formatTime } from '../format.js';
 import { t } from '../messages.js';
@@ -12,7 +12,7 @@ import { t } from '../messages.js';
 function Field({ label, value }: { label: string; value: string | null }) {
   return (
     <>
-      <dt>{label}</dt>
+      <dt className="text-muted-foreground">{label}</dt>
       <dd>{value ?? t('run.notSet')}</dd>
     </>
   );
@@ -57,7 +57,7 @@ export function RunPage({ id }: { id: string }) {
   if (run.isError) {
     return (
       <>
-        <h1>{t('run.title', { id })}</h1>
+        <PageTitle>{t('run.title', { id })}</PageTitle>
         <ErrorMessage error={run.error} />
       </>
     );
@@ -66,10 +66,10 @@ export function RunPage({ id }: { id: string }) {
   const view = run.data;
   return (
     <>
-      <h1>{t('run.title', { id: view.id })}</h1>
-      <dl className="fields">
+      <PageTitle>{t('run.title', { id: view.id })}</PageTitle>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <Field label={t('run.workflow')} value={`${view.workflow} (${t('workflows.version', { version: view.workflowVersion })})`} />
-        <dt>{t('run.status')}</dt>
+        <dt className="text-muted-foreground">{t('run.status')}</dt>
         <dd>
           <StatusBadge status={view.status} />
         </dd>
@@ -80,17 +80,17 @@ export function RunPage({ id }: { id: string }) {
         <Field label={t('run.duration')} value={formatDuration(view.startedAt, view.finishedAt)} />
         {view.cancelReason !== undefined && <Field label={t('run.cancelReason')} value={view.cancelReason} />}
       </dl>
-      {!isFinished(view.status) && <p className="muted">{t('run.following')}</p>}
+      {!isFinished(view.status) && <p className="mt-4 text-sm text-muted-foreground">{t('run.following')}</p>}
       {followFailed && (
-        <div className="error" role="alert">
+        <ErrorAlert>
           <p>{t('run.followFailed')}</p>
-        </div>
+        </ErrorAlert>
       )}
       {view.error !== undefined && (
         <section aria-labelledby="run-error">
-          <h2 id="run-error">{t('run.error')}</h2>
-          <p>
-            <code>{view.error.code}</code>
+          <SectionTitle id="run-error">{t('run.error')}</SectionTitle>
+          <p className="mb-2 text-sm">
+            <code className="font-mono">{view.error.code}</code>
             {view.error.step !== null && <> · {t('run.errorStep', { step: view.error.step })}</>}
           </p>
           <ValueText value={view.error.message} label={t('run.error')} />
@@ -98,7 +98,7 @@ export function RunPage({ id }: { id: string }) {
       )}
       {view.status === 'succeeded' && (
         <section aria-labelledby="run-result">
-          <h2 id="run-result">{t('run.result')}</h2>
+          <SectionTitle id="run-result">{t('run.result')}</SectionTitle>
           {view.result === undefined ? <p>{t('run.noResult')}</p> : <ValueText value={view.result} label={t('run.result')} />}
         </section>
       )}

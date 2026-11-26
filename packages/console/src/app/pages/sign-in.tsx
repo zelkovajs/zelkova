@@ -5,9 +5,13 @@ import type { FormEvent } from 'react';
 
 import { ApiError } from '../api.js';
 import { api } from '../client.js';
-import { ErrorMessage } from '../components.js';
+import { ErrorAlert, ErrorMessage } from '../components.js';
 import { t } from '../messages.js';
 import { safeReturnPath } from '../return-path.js';
+import { Button } from '../ui/button.js';
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/card.js';
+import { Input } from '../ui/input.js';
+import { Label } from '../ui/label.js';
 
 /** `/sign-in`: password sign-in through Better Auth's `POST /auth/sign-in/email`. */
 export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
@@ -35,36 +39,53 @@ export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
   };
 
   return (
-    <main className="narrow">
-      <h1>{t('signIn.title')}</h1>
-      <form onSubmit={(event) => void submit(event)}>
-        <label>
-          {t('signIn.email')}
-          <input type="email" name="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          {t('signIn.password')}
-          <input
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        <button type="submit" disabled={pending}>
-          {pending ? t('signIn.pending') : t('signIn.submit')}
-        </button>
-      </form>
-      {error !== null &&
-        (error instanceof ApiError && error.status === 401 ? (
-          <div className="error" role="alert">
-            <p>{t('signIn.failed')}</p>
-          </div>
-        ) : (
-          <ErrorMessage error={error} />
-        ))}
+    <main className="mx-auto max-w-md p-4 pt-16">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-xl">{t('signIn.title')}</h1>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+            <div className="grid gap-2">
+              <Label htmlFor="sign-in-email">{t('signIn.email')}</Label>
+              <Input
+                id="sign-in-email"
+                type="email"
+                name="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="sign-in-password">{t('signIn.password')}</Label>
+              <Input
+                id="sign-in-password"
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={pending}>
+              {pending ? t('signIn.pending') : t('signIn.submit')}
+            </Button>
+          </form>
+          {error !== null &&
+            (error instanceof ApiError && error.status === 401 ? (
+              <ErrorAlert>
+                <p>{t('signIn.failed')}</p>
+              </ErrorAlert>
+            ) : (
+              <ErrorMessage error={error} />
+            ))}
+        </CardContent>
+      </Card>
     </main>
   );
 }

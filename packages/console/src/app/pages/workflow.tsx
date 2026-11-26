@@ -1,4 +1,3 @@
-import Form from '@rjsf/core';
 import type { IChangeEvent } from '@rjsf/core';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,8 +6,11 @@ import { useRef, useState } from 'react';
 
 import type { RunView } from '../api.js';
 import { api, workflowsQuery } from '../client.js';
-import { ErrorMessage, Loading } from '../components.js';
+import { ErrorAlert, ErrorMessage, Loading, PageTitle } from '../components.js';
+import { ThemedForm } from '../form-theme.js';
 import { t } from '../messages.js';
+import { Badge } from '../ui/badge.js';
+import { Button } from '../ui/button.js';
 import { formValidator } from '../validator.js';
 
 /**
@@ -42,11 +44,13 @@ export function WorkflowPage({ name }: { name: string }) {
   if (workflow === undefined) {
     return (
       <>
-        <h1>{name}</h1>
-        <div className="error" role="alert">
+        <PageTitle>{name}</PageTitle>
+        <ErrorAlert>
           <p>{t('workflow.notFound')}</p>
-        </div>
-        <Link to="/workflows">{t('workflow.back')}</Link>
+        </ErrorAlert>
+        <Button asChild variant="link" className="px-0">
+          <Link to="/workflows">{t('workflow.back')}</Link>
+        </Button>
       </>
     );
   }
@@ -64,10 +68,13 @@ export function WorkflowPage({ name }: { name: string }) {
 
   return (
     <>
-      <h1>{workflow.name}</h1>
-      <p>{workflow.description}</p>
-      <p className="muted">{t('workflows.version', { version: workflow.version })}</p>
-      <Form
+      <PageTitle>{workflow.name}</PageTitle>
+      <p className="mb-2">{workflow.description}</p>
+      <Badge variant="outline" className="mb-6">
+        {t('workflows.version', { version: workflow.version })}
+      </Badge>
+      <ThemedForm
+        className="max-w-xl"
         schema={workflow.inputSchema as RJSFSchema}
         uiSchema={uiSchema}
         validator={formValidator}

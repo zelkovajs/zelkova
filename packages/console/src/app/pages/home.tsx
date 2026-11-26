@@ -2,8 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 
 import { recentRunsQuery, workflowsQuery } from '../client.js';
-import { ErrorMessage, Loading, RunTable } from '../components.js';
+import { ErrorMessage, Loading, PageTitle, RunTable, SectionTitle } from '../components.js';
 import { t } from '../messages.js';
+import { Button } from '../ui/button.js';
+import { Card, CardDescription, CardHeader, CardTitle } from '../ui/card.js';
 
 const RECENT_RUNS = 10;
 
@@ -13,41 +15,51 @@ export function HomePage() {
   const runs = useQuery(recentRunsQuery(RECENT_RUNS));
   return (
     <>
-      <h1>{t('home.title')}</h1>
+      <PageTitle>{t('home.title')}</PageTitle>
       <section aria-labelledby="home-workflows">
-        <h2 id="home-workflows">{t('home.workflows')}</h2>
+        <SectionTitle id="home-workflows">{t('home.workflows')}</SectionTitle>
         {workflows.isPending ? (
           <Loading />
         ) : workflows.isError ? (
           <ErrorMessage error={workflows.error} />
         ) : workflows.data.length === 0 ? (
-          <p>{t('workflows.none')}</p>
+          <p className="text-muted-foreground">{t('workflows.none')}</p>
         ) : (
-          <ul className="cards">
+          <ul className="mb-4 grid gap-3 sm:grid-cols-2">
             {workflows.data.map((workflow) => (
               <li key={workflow.name}>
-                <Link to="/workflows/$name" params={{ name: workflow.name }}>
-                  {workflow.name}
-                </Link>
-                <p>{workflow.description}</p>
+                <Card className="gap-2 py-4">
+                  <CardHeader className="px-4">
+                    <CardTitle>
+                      <Link to="/workflows/$name" params={{ name: workflow.name }} className="underline-offset-4 hover:underline">
+                        {workflow.name}
+                      </Link>
+                    </CardTitle>
+                    <CardDescription>{workflow.description}</CardDescription>
+                  </CardHeader>
+                </Card>
               </li>
             ))}
           </ul>
         )}
-        <Link to="/workflows">{t('home.allWorkflows')}</Link>
+        <Button asChild variant="link" className="px-0">
+          <Link to="/workflows">{t('home.allWorkflows')}</Link>
+        </Button>
       </section>
       <section aria-labelledby="home-runs">
-        <h2 id="home-runs">{t('home.recentRuns')}</h2>
+        <SectionTitle id="home-runs">{t('home.recentRuns')}</SectionTitle>
         {runs.isPending ? (
           <Loading />
         ) : runs.isError ? (
           <ErrorMessage error={runs.error} />
         ) : runs.data.items.length === 0 ? (
-          <p>{t('runs.none')}</p>
+          <p className="text-muted-foreground">{t('runs.none')}</p>
         ) : (
           <RunTable runs={runs.data.items} />
         )}
-        <Link to="/runs">{t('home.allRuns')}</Link>
+        <Button asChild variant="link" className="px-0">
+          <Link to="/runs">{t('home.allRuns')}</Link>
+        </Button>
       </section>
     </>
   );

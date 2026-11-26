@@ -1,13 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import { ApiError } from '../api.js';
 import { api } from '../client.js';
-import { ErrorMessage, Loading } from '../components.js';
+import { ErrorAlert, ErrorMessage, Loading } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
+import { Button } from '../ui/button.js';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card.js';
+import { Input } from '../ui/input.js';
+import { Label } from '../ui/label.js';
 
 interface Invitation {
   email: string;
@@ -58,43 +62,79 @@ export function InvitePage({ token }: { token: string }) {
   if (invitation.isError) {
     const gone = invitation.error instanceof ApiError && (invitation.error.status === 404 || invitation.error.status === 400);
     return (
-      <main className="narrow">
-        <h1>{t('invite.title')}</h1>
+      <InviteFrame>
         {gone ? (
-          <div className="error" role="alert">
+          <ErrorAlert>
             <p>{t('invite.invalid')}</p>
-          </div>
+          </ErrorAlert>
         ) : (
           <ErrorMessage error={invitation.error} />
         )}
-      </main>
+      </InviteFrame>
     );
   }
 
   return (
-    <main className="narrow">
-      <h1>{t('invite.title')}</h1>
-      <p>{t('invite.intro', { name: invitation.data.displayName, email: invitation.data.email })}</p>
-      <p className="muted">{t('invite.expires', { time: formatTime(invitation.data.expiresAt) ?? '' })}</p>
-      <form onSubmit={(event) => void submit(event)}>
-        <label>
-          {t('invite.password')}
-          <input type="password" name="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <label>
-          {t('invite.confirm')}
-          <input type="password" name="confirm" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        </label>
-        <button type="submit" disabled={pending}>
+    <InviteFrame
+      description={
+        <>
+          <p>{t('invite.intro', { name: invitation.data.displayName, email: invitation.data.email })}</p>
+          <p>{t('invite.expires', { time: formatTime(invitation.data.expiresAt) ?? '' })}</p>
+        </>
+      }
+    >
+      <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+        <div className="grid gap-2">
+          <Label htmlFor="invite-password">{t('invite.password')}</Label>
+          <Input
+            id="invite-password"
+            type="password"
+            name="password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="invite-confirm">{t('invite.confirm')}</Label>
+          <Input
+            id="invite-confirm"
+            type="password"
+            name="confirm"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </div>
+        <Button type="submit" disabled={pending}>
           {pending ? t('invite.pending') : t('invite.submit')}
-        </button>
+        </Button>
       </form>
       {mismatch && (
-        <div className="error" role="alert">
+        <ErrorAlert>
           <p>{t('invite.mismatch')}</p>
-        </div>
+        </ErrorAlert>
       )}
       {error !== null && <ErrorMessage error={error} />}
+    </InviteFrame>
+  );
+}
+
+/** The card of the invitation page, with the title and an optional description. */
+function InviteFrame({ description, children }: { description?: ReactNode; children: ReactNode }) {
+  return (
+    <main className="mx-auto max-w-md p-4 pt-16">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-xl">{t('invite.title')}</h1>
+          </CardTitle>
+          {description !== undefined && <CardDescription>{description}</CardDescription>}
+        </CardHeader>
+        <CardContent>{children}</CardContent>
+      </Card>
     </main>
   );
 }

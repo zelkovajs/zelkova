@@ -2,8 +2,9 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 
 import type { RunPage } from '../api.js';
 import { LIST_REFRESH_MS, api, runsPath } from '../client.js';
-import { ErrorMessage, Loading, RunTable } from '../components.js';
+import { ErrorMessage, Loading, PageTitle, RunTable } from '../components.js';
 import { t } from '../messages.js';
+import { Button } from '../ui/button.js';
 
 const PAGE_SIZE = 50;
 
@@ -19,20 +20,20 @@ export function RunsPage() {
   const items = runs.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
-      <h1>{t('runs.title')}</h1>
+      <PageTitle>{t('runs.title')}</PageTitle>
       {runs.isPending ? (
         <Loading />
       ) : runs.isError ? (
         <ErrorMessage error={runs.error} />
       ) : items.length === 0 ? (
-        <p>{t('runs.none')}</p>
+        <p className="text-muted-foreground">{t('runs.none')}</p>
       ) : (
         <RunTable runs={items} />
       )}
       {runs.hasNextPage && (
-        <button type="button" onClick={() => void runs.fetchNextPage()} disabled={runs.isFetchingNextPage}>
+        <Button type="button" variant="outline" onClick={() => void runs.fetchNextPage()} disabled={runs.isFetchingNextPage}>
           {t('runs.more')}
-        </button>
+        </Button>
       )}
     </>
   );
