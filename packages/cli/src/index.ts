@@ -189,6 +189,7 @@ async function readApplication(context: CliContext, given: string | undefined): 
     await compileProject(context.cwd, 'src', outDir);
     return await readApplicationModule(() => import(pathToFileURL(join(outDir, 'main.js')).href));
   } finally {
-    await rm(outDir, { recursive: true, force: true });
+    // A failure of the cleanup must not hide the error of the compile or of the read.
+    await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
