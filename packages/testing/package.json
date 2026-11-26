@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    },
     "./model": {
       "types": "./dist/model.d.ts",
       "default": "./dist/model.js"
@@ -22,6 +26,7 @@
   },
   "dependencies": {
     "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/data": "workspace:*",
     "@zelkovajs/llm": "workspace:*"
   },
   "peerDependencies": {

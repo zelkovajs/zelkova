@@ -3,6 +3,7 @@ title: Tools and data contexts
 sources:
   - packages/tools/src/
   - packages/data/src/
+  - packages/adapter-postgres/src/
   - SPECS.md  # section "Tools, data contexts, and adapters"
 ---
 
@@ -43,6 +44,7 @@ The first milestone builds tools that only expose one operation each. Class tool
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
+- [PostgreSQL adapter](./postgresql-adapter/README.md) — the child paper: the database adapter that runs named SQL statements, and the database conformance suite.
 - [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
 - [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.
 - [Logger](../logger/README.md) — records one tool call entry for each call.

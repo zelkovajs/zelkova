@@ -61,6 +61,31 @@ importers:
         specifier: 0.29.9
         version: 0.29.9
 
+  packages/adapter-postgres:
+    dependencies:
+      '@zelkovajs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@zelkovajs/data':
+        specifier: workspace:*
+        version: link:../data
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      '@zelkovajs/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/console:
     devDependencies:
       '@cfworker/json-schema':
@@ -334,6 +359,9 @@ importers:
       '@zelkovajs/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@zelkovajs/data':
+        specifier: workspace:*
+        version: link:../data
       '@zelkovajs/llm':
         specifier: workspace:*
         version: link:../llm
