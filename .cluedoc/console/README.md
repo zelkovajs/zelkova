@@ -65,7 +65,7 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30` |
 
-Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
 ### Sign-in and the return path
 

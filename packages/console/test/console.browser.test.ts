@@ -125,6 +125,20 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('signed-in account: the header shows the display name and the email next to Sign out', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const account = page.getByRole('banner').getByRole('group', { name: 'Signed-in account' });
+    await expect.poll(() => account.getByText(instance.bob.displayName, { exact: true }).isVisible()).toBe(true);
+    expect(await account.getByText(instance.bob.email, { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).isVisible()).toBe(true);
+
+    // On a narrow screen the email hides, and the display name stays.
+    await page.setViewportSize({ width: 375, height: 700 });
+    await expect.poll(() => account.getByText(instance.bob.email, { exact: true }).isVisible()).toBe(false);
+    expect(await account.getByText(instance.bob.displayName, { exact: true }).isVisible()).toBe(true);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 8: a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     const id = await startFromForm(page);
