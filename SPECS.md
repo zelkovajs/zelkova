@@ -1855,6 +1855,7 @@ export interface RunHooks {
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
+  reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove
 }
 ```
@@ -2160,7 +2161,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 The budget check reads totals before the call and the call adds to them after, so calls running at the same moment can overshoot a limit by what they cost together. The overshoot is bounded by the number of concurrent calls and is accepted in v0.
 
-**The tool loop.** Each `generate` call has a name, unique in the run. Its turns and tool calls are saved as steps of their own under that name, so they have stable names. For turn `k` from 1:
+**The tool loop.** Each `generate` call has a name, unique in the run. The provider reserves it through `RunHooks.reserveStep`, so a step and a call cannot share a name. Its turns and tool calls are saved as steps of their own under that name, so they have stable names. For turn `k` from 1:
 
 1. Run the checks above.
 2. In the sub-step `<name>/turn-<k>`, call the adapter with the instructions, the input, and the messages so far. The sub-step saves the response.

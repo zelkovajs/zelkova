@@ -84,6 +84,8 @@ interface RunFrame {
   workflow: WorkflowDefinition;
   signal: AbortSignal;
   step(name: string, fn: () => Promise<unknown>, options?: StepOptions): Promise<unknown>;
+  /** Reserves a name in this execution of the run. A step and a model call share these names. */
+  reserve(name: string): void;
   /** Set inside a step. */
   current?: { name: string; signal: AbortSignal };
 }
@@ -105,7 +107,7 @@ function later(what: string): never {
 
 /**
  * The `RunHooks` of the runtime, for the tools module and the LLM provider. `current`,
- * `subStep` and `autoApproved` work in this version. The other hooks arrive in milestone 2.
+ * `subStep`, `reserveStep` and `autoApproved` work in this version. The other hooks arrive in milestone 2.
  */
 export const runHooks: RunHooks = {
   current() {
@@ -120,6 +122,9 @@ export const runHooks: RunHooks = {
   },
   subStep<T>(name: string, fn: () => Promise<T>) {
     return currentFrame('RunHooks.subStep').step(name, fn) as Promise<T>;
+  },
+  reserveStep(name) {
+    currentFrame('RunHooks.reserveStep').reserve(name);
   },
   autoApproved(tool) {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
@@ -265,7 +270,12 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       if (activeMs >= timeoutMs) throw timeOut();
     };
 
+    // Each execution starts with no names. A replay after a restart then reserves the same names again.
     const used = new Set<string>();
+    const reserve = (name: string): void => {
+      if (used.has(name)) throw new ZelkovaError('internal', `The run uses the step name "${name}" twice.`, { step: name });
+      used.add(name);
+    };
     const errorSteps = new WeakMap<object, string>();
 
     const step = async <T>(name: string, fn: () => Promise<T>, stepOptions: StepOptions = {}): Promise<T> => {
@@ -274,8 +284,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       if (frames.getStore()?.current !== undefined) {
         throw new ZelkovaError('internal', `The step "${name}" runs inside another step.`, { step: name });
       }
-      if (used.has(name)) throw new ZelkovaError('internal', `The run uses the step name "${name}" twice.`, { step: name });
-      used.add(name);
+      reserve(name);
 
       const retry = stepOptions.retry ?? {};
       const attempts = retry.attempts ?? settings.defaultRetry.attempts;
@@ -455,6 +464,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       workflow,
       signal: runController.signal,
       step: (name, fn, stepOptions) => step(name, fn, stepOptions),
+      reserve,
     };
 
     let finish: { result: unknown } | { error: { code: ErrorCode; step: string | null; message: string } };

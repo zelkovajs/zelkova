@@ -175,9 +175,6 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }),
   );
 
-  /** The names of the model calls in each execution of a run. The run signal identifies the execution. */
-  const callNames = new WeakMap<AbortSignal, Set<string>>();
-
   const client = new ProviderClient(async (name, request) => {
     // Check 1: at the workflow level, with a name that is new in the run.
     if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A model call needs a name.');
@@ -187,13 +184,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         call: name,
       });
     }
-    let used = callNames.get(current.signal);
-    if (used === undefined) {
-      used = new Set();
-      callNames.set(current.signal, used);
-    }
-    if (used.has(name)) throw new ZelkovaError('internal', `The run uses the model call name "${name}" twice.`, { call: name });
-    used.add(name);
+    // A step and a model call share the names of the run, so their saved results cannot collide.
+    hooks.reserveStep(name);
 
     if (typeof request !== 'object' || request === null) throw new ZelkovaError('invalid_input', 'A model call needs a request.');
     // Check 2, first part: the model is registered.

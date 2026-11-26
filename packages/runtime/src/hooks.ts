@@ -32,5 +32,6 @@ export interface RunHooks {
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
+  reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove
 }

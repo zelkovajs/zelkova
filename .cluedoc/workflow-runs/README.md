@@ -110,6 +110,7 @@ sequenceDiagram
 ```
 
 - **Replay.** After a restart, the engine executes the run again from the start. Each finished step returns its saved result, and its body does not run again.
+- **Names.** Each step name is unique in the run. A model call reserves its name through the run hooks, so a step and a model call cannot share a name. A second use of a name fails with "internal". Each execution starts with no names, so a replay uses the same names again.
 - **Retries.** A step retries an error only if the retry rule of its error code allows it. By default, a step has 3 attempts with an exponential backoff from 1 second to 5 minutes and a jitter of ±20%. A "retry after" detail on the error sets the delay.
 - **Non-retryable errors.** Workflow code can throw a non-retryable error to stop the retries of a step.
 - **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it.
