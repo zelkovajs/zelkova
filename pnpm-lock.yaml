@@ -45,6 +45,22 @@ importers:
         specifier: 3.0.2
         version: 3.0.2
 
+  packages/logger:
+    dependencies:
+      '@zelkovajs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@zelkovajs/store':
+        specifier: workspace:*
+        version: link:../store
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
+
   packages/store:
     dependencies:
       '@zelkovajs/contracts':
