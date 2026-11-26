@@ -19,6 +19,8 @@ flowchart TB
         identity["Identity"]
         access["Access management"]
         runs["Workflow runs"]
+        tools["Tools and data contexts"]
+        llm["LLM provider"]
         logger["Logger"]
         store["System store"]
     end
@@ -31,9 +33,13 @@ flowchart TB
     server -->|"permission check"| access
     server -->|"start and read runs"| runs
     runs -->|"permission check"| access
+    runs -->|"tool calls in steps"| tools
+    tools -->|"operation check, adapters"| access
     access -->|"roles"| identity
     identity --> store
     runs --> store
+    llm -->|"saved turns"| runs
+    llm -->|"model keys"| store
     logger --> store
     store -->|"wrap and unwrap data keys"| keys
     store --> pg
@@ -49,7 +55,7 @@ Zelkova is a framework for AI agent workflows. A small core takes in requests, r
 
 An agent run can take minutes and many steps. A web request finishes in milliseconds. Zelkova keeps the layers of a web framework and adds what long, stateful runs need. The router returns a run ID at once, and the caller reads the run later for its result.
 
-The code that exists now is the first milestone, "First run". A person signs in through the web server and starts a workflow. The workflow runs as durable steps, and the person reads the result. Later milestones add approvals, the MCP server, schedules, chat, tools, data contexts and the LLM provider. This documentation describes only the parts that the code implements now.
+The code that exists now is the first milestone, "First run". A person signs in through the web server and starts a workflow. The workflow runs as durable steps, and the person reads the result. A step can call a tool, and the tool reads a database through a data context. The LLM provider of this milestone gives a workflow text or structured output from a model, without tools. Later milestones add approvals, the MCP server, schedules and chat. This documentation describes only the parts that the code implements now.
 
 One deployment serves one organization. The system store keeps all the state of that organization in PostgreSQL. The store encrypts each sensitive value with a key that a master key protects.
 
@@ -63,6 +69,8 @@ The top-level features of the core:
 - [Identity](./identity/README.md) — the accounts, the first owner, the invitations and the sign-in sessions.
 - [Access management](./access-management/README.md) — the roles, the permission checks and the outbound adapters.
 - [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
+- [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
+- [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
 - [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 
@@ -80,8 +88,10 @@ Each part of the core depends only on the parts below it in this table. The core
 | 4 | Identity | system store, logger |
 | 5 | Access management | identity, logger, system store |
 | 6 | Workflow runs | access management, logger, system store |
-| 7 | Web server | identity, access management, workflow runs, system store |
-| 8 | Console | the web server, through the API only |
+| 7 | Tools and data contexts | access management, workflow runs, logger |
+| 7 | LLM provider | workflow runs, logger, system store |
+| 8 | Web server | identity, access management, workflow runs, system store |
+| 9 | Console | the web server, through the API only |
 
 ### The path of one request
 
@@ -129,4 +139,4 @@ The automated tests use an embedded PostgreSQL in memory. They never connect to 
 
 ## Conclusion
 
-Zelkova is a core of seven parts that share one vocabulary and one encrypted store. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).
+Zelkova is a core of eight parts that share one vocabulary and one encrypted store. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).

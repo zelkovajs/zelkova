@@ -36,7 +36,7 @@ The runtime runs the workflows of the application. The router admits each reques
 
 An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
 
-A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. Approvals, waits for input, tools and idempotency keys arrive in later milestones.
+A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. Approvals and waits for input arrive in later milestones.
 
 ## Related Work
 
@@ -45,7 +45,9 @@ A workflow is a class with a name, a description, a version, an input schema and
 - [Access management](../access-management/README.md) — checks the permissions of the workflow, and opens a scope for each run execution.
 - [Logger](../logger/README.md) — records each status change and each step attempt.
 - [System store](../system-store/README.md) — keeps the run record, and encrypts the input, the result and the step results.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — supplies the tool caller of each run.
 - [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
+- [LLM provider](../llm-provider/README.md) — saves each model turn as a sub-step of the run, through the run hooks.
 
 ## Description
 
