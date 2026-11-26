@@ -13,6 +13,7 @@ sources:
 ```mermaid
 flowchart TB
     client["Web client or console"]
+    consolefiles["Console: static files in the browser"]
     subgraph core["Zelkova core"]
         server["Web server"]
         identity["Identity"]
@@ -25,6 +26,7 @@ flowchart TB
     pg[("PostgreSQL")]
 
     client -->|"HTTP request"| server
+    consolefiles -->|"/v1 and /auth"| server
     server -->|"session"| identity
     server -->|"permission check"| access
     server -->|"start and read runs"| runs
@@ -62,6 +64,7 @@ The top-level features of the core:
 - [Access management](./access-management/README.md) — the roles, the permission checks and the outbound adapters.
 - [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
 - [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
+- [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 
 ## Description
 
@@ -78,6 +81,7 @@ Each part of the core depends only on the parts below it in this table. The core
 | 5 | Access management | identity, logger, system store |
 | 6 | Workflow runs | access management, logger, system store |
 | 7 | Web server | identity, access management, workflow runs, system store |
+| 8 | Console | the web server, through the API only |
 
 ### The path of one request
 

@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+
+import { formatDuration, formatValue } from '../src/app/format.js';
+import { en, t } from '../src/app/messages.js';
+
+describe('formatValue', () => {
+  it('keeps a string as it is, HTML included, and formats other values as JSON', () => {
+    expect(formatValue('<script>alert(1)</script>')).toBe('<script>alert(1)</script>');
+    expect(formatValue({ a: [1] })).toBe('{\n  "a": [\n    1\n  ]\n}');
+    expect(formatValue(null)).toBe('null');
+    expect(formatValue(undefined)).toBe('');
+  });
+});
+
+describe('formatDuration', () => {
+  it('gives the time between two timestamps', () => {
+    expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:00:00.250Z')).toBe('250 ms');
+    expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:00:01.500Z')).toBe('1.5 s');
+    expect(formatDuration('2026-11-26T00:00:00.000Z', '2026-11-26T00:03:04.000Z')).toBe('3 min 4 s');
+    expect(formatDuration('2026-11-26T00:00:00.000Z', null)).toBeNull();
+  });
+});
+
+describe('the message catalog', () => {
+  it('replaces each named value, and keeps an unknown name', () => {
+    expect(t('run.title', { id: 'run_1' })).toBe('Run run_1');
+    expect(t('run.title')).toBe('Run {id}');
+  });
+
+  it('has a status label for each run status', () => {
+    for (const status of ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']) {
+      expect(Object.hasOwn(en, `status.${status}`)).toBe(true);
+    }
+  });
+});

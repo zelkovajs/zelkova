@@ -1,0 +1,121 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { Outlet, createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router';
+
+import { meQuery, onUnauthorized } from './client.js';
+import { ErrorMessage, Loading } from './components.js';
+import { isUnauthenticated } from './errors.js';
+import { t } from './messages.js';
+import { HomePage } from './pages/home.js';
+import { InvitePage } from './pages/invite.js';
+import { Layout } from './pages/layout.js';
+import { RunPage } from './pages/run.js';
+import { RunsPage } from './pages/runs.js';
+import { SignInPage } from './pages/sign-in.js';
+import { WorkflowPage } from './pages/workflow.js';
+import { WorkflowsPage } from './pages/workflows.js';
+
+interface RouterContext {
+  queryClient: QueryClient;
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: Outlet,
+  notFoundComponent: () => (
+    <main>
+      <div className="error" role="alert">
+        <p>{t('error.pageNotFound')}</p>
+      </div>
+    </main>
+  ),
+});
+
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sign-in',
+  validateSearch: (search: Record<string, unknown>): { return?: string } =>
+    typeof search['return'] === 'string' ? { return: search['return'] } : {},
+  component: function SignIn() {
+    const search = signInRoute.useSearch();
+    return <SignInPage returnPath={search.return} />;
+  },
+});
+
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite/$token',
+  component: function Invite() {
+    const { token } = inviteRoute.useParams();
+    return <InvitePage token={token} />;
+  },
+});
+
+/** The pages after sign-in. Each one first reads `GET /v1/me`. A `401` sends the person to sign-in. */
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'app',
+  beforeLoad: async ({ context, location }) => {
+    try {
+      await context.queryClient.ensureQueryData(meQuery);
+    } catch (error) {
+      if (isUnauthenticated(error)) throw redirect({ to: '/sign-in', search: { return: location.href }, replace: true });
+      throw error;
+    }
+  },
+  component: Layout,
+  pendingComponent: Loading,
+  errorComponent: ({ error }) => (
+    <main>
+      <ErrorMessage error={error} />
+    </main>
+  ),
+});
+
+const homeRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage });
+
+const workflowsRoute = createRoute({ getParentRoute: () => appRoute, path: '/workflows', component: WorkflowsPage });
+
+const workflowRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/workflows/$name',
+  component: function Workflow() {
+    const { name } = workflowRoute.useParams();
+    return <WorkflowPage key={name} name={name} />;
+  },
+});
+
+const runsRoute = createRoute({ getParentRoute: () => appRoute, path: '/runs', component: RunsPage });
+
+const runRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/runs/$id',
+  component: function Run() {
+    const { id } = runRoute.useParams();
+    return <RunPage key={id} id={id} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([
+  signInRoute,
+  inviteRoute,
+  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute]),
+]);
+
+/** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */
+const PUBLIC_PATHS = ['/sign-in', '/invite/'];
+
+export function createConsoleRouter(queryClient: QueryClient) {
+  const router = createRouter({ routeTree, context: { queryClient }, defaultPreload: false });
+  onUnauthorized(() => {
+    const location = router.state.location;
+    if (PUBLIC_PATHS.some((path) => location.pathname.startsWith(path))) return;
+    // SPECS.md: a later `401` also goes to sign-in, and keeps the page as the `return` parameter.
+    void router.navigate({ to: '/sign-in', search: { return: location.href }, replace: true });
+  });
+  return router;
+}
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof createConsoleRouter>;
+  }
+}

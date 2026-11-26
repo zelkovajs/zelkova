@@ -1,0 +1,132 @@
+---
+title: Console
+sources:
+  - packages/console/src/
+  - packages/console/test/
+  - SPECS.md  # section "Console"
+---
+
+# Console
+
+```mermaid
+flowchart TB
+    person["Person in a browser"]
+    subgraph console["Console: static files in the browser"]
+        router["Page router"]
+        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail"]
+        cache["Query cache in memory"]
+        client["API client"]
+    end
+    subgraph server["Web server"]
+        v1["/v1 API"]
+        auth["/auth sign-in paths"]
+        files["Console files"]
+    end
+
+    person --> router
+    router --> pages
+    pages --> cache
+    cache --> client
+    client -->|"session cookie"| v1
+    client -->|"sign-in, invitation, sign-out"| auth
+    files -.->|"index.html and the bundle"| person
+```
+
+## Abstract
+
+The console is the web client of Zelkova. A person signs in, starts a workflow from a form, and follows the run to its result. The console holds no data and makes no decisions. It calls only the public API and the sign-in paths.
+
+## Introduction
+
+The first milestone needs one person to start a workflow and read its result without a script. The console gives that path in a browser. It is a single-page app that the web server serves as static files.
+
+The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
+
+This paper describes the pages of the first milestone. The inbox, the answer forms, the cancel action, the steps and logs of a run, the account page and the administration pages arrive in later milestones.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
+- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, and keeps the session.
+- [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
+
+## Description
+
+### Pages
+
+| Route | Page | Calls |
+| --- | --- | --- |
+| `/sign-in` | email and password | `POST /auth/sign-in/email` |
+| `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
+| `/` | Home: the workflows and the recent runs | `GET /v1/workflows`, `GET /v1/runs` |
+| `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
+| `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
+| `/runs` | the runs of the person, page by page | `GET /v1/runs` |
+| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30` |
+
+Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. Each string on a page comes from one message catalog in English.
+
+### Sign-in and the return path
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant C as Console
+    participant S as Web server
+    B->>C: open /runs
+    C->>S: GET /v1/me
+    S-->>C: 401
+    C->>B: go to /sign-in?return=/runs
+    B->>C: email and password
+    C->>S: POST /auth/sign-in/email
+    S-->>C: session cookie
+    C->>C: check the return path
+    C->>B: go to /runs
+```
+
+- A later `401` of `/v1` does the same, from any page.
+- The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives Home.
+- After sign-in, sign-out or an accepted invitation, the console clears its query cache.
+
+### Start a run
+
+The workflow page builds a form from the JSON Schema of the workflow input. The form checks the input in the browser, and the server checks it again. The start button stops at the first click, so a double click starts one run. The answer of the server gives the run ID, and the console opens the page of the run.
+
+The usual validator of the form library compiles code at run time. The content security policy of the console refuses that code. So the console checks the input with a JSON Schema library that reads the schema without code generation.
+
+### Follow a run
+
+```mermaid
+stateDiagram-v2
+    [*] --> Poll: run unfinished
+    Poll --> Poll: answer, status unfinished
+    Poll --> Pause: quick answer without a change
+    Pause --> Poll: after 2 seconds
+    Poll --> Wait: request failed
+    Wait --> Poll: after 5 seconds
+    Poll --> [*]: run finished
+    Poll --> SignIn: 401
+```
+
+The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is unfinished. The server answers when the run waits or finishes, or after 30 seconds. So a change shows within a moment, without a reload. The lists refresh every 15 seconds while the tab is visible.
+
+### Errors and safe text
+
+| Answer | The console shows |
+| --- | --- |
+| `401` | the sign-in page, with the current page as the return path |
+| `403` | the names of the missing permissions from `details.missing` |
+| `404` | "Not found or not yours.", for each run |
+| `429` | one retry after `Retry-After`, then a message |
+| `5xx` | a message with the request ID |
+
+The console shows a run result and an error message as text in a `<pre>` element. A string stays as it is. Each other value becomes formatted JSON. HTML, a script or a link in a value stays text.
+
+### Build and tests
+
+Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright.
+
+## Conclusion
+
+The console is a thin client over the API. It signs a person in, starts a workflow from a form, and follows the run with a long poll. Go to the [web server](../web-server/README.md) for the API that it calls.

@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // The browser tests pass functions to `page.evaluate`, and those functions read the DOM.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/index.ts", "src/app/**/*.ts", "test/**/*.ts", "vite.config.ts"]
+}

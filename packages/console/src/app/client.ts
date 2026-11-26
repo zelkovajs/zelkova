@@ -1,0 +1,78 @@
+import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
+
+import { ApiError, createApiClient } from './api.js';
+import type { Me, RunPage, RunView, StartableWorkflow } from './api.js';
+import { isUnauthenticated } from './errors.js';
+
+/** The one API client of the console. */
+export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(input, init) });
+
+/** Lists refresh at this interval while the tab is visible. SPECS.md, section "Console". */
+export const LIST_REFRESH_MS = 15_000;
+
+let unauthorized: () => void = () => {};
+
+/** Sets the function that sends the person to sign-in. The router sets it at startup. */
+export function onUnauthorized(handler: () => void): void {
+  unauthorized = handler;
+}
+
+/** Sends the person to sign-in if the error is a `401` of `/v1`. Returns true in that case. */
+export function handleUnauthenticated(error: unknown): boolean {
+  if (!isUnauthenticated(error)) return false;
+  unauthorized();
+  return true;
+}
+
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    queryCache: new QueryCache({ onError: (error) => void handleUnauthenticated(error) }),
+    mutationCache: new MutationCache({ onError: (error) => void handleUnauthenticated(error) }),
+    defaultOptions: {
+      queries: {
+        // A 4xx answer does not change when the console asks again. The API client already retries a 429 once.
+        retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 1,
+        refetchOnWindowFocus: false,
+      },
+      mutations: { retry: false },
+    },
+  });
+}
+
+export const meQuery = queryOptions({
+  queryKey: ['me'],
+  queryFn: ({ signal }) => api.request<Me>('/v1/me', { signal }),
+  staleTime: 60_000,
+});
+
+export const workflowsQuery = queryOptions({
+  queryKey: ['workflows'],
+  queryFn: async ({ signal }) => (await api.request<{ items: StartableWorkflow[] }>('/v1/workflows', { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
+
+export function runsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/runs?${query.toString()}`;
+}
+
+export function recentRunsQuery(limit: number) {
+  return queryOptions({
+    queryKey: ['runs', 'recent', limit],
+    queryFn: ({ signal }) => api.request<RunPage>(runsPath(limit), { signal }),
+    refetchInterval: LIST_REFRESH_MS,
+  });
+}
+
+export function runPath(id: string, waitSeconds?: number): string {
+  const base = `/v1/runs/${encodeURIComponent(id)}`;
+  return waitSeconds === undefined ? base : `${base}?wait=${waitSeconds}`;
+}
+
+export function runQuery(id: string) {
+  return queryOptions({
+    queryKey: ['run', id],
+    queryFn: ({ signal }) => api.request<RunView>(runPath(id), { signal }),
+  });
+}

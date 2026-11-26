@@ -1,0 +1,265 @@
+import { chromium } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
+import type { Instance, Person } from './support/instance.js';
+
+// These tests drive the built console in Chromium with Playwright, against an
+// instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
+// Acceptance tests". Run `pnpm exec playwright install chromium` once on a new machine.
+
+const BROWSER_TIMEOUT_MS = 120_000;
+
+let consoleRoot: string;
+let instance: Instance;
+let browser: Browser;
+const contexts: BrowserContext[] = [];
+
+beforeAll(async () => {
+  consoleRoot = await buildConsole();
+  instance = await startInstance(consoleRoot);
+  browser = await chromium.launch();
+}, BROWSER_TIMEOUT_MS);
+
+afterAll(async () => {
+  for (const context of contexts) await context.close().catch(() => {});
+  await browser?.close();
+  await instance?.close();
+  if (consoleRoot !== undefined) await removeBuild(consoleRoot);
+}, BROWSER_TIMEOUT_MS);
+
+interface Tab {
+  page: Page;
+  /** Each console error except a failed response, and each failed page script, as text. */
+  problems: string[];
+  /** Each dialog that a script opened, for example with `alert`. */
+  dialogs: string[];
+}
+
+/** A new browser context without cookies, and one page in it. */
+async function newTab(): Promise<Tab> {
+  const context = await browser.newContext({ baseURL: instance.url });
+  contexts.push(context);
+  const page = await context.newPage();
+  const tab: Tab = { page, problems: [], dialogs: [] };
+  page.on('console', (message) => {
+    // Chromium logs each 4xx response, for example the expected 401 before sign-in. A
+    // refused script, a policy violation or a React error is a problem.
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) tab.problems.push(message.text());
+  });
+  page.on('pageerror', (error) => tab.problems.push(error.message));
+  page.on('dialog', (dialog) => {
+    tab.dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  return tab;
+}
+
+async function signIn(page: Page, person: Person): Promise<void> {
+  await page.getByLabel('Email').fill(person.email);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+/** Signs in from `/sign-in` and waits for Home. */
+async function signedIn(person: Person): Promise<Tab> {
+  const tab = await newTab();
+  await tab.page.goto('/sign-in');
+  await signIn(tab.page, person);
+  await tab.page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+  return tab;
+}
+
+/** Starts a run from the form of `monthly-sales-report`, and returns the run ID from the page URL. */
+async function startFromForm(page: Page): Promise<string> {
+  await page.goto('/workflows/monthly-sales-report');
+  await page.getByLabel(/month/i).fill('2026-10');
+  await page.getByRole('button', { name: 'Start' }).click();
+  await page.waitForURL(/\/runs\/run_/);
+  const id = new URL(page.url()).pathname.split('/').pop();
+  if (id === undefined) throw new Error('The page URL has no run ID.');
+  return decodeURIComponent(id);
+}
+
+function navLinks(page: Page) {
+  return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+}
+
+describe('console in the browser', () => {
+  it('invitation: Alice chooses a password on /invite/<token> and sees Home', async () => {
+    const { page, problems } = await newTab();
+    await page.goto(`/invite/${instance.alice.inviteToken}`);
+    await expect.poll(() => page.getByText('alice@example.com').count()).toBe(1);
+    await page.getByLabel('New password').fill(PASSWORD);
+    await page.getByLabel('Type the password again').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Accept and sign in' }).click();
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 1: a member signs in and sees Home, Workflows and Runs, and no administration pages', async () => {
+    const { page, problems } = await newTab();
+    await page.goto('/');
+    // Without a session, GET /v1/me answers 401, and the console goes to sign-in.
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs']);
+    const hrefs = await page.locator('a').evaluateAll((links) => links.map((link) => link.getAttribute('href') ?? ''));
+    expect(hrefs.filter((href) => href.startsWith('/admin') || href.startsWith('/owner'))).toEqual([]);
+
+    // Home lists the workflows that Bob may run.
+    await page.getByRole('link', { name: 'monthly-sales-report' }).waitFor();
+    expect(await page.getByRole('link', { name: 'payroll' }).count()).toBe(0);
+
+    await navLinks(page).getByText('Workflows').click();
+    await page.getByRole('heading', { name: 'Workflows', level: 1 }).waitFor();
+    await page.getByRole('link', { name: 'weekly-digest' }).waitFor();
+    expect(await page.getByText('Version 2').count()).toBe(1);
+
+    await navLinks(page).getByText('Runs').click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 8: a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await instance.start(id);
+    const script = '<script>alert(1)</script>';
+    await instance.succeed(id, script);
+
+    const result = page.locator('pre[aria-label="Result"]');
+    await expect.poll(() => result.textContent(), { timeout: 5_000 }).toBe(script);
+    expect(await page.locator('main script').count()).toBe(0);
+    expect(await page.evaluate(() => document.querySelectorAll('script:not([src])').length)).toBe(0);
+    expect(dialogs).toEqual([]);
+
+    // A JSON result with HTML in a value shows as formatted JSON text.
+    const second = await startFromForm(page);
+    await instance.start(second);
+    await instance.succeed(second, { summary: '<img src=x onerror="alert(2)">', link: 'https://example.com' });
+    await expect.poll(() => page.locator('pre[aria-label="Result"]').textContent(), { timeout: 5_000 }).toContain('"summary": "<img src=x');
+    expect(await page.locator('main img').count()).toBe(0);
+    expect(await page.locator('main a[href="https://example.com"]').count()).toBe(0);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 12: the starter watches a running run, and the change appears within a second without a reload', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await instance.start(id);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    const status = page.locator('[data-run-status]');
+    await expect.poll(() => status.getAttribute('data-run-status')).toBe('running');
+    // A reload would remove this mark.
+    await page.evaluate(() => {
+      (window as unknown as { mark: string }).mark = 'same page';
+    });
+    // The long poll is open now. The change comes from the server, not from a poll timer.
+    await page.waitForTimeout(500);
+
+    const changed = Date.now();
+    await instance.succeed(id, { draft: 'done' });
+    await status.and(page.locator('[data-run-status="succeeded"]')).waitFor({ timeout: 1_000 });
+    expect(Date.now() - changed).toBeLessThan(1_000);
+    expect(await page.evaluate(() => (window as unknown as { mark?: string }).mark)).toBe('same page');
+    expect(await page.locator('pre[aria-label="Result"]').textContent()).toContain('"draft": "done"');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a double click on Start starts one run', async () => {
+    const { page } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    await page.goto('/workflows/monthly-sales-report');
+    await page.getByLabel(/month/i).fill('2026-11');
+    await page.getByRole('button', { name: 'Start' }).dblclick();
+    await page.waitForURL(/\/runs\/run_/);
+    await page.waitForTimeout(300);
+    expect(instance.executor.enqueued.length).toBe(before + 1);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('the form checks the input in the browser before it sends it', async () => {
+    const { page } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    await page.goto('/workflows/monthly-sales-report');
+    await page.getByLabel(/month/i).fill('October');
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.getByText(/does not match pattern/i).first().waitFor();
+    expect(new URL(page.url()).pathname).toBe('/workflows/monthly-sales-report');
+    expect(instance.executor.enqueued.length).toBe(before);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('404: Bob opens a run of Alice by URL and sees "Not found or not yours", as for a run that does not exist', async () => {
+    const cookie = await instance.sessionCookie(instance.alice);
+    const response = await fetch(`${instance.url}/v1/workflows/weekly-digest/runs`, {
+      method: 'POST',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ input: {} }),
+    });
+    expect(response.status).toBe(202);
+    const { id } = (await response.json()) as { id: string };
+
+    const { page } = await signedIn(instance.bob);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await page.getByText('Not found or not yours.').waitFor();
+    await page.goto('/runs/run_01JZZZZZZZZZZZZZZZZZZZZZZZ');
+    await page.getByText('Not found or not yours.').waitFor();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('401: after the session ends, the next request goes to sign-in, and sign-in returns to the same page', async () => {
+    const { page } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await page.getByRole('heading', { name: /^Run / }).waitFor();
+    await instance.pg.query('delete from auth_sessions');
+
+    await navLinks(page).getByText('Runs').click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    expect(new URL(page.url()).searchParams.get('return')).toBe('/runs');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/runs');
+    await page.getByRole('link', { name: id }).waitFor();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a return parameter that points outside the console is ignored, and the person goes to Home', async () => {
+    for (const target of ['https://evil.example/', '//evil.example/x', '/v1/me']) {
+      const { page } = await newTab();
+      await page.goto(`/sign-in?return=${encodeURIComponent(target)}`);
+      await signIn(page, instance.bob);
+      await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+      expect(new URL(page.url()).origin).toBe(instance.url);
+      expect(new URL(page.url()).pathname).toBe('/');
+    }
+  }, BROWSER_TIMEOUT_MS);
+
+  it('403: a start without the permission names the missing permission', async () => {
+    const { page } = await signedIn(instance.bob);
+    await page.goto('/workflows/weekly-digest');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    await instance.pg.query(`delete from role_assignments where account_id = $1`, [instance.bob.id]);
+    try {
+      await page.getByRole('button', { name: 'Start' }).click();
+      await page.getByText('This needs a permission that you do not have: reports:run.').waitFor();
+    } finally {
+      await instance.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [
+        instance.bob.id,
+        instance.alice.id,
+      ]);
+    }
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a wrong password shows a message and keeps the person on sign-in', async () => {
+    const { page } = await newTab();
+    await page.goto('/sign-in');
+    await page.getByLabel('Email').fill(instance.bob.email);
+    await page.getByLabel('Password').fill('not the password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByText('The email or the password is not correct.').waitFor();
+    expect(new URL(page.url()).pathname).toBe('/sign-in');
+  }, BROWSER_TIMEOUT_MS);
+});
