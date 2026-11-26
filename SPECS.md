@@ -3112,6 +3112,7 @@ export interface TestingModule {
   toolCalls(run?: TestRun): Array<{ tool: string; input: unknown; byModel: boolean; outcome: string }>;
   modelCalls(run?: TestRun): Array<{ model: string; request: ModelRequest }>;
   logs(filter?: { kind?: LogKind[]; run?: TestRun }): Promise<LogEntry[]>;
+  run(id: RunId): TestRun;              // the test run of a run ID, for example ctx.runId inside a step
   close(): Promise<void>;
 }
 
@@ -3143,7 +3144,8 @@ export function recordedLlm(options: { file: string; record?: ModelAdapter; mode
 
 export function storageAdapterConformance(make: () => Promise<FileAdapter>): void;
 export function databaseAdapterConformance(make: () => Promise<DataAdapter>, sample: { read: [string, unknown]; missing: [string, unknown] }): void;
-export function modelAdapterConformance(make: () => Promise<ModelAdapter>): void;
+/** `fake` is the in-process fake of the vendor API that the adapter calls. The suite tells it what to answer. */
+export function modelAdapterConformance(make: () => Promise<ModelAdapter>, fake: ModelAdapterFake): void;
 ```
 
 ### 3. Data
@@ -3166,7 +3168,7 @@ DBOS runs on the same embedded database, reached through PGlite's socket server,
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
-**Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
+**Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
 
 **Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 

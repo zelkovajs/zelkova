@@ -74,6 +74,7 @@ The top-level features of the core:
 - [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
+- [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock.
 
 ## Description
 
@@ -137,7 +138,7 @@ The [application module](./application/README.md) starts each part in the order 
 
 ### Tests
 
-The automated tests use an embedded PostgreSQL in memory. They never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory.
+The automated tests use an embedded PostgreSQL in memory. They never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
 
 ## Conclusion
 

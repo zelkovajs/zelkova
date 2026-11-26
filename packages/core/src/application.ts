@@ -68,6 +68,8 @@ export interface CreateOptions {
   cwd?: string;
   /** The default is `process.env`. */
   env?: Environment;
+  /** The values of a configuration file, in place of `zelkova.config.ts`. The testing module gives them. */
+  config?: Record<string, unknown>;
   /** The store connection. The default connects to `ZELKOVA_DATABASE_URL`. A test gives an embedded PostgreSQL. */
   connection?: StoreConnection;
   /** The default reads the master key settings from the environment. */
@@ -123,7 +125,7 @@ export const Zelkova = {
     const out = options.out ?? standardOutput;
 
     // Step 1.
-    const config = await loadConfig({ cwd, env });
+    const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
     const access = storeAccess(config, env, options);
 
     // Steps 2 and 3.

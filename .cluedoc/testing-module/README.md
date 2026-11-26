@@ -1,0 +1,115 @@
+---
+title: Testing module
+sources:
+  - packages/testing/src/
+  - packages/testing/test/
+  - packages/runtime/src/memory-executor.ts  # the list of executions and their watchers
+  - packages/core/src/config.ts               # configuration values in place of the file
+  - SPECS.md  # section "Testing module"
+  - docs/decisions/0001-dbos-on-pglite.md
+---
+
+# Testing module
+
+```mermaid
+flowchart LR
+    test["Test"]
+    tm["Testing module"]
+    subgraph app["Real application in the test process"]
+        router["Router"]
+        access["Access management"]
+        engine["In-memory engine"]
+        tools["Tools and operation proxy"]
+        llm["LLM provider"]
+    end
+    db[("Embedded PostgreSQL")]
+    clock["Test clock"]
+    fakes["Fake contexts"]
+    model["Scripted model"]
+
+    test -->|"start, advance, restart"| tm
+    tm -->|"test caller, request"| router
+    router --> access
+    router --> engine
+    engine --> tools
+    tools --> fakes
+    engine --> llm
+    llm --> model
+    tm -->|"drive until each run waits or ends"| engine
+    tm --> clock
+    clock -.->|"time for each module"| app
+    app --> db
+```
+
+## Abstract
+
+The testing module starts a real Zelkova application inside a test. It replaces only the edges: the data contexts, the models, the clock and the caller. So a test shows the same steps, retries and permission checks as production.
+
+## Introduction
+
+A workflow test must not need a database server or a model vendor. It must also be deterministic, so a test must control time and the order of events. The testing module gives each test its own embedded PostgreSQL with every migration, and its own test clock.
+
+A decision record states that the durable engine does not run on the embedded database. So the runs execute on the in-memory engine of the runtime. The tables of Zelkova still use the embedded database.
+
+## Related Work
+
+- [Application and command line](../application/README.md) — the testing module starts the application with the same startup steps as production.
+- [Workflow runs](../workflow-runs/README.md) — the in-memory engine and the step rules that a test exercises.
+- [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
+- [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in this package.
+
+## Description
+
+### Start of a testing module
+
+The testing module does these steps for each new module:
+
+1. It makes an application module from the workflows, tools, contexts and models of the test.
+2. It makes one role for each declared permission. If the test gives roles, the real startup checks run on those roles first.
+3. It creates a new embedded PostgreSQL, and applies every migration.
+4. It starts the application with the test clock, the in-memory engine and no console.
+
+The configuration of the test takes the place of the configuration file. The testing module sets the instance limit to 100 runs, and the logger writes each entry at once.
+
+### The drive of the runs
+
+Nothing runs in the background. Each action of the test drives the affected runs forward, and then returns. The drive ends when each run that executes waits in a sleep, or when no run executes.
+
+```mermaid
+flowchart TD
+    a["Action of the test"] --> s["Settle: wait until each executing run sleeps or ends"]
+    s --> q{"A timer is due, or a run sleeps?"}
+    q -- "yes" --> f["Fire the first timer, in time order"]
+    f --> s
+    q -- "no" --> r["Read each run record again"] --> e["Return to the test"]
+```
+
+In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout or a run timeout fires only when the test advances the clock. The jitter of each backoff is zero, so a test knows each delay.
+
+### Test callers
+
+A test caller becomes a real account. The account gets the roles of its permissions, so it holds exactly those permissions. The caller can arrive through a session, a client grant, a chat adapter or service credentials. A caller name that the test gives again acts as the same account.
+
+### Fakes and scripted models
+
+- A fake context has the name, the schemas, the permissions and the effects of the real context. Only the bodies come from the test. An operation without a body fails as internal, and the error names the operation.
+- A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
+- A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
+
+### What a test can read
+
+| Reader | Content |
+| --- | --- |
+| Step calls | How often the function of each step ran |
+| Tool calls | Each tool call, with its input and its outcome |
+| Model calls | Each request that a model received |
+| Logs | The log entries in the database, with their data decrypted |
+| Run | The status, the result and the error of each run |
+
+A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps.
+
+## Conclusion
+
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 2 adds the answers to waits, cancellation and the file context.

@@ -118,7 +118,7 @@ sequenceDiagram
 
 ### The engine and the tests
 
-The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form.
+The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
 
 ```
  run wrapper (all of Zelkova's run rules)

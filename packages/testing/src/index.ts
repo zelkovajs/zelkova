@@ -1,2 +1,10 @@
 export * from './database.js';
 export * from './model.js';
+export { TestClock } from './clock.js';
+export { failTimes, fakeContext, isFakeContext } from './fakes.js';
+export type { FakeContext } from './fakes.js';
+export { pgliteConnection } from './pglite.js';
+export { scriptedLlm } from './scripted.js';
+export type { ScriptedTurn } from './scripted.js';
+export { VITEST_METADATA_HINT, createTestingModule } from './testing-module.js';
+export type { TestCaller, TestRun, TestingModule, TestingOptions } from './testing-module.js';
