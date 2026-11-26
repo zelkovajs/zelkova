@@ -134,7 +134,7 @@ describe('Logger', () => {
       await settle();
     }
     await vi.waitFor(async () => expect(await countLogs(store)).toBe(500));
-    expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0 });
+    expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0, lastWriteError: null });
     const names = (await readLogs(store)).map((row) => row.name);
     expect(names).toEqual(Array.from({ length: 500 }, (_, i) => `step-${i}`));
   });
@@ -147,7 +147,7 @@ describe('Logger', () => {
 
     for (let i = 0; i < 150; i += 1) logger.write(step(i));
 
-    expect(logger.health()).toEqual({ status: 'degraded', buffered: 100, droppedLast5m: 50 });
+    expect(logger.health()).toEqual({ status: 'degraded', buffered: 100, droppedLast5m: 50, lastWriteError: null });
     // The warning goes out at most once a minute.
     const warnings = harness.lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line['level'] === 'warn');
     expect(warnings).toHaveLength(1);
@@ -160,7 +160,33 @@ describe('Logger', () => {
     // The drops stay in the count for 5 minutes.
     expect(logger.health().status).toBe('degraded');
     clock.advance(5 * 60_000);
-    expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0 });
+    expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0, lastWriteError: null });
+  });
+
+  it('core contracts acceptance 10: a failed write of the logs table shows on health until a later write succeeds', async () => {
+    const clock = manualClock();
+    harness = await newLoggerHarness({ clock, settings: { stdout: false } });
+    const { pg, store, logger } = harness;
+    // The `logs` table is unavailable.
+    await pg.exec('alter table logs rename to logs_away');
+
+    // A step completes. `write` does not throw, so the step and its run still succeed.
+    expect(logger.write(step(1))).toBeUndefined();
+    await expect(logger.flush()).rejects.toThrow();
+
+    expect(logger.health()).toEqual({
+      status: 'degraded',
+      buffered: 1,
+      droppedLast5m: 0,
+      lastWriteError: { at: '2026-11-26T00:00:00.000Z', error: '42P01' },
+    });
+
+    // The table comes back. The next batch insert succeeds and clears the failure.
+    await pg.exec('alter table logs_away rename to logs');
+    clock.advance(1_000);
+    await logger.flush();
+    expect(await countLogs(store)).toBe(1);
+    expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0, lastWriteError: null });
   });
 
   it('acceptance 6: a normal shutdown writes the buffered entries', async () => {

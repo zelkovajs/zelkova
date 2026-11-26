@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
 import { ZelkovaError, createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, LogEntry, Timer } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, LogEntry, Timer, Timestamp } from '@zelkovajs/contracts';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '@zelkovajs/store';
 
 import { prepareEntry } from './entry.js';
@@ -35,6 +35,16 @@ export interface LoggerHealth {
   status: 'ok' | 'degraded';
   buffered: number;
   droppedLast5m: number;
+  /** The last failed batch insert. A later batch insert that succeeds sets it back to `null`. */
+  lastWriteError: LoggerWriteError | null;
+}
+
+/** A failed batch insert of best-effort entries. */
+export interface LoggerWriteError {
+  /** The time of the failure, from the clock of the logger. */
+  at: Timestamp;
+  /** The error code or the error name. The message can hold organization data, so health omits it. */
+  error: string;
 }
 
 /** A logger that `createLogger` started. */
@@ -134,6 +144,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
   let lastWarningAt = Number.NEGATIVE_INFINITY;
   let linesLostSinceWarning = 0;
   let lastLineWarningAt = Number.NEGATIVE_INFINITY;
+  let lastWriteError: LoggerWriteError | null = null;
 
   // Each batch insert and each check of the pending lines runs alone, in order.
   let chain: Promise<unknown> = Promise.resolve();
@@ -229,10 +240,14 @@ export function createLogger(options: LoggerOptions): RunningLogger {
           kept.push(item);
           rows.push({ ...item.row, data_enc: dataEnc ?? null });
         });
-        if (rows.length > 0) await db.insertInto('logs').values(rows).execute();
+        if (rows.length > 0) {
+          await db.insertInto('logs').values(rows).execute();
+          lastWriteError = null;
+        }
         inflight -= batch.length;
       } catch (error) {
         inflight -= batch.length;
+        lastWriteError = { at: clock.now().toISOString(), error: errorName(error) };
         buffer = [...kept, ...buffer];
         dropOverflow(0);
         throw error;
@@ -378,8 +393,8 @@ export function createLogger(options: LoggerOptions): RunningLogger {
       while (drops.length > 0 && now - (drops[0]?.at ?? now) >= DROP_WINDOW_MS) drops.shift();
       const droppedLast5m = drops.reduce((sum, drop) => sum + drop.count, 0);
       const buffered = buffer.length + inflight;
-      const degraded = buffered > settings.bufferMax / 2 || droppedLast5m > 0;
-      return { status: degraded ? 'degraded' : 'ok', buffered, droppedLast5m };
+      const degraded = buffered > settings.bufferMax / 2 || droppedLast5m > 0 || lastWriteError !== null;
+      return { status: degraded ? 'degraded' : 'ok', buffered, droppedLast5m, lastWriteError };
     },
 
     async close() {
