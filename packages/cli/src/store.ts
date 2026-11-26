@@ -54,7 +54,13 @@ export async function withIdentity<T>(
     nodeEnv: context.env['NODE_ENV'],
     out,
   });
-  const logger = createLogger({ store, settings: { ...config.values.logs, stdout: false }, out });
+  let logger;
+  try {
+    logger = createLogger({ store, settings: { ...config.values.logs, stdout: false }, out });
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
   store.attachLogger(logger);
   try {
     const identity = await createIdentity({

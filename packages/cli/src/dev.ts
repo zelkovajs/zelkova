@@ -164,7 +164,13 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
     if (current === null || current.exitCode !== null || current.signalCode !== null) return;
     await new Promise<void>((done) => {
       current.once('exit', () => done());
-      current.kill('SIGTERM');
+      // The child leads its own process group. A negative PID signals the whole group,
+      // so a subprocess of the application stops as well.
+      try {
+        process.kill(-current.pid!, 'SIGTERM');
+      } catch {
+        current.kill('SIGTERM');
+      }
     });
   };
   const restart = (): void => {
@@ -198,8 +204,15 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
     timer = setTimeout(restart, 100);
   };
   watchers.push(watch(resolve(context.cwd, src), { recursive: true }, onChange));
+  // The directory watch also sees a configuration file that appears after startup.
   const configFile = resolve(context.cwd, context.env['ZELKOVA_CONFIG'] || 'zelkova.config.ts');
-  if (existsSync(configFile)) watchers.push(watch(configFile, onChange));
+  if (existsSync(dirname(configFile))) {
+    watchers.push(
+      watch(dirname(configFile), (_event, name) => {
+        if (name !== null && resolve(dirname(configFile), name) === configFile) onChange();
+      }),
+    );
+  }
   restart();
 
   return new Promise<number>((done) => {
