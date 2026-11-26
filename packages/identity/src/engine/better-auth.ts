@@ -1,0 +1,255 @@
+import { betterAuth } from 'better-auth';
+import type { BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
+import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api';
+import { setSessionCookie } from 'better-auth/cookies';
+import type { Kysely } from 'kysely';
+
+import { ZelkovaError } from '@zelkovajs/contracts';
+import type { AccountId } from '@zelkovajs/contracts';
+
+import { normalizeEmail } from '../accounts.js';
+import type { IdentityDeps } from '../deps.js';
+import { completeInvitation, findOpenInvitation } from '../invitations.js';
+import { PASSWORD_MAX_LENGTH } from '../settings.js';
+import type { SignInLimit } from '../sign-in-limit.js';
+import { authIdGenerator } from './ids.js';
+import type { AuthEngine } from './port.js';
+
+/** Better Auth serves the paths under this base path. */
+export const AUTH_BASE_PATH = '/auth';
+
+/**
+ * The paths under `/auth` that milestone 1 serves, with their methods. The handler
+ * refuses each other path of Better Auth with 404, so no endpoint of Better Auth can
+ * change an account outside the rules of identity. A later milestone adds a path when
+ * it builds the feature behind it.
+ */
+const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
+  { pattern: /^\/sign-in\/email$/, methods: ['POST'] },
+  { pattern: /^\/sign-out$/, methods: ['POST'] },
+  { pattern: /^\/get-session$/, methods: ['GET'] },
+  { pattern: /^\/invite\/[A-Za-z0-9_-]+$/, methods: ['GET', 'POST'] },
+];
+
+export interface BetterAuthEngineOptions {
+  deps: IdentityDeps;
+  /** The value of the stored secret `identity.auth-secret`. */
+  secret: string;
+  signInLimit: SignInLimit;
+}
+
+/**
+ * The options of Better Auth that SPECS.md requires: no public sign-up, no cookie
+ * cache, IDs from Zelkova's generator, the `auth_` tables, and the session rules.
+ * `202611260210_identity_auth-tables` holds the schema that the generator of
+ * Better Auth produces for these options.
+ */
+export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthOptions {
+  const { deps, secret } = options;
+  const { settings } = deps;
+  return {
+    appName: 'Zelkova',
+    baseURL: settings.publicUrl,
+    basePath: AUTH_BASE_PATH,
+    secret,
+    // Better Auth gets the Kysely instance of the system store. The `db` type of
+    // Better Auth takes any schema.
+    database: { db: deps.store.db as unknown as Kysely<never>, type: 'postgres' },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,
+      minPasswordLength: settings.passwordMinLength,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
+    },
+    user: {
+      modelName: 'auth_users',
+      fields: { emailVerified: 'email_verified', createdAt: 'created_at', updatedAt: 'updated_at' },
+    },
+    session: {
+      modelName: 'auth_sessions',
+      fields: {
+        expiresAt: 'expires_at',
+        createdAt: 'created_at',
+        updatedAt: 'updated_at',
+        ipAddress: 'ip_address',
+        userAgent: 'user_agent',
+        userId: 'user_id',
+      },
+      expiresIn: Math.floor(settings.sessionLifetimeMs / 1_000),
+      updateAge: Math.floor(settings.sessionExtendAfterMs / 1_000),
+      // Each request reads the session row, so a suspension applies at once.
+      cookieCache: { enabled: false },
+    },
+    account: {
+      modelName: 'auth_credentials',
+      fields: {
+        accountId: 'account_id',
+        providerId: 'provider_id',
+        userId: 'user_id',
+        accessToken: 'access_token',
+        refreshToken: 'refresh_token',
+        idToken: 'id_token',
+        accessTokenExpiresAt: 'access_token_expires_at',
+        refreshTokenExpiresAt: 'refresh_token_expires_at',
+        createdAt: 'created_at',
+        updatedAt: 'updated_at',
+      },
+      accountLinking: { enabled: false },
+    },
+    verification: {
+      modelName: 'auth_verifications',
+      fields: { expiresAt: 'expires_at', createdAt: 'created_at', updatedAt: 'updated_at' },
+    },
+    advanced: {
+      useSecureCookies: true,
+      defaultCookieAttributes: { httpOnly: true, secure: true, sameSite: 'lax' },
+      database: { generateId: authIdGenerator(deps.clock) },
+    },
+    // The rate limit of Better Auth counts each request for one IP address in memory.
+    // Identity applies the rule of SPECS.md instead: failed sign-ins for one email.
+    rateLimit: { enabled: false },
+    telemetry: { enabled: false },
+    logger: { level: 'error' },
+  };
+}
+
+/** Better Auth with the options above and the plugin of identity. */
+export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEngine {
+  const auth = betterAuth({ ...betterAuthOptions(options), plugins: [zelkovaPlugin(options)] });
+  return {
+    async handler(request) {
+      const url = new URL(request.url);
+      const path = url.pathname.startsWith(`${AUTH_BASE_PATH}/`) ? url.pathname.slice(AUTH_BASE_PATH.length) : null;
+      const served = path !== null && SERVED.some((s) => s.pattern.test(path) && s.methods.includes(request.method));
+      if (!served) {
+        return Response.json({ code: 'not_found', message: 'Not found.' }, { status: 404 });
+      }
+      return auth.handler(request);
+    },
+
+    async sessionAccount(headers) {
+      const result = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
+      return result === null ? null : (result.user.id as AccountId);
+    },
+  };
+}
+
+/** Turns a `ZelkovaError` into the error of Better Auth, so the handler answers with its status. */
+function toApiError(error: unknown): unknown {
+  if (!(error instanceof ZelkovaError)) return error;
+  const status = {
+    invalid_input: 'BAD_REQUEST',
+    not_found: 'NOT_FOUND',
+    rate_limited: 'TOO_MANY_REQUESTS',
+  } as const;
+  const mapped = status[error.code as keyof typeof status];
+  if (mapped === undefined) return error;
+  return new APIError(mapped, { code: error.code, message: error.message });
+}
+
+/**
+ * The plugin of identity: the invitation endpoints and the limit of failed sign-ins.
+ *
+ * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
+ * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a session.
+ */
+function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
+  const { deps, signInLimit } = options;
+  const { settings } = deps;
+
+  const tokenOf = (params: unknown): string => {
+    const token = (params as { token?: unknown } | undefined)?.token;
+    return typeof token === 'string' ? token : '';
+  };
+
+  return {
+    id: 'zelkova-identity',
+    endpoints: {
+      zelkovaInvitation: createAuthEndpoint('/invite/:token', { method: 'GET' }, async (ctx) => {
+        try {
+          const invitation = await findOpenInvitation(deps, tokenOf(ctx.params));
+          return ctx.json({ email: invitation.email, displayName: invitation.displayName, expiresAt: invitation.expiresAt });
+        } catch (error) {
+          throw toApiError(error);
+        }
+      }),
+
+      zelkovaAcceptInvitation: createAuthEndpoint('/invite/:token', { method: 'POST' }, async (ctx) => {
+        try {
+          const invitation = await findOpenInvitation(deps, tokenOf(ctx.params));
+          const password = (ctx.body as { password?: unknown } | undefined)?.password;
+          if (typeof password !== 'string' || password.length < settings.passwordMinLength || password.length > PASSWORD_MAX_LENGTH) {
+            throw new ZelkovaError(
+              'invalid_input',
+              `The password must have ${settings.passwordMinLength} to ${PASSWORD_MAX_LENGTH} characters.`,
+              { field: 'password', minLength: settings.passwordMinLength },
+            );
+          }
+          const adapter = ctx.context.internalAdapter;
+          const hash = await ctx.context.password.hash(password);
+
+          // Step 3 of the invitation flow. If a request stopped after the user row, the
+          // next request finds that row and finishes the job.
+          let user = await adapter.findUserById(invitation.accountId);
+          if (user === null) {
+            user = await adapter.createUser({
+              id: invitation.accountId,
+              email: invitation.email,
+              name: invitation.displayName,
+              emailVerified: true,
+            }, { method: 'invitation' });
+          }
+          const credential = (await adapter.findAccounts(user.id)).find((a) => a.providerId === 'credential');
+          if (credential === undefined) {
+            await adapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: hash });
+          } else {
+            await adapter.updatePassword(user.id, hash);
+          }
+          await completeInvitation(deps, invitation);
+
+          // Step 4: a session starts.
+          const session = await adapter.createSession(user.id, false);
+          await setSessionCookie(ctx, { session, user });
+          return ctx.json({ accountId: invitation.accountId });
+        } catch (error) {
+          throw toApiError(error);
+        }
+      }),
+    },
+
+    hooks: {
+      before: [
+        {
+          matcher: (ctx) => ctx.path === '/sign-in/email',
+          handler: createAuthMiddleware(async (ctx) => {
+            const email = emailOf(ctx.body);
+            if (email === null) return;
+            const until = await signInLimit.lockedUntil(email);
+            if (until !== null) {
+              throw new APIError('TOO_MANY_REQUESTS', {
+                code: 'rate_limited',
+                message: 'Too many failed sign-ins for this email. Try again later.',
+              });
+            }
+          }),
+        },
+      ],
+      after: [
+        {
+          matcher: (ctx) => ctx.path === '/sign-in/email',
+          handler: createAuthMiddleware(async (ctx) => {
+            const returned: unknown = ctx.context.returned;
+            if (!isAPIError(returned) || returned.statusCode !== 401) return;
+            const email = emailOf(ctx.body);
+            if (email !== null) await signInLimit.recordFailure(email);
+          }),
+        },
+      ],
+    },
+  };
+}
+
+function emailOf(body: unknown): string | null {
+  const email = (body as { email?: unknown } | undefined)?.email;
+  return typeof email === 'string' && email.trim() !== '' ? normalizeEmail(email) : null;
+}

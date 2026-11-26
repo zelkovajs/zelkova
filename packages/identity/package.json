@@ -1,0 +1,30 @@
+{
+  "name": "@zelkovajs/identity",
+  "version": "0.1.0-dev",
+  "description": "The identity module of Zelkova: accounts, invitations, sign-in, sessions and roles.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "better-auth": "1.7.28",
+    "kysely": "0.29.9",
+    "ulid": "3.0.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0"
+  }
+}
