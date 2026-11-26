@@ -1,0 +1,172 @@
+import { z } from 'zod';
+
+import { ZelkovaError, isPermission, isValidName, parseDuration } from '@zelkovajs/contracts';
+import type { Permission } from '@zelkovajs/contracts';
+import type { DeclaredPermissions } from '@zelkovajs/access';
+
+import { standardOutput, writeLine } from './output.js';
+import type { OutputLine } from './output.js';
+import { workflowOptionsOf } from './workflow.js';
+import type { WorkflowClass } from './workflow.js';
+
+/** One workflow after the startup checks. */
+export interface WorkflowDefinition {
+  name: string;
+  description: string;
+  version: number;
+  permissions: readonly Permission[];
+  input: z.ZodType;
+  output: z.ZodType | undefined;
+  /** The input schema as JSON Schema, made once at startup. */
+  inputSchema: object;
+  /** The run timeout in milliseconds, or `undefined` for `runtime.defaultRunTimeout`. */
+  timeoutMs: number | undefined;
+  /** The retention in milliseconds, or `undefined` for `runtime.defaultRetention`. */
+  retentionMs: number | undefined;
+  concurrency: number | undefined;
+  autoApprove: readonly string[];
+  /** The class. The executor creates an instance of it for each run. */
+  target: WorkflowClass;
+}
+
+/** The workflows of the application, by name. */
+export interface WorkflowRegistry {
+  get(name: string): WorkflowDefinition | undefined;
+  all(): readonly WorkflowDefinition[];
+  /** The permissions that the workflows declare, for access management. */
+  declared(): DeclaredPermissions;
+}
+
+export interface DefineWorkflowsOptions {
+  /**
+   * The name of each tool in the tools registry. If it is set, each `autoApprove`
+   * entry must name one of the tools. The tools module (issue #16) supplies the names.
+   */
+  tools?: ReadonlySet<string>;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+/**
+ * Runs the startup checks of SPECS.md, section "Router and runs", part "4. Behavior",
+ * on each workflow class, and returns the registry.
+ * @throws {ZelkovaError} with the code `invalid_input` if a check finds a problem.
+ *   `details.problems` lists each problem. The instance then does not start.
+ */
+export function defineWorkflows(classes: readonly WorkflowClass[], options: DefineWorkflowsOptions = {}): WorkflowRegistry {
+  const out = options.out ?? standardOutput;
+  const problems: string[] = [];
+  const byName = new Map<string, WorkflowDefinition>();
+
+  for (const target of classes) {
+    const opts = workflowOptionsOf(target);
+    if (opts === undefined) {
+      problems.push(`The class "${target.name}" has no @Workflow decorator.`);
+      continue;
+    }
+    const label = typeof opts.name === 'string' ? `The workflow "${opts.name}"` : `The workflow of the class "${target.name}"`;
+    const before = problems.length;
+
+    if (typeof opts.name !== 'string' || !isValidName(opts.name)) {
+      problems.push(`${label} has a name that does not match ^[a-z][a-z0-9_-]{0,62}$.`);
+    } else if (byName.has(opts.name)) {
+      problems.push(`Two workflows have the name "${opts.name}".`);
+    }
+    if (typeof opts.description !== 'string' || opts.description.trim() === '') {
+      problems.push(`${label} has no description.`);
+    }
+    if (!Number.isSafeInteger(opts.version) || opts.version < 1) {
+      problems.push(`${label} has the version ${String(opts.version)}. A version must be a positive integer.`);
+    }
+    const permissions = Array.isArray(opts.permissions) ? opts.permissions : [];
+    if (!Array.isArray(opts.permissions)) problems.push(`${label} has no permissions list.`);
+    for (const permission of permissions) {
+      if (typeof permission !== 'string' || !isPermission(permission)) {
+        problems.push(`${label} declares the permission "${String(permission)}", which is not <namespace>:<action>.`);
+      }
+    }
+
+    let inputSchema: object = {};
+    if (!isZodSchema(opts.input)) {
+      problems.push(`${label} has an input that is not a zod schema.`);
+    } else {
+      try {
+        inputSchema = z.toJSONSchema(opts.input, { io: 'input' });
+      } catch (error) {
+        problems.push(`${label} has an input schema that JSON Schema cannot express: ${(error as Error).message}`);
+      }
+    }
+    if (opts.output !== undefined && !isZodSchema(opts.output)) {
+      problems.push(`${label} has an output that is not a zod schema.`);
+    }
+
+    const timeoutMs = durationOf(problems, label, 'timeout', opts.timeout);
+    const retentionMs = durationOf(problems, label, 'retention', opts.retention);
+    if (opts.concurrency !== undefined && (!Number.isSafeInteger(opts.concurrency) || opts.concurrency < 1)) {
+      problems.push(`${label} has the concurrency ${String(opts.concurrency)}. It must be a whole number of 1 or more.`);
+    }
+    const autoApprove = opts.autoApprove ?? [];
+    if (options.tools !== undefined) {
+      for (const tool of autoApprove) {
+        if (!options.tools.has(tool)) problems.push(`${label} auto-approves the tool "${tool}", which the tools registry does not have.`);
+      }
+    }
+
+    if (problems.length > before) continue;
+    byName.set(opts.name, {
+      name: opts.name,
+      description: opts.description,
+      version: opts.version,
+      permissions: [...permissions],
+      input: opts.input,
+      output: opts.output,
+      inputSchema,
+      timeoutMs,
+      retentionMs,
+      concurrency: opts.concurrency,
+      autoApprove: [...autoApprove],
+      target,
+    });
+  }
+
+  if (problems.length > 0) {
+    throw new ZelkovaError('invalid_input', `The workflows have problems:\n- ${problems.join('\n- ')}`, { problems });
+  }
+  for (const workflow of byName.values()) {
+    for (const tool of workflow.autoApprove) {
+      writeLine(out, 'info', 'A workflow exempts a tool from approval.', { workflow: workflow.name, tool });
+    }
+  }
+
+  const all = [...byName.values()];
+  const declared = new Map<Permission, string[]>();
+  for (const workflow of all) {
+    for (const permission of workflow.permissions) {
+      const users = declared.get(permission) ?? [];
+      users.push(`workflow:${workflow.name}`);
+      declared.set(permission, users);
+    }
+  }
+
+  return {
+    get: (name) => byName.get(name),
+    all: () => all,
+    declared: () => ({ all: () => declared }),
+  };
+}
+
+function isZodSchema(value: unknown): value is z.ZodType {
+  return typeof value === 'object' && value !== null && '_zod' in value && typeof (value as z.ZodType).safeParse === 'function';
+}
+
+function durationOf(problems: string[], label: string, field: string, value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  try {
+    const ms = parseDuration(value);
+    if (ms >= 1) return ms;
+  } catch {
+    // The problem below reports the value.
+  }
+  problems.push(`${label} has the ${field} "${String(value)}", which is not a duration longer than 0ms.`);
+  return undefined;
+}

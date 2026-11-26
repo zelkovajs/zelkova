@@ -108,6 +108,34 @@ importers:
         specifier: 0.6.0
         version: 0.6.0
 
+  packages/runtime:
+    dependencies:
+      '@zelkovajs/access':
+        specifier: workspace:*
+        version: link:../access
+      '@zelkovajs/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@zelkovajs/logger':
+        specifier: workspace:*
+        version: link:../logger
+      '@zelkovajs/store':
+        specifier: workspace:*
+        version: link:../store
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@zelkovajs/identity':
+        specifier: workspace:*
+        version: link:../identity
+
   packages/store:
     dependencies:
       '@zelkovajs/contracts':

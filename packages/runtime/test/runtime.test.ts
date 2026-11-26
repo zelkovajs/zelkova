@@ -1,0 +1,388 @@
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
+import type { RunId } from '@zelkovajs/contracts';
+
+import { rejection } from '../../access/test/support/fakes.js';
+import { LIST_LIMIT_MAX } from '../src/index.js';
+import type { RunStatus } from '../src/index.js';
+import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
+import type { Harness } from './support/harness.js';
+
+const ids = createIdGenerator(systemClock);
+
+let harness: Harness | undefined;
+
+afterEach(async () => {
+  await harness?.close();
+  harness = undefined;
+});
+
+async function start(options: Parameters<typeof newHarness>[0] = {}): Promise<Harness> {
+  harness = await newHarness(options);
+  return harness;
+}
+
+/** Runs `fn` in a permission scope, as an entry point does for each request. */
+function scoped<T>(h: Harness, fn: () => Promise<T>): Promise<T> {
+  return h.access.scope(fn);
+}
+
+async function count(h: Harness, table: string): Promise<number> {
+  const { rows } = await h.pg.query<{ n: number }>(`select count(*)::int as n from ${table}`);
+  return rows[0]?.n ?? 0;
+}
+
+describe('router.submit', () => {
+  it('acceptance 1: refuses a caller without reports:run, and records no run', async () => {
+    const h = await start();
+    const bob = sessionCaller(h.bob);
+
+    const error = await scoped(h, () => rejection(h.runtime.router.submit(request(bob, 'monthly-sales-report', { month: '2026-10' }))));
+
+    expect(error.code).toBe('permission_denied');
+    expect(error.details).toMatchObject({ missing: ['reports:run'] });
+    expect(await count(h, 'runs')).toBe(0);
+    expect(h.executor.enqueued).toEqual([]);
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ kind: string; name: string; outcome: string; error_code: string }>(
+      `select kind, name, outcome, error_code from logs where kind <> 'admin' order by id`,
+    );
+    expect(rows).toEqual([
+      { kind: 'access.denied', name: 'workflow:monthly-sales-report', outcome: 'error', error_code: 'permission_denied' },
+      { kind: 'request', name: 'monthly-sales-report', outcome: 'error', error_code: 'permission_denied' },
+    ]);
+  });
+
+  it('inserts a queued run with encrypted input, writes request and run.state, and hands the run to the executor', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const changes: [RunId, RunStatus][] = [];
+    h.runtime.runs.onChange((id, status) => changes.push([id, status]));
+    const marker = 'MARKER-7f3a9c';
+
+    const req = request(alice, 'monthly-sales-report', { month: '2026-10', note: marker, extra: 'dropped' });
+    const { run, created } = await scoped(h, () => h.runtime.router.submit(req));
+
+    expect(created).toBe(true);
+    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 2, status: 'queued', trigger: 'api', startedAt: null, finishedAt: null });
+    expect(run.id).toMatch(/^run_/);
+    expect(h.executor.enqueued).toEqual([{ runId: run.id, workflow: 'monthly-sales-report', version: 2 }]);
+
+    const row = await h.runtime.records.read(run.id);
+    expect(row?.caller_account_id).toBe(h.alice);
+    expect(row?.caller).toEqual({ accountKind: 'person', via: { kind: 'session' } });
+    expect(await h.runtime.records.input(row!)).toEqual({ month: '2026-10', note: marker });
+
+    // The marker is only in a column whose name ends in `_enc`.
+    await h.logger.flush();
+    const dump = await h.pg.query<{ t: string }>(
+      `select row_to_json(r)::text as t from (select id, workflow, status, trigger, caller_account_id, caller, thread from runs) r
+       union all select row_to_json(l)::text from (select id, kind, name, meta from logs) l`,
+    );
+    expect(dump.rows.some((r) => r.t.includes(marker))).toBe(false);
+
+    const { rows } = await h.pg.query<{ kind: string; request_id: string; run_id: string; account_id: string; meta: unknown }>(
+      `select kind, request_id, run_id, account_id, meta from logs where kind <> 'admin' order by id`,
+    );
+    expect(rows).toEqual([
+      { kind: 'request', request_id: req.requestId, run_id: run.id, account_id: h.alice, meta: { trigger: 'api', via: 'session' } },
+      { kind: 'run.state', request_id: req.requestId, run_id: run.id, account_id: h.alice, meta: { to: 'queued' } },
+    ]);
+
+    await waitUntil(() => changes.length > 0);
+    expect(changes).toEqual([[run.id, 'queued']]);
+  });
+
+  it('refuses a workflow that does not exist with not_found', async () => {
+    const h = await start();
+    const error = await scoped(h, () => rejection(h.runtime.router.submit(request(sessionCaller(h.alice), 'no-such-workflow', {}))));
+    expect(error.code).toBe('not_found');
+    expect(await count(h, 'runs')).toBe(0);
+  });
+
+  it('refuses input that fails the schema, with the zod issues', async () => {
+    const h = await start();
+    const error = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: 'October' }))),
+    );
+    expect(error.code).toBe('invalid_input');
+    expect(error.details?.issues).toEqual([expect.objectContaining({ code: 'invalid_format', path: ['month'] })]);
+    expect(await count(h, 'runs')).toBe(0);
+  });
+
+  it('refuses input over runtime.maxInputBytes, and input that is not JSON', async () => {
+    const h = await start({ settings: { maxInputBytes: 64 } });
+    const alice = sessionCaller(h.alice);
+    const large = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10', note: 'x'.repeat(64) }))),
+    );
+    expect(large.code).toBe('invalid_input');
+    expect(large.details).toMatchObject({ reason: 'too_large', maxBytes: 64 });
+
+    const notJson = await scoped(h, () => rejection(h.runtime.router.submit(request(alice, 'monthly-sales-report', 10n))));
+    expect(notJson.code).toBe('invalid_input');
+    expect(await count(h, 'runs')).toBe(0);
+  });
+
+  it('refuses more than router.startRate starts in a minute with rate_limited', async () => {
+    const h = await start({ settings: { startRate: 2 } });
+    const alice = sessionCaller(h.alice);
+    const submit = () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' }));
+    await scoped(h, submit);
+    await scoped(h, submit);
+    const error = await scoped(h, () => rejection(submit()));
+    expect(error.code).toBe('rate_limited');
+    expect(error.details?.retryAfter).toMatch(/^\d+s$/);
+    expect(await count(h, 'runs')).toBe(2);
+  });
+
+  it('gives back the start place of each failed submit, also for two submits at once', async () => {
+    const h = await start({ settings: { startRate: 2 } });
+    // The ghost account has the role, but no account row, so each insert fails.
+    const ghost = ids('acc');
+    h.roles.set(ghost, { appRoles: ['reporter'] });
+    const submit = () =>
+      scoped(h, () => rejection(h.runtime.router.submit(request(sessionCaller(ghost), 'monthly-sales-report', { month: '2026-10' }))));
+    for (let batch = 0; batch < 2; batch += 1) {
+      const errors = await Promise.all([submit(), submit()]);
+      expect(errors.map((error) => error.code)).toEqual(['internal', 'internal']);
+    }
+  });
+
+  it('refuses an idempotency key until milestone 3', async () => {
+    const h = await start();
+    const req = request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k1' });
+    const error = await scoped(h, () => rejection(h.runtime.router.submit(req)));
+    expect(error.code).toBe('invalid_input');
+    expect(error.details).toMatchObject({ field: 'idempotencyKey' });
+  });
+
+  it('keeps the run queued and returns it if the executor does not take it', async () => {
+    const h = await start();
+    h.executor.failEnqueue = true;
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+    expect(run.status).toBe('queued');
+    expect((await h.runtime.records.read(run.id))?.status).toBe('queued');
+    expect(h.lines).toContainEqual(expect.objectContaining({ level: 'error', runId: run.id }));
+  });
+});
+
+describe('router.startable', () => {
+  it('lists each workflow whose permissions the caller holds, with its version and JSON Schema', async () => {
+    const h = await start();
+    const startable = await scoped(h, () => h.runtime.router.startable(sessionCaller(h.alice)));
+    expect(startable).toEqual([
+      {
+        name: 'monthly-sales-report',
+        description: 'Drafts the sales report of one month.',
+        version: 2,
+        inputSchema: expect.objectContaining({
+          type: 'object',
+          required: ['month'],
+          properties: expect.objectContaining({ month: { type: 'string', pattern: '^\\d{4}-\\d{2}$' } }),
+        }),
+      },
+    ]);
+    expect(await scoped(h, () => h.runtime.router.startable(sessionCaller(h.bob)))).toEqual([]);
+    // A grant narrows the permissions.
+    expect(await scoped(h, () => h.runtime.router.startable(grantCaller(h.alice, ['crm:read'])))).toEqual([]);
+  });
+});
+
+describe('runs.get', () => {
+  it('acceptance 19: gives not_found to Bob, who has no wait to answer and is not an administrator', async () => {
+    const h = await start();
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+
+    const error = await scoped(h, () => rejection(h.runtime.runs.get(sessionCaller(h.bob), run.id)));
+    expect(error.code).toBe('not_found');
+
+    // The starter and an administrator in a session see the run.
+    expect((await scoped(h, () => h.runtime.runs.get(sessionCaller(h.alice), run.id))).id).toBe(run.id);
+    expect((await scoped(h, () => h.runtime.runs.get(sessionCaller(h.carol), run.id))).id).toBe(run.id);
+    // An administrator through a client grant does not hold zelkova:runs-all.
+    const grant = await scoped(h, () => rejection(h.runtime.runs.get(grantCaller(h.carol, ['zelkova:runs-all']), run.id)));
+    expect(grant.code).toBe('not_found');
+    // A run that does not exist looks the same as a run that the caller may not see.
+    const missing = await scoped(h, () => rejection(h.runtime.runs.get(sessionCaller(h.alice), 'run_01JD3Q0000000000000000000A' as RunId)));
+    expect(missing.code).toBe('not_found');
+  });
+
+  it('shows the result and the error of a finished run to the starter', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const submit = () => scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    const first = (await submit()).run;
+    const second = (await submit()).run;
+    const [q1, q2] = h.executor.enqueued;
+
+    await h.executor.succeed(q1!, { draft: 'Sales rose.' });
+    await h.runtime.records.transition({ id: q2!.runId, from: 'queued', to: 'running' });
+    await h.runtime.records.transition({
+      id: q2!.runId,
+      from: 'running',
+      to: 'failed',
+      error: { code: 'source_unavailable', step: 'load', message: 'The CRM is down.' },
+      retentionMs: 1000,
+    });
+
+    const succeeded = await scoped(h, () => h.runtime.runs.get(alice, first.id));
+    expect(succeeded).toMatchObject({ status: 'succeeded', result: { draft: 'Sales rose.' } });
+    expect(succeeded.startedAt).not.toBeNull();
+    expect(succeeded.finishedAt).not.toBeNull();
+    const failed = await scoped(h, () => h.runtime.runs.get(alice, second.id));
+    expect(failed).toMatchObject({ status: 'failed', error: { code: 'source_unavailable', step: 'load', message: 'The CRM is down.' } });
+    expect(failed.result).toBeUndefined();
+
+    const row = await h.runtime.records.read(second.id);
+    expect(row!.purge_after!.getTime() - row!.finished_at!.getTime()).toBe(1000);
+  });
+});
+
+describe('the run record', () => {
+  it('refuses a change that the table of transitions does not allow', async () => {
+    const h = await start();
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+    await h.executor.succeed(h.executor.enqueued[0]!, null);
+    const error = await rejection(h.runtime.records.transition({ id: run.id, from: 'succeeded', to: 'running' }));
+    expect(error.code).toBe('internal');
+    expect((await h.runtime.records.read(run.id))?.status).toBe('succeeded');
+  });
+
+  it('drops a change whose from status does not hold, and writes a conflict entry', async () => {
+    const h = await start();
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+    expect(await h.runtime.records.transition({ id: run.id, from: 'running', to: 'succeeded', retentionMs: 1 })).toBe(false);
+    expect((await h.runtime.records.read(run.id))?.status).toBe('queued');
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ kind: string; meta: unknown }>(`select kind, meta from logs where kind = 'conflict'`);
+    expect(rows).toEqual([{ kind: 'conflict', meta: { from: 'running', to: 'succeeded' } }]);
+  });
+});
+
+describe('runs.list', () => {
+  it('lists the caller own runs, newest first, with a cursor', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const runIds: RunId[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      runIds.push((await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })))).run.id);
+    }
+    const newest = [...runIds].reverse();
+
+    const first = await scoped(h, () => h.runtime.runs.list(alice, { limit: 2 }));
+    expect(first.items.map((r) => r.id)).toEqual(newest.slice(0, 2));
+    expect(first.next).toBeDefined();
+    const second = await scoped(h, () => h.runtime.runs.list(alice, { limit: 2, cursor: first.next! }));
+    expect(second.items.map((r) => r.id)).toEqual(newest.slice(2, 4));
+    const third = await scoped(h, () => h.runtime.runs.list(alice, { limit: 2, cursor: second.next! }));
+    expect(third.items.map((r) => r.id)).toEqual(newest.slice(4));
+    expect(third.next).toBeUndefined();
+
+    expect((await scoped(h, () => h.runtime.runs.list(sessionCaller(h.bob), {}))).items).toEqual([]);
+    expect((await scoped(h, () => h.runtime.runs.list(alice, { status: 'succeeded' }))).items).toEqual([]);
+    expect((await scoped(h, () => h.runtime.runs.list(alice, { workflow: 'crm-export' }))).items).toEqual([]);
+    expect((await scoped(h, () => h.runtime.runs.list(alice, { waiting: 'mine' }))).items).toEqual([]);
+  });
+
+  it('lists all runs, or one account, only for an administrator in a session', async () => {
+    const h = await start();
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+    const carol = sessionCaller(h.carol);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, {}))).items).toEqual([]);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { all: true }))).items.map((r) => r.id)).toEqual([run.id]);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { account: h.alice }))).items.map((r) => r.id)).toEqual([run.id]);
+
+    const bob = await scoped(h, () => rejection(h.runtime.runs.list(sessionCaller(h.bob), { all: true })));
+    expect(bob.code).toBe('permission_denied');
+    const grant = await scoped(h, () => rejection(h.runtime.runs.list(grantCaller(h.carol, ['zelkova:runs-all']), { all: true })));
+    expect(grant.code).toBe('permission_denied');
+  });
+
+  it('refuses a bad cursor, limit, status or account with invalid_input', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    for (const query of [
+      { cursor: 'not-a-cursor' },
+      { limit: 0 },
+      { limit: LIST_LIMIT_MAX + 1 },
+      { status: 'done' as RunStatus },
+      { account: 'alice' },
+    ]) {
+      const error = await scoped(h, () => rejection(h.runtime.runs.list(alice, query)));
+      expect(error.code).toBe('invalid_input');
+    }
+  });
+});
+
+describe('runs.settle and runs.onChange', () => {
+  it('acceptance 22: resolves in about 2 seconds with the result, for a run that finishes in 2 seconds', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    // The test executor finishes each run 2 seconds after the enqueue. Execution on
+    // DBOS (issue #15) replaces it.
+    h.executor.onEnqueue = (queued) => {
+      setTimeout(() => void h.executor.succeed(queued, { draft: 'Sales rose.' }), 2_000);
+    };
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+
+    const startedAt = performance.now();
+    const settled = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000));
+    const elapsed = performance.now() - startedAt;
+
+    expect(settled).toMatchObject({ id: run.id, status: 'succeeded', result: { draft: 'Sales rose.' } });
+    expect(elapsed).toBeGreaterThan(1_500);
+    expect(elapsed).toBeLessThan(3_500);
+  });
+
+  it('returns the current view after ms if the run does not settle, and refuses a run that the caller may not see', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+
+    const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 50));
+    expect(view.status).toBe('queued');
+    const error = await scoped(h, () => rejection(h.runtime.runs.settle(sessionCaller(h.bob), run.id, 50)));
+    expect(error.code).toBe('not_found');
+  });
+
+  it('calls each onChange listener after each committed status change', async () => {
+    const h = await start();
+    expect(h.runtime.listening()).toBe(true);
+    const changes: [RunId, RunStatus][] = [];
+    h.runtime.runs.onChange((id, status) => changes.push([id, status]));
+    h.runtime.runs.onChange(() => {
+      throw new Error('A listener that throws does not stop the others.');
+    });
+    await scoped(h, () => h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })));
+    const queued = h.executor.enqueued[0]!;
+    await h.executor.succeed(queued, 1);
+
+    await waitUntil(() => changes.length >= 3);
+    expect(changes).toEqual([
+      [queued.runId, 'queued'],
+      [queued.runId, 'running'],
+      [queued.runId, 'succeeded'],
+    ]);
+  });
+});
+
+/** Waits until the check is true. The notifications of PGlite arrive after the commit. */
+async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('The condition did not become true.');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
