@@ -39,6 +39,34 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
+  examples/monthly-sales-report:
+    dependencies:
+      '@zelkovajs/adapter-postgres':
+        specifier: workspace:*
+        version: link:../../packages/adapter-postgres
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@zelkovajs/model-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/model-anthropic
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.0
+        version: 0.6.0
+      '@zelkovajs/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@zelkovajs/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+
   packages/access:
     dependencies:
       '@zelkovajs/contracts':

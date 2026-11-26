@@ -467,6 +467,63 @@ describe('sign-in and sessions', () => {
   });
 });
 
+describe('the session token', () => {
+  /** The session token in the signed session cookie: `<token>.<signature>`. */
+  function sessionTokenOf(response: Response): string {
+    const cookie = response.headers.getSetCookie().find((c) => c.startsWith('__Secure-better-auth.session_token='));
+    const value = decodeURIComponent((cookie ?? '').split(';')[0]?.split('=')[1] ?? '');
+    return value.split('.')[0] ?? '';
+  }
+
+  it('is in the Set-Cookie header and in no response body of /auth/*', async () => {
+    const clock = stepClock();
+    const h = await open({ clock });
+    const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+    const path = `/auth/invite/${tokenOf(inviteUrl)}`;
+    const bodies: string[] = [];
+
+    const shown = await send(h.identity, 'GET', path);
+    expect(shown.status).toBe(200);
+    bodies.push(await shown.text());
+
+    const accepted = await send(h.identity, 'POST', path, { body: { password: PASSWORD } });
+    expect(accepted.status).toBe(200);
+    const inviteToken = sessionTokenOf(accepted);
+    expect(inviteToken).toMatch(/^[A-Za-z0-9]{16,}$/);
+    expect(await accepted.json()).toEqual({ accountId: account.id });
+
+    const signedIn = await signIn(h, PASSWORD);
+    expect(signedIn.status).toBe(200);
+    const token = sessionTokenOf(signedIn);
+    expect(token).toMatch(/^[A-Za-z0-9]{16,}$/);
+    const signInText = await signedIn.text();
+    bodies.push(signInText);
+    expect(JSON.parse(signInText)).toMatchObject({ user: { id: account.id } });
+    expect(JSON.parse(signInText)).not.toHaveProperty('token');
+    const cookie = cookiesOf(signedIn);
+
+    // The hook answers a valid session. After 1 day it also extends the session.
+    const session = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    const sessionText = await session.text();
+    bodies.push(sessionText);
+    expect(JSON.parse(sessionText)).toMatchObject({ user: { id: account.id }, session: { userId: account.id } });
+    expect(JSON.parse(sessionText).session).not.toHaveProperty('token');
+    clock.advance(DAY_MS + 60_000);
+    const extended = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    expect(sessionTokenOf(extended)).toBe(token);
+    bodies.push(await extended.text());
+
+    const out = await send(h.identity, 'POST', '/auth/sign-out', { cookie });
+    expect(out.status).toBe(200);
+    bodies.push(await out.text());
+
+    for (const body of bodies) {
+      expect(body).not.toContain(token);
+      expect(body).not.toContain(inviteToken);
+    }
+  });
+});
+
 describe('the limit of failed sign-ins', () => {
   it('refuses sign-ins for one email for 15 minutes after 10 failures within 15 minutes', async () => {
     const clock = stepClock();
