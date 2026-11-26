@@ -66,6 +66,8 @@ The application module validates the merged result once, and then it runs the se
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store. Any other value stops startup, and the error does not show the value.
 
+The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. The [workflow runs](../workflow-runs/README.md) paper states the limit.
+
 The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open.
 
 ### Settings in the application module

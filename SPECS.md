@@ -1450,7 +1450,7 @@ The module owns `runs`, `run_waits`, and `run_unsafe_calls`, defined in the core
 
 ```sql
 create table instances (
-  id            text primary key,              -- also this instance's DBOS executor ID: <hostname>-<8 random characters>
+  id            text primary key,              -- also this instance's DBOS executor ID: ZELKOVA_INSTANCE_ID, else <hostname>-<8 hex characters>
   host          text not null,
   version       text not null,                 -- the application's version
   started_at    timestamptz not null,
@@ -1568,6 +1568,10 @@ A waiting run is parked, so its DBOS workflow is already cancelled; cancelling t
 When identity emits `account.suspended`, the runtime cancels that account's unfinished runs the same way, with reason `account-suspended`, including scheduled runs owned by a suspended service account.
 
 **Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps.
+
+**The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
+
+Two instances must not run with the same ID at the same moment. Zelkova does not detect it. If it happens, the second instance recovers the runs of the first at launch, and those runs execute on both, as for a slow instance below. Two processes of one project on one host, for example `zelkova dev` and `zelkova start`, get the same default ID. To prevent it, give each instance its own `ZELKOVA_INSTANCE_ID`, for example a Kubernetes StatefulSet pod name. A container gets a new host name when it is made again, so a container deployment also sets `ZELKOVA_INSTANCE_ID`. Without it, a new container recovers the runs of the old one only through the sweeper.
 
 A slow instance can be judged lost while it is still working, and its run then executes on two instances for a time. Saved step results keep the two from doing finished work twice, guarded status updates let only one of them move the run forward, and `run_unsafe_calls` stops a never-repeat tool from running twice. A repeat-safe step may run twice, which at-least-once already allows.
 
@@ -3073,6 +3077,7 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | --- | --- | --- |
 | `ZELKOVA_CONFIG` | path, environment only | `zelkova.config.ts` |
 | `ZELKOVA_APP_VERSION` | string, environment only | the project's `package.json` version |
+| `ZELKOVA_INSTANCE_ID` | 1 to 128 letters, digits, `.`, `_` or `-`; environment only | `<hostname>-<8 hex characters>` from the project root; see Router and runs, Recovery without Conductor |
 | `app.shutdownTimeout` | duration | `45s` |
 | `app.*` | anything the application defines | none |
 | `telemetry.otlpEndpoint` | URL of an OpenTelemetry collector; metrics are exported only when it is set | none |
