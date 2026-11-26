@@ -9,8 +9,8 @@
 set -e
 sh .githooks/check-hooks
 
-LINT_CMD=""   # For example: pnpm lint
-TEST_CMD=""   # For example: pnpm test
+LINT_CMD="pnpm lint"
+TEST_CMD="pnpm test"
 
 if [ -z "$LINT_CMD" ] || [ -z "$TEST_CMD" ]; then
   echo "pre-commit: WARNING: no lint or test command is set in .githooks/pre-commit." >&2

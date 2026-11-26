@@ -22,7 +22,7 @@ fi
 
 sh .githooks/check-hooks
 
-CHECK_CMD=""   # For example: pnpm -r build && pnpm -r typecheck
+CHECK_CMD="pnpm build && pnpm typecheck"
 
 if [ -z "$CHECK_CMD" ]; then
   echo "pre-push: WARNING: no check command is set in .githooks/pre-push." >&2
