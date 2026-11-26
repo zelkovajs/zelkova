@@ -140,9 +140,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   });
 
   route('GET', '/me', async ({ caller }) => {
-    const account = await identity.roles.roles(caller.accountId);
     return {
-      account: { id: caller.accountId, ...account },
+      account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
       access: await access.explain(caller),
     };

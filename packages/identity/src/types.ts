@@ -40,6 +40,15 @@ export interface RoleReader {
   assignedAppRoles(): Promise<ReadonlyMap<string, number>>;
 }
 
+/** Reads one account. The web server uses it for `GET /v1/me`. */
+export interface AccountReader {
+  /**
+   * The account with its application roles.
+   * @throws {ZelkovaError} `not_found` if the account does not exist.
+   */
+  get(accountId: AccountId): Promise<Account>;
+}
+
 /** The input of `zelkova accounts create-owner`. */
 export interface CreateOwnerInput {
   email: string;
@@ -58,6 +67,7 @@ export interface CreateOwnerInput {
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;
+  accounts: AccountReader;
   /**
    * `zelkova accounts create-owner`: an invited account with the system role `owner`,
    * and an invitation URL that is valid for 24 hours. It works only while no active

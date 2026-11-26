@@ -3,7 +3,7 @@ import type { Caller, Clock, IdGenerator } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { SystemStore } from '@zelkovajs/store';
 
-import { createOwner, createRoleReader } from './accounts.js';
+import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine } from './engine/better-auth.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
@@ -62,6 +62,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
       },
     },
     roles: createRoleReader(deps),
+    accounts: createAccountReader(deps),
     createOwner: (input) => createOwner(deps, input),
     httpHandler: (request) => engine.handler(request),
     store: identityContribution,

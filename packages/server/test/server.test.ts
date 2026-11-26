@@ -429,10 +429,42 @@ describe('GET /v1/me', () => {
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
     const body = response.json<{ account: object; via: string; access: { permissions: string[] } }>();
-    expect(body.account).toEqual({ id: h.alice.id, kind: 'person', status: 'active', systemRole: 'owner', appRoles: ['reporter'] });
+    expect(body.account).toEqual({
+      id: h.alice.id,
+      kind: 'person',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      serviceName: null,
+      status: 'active',
+      systemRole: 'owner',
+      appRoles: ['reporter'],
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    });
     expect(body.via).toBe('session');
     expect(body.access.permissions).toContain('reports:run');
     expect(body.access.permissions).toContain('zelkova:secrets');
+  });
+
+  it('returns the displayName and the email of the owner after a sign-in with a password', async () => {
+    const h = await open();
+    const signIn = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'alice@example.com', password: PASSWORD },
+    });
+    expect(signIn.statusCode).toBe(200);
+    const response = await send(h, '/v1/me', { cookie: cookiesOf(signIn.headers['set-cookie']) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      account: { id: h.alice.id, displayName: 'Alice', email: 'alice@example.com', systemRole: 'owner' },
+    });
+  });
+
+  it('returns no field that the Account of the spec does not list', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
+    expect(Object.keys(response.json<{ account: object }>().account).sort()).toEqual(
+      ['appRoles', 'createdAt', 'displayName', 'email', 'id', 'kind', 'serviceName', 'status', 'systemRole'],
+    );
   });
 });
 
