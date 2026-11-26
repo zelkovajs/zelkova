@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { betterAuth } from 'better-auth';
 import { sql } from 'kysely';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError, hasIdPrefix } from '@zelkovajs/contracts';
 import type { AccountId } from '@zelkovajs/contracts';
@@ -20,7 +20,6 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 let harness: IdentityHarness | undefined;
 
 afterEach(async () => {
-  vi.useRealTimers();
   await harness?.close();
   harness = undefined;
 });
@@ -332,27 +331,109 @@ describe('sign-in and sessions', () => {
     });
   });
 
-  it('keeps a session for 7 days, and extends it when it is used more than 1 day after the last extension', async () => {
-    const h = await open();
+  // The Clock starts one year before the system time. So a test that passes reads
+  // each session time from the Clock, and none from the system time.
+  const PAST = new Date(Date.now() - 365 * DAY_MS);
+
+  /** The expiry of the newest session row. */
+  async function expiry(h: IdentityHarness): Promise<number> {
+    const [row] = await rows(h, 'select expires_at from auth_sessions order by id desc limit 1');
+    return row?.expires_at.getTime() ?? 0;
+  }
+
+  it('starts a session with the times of the Clock', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
     await activeAlice(h);
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date() });
-    const start = Date.now();
+    clock.advance(60_000);
+    await signIn(h, PASSWORD);
+    const [row] = await rows(h, 'select created_at, updated_at, expires_at from auth_sessions order by id desc limit 1');
+    expect(row.created_at.getTime()).toBe(clock.now().getTime());
+    expect(row.updated_at.getTime()).toBe(clock.now().getTime());
+    expect(row.expires_at.getTime()).toBe(clock.now().getTime() + 7 * DAY_MS);
+  });
+
+  it('ends a session when the Clock moves past 7 days', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
+    await activeAlice(h);
     const cookie = cookiesOf(await signIn(h, PASSWORD));
-    const expiry = async (): Promise<number> => {
-      const [row] = await rows(h, 'select expires_at from auth_sessions order by created_at desc limit 1');
-      return row?.expires_at.getTime() ?? 0;
-    };
-    expect(Math.abs((await expiry()) - (start + 7 * DAY_MS))).toBeLessThan(1_000);
-
-    vi.setSystemTime(start + DAY_MS / 2);
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
-    expect(Math.abs((await expiry()) - (start + 7 * DAY_MS))).toBeLessThan(1_000);
+    const before = await rows(h, 'select id from auth_sessions');
 
-    vi.setSystemTime(start + DAY_MS + 60_000);
+    clock.advance(7 * DAY_MS + 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).toBeNull();
+    // Identity deletes the expired row, so the HTTP handler finds no session either.
+    expect(await rows(h, 'select id from auth_sessions')).toHaveLength(before.length - 1);
+    const response = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    expect(await response.json()).toBeNull();
+  });
+
+  it('extends a session when the Clock moves past 1 day and the session is used', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
+    await activeAlice(h);
+    const start = clock.now().getTime();
+    const cookie = cookiesOf(await signIn(h, PASSWORD));
+    expect(await expiry(h)).toBe(start + 7 * DAY_MS);
+
+    clock.advance(DAY_MS / 2);
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
-    expect(Math.abs((await expiry()) - (start + 8 * DAY_MS + 60_000))).toBeLessThan(1_000);
+    expect(await expiry(h)).toBe(start + 7 * DAY_MS);
 
-    vi.setSystemTime(start + 8 * DAY_MS + 120_000);
+    clock.advance(DAY_MS / 2 + 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+    expect(await expiry(h)).toBe(start + 8 * DAY_MS + 60_000);
+
+    // The first expiry has passed, and the extended session is still valid.
+    clock.advance(6 * DAY_MS + 60 * 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+
+    clock.advance(7 * DAY_MS);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).toBeNull();
+  });
+
+  it('answers GET /auth/get-session with the Clock, and sends a new cookie when it extends the session', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
+    const { accountId } = await activeAlice(h);
+    const cookie = cookiesOf(await signIn(h, PASSWORD));
+
+    const first = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ user: { id: accountId } });
+    expect(first.headers.getSetCookie()).toHaveLength(0);
+
+    clock.advance(DAY_MS + 60_000);
+    const extended = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    const body = (await extended.json()) as { session: { expiresAt: string } };
+    expect(new Date(body.session.expiresAt).getTime()).toBe(clock.now().getTime() + 7 * DAY_MS);
+    expect(await expiry(h)).toBe(clock.now().getTime() + 7 * DAY_MS);
+    const [setCookie] = extended.headers.getSetCookie();
+    expect(setCookie).toMatch(/^__Secure-better-auth\.session_token=/);
+    expect(setCookie).toMatch(/; Max-Age=604800;/);
+
+    clock.advance(7 * DAY_MS + 60_000);
+    const expired = await send(h.identity, 'GET', '/auth/get-session', { cookie });
+    expect(await expired.json()).toBeNull();
+  });
+
+  it('keeps 1 day without "remember me", and does not extend that session', async () => {
+    const clock = stepClock(PAST);
+    const h = await open({ clock });
+    await activeAlice(h);
+    const response = await send(h.identity, 'POST', '/auth/sign-in/email', {
+      body: { email: 'alice@example.com', password: PASSWORD, rememberMe: false },
+    });
+    expect(response.status).toBe(200);
+    const cookie = cookiesOf(response);
+    expect(await expiry(h)).toBe(clock.now().getTime() + DAY_MS);
+
+    clock.advance(DAY_MS - 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+    expect(await expiry(h)).toBe(clock.now().getTime() + 60_000);
+
+    clock.advance(2 * 60_000);
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).toBeNull();
   });
 });
