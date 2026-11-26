@@ -126,9 +126,9 @@ export function compileSql(sql: string, keys: ReadonlySet<string>): CompileResul
       continue;
     }
 
-    // A semicolon ends the statement. Only white space can follow it.
+    // A semicolon ends the statement. Only white space and comments can follow it.
     if (char === ';') {
-      if (sql.slice(i + 1).trim() !== '') {
+      if (!onlyCommentsFrom(sql, i + 1)) {
         problems.push('The SQL holds more than one statement. Write one statement for each operation.');
       }
       break;
@@ -140,6 +140,26 @@ export function compileSql(sql: string, keys: ReadonlySet<string>): CompileResul
 
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, sql: { text: text.trimEnd(), names } };
+}
+
+/** Returns true when the text from `start` holds only white space and comments. */
+function onlyCommentsFrom(sql: string, start: number): boolean {
+  let i = start;
+  while (i < sql.length) {
+    if (/\s/.test(sql[i]!)) {
+      i += 1;
+    } else if (sql.startsWith('--', i)) {
+      const end = sql.indexOf('\n', i);
+      i = end < 0 ? sql.length : end;
+    } else if (sql.startsWith('/*', i)) {
+      const end = endOfBlockComment(sql, i);
+      if (end < 0) return false;
+      i = end;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Returns the index after the closing quote, or -1. A doubled quote is part of the text. */

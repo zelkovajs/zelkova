@@ -272,6 +272,17 @@ describe('compileSql', () => {
     });
   });
 
+  it('allows comments after the statement terminator', () => {
+    expect(compileSql('select :a; -- why\n/* more */  ', keys)).toEqual({ ok: true, sql: { text: 'select $1', names: ['a'] } });
+  });
+
+  it('refuses a second statement after a comment', () => {
+    expect(compileSql('select :a; -- why\nselect :b', keys)).toEqual({
+      ok: false,
+      problems: ['The SQL holds more than one statement. Write one statement for each operation.'],
+    });
+  });
+
   it('refuses a literal with no end', () => {
     expect(compileSql("select ':a", keys)).toEqual({ ok: false, problems: ['The SQL has a string literal with no end.'] });
   });
