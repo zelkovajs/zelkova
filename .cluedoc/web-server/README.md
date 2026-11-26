@@ -1,0 +1,126 @@
+---
+title: Web server
+sources:
+  - packages/server/src/
+  - SPECS.md  # section "Entry points", section "Console"
+---
+
+# Web server
+
+```mermaid
+flowchart TB
+    client["Browser, console or web app"]
+    subgraph server["Web server"]
+        hooks["Each request: request ID, security headers, access log"]
+        api["/v1: the HTTP API"]
+        auth["/auth: sign-in paths"]
+        health["/healthz and /readyz"]
+        console["Console files"]
+    end
+    identity["Identity"]
+    access["Access management"]
+    runtime["Router and run service"]
+    store["System store"]
+
+    client --> hooks
+    hooks --> api
+    hooks --> auth
+    hooks --> health
+    hooks --> console
+    auth --> identity
+    api -->|"caller of the session"| identity
+    api -->|"permission scope"| access
+    api --> runtime
+    api -->|"secrets"| store
+    health --> store
+```
+
+## Abstract
+
+The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the sign-in paths of identity, the health checks and the files of the console. It turns each API call into a call to the core, inside one permission scope.
+
+## Introduction
+
+A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
+
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Core contracts](../core-contracts/README.md) — defines the HTTP status of each error code and the internal request.
+- [Identity](../identity/README.md) — serves the sign-in paths, and finds the caller of each session cookie.
+- [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
+- [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
+- [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
+
+## Description
+
+### The path of one API request
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Web server
+    participant I as Identity
+    participant A as Access management
+    participant M as Module of the core
+    C->>S: request to /v1
+    S->>S: 1. make the request ID, start the timer
+    S->>I: 2. find the caller of the session cookie
+    S->>S: 3. check the origin of a write
+    S->>S: 4. parse the path, the query and the body
+    S->>A: 5. open one permission scope
+    A->>M: call the module
+    M-->>S: result or error
+    S-->>C: JSON, or the error body with its status
+    S->>S: 6. write one access log line
+```
+
+- The server makes each request ID. It does not trust an ID from a client.
+- Now the server accepts only the session cookie. It refuses a bearer token.
+- A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
+- The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
+
+### The API
+
+| Method and path | Action |
+| --- | --- |
+| GET /v1/workflows | list the workflows that the caller may start |
+| POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view |
+| GET /v1/runs | list the runs of the caller, one page at a time |
+| GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds |
+| GET /v1/me | the account, how it arrived, and its permissions with their sources |
+| GET /v1/admin/secrets | list the secrets, without their values |
+| PUT /v1/admin/secrets/{name} | put a secret |
+| DELETE /v1/admin/secrets/{name} | delete a secret |
+
+The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
+
+### Errors
+
+Each error becomes one JSON body with a code, a message and details. The code gives the HTTP status. An internal error always gets a generic message, and the real message goes to the log with the request ID. If an error names a run, the body leaves out its message. A "rate limited" error also gets a retry-after header.
+
+### Health and shutdown
+
+```mermaid
+stateDiagram-v2
+    [*] --> Ready: store healthy, all migrations applied
+    Ready --> NotReady: store unhealthy, or a migration not applied
+    NotReady --> Ready
+    Ready --> Shutdown: shutdown starts
+    NotReady --> Shutdown: shutdown starts
+    Shutdown --> [*]: requests complete, or the grace time ends
+```
+
+- The liveness check always answers "ok".
+- The readiness check answers 503 while the store is unhealthy, while the database lacks a migration, or during a shutdown.
+- At shutdown, each long poll ends at once with the current state of the run. The server waits up to 30 seconds by default, then closes each open connection.
+
+### The console files and the headers
+
+If the application gives a directory of console files, the server serves them. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
+
+## Conclusion
+
+The web server is the one HTTP door into the core. It authenticates each call, opens one permission scope, and gives each error a fixed form. Go back to the [root paper](../README.md) for the path of one request across all parts.

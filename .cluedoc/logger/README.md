@@ -1,0 +1,110 @@
+---
+title: Logger
+sources:
+  - packages/logger/src/
+  - packages/contracts/src/log.ts
+  - SPECS.md  # section "Logger"
+---
+
+# Logger
+
+```mermaid
+flowchart LR
+    caller["A part of the core"]
+    subgraph logger["Logger"]
+        prep["Prepare: ID, time, scope IDs, cut data"]
+        buf["Buffer in memory"]
+        loop["Background loop: batch insert"]
+        tx["Write in the caller's transaction"]
+    end
+    pg[("Log table")]
+    out["Standard output: one JSON line, no data"]
+
+    caller -->|"best-effort write"| prep --> buf --> loop --> pg
+    caller -->|"transactional write"| tx --> pg
+    loop --> out
+    tx -->|"after the commit"| out
+```
+
+## Abstract
+
+The logger records structured log entries for requests, run status changes, steps, access denials and administrative changes. It keeps each entry in the system store, and it prints a copy to standard output. It encrypts the organization data of each entry.
+
+## Introduction
+
+An operator must see what happened in each request and each run. But a log write must not slow down a request or fail it. So the logger has two kinds of write.
+
+- The **best-effort write** returns at once. It never throws and never waits for the database.
+- The **transactional write** runs inside the transaction of the caller. If the transaction rolls back, the entry goes away with it. Each administrative change uses this write, so the change and its entry commit together.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Core contracts](../core-contracts/README.md) — defines the log entry and its kinds.
+- [System store](../system-store/README.md) — keeps the log table and encrypts the data field.
+- [Access management](../access-management/README.md) — writes an entry for each access denial.
+- [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each step attempt.
+- [Identity](../identity/README.md) — writes an administrative entry for each account change.
+
+## Description
+
+### Preparation of an entry
+
+The logger prepares each entry before it keeps the entry.
+
+1. It gives the entry an ID and the current time.
+2. It fills the request ID, the run ID and the account ID from the current log scope.
+3. It checks the shape of the entry. A malformed entry is a bug, and the logger refuses it.
+4. It cuts the data field at 64 KiB of JSON by default, and it marks the entry as truncated.
+5. It sets the purge time of the entry.
+
+An error message about a malformed entry names the field but never its value, because a value can hold organization data.
+
+### Log scopes
+
+An entry point opens a request scope, and the runtime opens a run scope. Each entry inside a scope gets the IDs of that scope. An inner scope keeps each outer ID that it does not set.
+
+```
+ request scope { request ID, account ID }
+   └─ run scope { run ID }
+        └─ step entry → request ID + account ID + run ID
+```
+
+### The buffer and the background loop
+
+The best-effort write puts the entry into a buffer. A background loop inserts the oldest entries in one statement, 200 entries at a time, once a second by default.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Buffered: best-effort write
+    Buffered --> Stored: batch insert succeeds
+    Buffered --> Buffered: insert fails, the loop waits and tries again
+    Buffered --> Dropped: the buffer is full, the oldest entry goes
+    Stored --> [*]
+    Dropped --> [*]
+```
+
+- If an insert fails, the batch goes back to the front of the buffer. The loop waits 1 second, then up to 30 seconds, before the next attempt.
+- If the buffer holds more than 10,000 entries, the logger drops the oldest entries. It warns about the drops at most once a minute.
+- The health of the logger is "degraded" in two cases: the buffer is more than half full, or the logger dropped an entry in the last 5 minutes.
+- At shutdown, the logger flushes the buffer for up to 5 seconds. Then it reports each entry that it did not write.
+
+### Standard output
+
+The logger prints each entry as one JSON line, without the data field. A transactional entry waits for its transaction. The logger asks PostgreSQL for the state of the transaction, and it prints the line only after the commit.
+
+### Retention
+
+Each entry gets a purge time.
+
+| Entry | Purge time |
+| --- | --- |
+| an entry of a run | none: it goes with its run |
+| an administrative entry | one year |
+| each other entry | 90 days by default |
+
+The logger records the purge time now. The retention job that deletes old entries arrives in a later milestone. The log query also arrives later.
+
+## Conclusion
+
+The logger gives Zelkova a record of each request and run that never blocks the work. Administrative changes get a stronger promise: the change and its entry commit together. Read [Access management](../access-management/README.md) and [Workflow runs](../workflow-runs/README.md) for the main writers of entries.
