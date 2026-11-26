@@ -198,7 +198,7 @@ tries. `useListenNotify: false` stops these errors.
 | --- | --- |
 | `systemDatabasePoolSize` 10 (default) and 1 | Both stop. With 1, the lock holds the only client. |
 | `useListenNotify: false` | Removes the self-test delay and the listener errors. The stop stays. |
-| Socket server `maxConnections` 1 (default) | With the DBOS defaults, the server closes the second connection, and the worker exits with `Connection terminated unexpectedly`. With the three changes, all checks pass. |
+| Socket server `maxConnections` 1, the default of `PGLiteSocketServer` (`trial.mjs` sets 100) | With the DBOS defaults, the server closes the second connection, and the worker exits with `Connection terminated unexpectedly`. With the three changes, all checks pass. |
 | Socket server `maxConnections` 100 | The server accepts each DBOS connection. The stop stays. |
 | The diagnostic patch of `backgroundJobLock` | Removes the stop. With a pool of more than one, mixed messages make queries fail. |
 | The patch with a pool of one and no LISTEN/NOTIFY | All checks pass. |
