@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@dbos-inc/dbos-sdk": "5.7.0",
     "@zelkovajs/access": "workspace:*",
     "@zelkovajs/contracts": "workspace:*",
     "@zelkovajs/logger": "workspace:*",

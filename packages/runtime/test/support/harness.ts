@@ -17,14 +17,17 @@ import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs
 // Until then, the runtime tests read them from the store and access tests.
 import { FakeRoles, grantCaller, sessionCaller } from '../../../access/test/support/fakes.js';
 import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
-import { Workflow, createRuntime, defineWorkflows, runtimeContribution } from '../../src/index.js';
+import { Workflow, createRuntime, defineWorkflows, memoryExecutor, runtimeContribution } from '../../src/index.js';
 import type {
   Executor,
   ExecutorFactory,
   ExecutorHost,
+  MemoryExecutor,
+  MemoryExecutorOptions,
   QueuedRun,
   RunningRuntime,
   RuntimeSettingsInput,
+  WorkflowClass,
   WorkflowContext,
   WorkflowRegistry,
 } from '../../src/index.js';
@@ -116,7 +119,10 @@ export interface Harness {
   roles: FakeRoles;
   workflows: WorkflowRegistry;
   runtime: RunningRuntime;
+  /** The test executor. A harness with `memory` has no test executor, and this getter then throws. */
   executor: TestExecutor;
+  /** The in-memory engine, for a harness with `memory`. */
+  memory: MemoryExecutor | undefined;
   lines: Record<string, unknown>[];
   alice: AccountId;
   bob: AccountId;
@@ -139,12 +145,23 @@ export function request(caller: Caller, workflow: string, input: unknown, extra:
   };
 }
 
+export interface HarnessOptions {
+  settings?: RuntimeSettingsInput;
+  clock?: Clock;
+  /** Executes the runs on the in-memory engine, not on the test executor. */
+  memory?: MemoryExecutorOptions;
+  /** Another executor, for example `dbosExecutor` on a fake DBOS. */
+  executor?: ExecutorFactory;
+  /** More workflow classes, beside the two of this file. */
+  workflows?: readonly WorkflowClass[];
+}
+
 /**
  * A migrated embedded database, the store, the logger, access management on fake
- * roles and the runtime with a test executor. Alice has the role `reporter`
+ * roles and the runtime with a test executor or the in-memory engine. Alice has the role `reporter`
  * (`reports:run`). Bob has no role. Carol is an administrator.
  */
-export async function newHarness(options: { settings?: RuntimeSettingsInput; clock?: Clock } = {}): Promise<Harness> {
+export async function newHarness(options: HarnessOptions = {}): Promise<Harness> {
   const pg = await newPglite();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
@@ -181,7 +198,7 @@ export async function newHarness(options: { settings?: RuntimeSettingsInput; clo
   const out = (line: string): void => {
     lines.push(JSON.parse(line) as Record<string, unknown>);
   };
-  const workflows = defineWorkflows([MonthlySalesReport, CrmExport], { out });
+  const workflows = defineWorkflows([MonthlySalesReport, CrmExport, ...(options.workflows ?? [])], { out });
   const access = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'] }),
     declared: workflows.declared(),
@@ -191,13 +208,14 @@ export async function newHarness(options: { settings?: RuntimeSettingsInput; clo
     out: () => {},
   });
   const test = testExecutor();
+  const memory = options.memory === undefined ? undefined : memoryExecutor({ out, ...options.memory });
   const runtime = await createRuntime({
     store,
     connection: storeOptions.connection,
     logger,
     access,
     workflows,
-    executor: test.factory,
+    executor: options.executor ?? memory?.factory ?? test.factory,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     out,
@@ -211,7 +229,10 @@ export async function newHarness(options: { settings?: RuntimeSettingsInput; clo
     roles,
     workflows,
     runtime,
-    executor: test.executor(),
+    get executor() {
+      return test.executor();
+    },
+    memory,
     lines,
     alice,
     bob,

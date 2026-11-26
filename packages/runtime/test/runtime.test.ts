@@ -1,15 +1,26 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { RunId } from '@zelkovajs/contracts';
 
 import { rejection } from '../../access/test/support/fakes.js';
-import { LIST_LIMIT_MAX } from '../src/index.js';
-import type { RunStatus } from '../src/index.js';
+import { LIST_LIMIT_MAX, Workflow } from '../src/index.js';
+import type { RunStatus, WorkflowContext } from '../src/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 const ids = createIdGenerator(systemClock);
+
+@Workflow({ name: 'quick-call', description: 'Finishes in 2 seconds.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class QuickCall {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return ctx.step('draft', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      return { draft: 'Sales rose.' };
+    });
+  }
+}
 
 let harness: Harness | undefined;
 
@@ -328,14 +339,10 @@ describe('runs.list', () => {
 
 describe('runs.settle and runs.onChange', () => {
   it('acceptance 22: resolves in about 2 seconds with the result, for a run that finishes in 2 seconds', async () => {
-    const h = await start();
+    // The in-memory engine executes the run. Its one step takes 2 seconds.
+    const h = await start({ memory: {}, workflows: [QuickCall] });
     const alice = sessionCaller(h.alice);
-    // The test executor finishes each run 2 seconds after the enqueue. Execution on
-    // DBOS (issue #15) replaces it.
-    h.executor.onEnqueue = (queued) => {
-      setTimeout(() => void h.executor.succeed(queued, { draft: 'Sales rose.' }), 2_000);
-    };
-    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'quick-call', {})));
 
     const startedAt = performance.now();
     const settled = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000));

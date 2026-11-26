@@ -12,6 +12,9 @@ import type { RunView, Runs } from './types.js';
 /** The permission that lets an administrator in a session read any run. */
 export const RUNS_ALL = 'zelkova:runs-all' as const;
 
+/** The message of an `internal` error in a run view. The stored message stays in `error_message_enc`. */
+export const INTERNAL_MESSAGE = 'An internal error occurred.';
+
 /** The page size of `runs.list` without a `limit`. */
 export const LIST_LIMIT_DEFAULT = 50;
 /** The largest page size of `runs.list`. */
@@ -45,7 +48,9 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
   };
   if (full && row.result_enc !== null) view.result = await records.result(row);
   if (row.error_code !== null && isErrorCode(row.error_code) && full) {
-    view.error = { code: row.error_code, step: row.error_step, message: (await records.errorMessage(row)) ?? '' };
+    // The message of an `internal` error describes a bug. The core contracts never show it to a caller.
+    const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : ((await records.errorMessage(row)) ?? '');
+    view.error = { code: row.error_code, step: row.error_step, message };
   }
   if (row.cancel_reason !== null) view.cancelReason = row.cancel_reason;
   return view;
