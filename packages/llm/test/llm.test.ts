@@ -416,9 +416,55 @@ describe('LLM provider', () => {
 
     expect((await view(h, id)).result).toEqual({
       inside: { ok: 'internal' },
-      twice: { code: 'internal', details: { call: 'draft' } },
+      twice: { code: 'internal', details: { step: 'draft' } },
       unknown: { code: 'invalid_input', details: { model: 'private' } },
     });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('done means 1: refuses a model call with the name of a step of the run with internal', async () => {
+    const config = scripted([{ text: 'one' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (_input, ctx, client) => {
+      await ctx.step('draft', async () => 'saved');
+      const afterStep = await caught(() => client.generate('draft', { instructions: 'x', input: 'x' }))({}, ctx, client);
+      await client.generate('review', { instructions: 'x', input: 'x' });
+      const stepAfterCall = await caught(() => ctx.step('review', async () => 'x'))({}, ctx, client);
+      return { afterStep, stepAfterCall };
+    };
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({
+      afterStep: { code: 'internal', details: { step: 'draft' } },
+      stepAfterCall: { code: 'internal', details: { step: 'review' } },
+    });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('done means 2: a run with different step and call names succeeds after a restart', async () => {
+    const config = scripted([{ text: 'First draft.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    let entered = 0;
+    script = async (_input, ctx, client) => {
+      const month = await ctx.step('collect', async () => 'October');
+      const draft = await client.generate('draft', { instructions: 'Draft.', input: month });
+      const after = await ctx.step('publish', async () => {
+        entered += 1;
+        if (entered === 1) await new Promise(() => {}); // The first execution stops here, as at a crash.
+        return 'published';
+      });
+      return { text: draft.text, after };
+    };
+
+    const id = await submit(h);
+    await waitUntil(() => entered === 1);
+    await h.memory!.restart(id);
+    await finished(h, id);
+
+    expect(await status(h, id)).toBe('succeeded');
+    expect((await view(h, id)).result).toEqual({ text: 'First draft.', after: 'published' });
     expect(config.calls).toHaveLength(1);
   });
 

@@ -260,6 +260,30 @@ describe('steps and retries', () => {
     });
     expect(() => runHooks.current()).toThrow(ZelkovaError);
   });
+
+  it('reserves a name with RunHooks.reserveStep, and refuses a name that a step of the run uses', async () => {
+    const h = await start();
+    const codes = async (fn: () => unknown): Promise<string | null> => {
+      try {
+        await fn();
+        return null;
+      } catch (error) {
+        return (error as ZelkovaError).code;
+      }
+    };
+    script = async (_input, ctx) => {
+      await ctx.step('draft', async () => 1);
+      const afterStep = await codes(() => runHooks.reserveStep('draft'));
+      runHooks.reserveStep('call');
+      const stepAfter = await codes(() => ctx.step('call', async () => 2));
+      return { afterStep, stepAfter };
+    };
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'succeeded');
+
+    expect((await view(h, id)).result).toEqual({ afterStep: 'internal', stepAfter: 'internal' });
+    expect(() => runHooks.reserveStep('draft')).toThrow(ZelkovaError);
+  });
 });
 
 describe('the wrapper', () => {
