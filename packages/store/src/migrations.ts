@@ -74,7 +74,9 @@ function checkMigrationShape(migration: Migration): void {
   const value = migration as Partial<SqlMigration & CodeMigration>;
   const sqlOk = Array.isArray(value.sql) && value.sql.length > 0 && value.sql.every((s) => typeof s === 'string' && s.trim() !== '');
   const codeOk = typeof value.up === 'function' && typeof value.version === 'string' && value.version.trim() !== '';
-  if (sqlOk === codeOk) {
+  const hasSql = 'sql' in value;
+  const hasCode = 'up' in value || 'version' in value;
+  if (hasSql === hasCode || !(hasSql ? sqlOk : codeOk)) {
     throw new ZelkovaError(
       'invalid_input',
       `The migration "${migration.id}" must have either a non-empty "sql" list, or both "up" and a non-empty "version".`,

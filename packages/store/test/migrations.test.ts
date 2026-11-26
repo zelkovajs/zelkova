@@ -177,6 +177,8 @@ describe('migrations', () => {
       { id: '202611260400_demo_bad', up: async () => {} },
       { id: '202611260400_demo_bad', version: ' ', up: async () => {} },
       { id: '202611260400_demo_bad', sql: [] },
+      { id: '202611260400_demo_bad', sql: [], version: '1', up: async () => {} },
+      { id: '202611260400_demo_bad', sql: ['create table x (id text)'], version: '1' },
       { id: '202611260400_demo_bad', sql: ['create table x (id text)'], version: '1', up: async () => {} },
     ];
     for (const shape of shapes) {
