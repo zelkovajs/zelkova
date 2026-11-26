@@ -1,0 +1,34 @@
+{
+  "name": "@zelkovajs/cli",
+  "version": "0.1.0-dev",
+  "description": "The zelkova command: start, dev, migrate and accounts create-owner.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "bin": {
+    "zelkova": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@swc/core": "1.16.22",
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/core": "workspace:*",
+    "@zelkovajs/identity": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "kysely": "0.29.9"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0"
+  }
+}

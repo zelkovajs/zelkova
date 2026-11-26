@@ -73,6 +73,7 @@ The top-level features of the core:
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
 - [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
+- [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
 
 ## Description
 
@@ -92,6 +93,7 @@ Each part of the core depends only on the parts below it in this table. The core
 | 7 | LLM provider | workflow runs, logger, system store |
 | 8 | Web server | identity, access management, workflow runs, system store |
 | 9 | Console | the web server, through the API only |
+| 10 | Application and command line | every part above |
 
 ### The path of one request
 
@@ -131,7 +133,7 @@ Each part that keeps state gives its schema migrations to the system store. An o
  4. release the lock
 ```
 
-The application module does not exist yet. A later milestone adds it, and it will start each part in the order of the layer table above.
+The [application module](./application/README.md) starts each part in the order of the layer table above, and it stops them in the reverse order.
 
 ### Tests
 
@@ -139,4 +141,4 @@ The automated tests use an embedded PostgreSQL in memory. They never connect to 
 
 ## Conclusion
 
-Zelkova is a core of eight parts that share one vocabulary and one encrypted store. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).
+Zelkova is a core of eight parts that share one vocabulary and one encrypted store. The application module wires the parts together. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).

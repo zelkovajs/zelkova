@@ -1,0 +1,82 @@
+import { loadConfig, migrateApplication, migrationStatus, moduleContributions, storeAccess } from '@zelkovajs/core';
+import type { Configuration, MigrationStatus, StoreAccess } from '@zelkovajs/core';
+import { createIdentity } from '@zelkovajs/identity';
+import type { Account, AccountsTable, CreateOwnerInput } from '@zelkovajs/identity';
+import type { Kysely } from 'kysely';
+import { createLogger } from '@zelkovajs/logger';
+import { openSystemStore } from '@zelkovajs/store';
+import type { ApplyResult } from '@zelkovajs/store';
+
+import { overrideOf } from './context.js';
+import type { CliContext } from './context.js';
+
+const silent = (): void => {};
+
+/** Step 1 of startup for a command: the configuration and the bootstrap variables. */
+export async function bootstrap(context: CliContext): Promise<{ config: Configuration; access: StoreAccess }> {
+  const config = await loadConfig({ cwd: context.cwd, env: context.env });
+  return { config, access: storeAccess(config, context.env, overrideOf(context)) };
+}
+
+export async function applyMigrations(context: CliContext, config: Configuration, access: StoreAccess): Promise<ApplyResult> {
+  return migrateApplication({
+    config,
+    access,
+    contributions: moduleContributions({ databaseUrl: access.databaseUrl }),
+    env: context.env,
+    out: context.out ?? silent,
+  });
+}
+
+export async function readMigrationStatus(config: Configuration, access: StoreAccess): Promise<MigrationStatus> {
+  return migrationStatus({ config, access, contributions: moduleContributions({ databaseUrl: access.databaseUrl }) });
+}
+
+/**
+ * Opens the store, the logger and identity, calls `fn`, and closes them again. The
+ * store refuses to open while a migration is pending.
+ */
+export async function withIdentity<T>(
+  context: CliContext,
+  config: Configuration,
+  access: StoreAccess,
+  fn: (tools: {
+    hasActiveOwner(): Promise<boolean>;
+    createOwner(input: CreateOwnerInput): Promise<{ account: Account; inviteUrl: string }>;
+  }) => Promise<T>,
+): Promise<T> {
+  const out = context.out ?? silent;
+  const store = await openSystemStore({
+    connection: access.connection,
+    masterKeyProvider: access.masterKeyProvider,
+    contributions: moduleContributions({ databaseUrl: access.databaseUrl }),
+    settings: config.values.store,
+    nodeEnv: context.env['NODE_ENV'],
+    out,
+  });
+  const logger = createLogger({ store, settings: { ...config.values.logs, stdout: false }, out });
+  store.attachLogger(logger);
+  try {
+    const identity = await createIdentity({
+      store,
+      logger,
+      settings: { ...config.values.identity, publicUrl: config.values.server.publicUrl },
+    });
+    return await fn({
+      async hasActiveOwner() {
+        const db = store.db as unknown as Kysely<{ accounts: AccountsTable }>;
+        const row = await db
+          .selectFrom('accounts')
+          .select('id')
+          .where('system_role', '=', 'owner')
+          .where('status', '=', 'active')
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      createOwner: (input) => identity.createOwner(input),
+    });
+  } finally {
+    await logger.close();
+    await store.close();
+  }
+}

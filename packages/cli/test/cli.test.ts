@@ -1,0 +1,152 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { PGlite } from '@electric-sql/pglite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { envMasterKeyProvider } from '@zelkovajs/store';
+
+// The testing module (issue #23) will own the PGlite connection.
+// Until then, the CLI tests read it from the store tests.
+import { newPglite, pgliteConnection } from '../../store/test/support/pglite.js';
+import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
+import type { CliContext } from '../src/index.js';
+
+const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
+
+let pg: PGlite;
+let dir: string;
+let printed: string[];
+let errors: string[];
+
+function context(changes: Partial<CliContext> = {}): CliContext {
+  return {
+    cwd: dir,
+    env: {},
+    print: (line) => printed.push(line),
+    printError: (line) => errors.push(line),
+    out: () => {},
+    connection: pgliteConnection(pg),
+    ...changes,
+  };
+}
+
+const withKey = (): Partial<CliContext> => ({ masterKeyProvider: envMasterKeyProvider(randomBytes(32)) });
+
+// PGlite starts in the hook, which takes several seconds on a busy machine.
+const HOOK_TIMEOUT_MS = 30_000;
+
+beforeEach(async () => {
+  pg = await newPglite();
+  dir = await mkdtemp(join(tmpdir(), 'zelkova-cli-'));
+  await writeFile(join(dir, 'zelkova.config.ts'), CONFIG);
+  printed = [];
+  errors = [];
+}, HOOK_TIMEOUT_MS);
+
+afterEach(async () => {
+  await pg.close();
+  await rm(dir, { recursive: true, force: true });
+}, HOOK_TIMEOUT_MS);
+
+describe('zelkova dev', () => {
+  it('acceptance 9: on an empty database it applies the migrations, creates a dev key and prints an owner invitation URL', async () => {
+    const setup = await devSetup(context());
+    expect(setup.keyCreated).toBe(true);
+    expect(setup.applied.length).toBeGreaterThan(0);
+    expect(setup.inviteUrl).toMatch(/^http:\/\/localhost:8080\/invite\/.+/);
+
+    const keyFile = join(dir, DEV_KEY_FILE);
+    expect(Buffer.from((await readFile(keyFile, 'utf8')).trim(), 'base64')).toHaveLength(32);
+    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    expect(setup.env['ZELKOVA_MASTER_KEY']).toBe((await readFile(keyFile, 'utf8')).trim());
+
+    // The second run reuses the key and applies nothing. The owner is still invited only.
+    const again = await devSetup(context());
+    expect(again.keyCreated).toBe(false);
+    expect(again.applied).toEqual([]);
+    expect(again.env['ZELKOVA_MASTER_KEY']).toBe(setup.env['ZELKOVA_MASTER_KEY']);
+    expect(again.inviteUrl).not.toBeNull();
+
+    // With an active owner, it prints no invitation.
+    await pg.query(`update accounts set status = 'active' where system_role = 'owner'`);
+    expect((await devSetup(context())).inviteUrl).toBeNull();
+  });
+
+  it('refuses to run when NODE_ENV is production', async () => {
+    expect(await main(['dev'], context({ env: { NODE_ENV: 'production' } }))).toBe(2);
+    expect(errors.join('\n')).toContain('does not run when NODE_ENV is "production"');
+    expect(existsSync(join(dir, DEV_KEY_FILE))).toBe(false);
+  });
+
+  it('compiles with SWC and keeps the decorator metadata', async () => {
+    await mkdir(join(dir, 'src', 'workflows'), { recursive: true });
+    await writeFile(join(dir, 'src', 'main.ts'), `import { Report } from './workflows/report.js';\nexport { Report };\n`);
+    await writeFile(
+      join(dir, 'src', 'workflows', 'report.ts'),
+      `const Mark = (): ClassDecorator => () => {};\nexport class Formatter {}\n@Mark()\nexport class Report {\n  constructor(private readonly formatter: Formatter) {}\n}\n`,
+    );
+    await writeFile(join(dir, 'src', 'types.d.ts'), 'export {};\n');
+    expect(await compileProject(dir)).toEqual(['main.js', 'workflows/report.js']);
+    const compiled = await readFile(join(dir, '.zelkova', 'dev', 'workflows', 'report.js'), 'utf8');
+    expect(compiled).toMatch(/design:paramtypes[\s\S]*Formatter/);
+  });
+});
+
+describe('zelkova migrate', () => {
+  it('applies the migrations, and --status lists them', async () => {
+    expect(await main(['migrate', '--status'], context(withKey()))).toBe(0);
+    expect(printed[0]).toBe('Applied migrations: 0');
+    printed = [];
+
+    expect(await main(['migrate'], context(withKey()))).toBe(0);
+    expect(printed[0]).toMatch(/^Applied \d+ migration\(s\):$/);
+    printed = [];
+
+    expect(await main(['migrate', '--status'], context(withKey()))).toBe(0);
+    expect(printed).toContain('Pending migrations: 0');
+    expect(printed.some((line) => line.includes('202611260000_store_init'))).toBe(true);
+  });
+
+  it('exits with the code 2 for an invalid configuration', async () => {
+    await writeFile(join(dir, 'zelkova.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, runtime: { maxRuning: 1 } };\n`);
+    expect(await main(['migrate'], context(withKey()))).toBe(2);
+    expect(errors.join('\n')).toContain('runtime.maxRuning');
+  });
+
+  it('exits with the code 2 when ZELKOVA_DATABASE_URL is not set', async () => {
+    expect(await main(['migrate'], context({ connection: undefined }))).toBe(2);
+    expect(errors.join('\n')).toContain('ZELKOVA_DATABASE_URL');
+  });
+});
+
+describe('zelkova accounts create-owner', () => {
+  it('creates the first owner and prints the invitation URL', async () => {
+    const key = withKey();
+    expect(await main(['migrate'], context(key))).toBe(0);
+    printed = [];
+    expect(await main(['accounts', 'create-owner', '--email', 'Alice@Example.com', '--name', 'Alice'], context(key))).toBe(0);
+    expect(printed[0]).toBe('Created the owner alice@example.com. The invitation URL is valid for 24 hours:');
+    expect(printed[1]).toMatch(/^http:\/\/localhost:8080\/invite\/.+/);
+  });
+
+  it('exits with the code 1 while a migration is pending, and 2 without --email', async () => {
+    expect(await main(['accounts', 'create-owner', '--email', 'a@example.com', '--name', 'A'], context(withKey()))).toBe(1);
+    expect(errors.join('\n')).toContain('Run zelkova migrate');
+    expect(await main(['accounts', 'create-owner', '--name', 'A'], context(withKey()))).toBe(2);
+  });
+});
+
+describe('zelkova start', () => {
+  it('exits with the code 2 when the built entry does not exist', async () => {
+    expect(await main(['start'], context())).toBe(2);
+    expect(errors.join('\n')).toContain('dist/main.js');
+  });
+
+  it('exits with the code 2 for an unknown command', async () => {
+    expect(await main(['stat'], context())).toBe(2);
+  });
+});
