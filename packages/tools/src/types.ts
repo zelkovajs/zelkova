@@ -4,11 +4,16 @@ import type { ToolCaller as RuntimeToolCaller } from '@zelkovajs/runtime';
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
 // adapters", part "2. Public interface", file `@zelkovajs/tools`. Milestone 1 builds
 // the tools that `fromOperation` makes. `@Tool`, `@Context`, `ToolContext` and
-// `repeatSafe` arrive in milestone 2. `forModel`, `ModelToolSet` and
-// `ModelToolOptions` arrive in milestone 3. `Registry.contexts`, `ToolName`,
+// `repeatSafe` arrive in milestone 2. `forModel` and `ModelToolSet` arrive in
+// milestone 3. `ModelToolOptions` is here already, because `@zelkovajs/llm` uses it. `Registry.contexts`, `ToolName`,
 // `ToolInput`, `ToolOutput` and `OperationTool` are additions.
 
 export type Effect = 'read' | 'action';
+
+export interface ModelToolOptions {
+  /** Who may approve this model call's action calls. Default: the run's starter. humanOnly is always set. */
+  approval?: { from?: { permission: Permission; excludeStarter?: boolean } };
+}
 
 /** A tool that only exposes one context operation. `fromOperation` makes it. */
 export interface OperationTool<N extends string = string, O extends string = string> {

@@ -1,25 +1,22 @@
 import type { z } from 'zod';
 
-import type { Permission } from '@zelkovajs/contracts';
+import type { AdapterCallContext, AdapterLifecycle } from '@zelkovajs/data';
+import type { ModelToolOptions } from '@zelkovajs/tools';
 
 // The types in this file are copied from SPECS.md, section "LLM provider", part
 // "2. Public interface". Milestone 1 builds a part of that interface. `forChat`, `models`
 // and `admin` of `LlmProvider` arrive in milestones 3 and 4.
 
-/**
- * `ModelToolOptions['approval']` of the tools module. The tools module (issue #16) owns
- * this type. Until the tool loop arrives in milestone 3, the LLM provider holds this copy.
- */
-export interface ModelToolApproval {
-  from?: { permission: Permission; excludeStarter?: boolean };
-}
+// `@zelkovajs/data` owns `AdapterCallContext` and `AdapterLifecycle`. This module
+// exports them again, so a model adapter can import them from `@zelkovajs/llm`.
+export type { AdapterCallContext, AdapterLifecycle };
 
 export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined> {
   model?: string;                     // a registered name; default llm.defaultModel
   instructions: string;               // the system prompt
   input: unknown;                     // a string, or JSON-serializable data sent as JSON
   tools?: readonly string[];          // registry names offered to the model; refused until milestone 3
-  approval?: ModelToolApproval;
+  approval?: ModelToolOptions['approval'];
   output?: S;                         // a zod schema for structured output
   maxTurns?: number;                  // model turns in the tool loop; default llm.defaultMaxTurns
   maxOutputTokens?: number;           // per turn; default llm.defaultMaxOutputTokens
@@ -44,22 +41,6 @@ export abstract class LlmClient {
     name: string,
     request: GenerateRequest<S>,
   ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
-}
-
-/**
- * `AdapterCallContext` and `AdapterLifecycle` of `@zelkovajs/data`. The tools and data
- * module (issue #16) owns these types. Until it merges, the LLM provider holds this copy.
- */
-export interface AdapterCallContext {
-  readonly signal: AbortSignal;
-  readonly idempotencyKey: string;
-}
-
-/** Common to every outbound adapter. The LLM provider calls open and close for a model adapter. */
-export interface AdapterLifecycle {
-  /** Called with the secret named in the adapter's `credentials`, or null. */
-  open(credential: string | null): Promise<void>;
-  close(): Promise<void>;
 }
 
 export type ContentPart =
