@@ -262,13 +262,13 @@ export function mapError(error: unknown, signal: AbortSignal | undefined): Zelko
 
 /** The wait in milliseconds that the vendor asked for, from `retry-after-ms` or `retry-after`. */
 export function retryAfterMs(headers: Headers | undefined): number | undefined {
-  const millis = headers?.get('retry-after-ms');
-  if (millis !== null && millis !== undefined) {
+  const millis = headers?.get('retry-after-ms') ?? null;
+  if (millis !== null) {
     const value = Number(millis);
     if (Number.isFinite(value) && value >= 0) return value;
   }
-  const after = headers?.get('retry-after');
-  if (after === null || after === undefined) return undefined;
+  const after = headers?.get('retry-after') ?? null;
+  if (after === null) return undefined;
   const seconds = Number(after);
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
   const date = Date.parse(after);

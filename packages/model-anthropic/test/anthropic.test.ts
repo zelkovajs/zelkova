@@ -174,6 +174,7 @@ describe('the Anthropic adapter', () => {
     expect(fromDate).toBeGreaterThan(5_000);
     expect(fromDate).toBeLessThanOrEqual(10_000);
     expect(retryAfterMs(new Headers())).toBeUndefined();
+    expect(retryAfterMs(undefined)).toBeUndefined();
   });
 });
 
