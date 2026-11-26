@@ -1,0 +1,125 @@
+---
+title: Core contracts
+sources:
+  - packages/contracts/src/
+  - SPECS.md  # section "Core contracts"
+---
+
+# Core contracts
+
+```mermaid
+flowchart LR
+    subgraph contracts["Core contracts"]
+        ids["IDs"]
+        names["Names"]
+        clock["Clock"]
+        duration["Durations"]
+        request["Caller and internal request"]
+        perms["Permissions"]
+        errors["Error codes and rules"]
+        log["Log entry"]
+    end
+    store["System store"] --> contracts
+    logger["Logger"] --> contracts
+    identity["Identity"] --> contracts
+    access["Access management"] --> contracts
+    runs["Workflow runs"] --> contracts
+    server["Web server"] --> contracts
+```
+
+## Abstract
+
+The core contracts are the shared vocabulary of Zelkova. They define the IDs, the caller, the internal request, the permissions, the error codes and the log entry. Each other part of the core uses these definitions, and the contracts use no other part.
+
+## Introduction
+
+Many parts of the core must agree on the same facts. The router, the executor and the web server must give the same HTTP status and the same retry rule to one error. The logger and the runtime must agree on the shape of a log entry. The contracts hold each of these facts in one place.
+
+The contracts hold almost no behavior. They hold types, patterns and small helper functions. So a change to a contract is a change to every part of the core.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Logger](../logger/README.md) — writes the log entry that the contracts define.
+- [Access management](../access-management/README.md) — implements the permission check that the contracts define.
+- [Workflow runs](../workflow-runs/README.md) — reads the retry rule of each error code.
+- [Web server](../web-server/README.md) — reads the HTTP status of each error code.
+
+## Description
+
+### IDs
+
+Each ID has a short prefix, an underscore and a ULID. The prefix shows the kind of the thing, for example a run, an account or a log entry. The ULID gives a time order, so two IDs from the same millisecond still sort in the order of creation.
+
+```
+ run_01JD3X8Q4V2N6M7K9P0R5S8T1W
+ └┬┘ └───────────┬────────────┘
+ prefix   ULID: time, then random part
+```
+
+IDs are opaque. Only one check reads an ID: the check of its prefix and of its ULID form. The ID generator takes its time from the clock.
+
+### Names, durations and the clock
+
+- **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
+- **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value.
+- **Clock.** No part of the core reads the system time directly. Each part takes a clock, so a test can control the time.
+
+### The caller and the internal request
+
+Each entry point turns an outside call into one internal request for the router. The request names the workflow explicitly, so the router never guesses.
+
+```mermaid
+classDiagram
+    class InternalRequest {
+        request ID
+        received at
+        trigger: api, mcp, chat or schedule
+        caller
+        workflow name
+        input
+        idempotency key, optional
+    }
+    class Caller {
+        account ID
+        account kind: person or service
+        via: session, grant, adapter, service credentials or schedule
+        grant scope, optional
+    }
+    InternalRequest --> Caller
+```
+
+The caller always has an account. Zelkova has no anonymous runs. The "via" field records how the request arrived. Access management reads it for one rule: administrative permissions need a session.
+
+### Permissions
+
+A permission has two parts: a namespace and an action, for example "crm:read". The contracts define the permission check that access management implements. The check gives the effective permissions of a caller, and it refuses a caller that lacks a permission.
+
+### Error codes
+
+Each error in the core carries one code from a fixed list. The code alone decides two facts: whether a step retries the error, and which HTTP status a client gets.
+
+| Code | Retry | HTTP status |
+| --- | --- | --- |
+| invalid input | never | 400 |
+| unauthenticated | never | 401 |
+| permission denied | never | 403 |
+| not found | never | 404 |
+| conflict | never | 409 |
+| budget exceeded, model not allowed | never | 403 |
+| approval refused, cancelled | never | none |
+| source unavailable | always | 503 |
+| rate limited | always | 429 |
+| timeout | step timeout only | 504 |
+| non-retryable, internal | never | 500 |
+| unsupported client | never | 400 |
+
+An error has a message and optional details. The message can hold organization data, so the core stores it encrypted. The details hold safe metadata only. Any other thrown value becomes an internal error, and the original value becomes its cause.
+
+### The log entry
+
+A log entry has a kind, an outcome and optional IDs of the request, the run and the account. The kinds cover requests, run status changes, steps, tool calls, model calls, waits, access denials, administrative changes and conflicts. Safe metadata goes into a plain field. Organization data goes into a separate data field, and the logger encrypts it.
+
+## Conclusion
+
+The core contracts give each part of Zelkova the same names for the same things. Read the error table first, because it drives the retries of the [workflow runs](../workflow-runs/README.md) and the responses of the [web server](../web-server/README.md).

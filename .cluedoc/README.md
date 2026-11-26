@@ -1,0 +1,128 @@
+---
+title: Zelkova
+sources:
+  - packages/
+  - SPECS.md
+  - WHITEPAPER.md
+  - docs/decisions/
+  - trials/
+---
+
+# Zelkova
+
+```mermaid
+flowchart TB
+    client["Web client or console"]
+    subgraph core["Zelkova core"]
+        server["Web server"]
+        identity["Identity"]
+        access["Access management"]
+        runs["Workflow runs"]
+        logger["Logger"]
+        store["System store"]
+    end
+    keys["Master key"]
+    pg[("PostgreSQL")]
+
+    client -->|"HTTP request"| server
+    server -->|"session"| identity
+    server -->|"permission check"| access
+    server -->|"start and read runs"| runs
+    runs -->|"permission check"| access
+    access -->|"roles"| identity
+    identity --> store
+    runs --> store
+    logger --> store
+    store -->|"wrap and unwrap data keys"| keys
+    store --> pg
+    contracts["Core contracts: shared by all parts"]
+    contracts -.- core
+```
+
+## Abstract
+
+Zelkova is a framework for AI agent workflows. A small core takes in requests, runs named workflows, and controls each access to data. This paper is the entry point to the documentation of the core that exists now.
+
+## Introduction
+
+An agent run can take minutes and many steps. A web request finishes in milliseconds. Zelkova keeps the layers of a web framework and adds what long, stateful runs need. The router returns a run ID at once, and the caller reads the run later for its result.
+
+The code that exists now is the first milestone, "First run". A person signs in through the web server and starts a workflow. The workflow runs as durable steps, and the person reads the result. Later milestones add approvals, the MCP server, schedules, chat, tools, data contexts and the LLM provider. This documentation describes only the parts that the code implements now.
+
+One deployment serves one organization. The system store keeps all the state of that organization in PostgreSQL. The store encrypts each sensitive value with a key that a master key protects.
+
+## Related Work
+
+The top-level features of the core:
+
+- [Core contracts](./core-contracts/README.md) — the shared vocabulary: IDs, callers, requests, permissions, errors and log entries.
+- [System store](./system-store/README.md) — the PostgreSQL database, the schema migrations, the encryption and the secrets.
+- [Logger](./logger/README.md) — the structured log entries of each request, run and administrative change.
+- [Identity](./identity/README.md) — the accounts, the first owner, the invitations and the sign-in sessions.
+- [Access management](./access-management/README.md) — the roles, the permission checks and the outbound adapters.
+- [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
+- [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
+
+## Description
+
+### The parts and their dependencies
+
+Each part of the core depends only on the parts below it in this table. The core contracts depend on no other part.
+
+| Layer | Feature | Depends on |
+| --- | --- | --- |
+| 1 | Core contracts | nothing |
+| 2 | System store | core contracts |
+| 3 | Logger | system store |
+| 4 | Identity | system store, logger |
+| 5 | Access management | identity, logger, system store |
+| 6 | Workflow runs | access management, logger, system store |
+| 7 | Web server | identity, access management, workflow runs, system store |
+
+### The path of one request
+
+The sequence below shows how a person starts a workflow and reads its result.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant W as Web server
+    participant I as Identity
+    participant A as Access management
+    participant R as Router
+    participant E as Executor
+    C->>W: start a workflow, with the session cookie
+    W->>I: find the caller of the session
+    W->>R: submit the request
+    R->>A: check the permissions of the workflow
+    R->>R: check the input, write the run record
+    R->>E: give the queued run to the engine
+    W-->>C: 202, the run ID
+    E->>E: execute the steps, save each result
+    C->>W: read the run
+    W-->>C: the status and the result
+```
+
+### State and startup
+
+Each part that keeps state gives its schema migrations to the system store. An operator applies the migrations with one migrate command before the instances start. An instance refuses to start if the database lacks a migration of its code.
+
+```
+ migrate command                     open the system store
+ ───────────────                     ─────────────────────
+ 1. lock the migrations              1. refuse a test master key in production
+ 2. apply each new migration         2. wait for PostgreSQL
+ 3. run the upgrade hooks            3. refuse if the database lacks a migration
+    (sign-in secret, engine tables)  4. unwrap the data keys into memory
+ 4. release the lock
+```
+
+The application module does not exist yet. A later milestone adds it, and it will start each part in the order of the layer table above.
+
+### Tests
+
+The automated tests use an embedded PostgreSQL in memory. They never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory.
+
+## Conclusion
+
+Zelkova is a core of seven parts that share one vocabulary and one encrypted store. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).
