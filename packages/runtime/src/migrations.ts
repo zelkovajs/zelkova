@@ -8,6 +8,9 @@ export const RUNTIME_MODULE = 'runtime';
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 
+/** Each run status, in the order of the check constraint on `runs.status`. */
+export const RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'];
+
 /** A row of the `runs` table of the core contracts. */
 export interface RunsTable {
   id: string;

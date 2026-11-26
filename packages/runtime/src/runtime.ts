@@ -5,7 +5,7 @@ import type { Logger } from '@zelkovajs/logger';
 import type { Listener, StoreConnection, SystemStore } from '@zelkovajs/store';
 
 import type { Executor, ExecutorFactory } from './executor.js';
-import { runtimeContribution } from './migrations.js';
+import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { standardOutput, writeLine } from './output.js';
 import type { OutputLine } from './output.js';
@@ -19,7 +19,7 @@ import type { RuntimeSettingsInput } from './settings.js';
 import type { RuntimeModule } from './types.js';
 
 const LISTEN_RETRY_MS = 5_000;
-const STATUSES: ReadonlySet<string> = new Set<RunStatus>(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']);
+const STATUSES: ReadonlySet<string> = new Set(RUN_STATUSES);
 
 export interface RuntimeOptions {
   store: SystemStore;

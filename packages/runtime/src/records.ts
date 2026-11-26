@@ -14,6 +14,16 @@ export const RUNS_CHANNEL = 'zelkova_runs_changed';
 /** The statuses after which a run does not change again. */
 export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
 
+/** The status changes of the table "Transitions" in the core contracts: from each status, the statuses it can go to. */
+export const TRANSITIONS: { readonly [S in RunStatus]: readonly RunStatus[] } = {
+  queued: ['running', 'cancelled'],
+  running: ['waiting', 'succeeded', 'failed', 'cancelled'],
+  waiting: ['running', 'failed', 'cancelled'],
+  succeeded: [],
+  failed: [],
+  cancelled: [],
+};
+
 export type RunRow = Selectable<RunsTable>;
 
 /** What `runs.caller` holds: the `Caller` without its account ID, which has a column of its own. */
@@ -55,6 +65,7 @@ export interface RunRecords {
   /**
    * Changes the status with one `UPDATE … WHERE id = $1 AND status = <from>`. Sends the
    * notification in the same transaction, and writes a `run.state` entry after the commit.
+   * @throws {ZelkovaError} `internal` if the table "Transitions" does not allow the change.
    * @returns false if no row changed. The change then already happened or lost a race,
    *   and the record writes a `conflict` entry.
    */
@@ -108,6 +119,12 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
     },
 
     async transition(change) {
+      if (!TRANSITIONS[change.from]?.includes(change.to)) {
+        throw new ZelkovaError('internal', `A run cannot change from ${change.from} to ${change.to}.`, {
+          from: change.from,
+          to: change.to,
+        });
+      }
       const now = clock.now();
       const finished = FINISHED_STATUSES.includes(change.to);
       const set: Record<string, unknown> = { status: change.to };

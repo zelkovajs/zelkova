@@ -62,8 +62,10 @@ export function createRouter(options: RouterOptions): Router {
     recent.push(now);
     starts.set(accountId, recent);
     return () => {
-      const index = recent.indexOf(now);
-      if (index >= 0) recent.splice(index, 1);
+      // A later call can replace the list of the account, so read the current list.
+      const current = starts.get(accountId) ?? [];
+      const index = current.indexOf(now);
+      if (index >= 0) current.splice(index, 1);
     };
   };
 
@@ -139,7 +141,8 @@ export function createRouter(options: RouterOptions): Router {
       return { workflow, row };
     } catch (error) {
       giveBack();
-      throw error;
+      // Each error that leaves a module is a ZelkovaError. A database error here is a bug, so it becomes internal.
+      throw toZelkovaError(error);
     }
   };
 

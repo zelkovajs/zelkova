@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { RunId } from '@zelkovajs/contracts';
 
 import { rejection } from '../../access/test/support/fakes.js';
@@ -7,6 +8,8 @@ import { LIST_LIMIT_MAX } from '../src/index.js';
 import type { RunStatus } from '../src/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
+
+const ids = createIdGenerator(systemClock);
 
 let harness: Harness | undefined;
 
@@ -134,6 +137,19 @@ describe('router.submit', () => {
     expect(await count(h, 'runs')).toBe(2);
   });
 
+  it('gives back the start place of each failed submit, also for two submits at once', async () => {
+    const h = await start({ settings: { startRate: 2 } });
+    // The ghost account has the role, but no account row, so each insert fails.
+    const ghost = ids('acc');
+    h.roles.set(ghost, { appRoles: ['reporter'] });
+    const submit = () =>
+      scoped(h, () => rejection(h.runtime.router.submit(request(sessionCaller(ghost), 'monthly-sales-report', { month: '2026-10' }))));
+    for (let batch = 0; batch < 2; batch += 1) {
+      const errors = await Promise.all([submit(), submit()]);
+      expect(errors.map((error) => error.code)).toEqual(['internal', 'internal']);
+    }
+  });
+
   it('refuses an idempotency key until milestone 3', async () => {
     const h = await start();
     const req = request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k1' });
@@ -229,6 +245,17 @@ describe('runs.get', () => {
 });
 
 describe('the run record', () => {
+  it('refuses a change that the table of transitions does not allow', async () => {
+    const h = await start();
+    const { run } = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
+    );
+    await h.executor.succeed(h.executor.enqueued[0]!, null);
+    const error = await rejection(h.runtime.records.transition({ id: run.id, from: 'succeeded', to: 'running' }));
+    expect(error.code).toBe('internal');
+    expect((await h.runtime.records.read(run.id))?.status).toBe('succeeded');
+  });
+
   it('drops a change whose from status does not hold, and writes a conflict entry', async () => {
     const h = await start();
     const { run } = await scoped(h, () =>
@@ -246,11 +273,11 @@ describe('runs.list', () => {
   it('lists the caller own runs, newest first, with a cursor', async () => {
     const h = await start();
     const alice = sessionCaller(h.alice);
-    const ids: RunId[] = [];
+    const runIds: RunId[] = [];
     for (let i = 0; i < 5; i += 1) {
-      ids.push((await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })))).run.id);
+      runIds.push((await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })))).run.id);
     }
-    const newest = [...ids].reverse();
+    const newest = [...runIds].reverse();
 
     const first = await scoped(h, () => h.runtime.runs.list(alice, { limit: 2 }));
     expect(first.items.map((r) => r.id)).toEqual(newest.slice(0, 2));

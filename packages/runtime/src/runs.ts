@@ -3,6 +3,7 @@ import type { Caller, Clock, RunId } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { SystemStore } from '@zelkovajs/store';
 
+import { RUN_STATUSES } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
@@ -17,8 +18,6 @@ export const LIST_LIMIT_DEFAULT = 50;
 export const LIST_LIMIT_MAX = 100;
 /** How often `runs.settle` reads the run again, in case it misses a notification. */
 export const SETTLE_POLL_MS = 1_000;
-
-const STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'];
 
 export interface RunServiceOptions {
   store: Pick<SystemStore, 'db'>;
@@ -91,7 +90,7 @@ export function createRunService(options: RunServiceOptions): Runs {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > LIST_LIMIT_MAX) {
         throw new ZelkovaError('invalid_input', `The limit must be a whole number from 1 to ${LIST_LIMIT_MAX}.`, { field: 'limit' });
       }
-      if (query.status !== undefined && !STATUSES.includes(query.status)) {
+      if (query.status !== undefined && !RUN_STATUSES.includes(query.status)) {
         throw new ZelkovaError('invalid_input', 'The status is not a run status.', { field: 'status' });
       }
       if (query.account !== undefined && !hasIdPrefix(query.account, 'acc')) {
