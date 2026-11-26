@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import type { BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
+import type { Session, User } from 'better-auth/types';
 import type { Kysely } from 'kysely';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
@@ -104,6 +105,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
       useSecureCookies: true,
       defaultCookieAttributes: { httpOnly: true, secure: true, sameSite: 'lax' },
       database: { generateId: authIdGenerator(deps.clock) },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // Better Auth reads the system time for a new session. This hook moves the
+          // three times to the Clock and keeps the lifetime that Better Auth chose.
+          before: async (session) => ({ data: { ...session, ...clockTimes(session, deps.clock.now()) } }),
+        },
+      },
     },
     // The rate limit of Better Auth counts each request for one IP address in memory.
     // Identity applies the rule of SPECS.md instead: failed sign-ins for one email.
@@ -220,6 +230,17 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
     hooks: {
       before: [
         {
+          // Better Auth's `get-session` reads the system time for the expiry and the
+          // extension. This hook does both with the Clock. For a valid session it
+          // returns the answer, so the endpoint of Better Auth does not run. Without a
+          // valid session it lets the endpoint run, and the endpoint finds no row.
+          matcher: (ctx) => ctx.path === '/get-session',
+          handler: createAuthMiddleware(async (ctx) => {
+            const found = await clockSession(ctx, deps);
+            return found === null ? undefined : ctx.json(found);
+          }),
+        },
+        {
           matcher: (ctx) => ctx.path === '/sign-in/email',
           handler: createAuthMiddleware(async (ctx) => {
             const email = emailOf(ctx.body);
@@ -247,6 +268,59 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
       ],
     },
   };
+}
+
+/** The context that a hook of Better Auth gets. */
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+/**
+ * The times of a new session row, from the Clock. The lifetime stays the one that
+ * Better Auth chose: `identity.session.lifetime`, or 1 day without "remember me".
+ */
+function clockTimes(
+  session: { createdAt: Date; expiresAt: Date },
+  now: Date,
+): { createdAt: Date; updatedAt: Date; expiresAt: Date } {
+  // Better Auth calls the system time once for each field, so the two values can
+  // differ by some milliseconds. Each lifetime is a whole number of seconds.
+  const lifetimeMs = Math.round((session.expiresAt.getTime() - session.createdAt.getTime()) / 1_000) * 1_000;
+  return { createdAt: now, updatedAt: now, expiresAt: new Date(now.getTime() + lifetimeMs) };
+}
+
+/**
+ * The session of the signed session cookie, with the expiry and the extension of
+ * SPECS.md from the Clock. It deletes an expired session row. It extends a session
+ * when the use comes more than `identity.session.extendAfter` after the last
+ * extension, and it then sets a new session cookie.
+ */
+async function clockSession(ctx: HookContext, deps: IdentityDeps): Promise<{ session: Session; user: User } | null> {
+  const { authCookies, internalAdapter, secret } = ctx.context;
+  const token = await ctx.getSignedCookie(authCookies.sessionToken.name, secret);
+  // The value is null without a cookie, and false with a bad signature.
+  if (typeof token !== 'string' || token === '') return null;
+  const found = await internalAdapter.findSession(token);
+  if (found === null) return null;
+
+  const now = deps.clock.now().getTime();
+  if (found.session.expiresAt.getTime() <= now) {
+    await internalAdapter.deleteSession(token);
+    return null;
+  }
+  // Better Auth does not extend a session without "remember me". Identity keeps that rule.
+  const dontRemember = await ctx.getSignedCookie(authCookies.dontRememberToken.name, secret);
+  const { sessionLifetimeMs, sessionExtendAfterMs } = deps.settings;
+  const lastExtension = found.session.expiresAt.getTime() - sessionLifetimeMs;
+  if (Boolean(dontRemember) || now - lastExtension <= sessionExtendAfterMs) return found;
+
+  const updated: Session | null = await internalAdapter.updateSession(token, {
+    expiresAt: new Date(now + sessionLifetimeMs),
+    updatedAt: new Date(now),
+  });
+  // The row is gone if a sign-out deleted it at the same time.
+  if (updated === null) return null;
+  const session = { ...found.session, ...updated };
+  await setSessionCookie(ctx, { session, user: found.user }, false, { maxAge: Math.floor(sessionLifetimeMs / 1_000) });
+  return { session, user: found.user };
 }
 
 function emailOf(body: unknown): string | null {

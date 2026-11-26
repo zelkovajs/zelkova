@@ -101,6 +101,7 @@ Identity serves only a few sign-in paths: sign in with an email, sign out, read 
 - A session lasts 7 days by default.
 - The session extends when it is older than 1 day by default.
 - Each request reads the session row, so a suspension applies at once.
+- Identity takes each session time from the injected clock, not from the system time. So a test can move the clock past the expiry or the extension.
 
 When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied".
 
