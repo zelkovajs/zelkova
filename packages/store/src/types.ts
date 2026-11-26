@@ -1,0 +1,73 @@
+import type { Kysely, Transaction } from 'kysely';
+import type { AccountId } from '@zelkovajs/contracts';
+
+import type { Database } from './database.js';
+
+// The interfaces in this file are copied from SPECS.md, section "System store",
+// part "2. Public interface". `StoreContribution.upgrade` is the one addition.
+
+export interface SystemStore {
+  db: Kysely<Database>;
+  transaction<T>(fn: (tx: Transaction<Database>) => Promise<T>): Promise<T>;
+  crypto: Crypto;
+  secrets: SecretStore;
+  health(): Promise<{ ok: boolean; checks: Record<string, 'ok' | string> }>;
+  /** For the console's System and Secrets pages. */
+  info(): Promise<{ masterKeyProvider: string; lastMigration: { id: string; appliedAt: string } | null }>;
+}
+
+/** Binds a blob to its row, so a blob copied to another row or column fails to decrypt. */
+export interface EncContext { table: string; column: string; rowId: string }
+
+export interface Crypto {
+  /** JSON-serializes the value, then encrypts it with the current data key. */
+  encrypt(value: unknown, ctx: EncContext): Promise<Buffer>;
+  decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T>;
+}
+
+export type SecretKind = 'connection' | 'model' | 'adapter' | 'internal';
+// 'internal' secrets are created by modules for their own use. The API lists them but refuses to replace or delete them.
+
+export interface SecretInfo {
+  name: string; kind: SecretKind;
+  usedBy: string[];               // e.g. ['adapter:crm-db']
+  updatedAt: string; updatedBy: AccountId;
+}
+
+export interface SecretStore {
+  put(name: string, kind: SecretKind, value: string, actor: AccountId): Promise<void>;
+  /** The plain value, for the module that needs it. Never logged, never returned by any API. */
+  use(name: string): Promise<string>;
+  list(): Promise<SecretInfo[]>;   // never includes values
+  delete(name: string, actor: AccountId): Promise<void>;
+}
+
+/** One implementation per key service: env, aws-kms, gcp-kms, vault-transit. */
+export interface MasterKeyProvider {
+  id: string;                      // e.g. 'aws-kms'
+  keyRef: string;                  // e.g. the KMS key ARN
+  wrap(dataKey: Buffer): Promise<Buffer>;
+  unwrap(wrapped: Buffer): Promise<Buffer>;
+}
+
+/** What each module contributes at startup. */
+export interface StoreContribution {
+  module: string;                  // e.g. 'runtime'
+  migrations: Migration[];
+  retention?: { table: string; column: 'purge_after';
+                /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
+                beforeDelete?: (ids: string[]) => Promise<void> }[];
+  secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
+  /**
+   * The upgrade hook of the module. `zelkova migrate` calls it after it applies all
+   * migrations, while it holds the migrate lock. The spec names the hook but gives it
+   * no field, so this field is an addition.
+   */
+  upgrade?: (store: SystemStore) => Promise<void>;
+}
+
+export interface Migration {
+  id: string;                      // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the transaction loosely, because each module has its own tables.
+  up(tx: Transaction<any>): Promise<void>; // there is no down: fixes are new migrations
+}
