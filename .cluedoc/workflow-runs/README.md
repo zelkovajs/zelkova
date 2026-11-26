@@ -46,6 +46,7 @@ A workflow is a class with a name, a description, a version, an input schema and
 - [Logger](../logger/README.md) — records each status change and each step attempt.
 - [System store](../system-store/README.md) — keeps the run record, and encrypts the input, the result and the step results.
 - [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
+- [LLM provider](../llm-provider/README.md) — saves each model turn as a sub-step of the run, through the run hooks.
 
 ## Description
 

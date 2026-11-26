@@ -1,0 +1,112 @@
+---
+title: LLM provider
+sources:
+  - packages/llm/src/
+  - SPECS.md  # section "LLM provider"
+---
+
+# LLM provider
+
+```mermaid
+flowchart LR
+    wf["Workflow code"]
+    subgraph llm["LLM provider"]
+        checks["Checks before each turn"]
+        turn["Turn: a saved sub-step"]
+        retry["Call timeout and retries in place"]
+        out["Structured output, with one corrective turn"]
+    end
+    runs["Workflow runs: sub-steps"]
+    adapter["Model adapter"]
+    secrets["Secret store: model keys"]
+    logger["Logger: model.call entries"]
+
+    wf -->|"generate"| checks --> turn
+    turn -->|"saved by"| runs
+    turn --> retry --> adapter
+    turn --> out
+    retry --> logger
+    secrets -->|"at startup"| adapter
+```
+
+## Abstract
+
+The LLM provider is the only path from a workflow to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
+
+## Introduction
+
+A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
+
+The code that exists now is the part that milestone 1 needs. A workflow sends instructions and an input, and it gets text, or output that a schema validates. The provider does not offer tools to a model yet. Permissions on models, the list of allowed models, budgets and usage records come in later milestones.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
+- [System store](../system-store/README.md) — the secret store holds the key of each model.
+- [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call.
+- [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
+
+## Description
+
+### Models and their adapters
+
+The application module lists the models. Each model has a name, an adapter class and a configuration. The adapter class carries a kind, for example "anthropic". The configuration can name a stored key and a price per million tokens.
+
+At startup, the provider checks the list of models:
+
+- Each name is a valid name.
+- Each adapter class carries a kind.
+- The default model is in the list.
+
+If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
+
+### One model call
+
+A workflow calls the provider directly from the workflow code, with a name for the call. The name is unique in the run, as a step name is. The provider then does these steps:
+
+1. It checks that the call is not inside a step, that the name is new in the run, and that the model is in the list.
+2. It refuses a request that offers tools, until a later milestone adds tools.
+3. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
+4. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues.
+5. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
+
+```mermaid
+sequenceDiagram
+    participant W as Workflow code
+    participant P as LLM provider
+    participant R as Workflow runs
+    participant A as Model adapter
+    W->>P: generate("draft", request)
+    P->>P: checks
+    P->>R: sub-step "draft/turn-1"
+    alt a saved reply exists
+        R-->>P: the saved reply
+    else no saved reply
+        R->>P: run the turn
+        P->>A: complete(request)
+        A-->>P: reply
+        P-->>R: save the reply
+    end
+    P-->>W: text, usage, turns
+```
+
+### Timeouts and retries in place
+
+Each adapter call has a timeout. If the adapter replies with "rate limited", "source unavailable" or "timeout", the provider tries the call again inside the same turn. It waits the time that the adapter asks for, at most 60 seconds. If the adapter asks for no time, the wait starts at 1 second and doubles. After the last attempt, the error goes to the step, and the step applies the retry rules of the run.
+
+If the model is unavailable, the turn fails with "source unavailable". The step can then retry the turn.
+
+### Structured output
+
+A workflow can give a schema for the output. If the adapter supports structured output, the provider sends the schema to the adapter. If not, the instructions ask the model for JSON that matches the schema. The provider parses the final text and validates it with the schema.
+
+If the output is not valid, one more turn tells the model what is wrong. If that output is also not valid, the call fails as "non retryable". A step retry would not help, because the retry would replay the same saved turns.
+
+### What the logs hold
+
+Each adapter call writes one model call entry. The entry holds the model, the tokens, the cost, the duration, the stop reason and the error code. It never holds the instructions, the input or the reply of the model.
+
+## Conclusion
+
+The LLM provider gives a workflow one safe path to a model. Each turn is a saved sub-step, so a restart replays the turn and does not call the model again. Read the paper on workflow runs to learn how sub-steps save and replay their values.
