@@ -1,64 +1,90 @@
+/*
+ * The theme of shadcn/ui (style "new-york", base color "neutral") for Tailwind CSS 4.
+ * Vite writes this file into the bundle as one stylesheet. The policy
+ * `default-src 'self'` permits that file, and the console loads no font or style
+ * from a different origin.
+ */
+@import "tailwindcss";
+
+/* The console follows the color scheme of the system, as before. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
 :root {
   color-scheme: light dark;
-  --fg: #1d2125;
-  --muted: #5c6670;
-  --bg: #ffffff;
-  --panel: #f4f6f8;
-  --line: #d5dbe1;
-  --accent: #2f6b3a;
-  --bad: #a3271f;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #e6e9ec;
-    --muted: #9aa5b1;
-    --bg: #15191d;
-    --panel: #1f252b;
-    --line: #36404a;
-    --accent: #7cc48a;
-    --bad: #f08a80;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
   }
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; color: var(--fg); background: var(--bg); }
-main { max-width: 960px; margin: 0 auto; padding: 1rem; }
-main.narrow { max-width: 420px; }
-a { color: var(--accent); }
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
 
-.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
-.top nav { display: flex; gap: 1rem; flex: 1; }
-.top nav a[data-status='active'] { font-weight: 600; }
-.brand { font-weight: 700; }
-
-button { font: inherit; padding: 0.4rem 0.9rem; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--fg); cursor: pointer; }
-button[type='submit'] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-button:disabled { opacity: 0.6; cursor: default; }
-button.link { border: none; background: none; color: var(--accent); padding: 0; }
-
-form label { display: block; margin-bottom: 0.75rem; }
-input, select, textarea { display: block; width: 100%; font: inherit; padding: 0.4rem; margin-top: 0.25rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
-
-.muted { color: var(--muted); }
-.error { border-left: 4px solid var(--bad); padding: 0.25rem 0.75rem; margin: 1rem 0; }
-.error p { margin: 0.25rem 0; }
-
-.cards { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
-.cards li { border: 1px solid var(--line); border-radius: 4px; padding: 0.75rem; }
-.cards p { margin: 0.25rem 0 0; }
-
-table.runs { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
-table.runs th, table.runs td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--line); }
-
-.fields { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
-.fields dt { color: var(--muted); }
-.fields dd { margin: 0; }
-
-.status { display: inline-block; padding: 0 0.5rem; border-radius: 999px; border: 1px solid var(--line); }
-.status-succeeded { border-color: var(--accent); color: var(--accent); }
-.status-failed { border-color: var(--bad); color: var(--bad); }
-
-pre.value { background: var(--panel); border: 1px solid var(--line); padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}

@@ -124,9 +124,28 @@ The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is 
 
 The console shows a run result and an error message as text in a `<pre>` element. A string stays as it is. Each other value becomes formatted JSON. HTML, a script or a link in a value stays text.
 
+### Design system
+
+```mermaid
+flowchart LR
+    pages["Pages"] --> shared["Shared parts: error alert, status badge, run table, value text"]
+    pages --> form["Form theme"]
+    shared --> ui["shadcn/ui components"]
+    form --> ui
+    ui --> css["One stylesheet from Tailwind CSS"]
+```
+
+The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox and native select. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
+
+The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
+
+The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
+
+The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
+
 ### Build and tests
 
-Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright.
+Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy.
 
 ## Conclusion
 

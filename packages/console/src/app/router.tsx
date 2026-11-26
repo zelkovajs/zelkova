@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Outlet, createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router';
 
 import { meQuery, onUnauthorized } from './client.js';
-import { ErrorMessage, Loading } from './components.js';
+import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { HomePage } from './pages/home.js';
@@ -21,10 +21,10 @@ interface RouterContext {
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
   notFoundComponent: () => (
-    <main>
-      <div className="error" role="alert">
+    <main className="mx-auto max-w-5xl p-4">
+      <ErrorAlert>
         <p>{t('error.pageNotFound')}</p>
-      </div>
+      </ErrorAlert>
     </main>
   ),
 });

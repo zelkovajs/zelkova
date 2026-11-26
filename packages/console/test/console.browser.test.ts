@@ -267,6 +267,61 @@ describe('console in the browser', () => {
     }
   }, BROWSER_TIMEOUT_MS);
 
+  it('no page breaks the content security policy, and each page uses the shadcn/ui components', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    // A violation fires the event `securitypolicyviolation`. Playwright adds this init
+    // script through the DevTools protocol, so the policy of the page does not refuse it.
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    const violations = async (): Promise<string[]> => (await page.evaluate('window.violations')) as string[];
+    const policyErrors = (): string[] => tab.problems.filter((text) => /content security policy/i.test(text));
+    const visited: string[] = [];
+    const check = async (route: string): Promise<void> => {
+      visited.push(route);
+      // Each page shows at least one shadcn/ui component, and the stylesheet applies.
+      await page.locator('[data-slot]').first().waitFor();
+      expect(await violations(), route).toEqual([]);
+      expect(policyErrors(), route).toEqual([]);
+    };
+
+    await page.goto('/sign-in');
+    await check('/sign-in');
+    const background = await page.evaluate('getComputedStyle(document.body).backgroundColor');
+    expect(background).not.toBe('rgba(0, 0, 0, 0)');
+    await page.goto('/invite/not-a-token');
+    await page.getByText('This invitation does not exist').waitFor();
+    await check('/invite/<token>');
+
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await check('/');
+    await page.goto('/workflows');
+    await page.getByRole('link', { name: 'weekly-digest' }).waitFor();
+    await check('/workflows');
+    await page.goto('/workflows/monthly-sales-report');
+    await page.getByLabel(/month/i).fill('October');
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.getByText(/does not match pattern/i).first().waitFor();
+    await check('/workflows/<name>');
+    const id = await startFromForm(page);
+    await instance.start(id);
+    await instance.succeed(id, { total: 1 });
+    await page.locator('[data-run-status="succeeded"]').waitFor();
+    await check('/runs/<id>');
+    await page.goto('/runs');
+    await page.getByRole('link', { name: id }).waitFor();
+    await check('/runs');
+    await page.goto('/no-such-page');
+    await check('not found');
+
+    expect(visited).toHaveLength(8);
+    // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
+    expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('a wrong password shows a message and keeps the person on sign-in', async () => {
     const { page } = await newTab();
     await page.goto('/sign-in');
