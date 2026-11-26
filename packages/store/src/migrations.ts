@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 
 import { sql } from 'kysely';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
 import type { Clock } from '@zelkovajs/contracts';
 
 import type { Database } from './database.js';
 import { advisoryLockKey } from './locks.js';
-import type { Migration, StoreContribution } from './types.js';
+import type { CodeMigration, Migration, SqlMigration, StoreContribution } from './types.js';
 
 /** The module name of the system store in `schema_migrations`. */
 export const STORE_MODULE = 'store';
@@ -22,37 +22,67 @@ const MIGRATION_ID = /^\d{12}_[a-z][a-z0-9-]*_[a-z0-9_-]+$/;
 export const storeMigrations: Migration[] = [
   {
     id: '202611260000_store_init',
-    async up(tx) {
-      await sql`create table data_keys (
+    sql: [
+      `create table data_keys (
         id                   text primary key,
         wrapped_key          bytea not null,
         master_key_provider  text not null,
         master_key_ref       text not null,
         created_at           timestamptz not null default now(),
         retired_at           timestamptz
-      )`.execute(tx);
-      await sql`create unique index data_keys_one_active on data_keys ((true)) where retired_at is null`.execute(tx);
+      )`,
+      'create unique index data_keys_one_active on data_keys ((true)) where retired_at is null',
       // `updated_by` holds an account ID, but it has no foreign key to `accounts`.
       // Identity owns `accounts` and creates it after this table. Identity's upgrade
       // hook also writes a secret before any account exists.
-      await sql`create table secrets (
+      `create table secrets (
         name        text primary key,
         kind        text not null check (kind in ('connection','model','adapter','internal')),
         value_enc   bytea not null,
         created_at  timestamptz not null default now(),
         updated_at  timestamptz not null default now(),
         updated_by  text not null
-      )`.execute(tx);
-    },
+      )`,
+    ],
   },
 ];
 
 /** The contribution of the system store. `migrate` and the startup check add it first. */
 export const storeContribution: StoreContribution = { module: STORE_MODULE, migrations: storeMigrations };
 
-/** The SHA-256 of the migration's source, in hexadecimal. */
+/**
+ * The SHA-256 of the migration's source, in hexadecimal. The source is the SQL
+ * statements of a SQL migration, or the `version` of a code migration. The function
+ * text of `up` is not part of it, because a compiler can change that text.
+ */
 export function migrationChecksum(migration: Migration): string {
-  return createHash('sha256').update(migration.up.toString(), 'utf8').digest('hex');
+  const source = 'sql' in migration ? { sql: migration.sql } : { version: migration.version };
+  return createHash('sha256').update(JSON.stringify(source), 'utf8').digest('hex');
+}
+
+/** Runs the statements of a SQL migration, or calls `up` of a code migration. */
+async function runMigration(migration: Migration, tx: Transaction<Database>): Promise<void> {
+  if ('sql' in migration) {
+    for (const statement of migration.sql) await sql.raw(statement).execute(tx);
+  } else {
+    await migration.up(tx);
+  }
+}
+
+/** Checks that a migration has a source for its checksum. JavaScript callers skip the types. */
+function checkMigrationShape(migration: Migration): void {
+  const value = migration as Partial<SqlMigration & CodeMigration>;
+  const sqlOk = Array.isArray(value.sql) && value.sql.length > 0 && value.sql.every((s) => typeof s === 'string' && s.trim() !== '');
+  const codeOk = typeof value.up === 'function' && typeof value.version === 'string' && value.version.trim() !== '';
+  const hasSql = 'sql' in value;
+  const hasCode = 'up' in value || 'version' in value;
+  if (hasSql === hasCode || !(hasSql ? sqlOk : codeOk)) {
+    throw new ZelkovaError(
+      'invalid_input',
+      `The migration "${migration.id}" must have either a non-empty "sql" list, or both "up" and a non-empty "version".`,
+      { migration: migration.id },
+    );
+  }
 }
 
 export interface PlannedMigration {
@@ -85,6 +115,7 @@ export function planMigrations(contributions: readonly StoreContribution[]): Pla
         throw new ZelkovaError('invalid_input', `Two migrations have the ID "${migration.id}".`, { migration: migration.id });
       }
       seen.add(migration.id);
+      checkMigrationShape(migration);
       planned.push({ module: contribution.module, migration, checksum: migrationChecksum(migration) });
     }
   }
@@ -167,7 +198,7 @@ export async function applyMigrations(
       for (const p of planned.filter((item) => !applied.has(item.migration.id))) {
         try {
           await conn.transaction().execute(async (tx) => {
-            await p.migration.up(tx);
+            await runMigration(p.migration, tx);
             await tx
               .insertInto('schema_migrations')
               .values({ id: p.migration.id, module: p.module, checksum: p.checksum, applied_at: clock.now() })

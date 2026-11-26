@@ -452,10 +452,13 @@ export interface StoreContribution {
   secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
 }
 
-export interface Migration {
-  id: string;                      // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
-  up(tx: Transaction<any>): Promise<void>; // there is no down: fixes are new migrations
-}
+// There is no down: fixes are new migrations. The checksum never reads the compiled text of a function.
+export type Migration =
+  | { id: string;                  // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
+      sql: readonly string[] }     // applied in order in one transaction; checksum = sha256 of the statements
+  | { id: string;
+      version: string;             // checksum = sha256 of version; change it when up changes
+      up(tx: Transaction<any>): Promise<void> };
 ```
 
 ### 3. Data
@@ -464,7 +467,7 @@ export interface Migration {
 create table schema_migrations (
   id          text primary key,                  -- Migration.id
   module      text not null,
-  checksum    text not null,                     -- sha256 of the migration's source
+  checksum    text not null,                     -- sha256 of the migration's SQL statements or version
   applied_at  timestamptz not null default now()
 );
 

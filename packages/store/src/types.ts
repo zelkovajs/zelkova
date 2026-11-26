@@ -66,8 +66,26 @@ export interface StoreContribution {
   upgrade?: (store: SystemStore) => Promise<void>;
 }
 
-export interface Migration {
+/**
+ * A migration. There is no down step: a fix is a new migration. The checksum comes from
+ * data that a compiler does not change, so a new TypeScript target or a minifier keeps it.
+ */
+export type Migration = SqlMigration | CodeMigration;
+
+/** A migration of SQL statements. The checksum is the SHA-256 of the statements. */
+export interface SqlMigration {
   id: string;                      // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
+  /** The statements, in apply order. The store runs them in one transaction. */
+  sql: readonly string[];
+}
+
+/**
+ * A migration that needs code. The checksum is the SHA-256 of `version`. Change
+ * `version` when you change `up`, but never for an applied migration.
+ */
+export interface CodeMigration {
+  id: string;                      // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
+  version: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the transaction loosely, because each module has its own tables.
-  up(tx: Transaction<any>): Promise<void>; // there is no down: fixes are new migrations
+  up(tx: Transaction<any>): Promise<void>;
 }

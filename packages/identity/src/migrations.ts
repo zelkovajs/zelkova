@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 
-import { sql } from 'kysely';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
 import type { AccountId } from '@zelkovajs/contracts';
@@ -26,8 +25,8 @@ export const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;
 export const identityMigrations: Migration[] = [
   {
     id: '202611260200_identity_accounts',
-    async up(tx) {
-      await sql`create table accounts (
+    sql: [
+      `create table accounts (
         id            text primary key,
         kind          text not null check (kind in ('person','service')),
         display_name  text not null,
@@ -42,17 +41,17 @@ export const identityMigrations: Migration[] = [
         suspended_by  text references accounts(id),
         check ((kind = 'person'  and email is not null and service_name is null)
             or (kind = 'service' and email is null and service_name is not null and system_role = 'member'))
-      )`.execute(tx);
-      await sql`create unique index accounts_email on accounts (email) where email is not null`.execute(tx);
-      await sql`create unique index accounts_service_name on accounts (service_name) where service_name is not null`.execute(tx);
-      await sql`create table role_assignments (
+      )`,
+      `create unique index accounts_email on accounts (email) where email is not null`,
+      `create unique index accounts_service_name on accounts (service_name) where service_name is not null`,
+      `create table role_assignments (
         account_id   text not null references accounts(id),
         role         text not null,
         assigned_by  text not null references accounts(id),
         assigned_at  timestamptz not null default now(),
         primary key (account_id, role)
-      )`.execute(tx);
-      await sql`create table invitations (
+      )`,
+      `create table invitations (
         id          text primary key,
         account_id  text not null references accounts(id),
         token_hash  bytea not null unique,
@@ -60,35 +59,35 @@ export const identityMigrations: Migration[] = [
         used_at     timestamptz,
         created_by  text references accounts(id),
         created_at  timestamptz not null default now()
-      )`.execute(tx);
-    },
+      )`,
+    ],
   },
   {
     // The schema that the generator of Better Auth 1.7 produces for the options of
     // `betterAuthOptions`. Zelkova never runs the migrate command of Better Auth.
     id: '202611260210_identity_auth-tables',
-    async up(tx) {
-      await sql`create table "auth_users" ("id" text not null primary key, "name" text not null, "email" text not null unique, "email_verified" boolean not null, "image" text, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz default CURRENT_TIMESTAMP not null)`.execute(tx);
-      await sql`create table "auth_sessions" ("id" text not null primary key, "expires_at" timestamptz not null, "token" text not null unique, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz not null, "ip_address" text, "user_agent" text, "user_id" text not null references "auth_users" ("id") on delete cascade)`.execute(tx);
-      await sql`create table "auth_credentials" ("id" text not null primary key, "account_id" text not null, "provider_id" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "access_token" text, "refresh_token" text, "id_token" text, "access_token_expires_at" timestamptz, "refresh_token_expires_at" timestamptz, "scope" text, "password" text, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz not null)`.execute(tx);
-      await sql`create table "auth_verifications" ("id" text not null primary key, "identifier" text not null, "value" text not null, "expires_at" timestamptz not null, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz default CURRENT_TIMESTAMP not null)`.execute(tx);
-      await sql`create index "auth_sessions_user_id_idx" on "auth_sessions" ("user_id")`.execute(tx);
-      await sql`create index "auth_credentials_user_id_idx" on "auth_credentials" ("user_id")`.execute(tx);
-      await sql`create index "auth_verifications_identifier_idx" on "auth_verifications" ("identifier")`.execute(tx);
-    },
+    sql: [
+      `create table "auth_users" ("id" text not null primary key, "name" text not null, "email" text not null unique, "email_verified" boolean not null, "image" text, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz default CURRENT_TIMESTAMP not null)`,
+      `create table "auth_sessions" ("id" text not null primary key, "expires_at" timestamptz not null, "token" text not null unique, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz not null, "ip_address" text, "user_agent" text, "user_id" text not null references "auth_users" ("id") on delete cascade)`,
+      `create table "auth_credentials" ("id" text not null primary key, "account_id" text not null, "provider_id" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "access_token" text, "refresh_token" text, "id_token" text, "access_token_expires_at" timestamptz, "refresh_token_expires_at" timestamptz, "scope" text, "password" text, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz not null)`,
+      `create table "auth_verifications" ("id" text not null primary key, "identifier" text not null, "value" text not null, "expires_at" timestamptz not null, "created_at" timestamptz default CURRENT_TIMESTAMP not null, "updated_at" timestamptz default CURRENT_TIMESTAMP not null)`,
+      `create index "auth_sessions_user_id_idx" on "auth_sessions" ("user_id")`,
+      `create index "auth_credentials_user_id_idx" on "auth_credentials" ("user_id")`,
+      `create index "auth_verifications_identifier_idx" on "auth_verifications" ("identifier")`,
+    ],
   },
   {
     // One row for each failed sign-in. The limit of failed sign-ins for one email
     // reads the rows of the last 30 minutes. SPECS.md names no table for this rule.
     id: '202611260220_identity_sign-in-failures',
-    async up(tx) {
-      await sql`create table sign_in_failures (
+    sql: [
+      `create table sign_in_failures (
         id         bigint generated always as identity primary key,
         email      text not null,
         failed_at  timestamptz not null
-      )`.execute(tx);
-      await sql`create index sign_in_failures_by_email on sign_in_failures (email, failed_at)`.execute(tx);
-    },
+      )`,
+      `create index sign_in_failures_by_email on sign_in_failures (email, failed_at)`,
+    ],
   },
 ];
 

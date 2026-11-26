@@ -15,9 +15,7 @@ export const fakeLoggerContribution: StoreContribution = {
   migrations: [
     {
       id: '202611260100_fakelog_init',
-      async up(tx) {
-        await sql`create table fake_logs (seq serial primary key, entry jsonb not null)`.execute(tx);
-      },
+      sql: ['create table fake_logs (seq serial primary key, entry jsonb not null)'],
     },
   ],
 };

@@ -587,7 +587,7 @@ describe('health checks', () => {
 
   it('answers /readyz with 503 while a migration is pending', async () => {
     const h = await open();
-    const later = { module: 'later', migrations: [{ id: '209901010000_later_table', up: async () => {} }] };
+    const later = { module: 'later', migrations: [{ id: '209901010000_later_table', sql: ['create table later_table (id text primary key)'] }] };
     const server = h.serverWith({ contributions: [...h.contributions, later] });
     const ready = await send(h, '/readyz', { server });
     expect(ready.statusCode).toBe(503);

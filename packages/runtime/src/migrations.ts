@@ -1,4 +1,3 @@
-import { sql } from 'kysely';
 import type { ColumnType } from 'kysely';
 
 import type { Migration, StoreContribution } from '@zelkovajs/store';
@@ -51,8 +50,8 @@ declare module '@zelkovajs/store' {
 export const runtimeMigrations: Migration[] = [
   {
     id: '202611260300_runtime_runs',
-    async up(tx) {
-      await sql`create table runs (
+    sql: [
+      `create table runs (
         id                 text primary key,
         workflow           text not null,
         workflow_version   integer not null,
@@ -76,13 +75,13 @@ export const runtimeMigrations: Migration[] = [
         started_at         timestamptz,
         finished_at        timestamptz,
         purge_after        timestamptz
-      )`.execute(tx);
-      await sql`create unique index runs_idempotency on runs (caller_account_id, idempotency_key)
-        where idempotency_key is not null`.execute(tx);
-      await sql`create index runs_unfinished on runs (status, id) where status in ('queued','running','waiting')`.execute(tx);
-      await sql`create index runs_by_caller on runs (caller_account_id, id desc)`.execute(tx);
-      await sql`create index runs_by_workflow on runs (workflow, id desc)`.execute(tx);
-    },
+      )`,
+      `create unique index runs_idempotency on runs (caller_account_id, idempotency_key)
+        where idempotency_key is not null`,
+      `create index runs_unfinished on runs (status, id) where status in ('queued','running','waiting')`,
+      `create index runs_by_caller on runs (caller_account_id, id desc)`,
+      `create index runs_by_workflow on runs (workflow, id desc)`,
+    ],
   },
 ];
 
