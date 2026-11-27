@@ -4,11 +4,12 @@ import { z } from 'zod';
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { Clock, RequestId } from '@zelkovajs/contracts';
 import { dbosExecutor } from '@zelkovajs/runtime';
-import type { DbosApi, DbosConfigUsed, DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
+import type { DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
 import { advisoryLockKey } from '@zelkovajs/store';
 
 // The testing module (issue #23) will own the PGlite connection, as in `./support/app.js`.
 import { manualClock } from '../../logger/test/support/clock.js';
+import { FakeDbos, FakeSystemDatabase } from '../../runtime/test/support/fake-dbos.js';
 import { endAdvisoryLockSession } from '../../store/test/support/pglite.js';
 import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
@@ -18,104 +19,6 @@ import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions
 import type { Database, Project } from './support/app.js';
 
 const ids = createIdGenerator(systemClock);
-
-type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
-
-/** One DBOS workflow in the fake system database. */
-interface SavedWorkflow {
-  workflowID: string;
-  name: string;
-  executorID: string;
-  status: 'PENDING' | 'SUCCESS' | 'ERROR';
-  input: DbosRunInput;
-}
-
-/**
- * The DBOS tables of the fake. The tables stay when a process stops, so each
- * `FakeDbos` that a test makes for one restart shares one `FakeSystemDatabase`.
- */
-class FakeSystemDatabase {
-  workflows = new Map<string, SavedWorkflow>();
-  /** Each step output, by `<workflow ID>/<step name>`. */
-  outputs = new Map<string, unknown>();
-}
-
-/**
- * A fake of the static DBOS class in one process. As DBOS 5.7 does, `launch`
- * recovers each `PENDING` workflow of its own executor ID, and a recovered workflow
- * gets each saved step output back. DBOS does not run on PGlite (decision 0001).
- */
-class FakeDbos implements DbosApi {
-  config: DbosConfigUsed | undefined;
-  recovered: string[] = [];
-  runs: Promise<void>[] = [];
-  private readonly registered = new Map<string, DbosWorkflow>();
-  private current: string | undefined;
-
-  constructor(private readonly system: FakeSystemDatabase) {}
-
-  setConfig(config: DbosConfigUsed): void {
-    this.config = config;
-  }
-  async launch(): Promise<void> {
-    for (const saved of this.system.workflows.values()) {
-      if (saved.status !== 'PENDING' || saved.executorID !== this.config!.executorID) continue;
-      this.recovered.push(saved.workflowID);
-      this.execute(saved);
-    }
-  }
-  async shutdown(): Promise<void> {}
-  registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
-    this.registered.set(config.name, fn);
-    return fn;
-  }
-  async registerQueue(): Promise<unknown> {
-    return undefined;
-  }
-  startWorkflow(_fn: DbosWorkflow, params: { workflowID: string; queueName: string }) {
-    return async (input: DbosRunInput): Promise<unknown> => {
-      if (this.system.workflows.has(params.workflowID)) return undefined;
-      const saved: SavedWorkflow = {
-        workflowID: params.workflowID,
-        name: params.queueName,
-        executorID: this.config!.executorID,
-        status: 'PENDING',
-        input,
-      };
-      this.system.workflows.set(saved.workflowID, saved);
-      this.execute(saved);
-      return undefined;
-    };
-  }
-  async runStep<T>(fn: () => Promise<T>, config: { name: string }): Promise<T> {
-    const key = `${this.current!}/${config.name}`;
-    if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
-    const output = await fn();
-    this.system.outputs.set(key, output);
-    return output;
-  }
-  async sleep(): Promise<void> {}
-  async migrate(): Promise<void> {}
-  async deleteWorkflows(ids: string[]): Promise<void> {
-    for (const id of ids) this.system.workflows.delete(id);
-  }
-
-  private execute(saved: SavedWorkflow): void {
-    const fn = this.registered.get(saved.name)!;
-    this.runs.push(
-      (async () => {
-        await Promise.resolve();
-        this.current = saved.workflowID;
-        try {
-          await fn(saved.input);
-          saved.status = 'SUCCESS';
-        } catch {
-          saved.status = 'ERROR';
-        }
-      })(),
-    );
-  }
-}
 
 /** Each call of the step `slow`. The first call never returns, as if the process stopped in the step. */
 const calls: string[] = [];
