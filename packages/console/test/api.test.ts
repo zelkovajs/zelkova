@@ -41,6 +41,14 @@ describe('the API client', () => {
     expect((calls[0]?.init.headers as Record<string, string>)['content-type']).toBe('application/json');
   });
 
+  it('sends the extra headers, and sends them again after a 429', async () => {
+    const limited = { status: 429, body: errorBody('rate_limited'), headers: { 'retry-after': '0' } };
+    const { fetch, calls } = fakeFetch([limited, { status: 200, body: { id: 'run_1' } }]);
+    const api = createApiClient({ fetch, sleep: async () => {} });
+    await api.request('/v1/workflows/x/runs', { method: 'POST', body: { input: {} }, headers: { 'Idempotency-Key': 'k1' } });
+    expect(calls.map((call) => (call.init.headers as Record<string, string>)['Idempotency-Key'])).toEqual(['k1', 'k1']);
+  });
+
   it('429: waits for Retry-After, sends the request once more, and then reports the error', async () => {
     const slept: number[] = [];
     const sleep = async (ms: number) => {
