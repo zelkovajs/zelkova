@@ -4,14 +4,16 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, checkApplication, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
+import { StartupError, checkApplication, exitCodeOf, loadConfig, readApplicationModule } from '@zelkovajs/core';
 import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 
+import { describeConfig } from './config.js';
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
 import { DEV_DIR, compileProject, runDev } from './dev.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
+export { SECRET_PLACEHOLDER, describeConfig } from './config.js';
 export { defaultContext } from './context.js';
 export type { CliContext } from './context.js';
 export { DEV_BUILD_DIR, DEV_DIR, DEV_KEY_FILE, DEV_OWNER, compileProject, devSetup, runDev } from './dev.js';
@@ -23,6 +25,7 @@ Commands:
   start [--entry <file>]                         Run the built application
   dev [--src <dir>] [--entry <file>]             Run from source, and restart on changes
   check [--entry <file>]                         Run the startup checks that need no database
+  config                                         Print each configuration value and its source
   migrate [--status]                             Apply the migrations, or list them
   accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
       [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file
@@ -43,6 +46,8 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await dev(rest, context);
       case 'check':
         return await check(rest, context);
+      case 'config':
+        return await configCommand(rest, context);
       case 'migrate':
         return await migrateCommand(rest, context);
       case 'accounts':
@@ -130,6 +135,20 @@ async function check(args: readonly string[], context: CliContext): Promise<numb
     ...(context.out !== undefined ? { out: context.out } : {}),
   });
   context.print(`The check found no problem: ${counts.workflows} workflow(s), ${counts.tools} tool(s), ${counts.models} model(s).`);
+  return 0;
+}
+
+/**
+ * `zelkova config`: loads the configuration as startup step 1 does, and prints each
+ * value and its source. It prints a placeholder for each secret value. The command
+ * reads no application module, and it connects to no database.
+ * @throws {StartupError} with the exit code 2 and every problem of the configuration.
+ */
+async function configCommand(args: readonly string[], context: CliContext): Promise<number> {
+  const { positionals } = parse(args, {});
+  if (positionals.length > 0) throw usageError(`zelkova config takes no arguments: ${positionals.join(' ')}.`);
+  const config = await loadConfig({ cwd: context.cwd, env: context.env });
+  for (const line of describeConfig(config, context.env)) context.print(line);
   return 0;
 }
 
