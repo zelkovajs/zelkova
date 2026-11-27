@@ -385,6 +385,63 @@ describe('console in the browser', () => {
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('an array field and a multi-select enum use the shadcn/ui components, and break no content security policy', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    const bodies: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/v1/workflows/team-digest/runs')) bodies.push(request.postDataJSON());
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await page.goto('/workflows/team-digest');
+
+    // The array field is a fieldset with the title as its legend.
+    const recipients = page.getByRole('group', { name: 'Recipients' });
+    await recipients.waitFor();
+    expect(await recipients.getAttribute('data-slot')).toBe('array-field');
+    const add = recipients.getByRole('button', { name: 'Add' });
+    expect(await add.getAttribute('data-slot')).toBe('button');
+    // The schema asks for one item at least, so the form shows one row at first.
+    await recipients.getByRole('textbox', { name: 'Recipients-1' }).fill('ana@example.com');
+    await add.click();
+    const second = recipients.getByRole('textbox', { name: 'Recipients-2' });
+    expect(await second.getAttribute('data-slot')).toBe('input');
+    await second.fill('bo@example.com');
+    expect(await recipients.locator('[data-slot="array-item"]').count()).toBe(2);
+    const moveUp = recipients.getByRole('button', { name: 'Move up' }).nth(1);
+    expect(await moveUp.getAttribute('data-slot')).toBe('button');
+    await moveUp.click();
+    expect(await recipients.getByRole('textbox', { name: 'Recipients-1' }).inputValue()).toBe('bo@example.com');
+    await recipients.getByRole('button', { name: 'Add' }).click();
+    await recipients.getByRole('button', { name: 'Remove' }).nth(2).click();
+    expect(await recipients.locator('[data-slot="array-item"]').count()).toBe(2);
+
+    // The multi-select enum is a group of shadcn/ui checkboxes. The label of the field names the group.
+    const sections = page.getByRole('group', { name: 'Sections' });
+    expect(await sections.getByRole('checkbox').count()).toBe(3);
+    const sales = sections.getByRole('checkbox', { name: 'sales' });
+    expect(await sales.getAttribute('data-slot')).toBe('checkbox');
+    // A person can use the keyboard: the space key toggles the checkbox in focus.
+    await sales.focus();
+    await page.keyboard.press('Space');
+    expect(await sales.getAttribute('aria-checked')).toBe('true');
+    // A click on the label of a checkbox toggles it too.
+    await sections.getByText('hiring', { exact: true }).click();
+    expect(await sections.getByRole('checkbox', { name: 'hiring' }).getAttribute('aria-checked')).toBe('true');
+    expect(await sections.getByRole('checkbox', { name: 'support' }).getAttribute('aria-checked')).toBe('false');
+
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+    expect(bodies).toEqual([{ input: { recipients: ['bo@example.com', 'ana@example.com'], sections: ['sales', 'hiring'] } }]);
+    expect(await page.evaluate('window.violations')).toEqual([]);
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('a wrong password shows a message and keeps the person on sign-in', async () => {
     const { page } = await newTab();
     await page.goto('/sign-in');

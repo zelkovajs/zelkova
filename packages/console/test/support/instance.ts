@@ -32,6 +32,7 @@ import type { TestExecutor } from '../../../runtime/test/support/harness.js';
 import { MonthlySalesReport, Payroll, WeeklyDigest } from '../../../server/test/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
 import { noCrypto } from '../../../store/test/support/harness.js';
+import { TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
 
@@ -129,7 +130,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const logger: RunningLogger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   const identity = await createIdentity({ store, logger, settings: { publicUrl: url } });
-  const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll], { out: () => {} });
+  const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
   const access: RunningAccess = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'] }),
     declared: workflows.declared(),

@@ -153,13 +153,15 @@ The console uses shadcn/ui as its design system. The repository holds a copy of 
 
 The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
 
+A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
+
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
 ### Build and tests
 
-Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy.
+Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
 
 ## Conclusion
 
