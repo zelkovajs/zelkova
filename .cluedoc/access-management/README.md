@@ -15,6 +15,7 @@ flowchart LR
         eff["Effective permissions, cached in a scope"]
         req["Require: check, or deny and log"]
         op["Operation: check, then give the declared adapters"]
+        ans["May answer: check a caller against the rule of a wait"]
     end
     identity["Identity: status and roles"]
     rolesfile["Roles file"]
@@ -23,6 +24,7 @@ flowchart LR
 
     caller --> req --> eff
     caller --> op --> req
+    caller --> ans --> eff
     eff --> identity
     eff --> rolesfile
     op --> adapters
@@ -31,7 +33,7 @@ flowchart LR
 
 ## Abstract
 
-Access management decides what each caller may do. It turns the roles of an account into effective permissions, and it refuses a caller that lacks a permission. It also holds each outbound adapter, and it gives an operation only the adapters that its data context declares.
+Access management decides what each caller may do. It turns the roles of an account into effective permissions, and it refuses a caller that lacks a permission. It also tells if a caller may answer a wait. It also holds each outbound adapter, and it gives an operation only the adapters that its data context declares.
 
 ## Introduction
 
@@ -124,7 +126,21 @@ sequenceDiagram
 
 A data client holds no adapter. Each call finds the adapter set of the current operation. If the call comes from outside an operation, or after the operation ended, it fails. If the operation asks for an adapter that its context did not declare, it fails too.
 
-The credentials stay inside access management. They leave only as the argument that opens an adapter. The rotation of a connection credential at run time arrives in a later milestone. The permission check for the answer to a wait also arrives later.
+The credentials stay inside access management. They leave only as the argument that opens an adapter. The rotation of a connection credential at run time arrives in a later milestone.
+
+### Answers to a wait
+
+A wait has an answer rule. The rule tells who may answer the wait. `mayAnswer` checks a caller against the rule and returns true or false. It writes no denial entry, because the part that calls it gives the error.
+
+| Rule | Who may answer |
+| --- | --- |
+| the starter | the starter of the run, while the account is active |
+| a permission | each caller that holds the permission |
+| a permission that excludes the starter | each caller that holds the permission, except the starter |
+
+The permission "all runs" lets an administrator read and cancel each run. It does not let an administrator answer a wait for a different person.
+
+A rule can also require a person. Then the caller must be a person account that came through a session or a user adapter. A client grant, a service credential or a schedule cannot answer, because a model can act through a client grant. So a model cannot approve the action call that it made itself. The runtime does not call `mayAnswer` yet.
 
 ## Conclusion
 

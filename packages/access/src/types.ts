@@ -1,10 +1,9 @@
-import type { AccessCheck, Caller, ErrorCode, Permission, Timestamp } from '@zelkovajs/contracts';
+import type { AccessCheck, AccountId, Caller, ErrorCode, Permission, Timestamp } from '@zelkovajs/contracts';
 import type { StoreContribution } from '@zelkovajs/store';
 
 // The types in this file are copied from SPECS.md, section "Access management", part
-// "2. Public interface". Milestone 1 builds a part of that interface. `mayAnswer` and
-// `AnswerRule` arrive in milestones 2 and 3. `ConnectionBinding.kind` and `close` on
-// `RunningAccess` are additions.
+// "2. Public interface". `ConnectionBinding.kind` and `close` on `RunningAccess` are
+// additions.
 
 export type RoleDefinition = readonly Permission[] | { description?: string; grants: readonly Permission[] };
 
@@ -52,6 +51,11 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
+/** Matches run_waits.answerable_by. */
+export type AnswerRule =
+  ({ starter: true } | { permission: Permission; excludeStarter?: boolean })
+  & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
+
 export interface AccessManagement extends AccessCheck {
   /**
    * Resolves if the caller holds every permission. `attempt` names what the caller
@@ -66,6 +70,12 @@ export interface AccessManagement extends AccessCheck {
    * While fn runs, `currentAdapterSet()` returns the same set.
    */
   operation<R>(caller: Caller, op: OperationRef, fn: (adapters: AdapterSet) => Promise<R>): Promise<R>;
+  /**
+   * Tells if the caller may answer a wait that has this rule. `starter` is the account
+   * that started the run. Call it inside a scope. A refusal writes no log entry,
+   * because the caller of `mayAnswer` gives the error.
+   */
+  mayAnswer(caller: Caller, rule: AnswerRule, starter: AccountId): Promise<boolean>;
   /** For GET /v1/me and the console. */
   explain(caller: Caller): Promise<Explanation>;
   roles(): ReadonlyMap<string, RoleDefinition>;
