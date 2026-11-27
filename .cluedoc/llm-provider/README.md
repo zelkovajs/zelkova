@@ -67,7 +67,7 @@ If a check fails, the provider does not start, and it lists each problem. Then t
 
 An administrator can replace the key of a model while calls run. The secret store sends a notification, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
 
-If the fresh adapter does not open, the model keeps its current adapter, and the provider writes an error line. A model with a missing key becomes available when the key arrives. The provider uses the credential swap of the [System store](../system-store/README.md).
+If the fresh adapter does not open, the model keeps its current adapter, and the provider writes an error line. A model with a missing key becomes available when the key arrives. If the secret listener loses its connection, the provider reads each key again when the listener returns. A key that did not change opens no fresh adapter. The provider uses the credential swap of the [System store](../system-store/README.md).
 
 ### One model call
 

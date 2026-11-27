@@ -43,6 +43,10 @@ export interface OpenSystemStore extends SystemStore {
    * Calls the listener with the name of each secret that changed on any instance. The
    * `zelkova_secrets` notification carries the name. Returns a function that removes
    * the listener. This method is an addition to the spec.
+   *
+   * The secret listener can lose its connection, and PostgreSQL then drops each
+   * notification. So when the listener connects again, this method calls the listener
+   * once with the name of each stored secret. Such a name possibly did not change.
    */
   onSecretChange(listener: SecretChangeListener): () => void;
   /** Stops the listener and ends the connection pool. */
@@ -176,27 +180,54 @@ async function buildStore(
   };
   const stop = new AbortController();
 
-  const startListener = async (): Promise<void> => {
+  /**
+   * Opens the listener, and tries again until it connects or the store closes.
+   *
+   * PostgreSQL keeps no notification for a listener that is not connected. So after a
+   * loss (`again` is true), the cache forgets each value, and each change listener gets
+   * the name of each stored secret. Each listener then reads its secrets again. A
+   * credential swap opens no fresh instance for an unchanged value.
+   */
+  const startListener = async (again: boolean): Promise<void> => {
     while (!closed) {
+      let started: Listener | undefined;
+      // The `onLost` of this attempt starts the next attempt. This attempt then stops.
+      let lost = false;
       try {
-        const started = await options.connection.listen(SECRETS_CHANNEL, {
+        started = await options.connection.listen(SECRETS_CHANNEL, {
           onNotify: changed,
           onLost: () => {
-            listener = null;
+            lost = true;
+            if (listener === started) listener = null;
             secrets.setCacheEnabled(false);
             if (closed) return;
             writeLine(out, 'store', 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
-            void startListener();
+            void startListener(true);
           },
         });
         if (closed) {
           await started.close();
           return;
         }
+        let names: string[] = [];
+        if (again) {
+          // The listener reads the names after LISTEN starts. A later change sends a notification.
+          secrets.forgetAll();
+          names = (await db.selectFrom('secrets').select('name').execute()).map((row) => row.name);
+          if (lost) return;
+          if (closed) {
+            await started.close();
+            return;
+          }
+        }
         listener = started;
         secrets.setCacheEnabled(true);
+        for (const name of names) changed(name);
         return;
       } catch {
+        if (lost) return;
+        await started?.close().catch(() => {});
+        if (closed) return;
         writeLine(out, 'store', 'warn', 'The secret listener cannot connect. The store tries again.');
         try {
           await clock.sleep(LISTEN_RETRY_MS, stop.signal);
@@ -206,7 +237,7 @@ async function buildStore(
       }
     }
   };
-  if (listen) await startListener();
+  if (listen) await startListener(false);
 
   return {
     db,

@@ -34,6 +34,11 @@ export interface SecretStoreOptions {
 export interface SecretStoreInternals extends SecretStore {
   /** Removes one name from the cache. The listener calls it for each notification. */
   forget(name: string): void;
+  /**
+   * Removes each name from the cache. A read that started before this call does not put
+   * its value in the cache. The listener calls it when it connects again after a loss.
+   */
+  forgetAll(): void;
   /** Turns the cache on or off. Without a listener, a cached value can be stale, so the cache stays off. */
   setCacheEnabled(enabled: boolean): void;
 }
@@ -48,11 +53,18 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
   // A notification can arrive while `use` reads a row. The version of a name then
   // changes, and `use` does not put the old value in the cache.
   const versions = new Map<string, number>();
+  // `forgetAll` changes the generation, so a read that started before it does not fill the cache.
+  let generation = 0;
   let cacheEnabled = false;
 
   const forget = (name: string): void => {
     cache.delete(name);
     versions.set(name, (versions.get(name) ?? 0) + 1);
+  };
+
+  const forgetAll = (): void => {
+    cache.clear();
+    generation += 1;
   };
 
   const requireLogger = (): AdminLogWriter => {
@@ -79,9 +91,10 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
 
   return {
     forget,
+    forgetAll,
     setCacheEnabled(enabled) {
       cacheEnabled = enabled;
-      if (!enabled) cache.clear();
+      if (!enabled) forgetAll();
     },
 
     async put(name, kind, value, actor) {
@@ -116,12 +129,13 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
         return cached.value;
       }
       const version = versions.get(name) ?? 0;
+      const started = generation;
       const row = await db.selectFrom('secrets').select('value_enc').where('name', '=', name).executeTakeFirst();
       if (row === undefined) {
         throw new ZelkovaError('not_found', `The secret "${name}" does not exist.`, { secret: name });
       }
       const value = await crypto.decrypt<string>(Buffer.from(row.value_enc), secretContext(name));
-      if (cacheEnabled && (versions.get(name) ?? 0) === version) {
+      if (cacheEnabled && (versions.get(name) ?? 0) === version && generation === started) {
         cache.set(name, { value, expiresAt: clock.now().getTime() + options.cacheTtlMs });
       }
       return value;
