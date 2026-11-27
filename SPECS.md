@@ -3060,13 +3060,14 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 
 | Metric | Meaning |
 | --- | --- |
-| `zelkova.runs` by status | Runs currently queued, running, and waiting, and counts of finished runs by outcome |
+| `zelkova.runs` by status | Runs currently queued, running, and waiting |
+| `zelkova.runs.finished` by outcome | Counts of finished runs |
 | `zelkova.queue.oldest_seconds` | Age of the oldest queued run |
 | `zelkova.steps.retries` by workflow | Step retries |
 | `zelkova.model.cost_usd` and `zelkova.model.tokens` by model | Model spend and tokens |
 | `zelkova.adapters.available` by adapter | 1 or 0 for each data, storage, and model adapter |
 | `zelkova.logs.dropped` | Log entries dropped from a full buffer |
-| `zelkova.http.requests` by route pattern and status | Request counts and durations |
+| `zelkova.http.requests` by method, route pattern and status | Request counts and durations |
 
 Metric labels never hold account IDs, run IDs, or organization data.
 
