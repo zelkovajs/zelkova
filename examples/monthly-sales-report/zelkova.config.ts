@@ -7,6 +7,6 @@ export default defineConfig({
     // The PostgreSQL database that holds the sales table of sql/sales.sql.
     crm: { host: 'localhost', port: 5432, database: 'crm', user: 'crm_reader' },
     // The model ID of the vendor.
-    model: 'claude-opus-5-5',
+    model: 'claude-sonnet-5-5',
   },
 });
