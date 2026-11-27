@@ -65,6 +65,20 @@ export function detectPackageManager(userAgent: string | undefined): PackageMana
   return name === 'pnpm' || name === 'yarn' || name === 'bun' ? name : 'npm';
 }
 
+/**
+ * The packages whose install scripts a new project allows. The `@swc/core` postinstall
+ * checks the native SWC binary. If the binary does not load, the script installs
+ * `@swc/wasm` as a fallback. pnpm 11 fails the install when it skips a script that
+ * no setting covers. So the new project allows this script for npm and for pnpm.
+ */
+export const ALLOWED_SCRIPTS: readonly string[] = [`@swc/core@${THIRD_PARTY_VERSIONS['@swc/core']}`];
+
+/** The pnpm-workspace.yaml of a new project. pnpm 11 reads `allowBuilds` from this file only. */
+export function projectPnpmWorkspace(): string {
+  const lines = ALLOWED_SCRIPTS.map((name) => `  '${name}': true`);
+  return `# pnpm runs no dependency build scripts unless this list allows them.\nallowBuilds:\n${lines.join('\n')}\n`;
+}
+
 /** The package.json of a new project with the name `name`. */
 export function projectPackageJson(name: string, version = VERSION): Record<string, unknown> {
   const v = THIRD_PARTY_VERSIONS;
@@ -95,6 +109,8 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
       vitest: v.vitest,
     },
     engines: { node: '>=24' },
+    // npm reads this field. It runs the scripts of these packages with no warning.
+    allowScripts: Object.fromEntries(ALLOWED_SCRIPTS.map((name) => [name, true])),
   };
 }
 
@@ -127,6 +143,7 @@ export async function writeProject(target: string, version = VERSION): Promise<s
   await rename(join(target, '_gitignore'), join(target, '.gitignore'));
   const pkg = projectPackageJson(packageName(target), version);
   await writeFile(join(target, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
+  await writeFile(join(target, 'pnpm-workspace.yaml'), projectPnpmWorkspace());
   return null;
 }
 

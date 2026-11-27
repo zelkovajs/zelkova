@@ -9,7 +9,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { compileProject } from '@zelkovajs/cli';
 
-import { THIRD_PARTY_VERSIONS, VERSION, detectPackageManager, main, packageName, writeProject } from '../src/index.js';
+import {
+  ALLOWED_SCRIPTS,
+  THIRD_PARTY_VERSIONS,
+  VERSION,
+  detectPackageManager,
+  main,
+  packageName,
+  writeProject,
+} from '../src/index.js';
 import type { CreateContext, PackageManager } from '../src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -48,6 +56,7 @@ interface ProjectPackage {
   name: string;
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
+  allowScripts: Record<string, boolean>;
 }
 
 const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T;
@@ -84,7 +93,18 @@ describe('create-zelkova', () => {
     const project = join(dir, 'my-app');
 
     expect((await readdir(project)).sort()).toEqual(
-      ['.gitignore', 'README.md', 'package.json', 'sql', 'src', 'test', 'tsconfig.json', 'vitest.config.ts', 'zelkova.config.ts'].sort(),
+      [
+        '.gitignore',
+        'README.md',
+        'package.json',
+        'pnpm-workspace.yaml',
+        'sql',
+        'src',
+        'test',
+        'tsconfig.json',
+        'vitest.config.ts',
+        'zelkova.config.ts',
+      ].sort(),
     );
     const pkg = await readJson<ProjectPackage>(join(project, 'package.json'));
     expect(pkg.name).toBe('my-app');
@@ -97,6 +117,11 @@ describe('create-zelkova', () => {
       '@zelkovajs/testing',
     ]);
     for (const [, version] of zelkova) expect(version).toBe(VERSION);
+    // npm and pnpm allow the @swc/core postinstall, at the version that the project installs.
+    const swc = `@swc/core@${pkg.devDependencies['@swc/core']}`;
+    expect(ALLOWED_SCRIPTS).toEqual([swc]);
+    expect(pkg.allowScripts).toEqual({ [swc]: true });
+    expect(readFileSync(join(project, 'pnpm-workspace.yaml'), 'utf8')).toContain(`\nallowBuilds:\n  '${swc}': true\n`);
     expect(readFileSync(join(project, 'zelkova.config.ts'), 'utf8')).toContain(`model: 'claude-sonnet-5-5'`);
 
     // The compile step of `zelkova dev`, with SWC. It checks the syntax, not the types.

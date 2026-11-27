@@ -21,6 +21,22 @@ workflow reads notes from a PostgreSQL table, and an Anthropic model writes a su
 | `src/queries/notes.ts` | The SQL statements of the `app-db` adapter |
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
+| `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
+
+## Install scripts
+
+The project allows one install script, the postinstall of `@swc/core`.
+`package.json` allows it for npm in `allowScripts`. `pnpm-workspace.yaml` allows it
+for pnpm in `allowBuilds`.
+
+The script checks the native SWC binary for your platform. If the binary does not
+load, the script installs `@swc/wasm` in its place. On a platform with a native
+binary, the script changes nothing. `npm run dev` and the test use SWC to compile
+TypeScript.
+
+Without the setting, npm prints an `allow-scripts` warning. pnpm 11 skips the script
+and stops the install with `ERR_PNPM_IGNORED_BUILDS`. If you upgrade `@swc/core`,
+change the version in both settings.
 
 ## Run the test
 
