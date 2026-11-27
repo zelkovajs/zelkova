@@ -78,6 +78,29 @@ describe('zelkova config', () => {
     expect(row('ZELKOVA_INSTANCE_ID')).toMatch(/\(not set\)$/);
   });
 
+  it('prints <secret> for the collector headers, and never their value', async () => {
+    const tokens = ['otlp-general-token', 'otlp-metrics-token'];
+    const env = {
+      ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080',
+      OTEL_EXPORTER_OTLP_HEADERS: `authorization=Bearer%20${tokens[0]}`,
+      OTEL_EXPORTER_OTLP_METRICS_HEADERS: `x-api-key=${tokens[1]}`,
+    };
+    expect(await main(['config'], context(env)), errors.join('\n')).toBe(0);
+    const output = printed.join('\n');
+    for (const token of tokens) expect(output).not.toContain(token);
+    expect(output).not.toContain('authorization');
+    expect(row('OTEL_EXPORTER_OTLP_HEADERS')).toMatch(new RegExp(`OTEL_EXPORTER_OTLP_HEADERS\\s+${SECRET_PLACEHOLDER}\\s+environment$`));
+    expect(row('OTEL_EXPORTER_OTLP_METRICS_HEADERS')).toMatch(
+      new RegExp(`OTEL_EXPORTER_OTLP_METRICS_HEADERS\\s+${SECRET_PLACEHOLDER}\\s+environment$`),
+    );
+  });
+
+  it('prints (not set) for a collector header variable that the environment does not set', async () => {
+    expect(await main(['config'], context({ ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080' }))).toBe(0);
+    expect(row('OTEL_EXPORTER_OTLP_HEADERS')).toMatch(/\(not set\)$/);
+    expect(row('OTEL_EXPORTER_OTLP_METRICS_HEADERS')).toMatch(/\(not set\)$/);
+  });
+
   it('hides a database URL that is not a URL', async () => {
     const env = { ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080', ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn' };
     expect(await main(['config'], context(env))).toBe(0);
