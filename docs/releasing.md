@@ -38,11 +38,22 @@ first release, `v0.1.0`, needs these steps for all 16 packages.
        gh run download <run-id> --repo KontextMachine/zelkova --name npm-tarballs --dir tarballs
 
 4. Sign in to npm: `npm login`.
-5. Publish each tarball. npm asks for a one-time password from your 2FA app:
+5. Publish each tarball. Run the loop in a terminal, because npm asks for 2FA at each
+   publish:
 
-       for t in tarballs/*.tgz; do npm publish "$t" --access public; done
+       for t in ./tarballs/*.tgz; do npm publish "$t" --access public; done
 
 6. Check that npm has each package: `npm view @zelkovajs/core version`.
+
+Start each tarball path with `./`. Without it, npm reads `tarballs/<file>.tgz` as a
+GitHub shorthand, `owner/repo`, and it publishes nothing.
+
+Without a terminal, npm stops with the error `EOTP` and publishes nothing. So an agent
+shell cannot run step 5.
+
+A new package can answer 404 on `npm view` for a few minutes after the publish. In
+the `v0.1.0` release, all 16 packages answered after about two minutes. If a package
+still answers 404, `npm access list packages zelkovajs` shows whether npm has it.
 
 If a package fails in step 5, publish only the failed tarballs again. npm refuses a
 version that it already has, so a second run of the whole loop prints an error for
@@ -55,7 +66,7 @@ that a later release adds.
 
 1. Add a trusted publisher to each package. Each call can stage only, not publish:
 
-       for t in tarballs/*.tgz; do
+       for t in ./tarballs/*.tgz; do
          name=$(tar -xzOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
          npm trust github "$name" --repo KontextMachine/zelkova --file release.yml --allow-stage-publish --yes
          sleep 2
