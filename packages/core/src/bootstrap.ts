@@ -7,7 +7,7 @@ import { identityContribution } from '@zelkovajs/identity';
 import { llmContribution } from '@zelkovajs/llm';
 import type { ConfiguredModel } from '@zelkovajs/llm';
 import { createLogger, loggerContribution } from '@zelkovajs/logger';
-import { dbosRuntimeContribution, runtimeContribution } from '@zelkovajs/runtime';
+import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution } from '@zelkovajs/runtime';
 import {
   findPendingMigrations,
   migrate,
@@ -20,6 +20,7 @@ import type {
   Crypto,
   Database,
   MasterKeyProvider,
+  RetentionTarget,
   StoreConnection,
   StoreContribution,
   StoreOptions,
@@ -68,12 +69,30 @@ export function storeAccess(config: Configuration, env: Environment, override: S
 }
 
 export interface ContributionOptions {
-  /** `ZELKOVA_DATABASE_URL`. With it, the runtime contribution has the DBOS upgrade hook. */
+  /**
+   * `ZELKOVA_DATABASE_URL`. With it and the DBOS executor, the runtime contribution has
+   * the DBOS upgrade hook and the DBOS hook of the `runs` target.
+   */
   databaseUrl: string | null;
+  /**
+   * The executor that the application gives in place of the DBOS executor. Then DBOS
+   * does not start, so the runtime contribution has no DBOS hook. The default is the
+   * DBOS executor.
+   */
+  customExecutor?: CustomExecutorRetention;
   /** The adapter bindings, for the secret references of access management. */
   bindings?: readonly ConnectionBinding[];
   /** The models, for the secret references of the LLM provider. */
   models?: Readonly<Record<string, ConfiguredModel>>;
+}
+
+/** What a custom executor adds to the retention of runs. */
+export interface CustomExecutorRetention {
+  /**
+   * The hook that deletes the saved state of the executor for each run, before the
+   * retention job deletes the run. An executor with no saved state of its own gives none.
+   */
+  beforeDeleteRuns?: NonNullable<RetentionTarget['beforeDelete']>;
 }
 
 /**
@@ -88,9 +107,23 @@ export function moduleContributions(options: ContributionOptions): StoreContribu
     loggerContribution,
     identityContribution,
     accessContribution(options.bindings ?? []),
-    options.databaseUrl === null ? runtimeContribution : dbosRuntimeContribution({ databaseUrl: options.databaseUrl }),
+    runtimeContributionOf(options),
     llmContribution(options.models ?? {}),
   ];
+}
+
+/**
+ * The runtime contribution for the executor that the instance uses. Only the DBOS
+ * executor starts DBOS, so only the DBOS executor gets the DBOS hooks.
+ */
+function runtimeContributionOf(options: ContributionOptions): StoreContribution {
+  const custom = options.customExecutor;
+  if (custom !== undefined) {
+    if (custom.beforeDeleteRuns === undefined) return runtimeContribution;
+    return { ...runtimeContribution, retention: [{ ...RUNS_RETENTION, beforeDelete: custom.beforeDeleteRuns }] };
+  }
+  if (options.databaseUrl === null) return runtimeContribution;
+  return dbosRuntimeContribution({ databaseUrl: options.databaseUrl });
 }
 
 // The upgrade hooks of milestone 1 write admin entries with no data. So the logger of

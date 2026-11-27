@@ -24,6 +24,7 @@ import { createTools, defineTools, mergeDeclared, runtimeTools } from '@zelkovaj
 import type { ToolRegistry } from '@zelkovajs/tools';
 
 import { moduleContributions, storeAccess } from './bootstrap.js';
+import type { CustomExecutorRetention } from './bootstrap.js';
 import type { StoreAccess } from './bootstrap.js';
 import { loadConfig } from './config.js';
 import type { Configuration, Environment } from './config.js';
@@ -76,6 +77,12 @@ export interface CreateOptions {
   masterKeyProvider?: MasterKeyProvider;
   /** Makes the executor of the runtime. The default is the DBOS executor. A test gives `memoryExecutor`. */
   executor?: (deps: ExecutorDeps) => ExecutorFactory;
+  /**
+   * With `executor`, the hook that deletes the saved state of that executor for each
+   * expired run. The default is no hook. The DBOS executor has its own hook, so the
+   * application ignores this option without `executor`.
+   */
+  beforeDeleteRuns?: CustomExecutorRetention['beforeDeleteRuns'];
   /** The directory of the console files. The default is the console package. `null` serves no console. */
   consoleRoot?: string | null;
   /** The address that the web server binds. The default is `0.0.0.0`. */
@@ -250,8 +257,15 @@ function createApplication(parts: ApplicationParts): StartedApplication {
   let stopping: Promise<void> | null = null;
   let removeSignals: (() => void) | null = null;
 
+  // The contribution follows the executor. A custom executor does not start DBOS, so
+  // its `runs` target must not call DBOS.
+  const customExecutor: CustomExecutorRetention | undefined =
+    options.executor === undefined
+      ? undefined
+      : { ...(options.beforeDeleteRuns !== undefined ? { beforeDeleteRuns: options.beforeDeleteRuns } : {}) };
   const contributions: StoreContribution[] = moduleContributions({
     databaseUrl: access.databaseUrl,
+    ...(customExecutor !== undefined ? { customExecutor } : {}),
     bindings: registries.adapters.bindings(),
     models: registries.models,
   });
