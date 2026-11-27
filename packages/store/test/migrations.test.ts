@@ -188,6 +188,19 @@ describe('migrations', () => {
     }
   });
 
+  it('issue 88: refuses an empty migration entry, and names the contribution and the position', async () => {
+    for (const entry of [undefined, null]) {
+      const migrations = [first, entry as unknown as Migration];
+      const failure = migrate({ ...harness.options, contributions: [{ module: 'demo', migrations }] });
+      await expect(failure).rejects.toBeInstanceOf(ZelkovaError);
+      await expect(failure).rejects.toMatchObject({
+        code: 'invalid_input',
+        message: 'The contribution "demo" has an empty migration entry at position 1.',
+      });
+    }
+    expect(await tableExists(harness, 'demo_first')).toBe(false);
+  });
+
   it('refuses two migrations with the same ID, and an ID without the format', async () => {
     await expect(
       migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first, first] }] }),
