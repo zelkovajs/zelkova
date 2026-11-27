@@ -15,10 +15,10 @@ import { createLogger } from '@zelkovajs/logger';
 import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/store';
 import type { MasterKeyProvider } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection.
-// Until then, the CLI tests read it from the store tests.
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
 import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../identity/test/support/harness.js';
-import { newPglite, pgliteConnection } from '../../store/test/support/pglite.js';
+import { newPglite, pgliteConnection } from '../../testing/src/pglite.js';
 import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
 import type { CliContext } from '../src/index.js';
 
