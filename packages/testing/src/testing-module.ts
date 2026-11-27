@@ -194,6 +194,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
         // The jitter of each retry backoff is 0, so a test knows each backoff.
         random: () => 0.5,
         out: deps.out,
+        // A run that waits outside a step does not end at `close`. Wait as long as a drive does.
+        closeTimeoutMs: stallMs,
       });
       memory.watch(() => changes.bump());
       return memory.factory;

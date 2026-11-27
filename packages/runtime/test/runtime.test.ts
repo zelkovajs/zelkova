@@ -408,3 +408,33 @@ async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void>
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+@Workflow({ name: 'outside-step', description: 'Waits outside a step forever.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class OutsideStep {
+  async run(): Promise<unknown> {
+    await new Promise<never>(() => {});
+    return null;
+  }
+}
+
+describe('the in-memory engine at close', () => {
+  it('issue 129: returns after closeTimeoutMs for a run that waits outside a step, and names the run', async () => {
+    const h = await start({ memory: { closeTimeoutMs: 100 }, workflows: [OutsideStep] });
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'outside-step', {})));
+    // The first step moves the run to running. After it, the workflow code waits outside a step.
+    await expect.poll(() => h.memory!.saved(run.id)?.steps.length ?? 0).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const before = performance.now();
+    await h.runtime.close();
+    expect(performance.now() - before).toBeLessThan(1_000);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        msg: 'The engine closed without the end of some runs. Each one waits outside a step.',
+        runIds: [run.id],
+      }),
+    );
+  });
+});

@@ -26,7 +26,7 @@ export { BACKOFF_JITTER, FINISH_STEP, START_STEP, createRunExecution, queueName,
 export type { AttemptOutcome, Durable, RunExecution, RunExecutionOptions } from './execution.js';
 export { createInstanceLimiter } from './limiter.js';
 export type { InstanceLimiter } from './limiter.js';
-export { memoryExecutor } from './memory-executor.js';
+export { DEFAULT_CLOSE_TIMEOUT_MS, memoryExecutor } from './memory-executor.js';
 export type { MemoryExecutor, MemoryExecutorOptions, SavedWorkflow } from './memory-executor.js';
 export {
   DBOS_APPLICATION_NAME,

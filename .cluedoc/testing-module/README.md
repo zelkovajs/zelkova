@@ -95,6 +95,8 @@ A step can wait on a promise outside Zelkova, for example a real network call. S
 
 The limit does not change the result of a run that Zelkova controls, because such a run makes progress in milliseconds. A later drive does not wait for a stalled run. A step that waits for its own timeout makes no progress either, so the test advances the clock within the limit.
 
+The engine abandons a run only at its next step. Workflow code that waits outside a step never reaches one, so its run never ends. So the close of the testing module waits for the runs for the same limit at most. Then it writes a warning that names each such run, and the close returns.
+
 ### Test callers
 
 A test caller becomes a real account. The account gets the roles of its permissions, so it holds exactly those permissions. The caller can arrive through a session, a client grant, a chat adapter or service credentials. A caller name that the test gives again acts as the same account.
