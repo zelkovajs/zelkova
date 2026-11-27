@@ -59,35 +59,49 @@ If a package fails in step 5, publish only the failed tarballs again. npm refuse
 version that it already has, so a second run of the whole loop prints an error for
 each package that it published before.
 
-## A release that adds a new package
+## A new package between two releases
 
-The `Stage on npm` job cannot stage a package that npm does not have. If a release
-adds a new package, the job stops at that package. So publish all the tarballs of
-that release from a computer, as in the first release.
+The `Stage on npm` job cannot stage a package that npm does not have. So publish the
+first version of each new package from a computer before the next release. Then the
+release stages all the packages as normal.
 
-The first release after `v0.1.0` adds `create-zelkova`. That release needs these
-steps.
+The condition: the new package must use only the `@zelkovajs/*` API of the version on
+npm. Each new package gets the version of the root `package.json`, and its
+`@zelkovajs/*` dependencies resolve to that version on npm.
 
-1. Before the tag push, set the variable to `false`. The `Stage on npm` job then
-   does not run:
+1. Fetch `origin`, and check out `origin/staging` after the merge of the new package.
+2. Build the workspace: `pnpm install` and `pnpm build`.
+3. Pack the new package into an empty folder:
 
-       gh variable set NPM_TRUSTED_PUBLISHING --repo KontextMachine/zelkova --body false
+       (cd packages/<package> && pnpm pack --pack-destination <folder>)
 
-2. Do steps 1 to 6 of the first publish above. The loop publishes all 17 tarballs.
-3. Check the new package: `npm view create-zelkova version`.
-4. Do the steps of the next section for the new package. Then set
-   `NPM_TRUSTED_PUBLISHING` to `true` again.
+4. In `<folder>`, publish the tarball. npm asks for 2FA:
 
+       npm publish ./<package>-<version>.tgz --access public
+
+5. If the package has no scope, give the `developers` team write access to it:
+
+       npm access grant read-write zelkovajs:developers <package>
+
+6. Add its trusted publisher with the call in the next section.
+7. On npmjs.com, turn on "Require two-factor authentication and disallow tokens" for
+   the package.
+
+If step 5 or step 6 answers 404, wait two minutes and do the step again. npm shows a
+new package after a short delay.
+
+A package without a scope goes to the account of the maintainer, not to the
+organization `zelkovajs`. Step 5 gives the organization write access.
 `create-zelkova` has no scope, because `npm create zelkova` runs the package
-`create-zelkova`. So npm adds it to the account of the maintainer, not to the
-organization `zelkovajs`. Give a team of the organization write access to it:
+`create-zelkova`.
 
-    npm access grant read-write zelkovajs:developers create-zelkova
+`create-zelkova@0.1.0` used these steps. It came from `staging` at `0792645`, after
+`v0.1.0`. So the GitHub release `v0.1.0` does not list it.
 
 ## Set up the trusted publishers
 
-Do these steps once, after the first publish. Do the steps again for each new package
-that a later release adds.
+Do these steps once, after the first publish. For each new package, do step 1 for that
+package only.
 
 1. Add a trusted publisher to each package. The loop reads the name of each package
    from its tarball, so it includes `create-zelkova`. Each call can stage only, not
