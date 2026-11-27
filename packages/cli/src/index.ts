@@ -11,6 +11,7 @@ import { describeConfig } from './config.js';
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
 import { DEV_DIR, compileProject, runDev } from './dev.js';
+import { keysCommand } from './keys.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
 export { SECRET_PLACEHOLDER, describeConfig } from './config.js';
@@ -18,6 +19,7 @@ export { defaultContext } from './context.js';
 export type { CliContext } from './context.js';
 export { DEV_BUILD_DIR, DEV_DIR, DEV_KEY_FILE, DEV_OWNER, compileProject, devSetup, runDev } from './dev.js';
 export type { DevOptions, DevSetup } from './dev.js';
+export { KEYS_REWRAP_USAGE } from './keys.js';
 
 export const USAGE = `Usage: zelkova <command>
 
@@ -27,6 +29,8 @@ Commands:
   check [--entry <file>]                         Run the startup checks that need no database
   config                                         Print each configuration value and its source
   migrate [--status]                             Apply the migrations, or list them
+  keys rewrap                                    Wrap each data key with a new master key
+                                                 (zelkova keys rewrap --help states how to give the keys)
   accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
       [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file
                                                  (without a built entry, it compiles src/main.ts)`;
@@ -50,6 +54,8 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await configCommand(rest, context);
       case 'migrate':
         return await migrateCommand(rest, context);
+      case 'keys':
+        return await keysCommand(rest, context);
       case 'accounts':
         return await accounts(rest, context);
       case undefined:

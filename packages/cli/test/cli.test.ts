@@ -297,3 +297,60 @@ describe('zelkova start', () => {
     expect(await main(['stat'], context())).toBe(2);
   });
 });
+
+describe('zelkova keys rewrap', () => {
+  // The connection comes from the context, so ZELKOVA_DATABASE_URL only has to be set.
+  const keyEnv = (oldKey: Buffer, newKey?: Buffer): Record<string, string> => ({
+    ZELKOVA_DATABASE_URL: 'postgres://unused/zelkova',
+    ZELKOVA_MASTER_KEY: oldKey.toString('base64'),
+    ...(newKey !== undefined ? { ZELKOVA_NEW_MASTER_KEY: newKey.toString('base64') } : {}),
+  });
+  const openWith = (key: Buffer) =>
+    openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(key),
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+  const ctx = { table: 't', column: 'c_enc', rowId: 'r' };
+
+  it('acceptance 7: wraps each data key with the new master key, and the old rows still decrypt', async () => {
+    const oldKey = randomBytes(32);
+    const newKey = randomBytes(32);
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(oldKey) }))).toBe(0);
+    const store = await openWith(oldKey);
+    const blob = await store.crypto.encrypt('old row', ctx);
+    await store.close();
+    const { rows: before } = await pg.query<{ id: string }>('select id from data_keys order by id');
+
+    printed = [];
+    expect(await main(['keys', 'rewrap'], context({ env: keyEnv(oldKey, newKey) }))).toBe(0);
+    expect(printed[0]).toBe(`Rewrapped 1 data key(s) with the master key env ${envMasterKeyProvider(newKey).keyRef}:`);
+    expect(printed[1]).toBe(`  ${before[0]!.id}`);
+    expect(printed.at(-1)).toContain('restart each instance');
+
+    const reopened = await openWith(newKey);
+    expect(await reopened.crypto.decrypt(blob, ctx)).toBe('old row');
+    await reopened.close();
+  });
+
+  it('exits with the code 2 without the new key, and prints the help with --help', async () => {
+    expect(await main(['keys', 'rewrap'], context({ env: keyEnv(randomBytes(32)) }))).toBe(2);
+    expect(errors.join('\n')).toContain('ZELKOVA_NEW_MASTER_KEY is not set');
+
+    expect(await main(['keys', 'rewrap', '--help'], context())).toBe(0);
+    expect(printed.join('\n')).toContain('ZELKOVA_NEW_MASTER_KEY_PROVIDER');
+    expect(await main(['keys', 'other'], context())).toBe(2);
+  });
+
+  it('exits with the code 1 and changes nothing for a wrong old master key', async () => {
+    const oldKey = randomBytes(32);
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(oldKey) }))).toBe(0);
+    await (await openWith(oldKey)).close();
+    const { rows: before } = await pg.query('select * from data_keys');
+    expect(await main(['keys', 'rewrap'], context({ env: keyEnv(randomBytes(32), randomBytes(32)) }))).toBe(1);
+    expect(errors.join('\n')).toContain('Give the master key that wrapped it');
+    expect((await pg.query('select * from data_keys')).rows).toEqual(before);
+  });
+});

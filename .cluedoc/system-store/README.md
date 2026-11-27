@@ -104,6 +104,17 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
 
 Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone.
 
+The command `zelkova keys rewrap` changes the master key. It unwraps each data key with the old master key, and it wraps the same data key with the new one. Each blob names its data key, and the data key does not change. So no encrypted row changes, and the command takes seconds for any size of data.
+
+```
+ data_keys row          before                          after
+ wrapped_key            data key, wrapped by old key    the same data key, wrapped by new key
+ master key columns     old provider and fingerprint    new provider and fingerprint
+ each _enc column       not changed                     not changed
+```
+
+The command does all the data keys in one transaction, and it locks the table against writes first. It unwraps each new wrap again to check it before it writes. If a step fails, the transaction rolls back, and each data key stays as it was. A data key that the new master key wraps already stays as it is, so a second run changes nothing.
+
 ### Secrets
 
 The secret store keeps named secrets of four kinds: connection, model, adapter and internal. It encrypts each value, and it never returns a value through an API. Only the part that needs a value reads it.

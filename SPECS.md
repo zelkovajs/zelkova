@@ -3013,7 +3013,7 @@ export interface ZelkovaApplication {
 | `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It refuses to run when `NODE_ENV` is `production` |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
-| `zelkova keys rewrap` | Rewraps data keys under a new master key |
+| `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
 | `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
 | `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret |
 
