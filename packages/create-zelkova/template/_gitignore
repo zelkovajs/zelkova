@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# The local state of `zelkova dev`, with the development master key.
+.zelkova/

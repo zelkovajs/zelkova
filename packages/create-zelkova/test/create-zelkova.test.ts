@@ -1,0 +1,217 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { compileProject } from '@zelkovajs/cli';
+
+import { THIRD_PARTY_VERSIONS, VERSION, detectPackageManager, main, packageName, writeProject } from '../src/index.js';
+import type { CreateContext, PackageManager } from '../src/index.js';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const packagesDir = join(root, 'packages');
+
+let dir: string;
+let printed: string[];
+let errors: string[];
+let installs: { manager: PackageManager; dir: string }[];
+
+function context(env: Record<string, string | undefined> = {}): CreateContext {
+  return {
+    cwd: dir,
+    env,
+    print: (line) => printed.push(line),
+    printError: (line) => errors.push(line),
+    install: async (manager, target) => {
+      installs.push({ manager, dir: target });
+      return 0;
+    },
+  };
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'create-zelkova-'));
+  printed = [];
+  errors = [];
+  installs = [];
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+interface ProjectPackage {
+  name: string;
+  dependencies: Record<string, string>;
+  devDependencies: Record<string, string>;
+}
+
+const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T;
+
+/**
+ * Gives the new project a `node_modules` from the workspace, so that the test needs
+ * no network. Each `@zelkovajs/*` link points at the workspace package. Each other
+ * link points at the copy that a workspace package or the root already installed.
+ */
+async function linkWorkspaceModules(project: string, pkg: ProjectPackage): Promise<void> {
+  const holders = [root, ...(await readdir(packagesDir)).map((name) => join(packagesDir, name)), join(root, 'examples/monthly-sales-report')];
+  for (const name of [...Object.keys(pkg.dependencies), ...Object.keys(pkg.devDependencies)]) {
+    const source = name.startsWith('@zelkovajs/')
+      ? join(packagesDir, name.slice('@zelkovajs/'.length))
+      : holders.map((holder) => join(holder, 'node_modules', name)).find((path) => existsSync(path));
+    if (source === undefined || !existsSync(source)) throw new Error(`The workspace has no copy of ${name}.`);
+    const link = join(project, 'node_modules', name);
+    await mkdir(join(link, '..'), { recursive: true });
+    await symlink(source, link, 'dir');
+  }
+}
+
+function run(command: string, args: string[], cwd: string): { status: number | null; output: string } {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST') && key !== 'NODE_OPTIONS'));
+  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 240_000 });
+  return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
+}
+
+describe('create-zelkova', () => {
+  it('writes a project that the compile step of zelkova dev accepts, that typechecks, and whose own test passes', { timeout: 300_000 }, async () => {
+    expect(await main(['my-app', '--no-install'], context({ npm_config_user_agent: 'pnpm/11.28.5 npm/? node/v24.0.0 linux x64' }))).toBe(0);
+    expect(errors).toEqual([]);
+    expect(installs).toEqual([]);
+    const project = join(dir, 'my-app');
+
+    expect((await readdir(project)).sort()).toEqual(
+      ['.gitignore', 'README.md', 'package.json', 'sql', 'src', 'test', 'tsconfig.json', 'vitest.config.ts', 'zelkova.config.ts'].sort(),
+    );
+    const pkg = await readJson<ProjectPackage>(join(project, 'package.json'));
+    expect(pkg.name).toBe('my-app');
+    const zelkova = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([name]) => name.startsWith('@zelkovajs/'));
+    expect(zelkova.map(([name]) => name).sort()).toEqual([
+      '@zelkovajs/adapter-postgres',
+      '@zelkovajs/cli',
+      '@zelkovajs/core',
+      '@zelkovajs/model-anthropic',
+      '@zelkovajs/testing',
+    ]);
+    for (const [, version] of zelkova) expect(version).toBe(VERSION);
+    expect(readFileSync(join(project, 'zelkova.config.ts'), 'utf8')).toContain(`model: 'claude-sonnet-5-5'`);
+
+    // The compile step of `zelkova dev`, with SWC. It checks the syntax, not the types.
+    expect(await compileProject(project)).toEqual([
+      'app.module.js',
+      'contexts/notes.context.js',
+      'main.js',
+      'queries/notes.js',
+      'roles.js',
+      'tools/index.js',
+      'workflows/summarize-notes.workflow.js',
+    ]);
+
+    await linkWorkspaceModules(project, pkg);
+
+    // The workspace packages export their `dist` files, and the tests run before the
+    // build. So a second tsconfig maps each `@zelkovajs/*` import to its `src` files.
+    await writeFile(
+      join(project, 'tsconfig.workspace.json'),
+      JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: {
+          paths: {
+            '@zelkovajs/contracts/ids': [join(packagesDir, 'contracts/src/ids.ts')],
+            '@zelkovajs/*': [join(packagesDir, '*/src/index.ts')],
+          },
+        },
+      }),
+    );
+    const tsc = run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.workspace.json'], project);
+    expect(tsc.output.trim()).toBe('');
+    expect(tsc.status).toBe(0);
+
+    // The project's own vitest.config.ts, with the same map to the `src` files.
+    await writeFile(
+      join(project, 'vitest.workspace.config.ts'),
+      `import { mergeConfig } from 'vitest/config';
+import config from './vitest.config.ts';
+
+export default mergeConfig(config, {
+  resolve: {
+    alias: [
+      { find: /^@zelkovajs\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/index.ts' },
+      { find: /^@zelkovajs\\/([a-z-]+)\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/$2.ts' },
+    ],
+  },
+});
+`,
+    );
+    const vitest = run(
+      process.execPath,
+      [join(project, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'vitest.workspace.config.ts'],
+      project,
+    );
+    expect(vitest.output).toMatch(/Tests\s+2 passed/);
+    expect(vitest.status).toBe(0);
+  });
+
+  it('refuses a directory that is not empty, and changes nothing in it', async () => {
+    const project = join(dir, 'taken');
+    await mkdir(project);
+    await writeFile(join(project, 'notes.txt'), 'keep me');
+
+    expect(await main([project], context())).toBe(1);
+    expect(errors.join('\n')).toContain('is not empty');
+    expect(await readdir(project)).toEqual(['notes.txt']);
+    expect(installs).toEqual([]);
+  });
+
+  // The root user passes each permission check, so this test needs a normal user.
+  it.skipIf(process.getuid?.() === 0)('gives a stat error other than ENOENT to the caller', async () => {
+    const locked = join(dir, 'locked');
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      await expect(writeProject(join(locked, 'app'))).rejects.toMatchObject({ code: 'EACCES', syscall: 'stat' });
+    } finally {
+      await chmod(locked, 0o700);
+    }
+  });
+
+  it('accepts an empty directory, and installs with the package manager that started it', async () => {
+    await mkdir(join(dir, 'empty'));
+
+    expect(await main(['empty'], context({ npm_config_user_agent: 'yarn/4.5.0 npm/? node/v24.0.0 linux x64' }))).toBe(0);
+    expect(installs).toEqual([{ manager: 'yarn', dir: join(dir, 'empty') }]);
+    expect(existsSync(join(dir, 'empty/src/app.module.ts'))).toBe(true);
+  });
+
+  it('refuses a command line without a directory', async () => {
+    expect(await main([], context())).toBe(2);
+    expect(errors.join('\n')).toContain('Usage: create-zelkova <dir>');
+  });
+
+  it('detects the package manager from npm_config_user_agent', () => {
+    expect(detectPackageManager('npm/11.6.0 node/v24.0.0 linux x64 workspaces/false')).toBe('npm');
+    expect(detectPackageManager('pnpm/11.28.5 npm/? node/v24.0.0 linux x64')).toBe('pnpm');
+    expect(detectPackageManager('yarn/4.5.0 npm/? node/v24.0.0 linux x64')).toBe('yarn');
+    expect(detectPackageManager('bun/1.3.0 npm/? node/v24.0.0 linux x64')).toBe('bun');
+    expect(detectPackageManager(undefined)).toBe('npm');
+  });
+
+  it('makes a package name from the directory name', () => {
+    expect(packageName('/tmp/My App')).toBe('my-app');
+    expect(packageName('/tmp/_')).toBe('zelkova-app');
+  });
+
+  it('gives the new project the versions that the workspace uses', async () => {
+    const workspace = new Map<string, string>();
+    const files = [join(root, 'package.json'), ...(await readdir(packagesDir)).map((name) => join(packagesDir, name, 'package.json'))];
+    files.push(join(root, 'examples/monthly-sales-report/package.json'));
+    for (const file of files) {
+      const pkg = await readJson<{ dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>(file);
+      for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) workspace.set(name, version);
+    }
+    for (const [name, version] of Object.entries(THIRD_PARTY_VERSIONS)) expect([name, workspace.get(name)]).toEqual([name, version]);
+  });
+});
