@@ -6,8 +6,11 @@ import type { Clock, ModelCallUsage, RunId } from '@zelkovajs/contracts';
 import { Workflow, runHooks } from '@zelkovajs/runtime';
 import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '@zelkovajs/runtime';
 
-// The testing module (issue #23) will own these helpers. Until then, the LLM tests
-// read them from the runtime and logger tests.
+// These tests call `createLlm` with the secrets, the logger and the log lines of a
+// runtime harness. `createTestingModule` calls `createLlm` itself and hides those
+// parts. Its `TestClock` also moves past each sleep of a run, but these tests move
+// the clock step by step. So the tests keep the harness and the clock of the runtime
+// and logger tests. `@zelkovajs/testing` also depends on this package.
 import { manualClock } from '../../logger/test/support/clock.js';
 import type { ManualClock } from '../../logger/test/support/clock.js';
 import { newHarness, request, sessionCaller } from '../../runtime/test/support/harness.js';
