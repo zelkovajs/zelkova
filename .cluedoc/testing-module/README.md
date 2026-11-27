@@ -82,6 +82,7 @@ Nothing runs in the background. Each action of the test drives the affected runs
 ```mermaid
 flowchart TD
     a["Action of the test"] --> s["Settle: wait until each executing run sleeps or ends"]
+    s -- "no progress for the limit" --> x["Fail, and name each run and step"]
     s --> q{"A timer is due, or a run sleeps?"}
     q -- "yes" --> f["Fire the first timer, in time order"]
     f --> s
@@ -89,6 +90,10 @@ flowchart TD
 ```
 
 In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout or a run timeout fires only when the test advances the clock. The jitter of each backoff is zero, so a test knows each delay.
+
+A step can wait on a promise outside Zelkova, for example a real network call. Such a step never sleeps and never ends, so the drive has a limit of real time with no progress. The default limit is two seconds, and the test can change it. Each start, attempt and end of a step is progress, and so is each change of an execution. When the limit passes, the action of the test fails. The error names each run that made no progress and its current step.
+
+The limit does not change the result of a run that Zelkova controls, because such a run makes progress in milliseconds. A later drive does not wait for a stalled run. A step that waits for its own timeout makes no progress either, so the test advances the clock within the limit.
 
 ### Test callers
 
