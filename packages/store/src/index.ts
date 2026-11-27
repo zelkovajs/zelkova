@@ -33,4 +33,4 @@ export type {
 export type { AdminLogWriter } from './secrets.js';
 export { migrate, openSystemStore } from './store.js';
 export type { MigrateOptions, OpenSystemStore, SecretChangeListener, StoreOptions } from './store.js';
-export type { OutputLine } from './output.js';
+export type { OutputLine } from '@zelkovajs/contracts';

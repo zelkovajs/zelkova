@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { parseDuration, systemClock } from '@zelkovajs/contracts';
-import type { Clock, Permission, Timer } from '@zelkovajs/contracts';
+import { parseDuration, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, OutputLine, Permission, Timer } from '@zelkovajs/contracts';
 import { checkRoles, createAccess } from '@zelkovajs/access';
 import type { DeclaredPermissions, RunningAccess } from '@zelkovajs/access';
 import { CONSOLE_ROOT } from '@zelkovajs/console';
@@ -33,8 +33,6 @@ import { stopIfReading } from './inspect.js';
 import { instanceIdOf } from './instance-id.js';
 import { moduleOptionsOf } from './module.js';
 import type { Constructor } from './module.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { resolveSettingRefs } from './setting.js';
 
 // `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
@@ -266,7 +264,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
       try {
         await stop();
       } catch (error) {
-        writeLine(out, 'error', 'A module failed to stop.', { module: name, error: (error as Error).message });
+        writeLine(out, 'app', 'error', 'A module failed to stop.', { module: name, error: (error as Error).message });
       }
     }
   };
@@ -308,7 +306,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             app.stop().then(
               () => exitIfOwner(1),
               (error: unknown) => {
-                writeLine(out, 'error', (error as Error).message);
+                writeLine(out, 'app', 'error', (error as Error).message);
                 exitIfOwner(1);
               },
             );
@@ -433,7 +431,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         modules = { store, logger, identity, access: accessModule, llm, runtime, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
-        writeLine(out, 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
+        writeLine(out, 'app', 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
       } catch (error) {
         await stopModules();
         state = 'stopped';
@@ -520,7 +518,7 @@ function watchInstanceLock(watch: InstanceLockWatch): { stop(): Promise<void> } 
     if (lock !== null && (await lock.check())) return;
     if (lock !== null) {
       lock = null;
-      writeLine(out, 'warn', 'The instance lost the lock of its instance ID. The connection of the lock ended.', {
+      writeLine(out, 'app', 'warn', 'The instance lost the lock of its instance ID. The connection of the lock ended.', {
         instance: instanceId,
       });
     }
@@ -529,7 +527,7 @@ function watchInstanceLock(watch: InstanceLockWatch): { stop(): Promise<void> } 
     try {
       taken = await tryHoldAdvisoryLock(store.db, name);
     } catch (error) {
-      writeLine(out, 'warn', 'The instance cannot take the lock of its instance ID again. It tries again at the next check.', {
+      writeLine(out, 'app', 'warn', 'The instance cannot take the lock of its instance ID again. It tries again at the next check.', {
         instance: instanceId,
         error: (error as Error).message,
       });
@@ -541,12 +539,13 @@ function watchInstanceLock(watch: InstanceLockWatch): { stop(): Promise<void> } 
     }
     if (taken !== null) {
       lock = taken;
-      writeLine(out, 'info', 'The instance took the lock of its instance ID again.', { instance: instanceId });
+      writeLine(out, 'app', 'info', 'The instance took the lock of its instance ID again.', { instance: instanceId });
       return;
     }
     stopped = true;
     writeLine(
       out,
+      'app',
       'error',
       `A different instance took the lock of the instance ID "${instanceId}" after this instance lost it. This instance stops. ` +
         'Give each instance its own ZELKOVA_INSTANCE_ID.',
@@ -560,7 +559,7 @@ function watchInstanceLock(watch: InstanceLockWatch): { stop(): Promise<void> } 
     timer = clock.setTimeout(() => {
       timer = null;
       current = check().then(schedule, (error: unknown) => {
-        writeLine(out, 'error', 'The check of the lock of the instance ID failed.', { instance: instanceId, error: (error as Error).message });
+        writeLine(out, 'app', 'error', 'The check of the lock of the instance ID failed.', { instance: instanceId, error: (error as Error).message });
         schedule();
       });
     }, INSTANCE_LOCK_CHECK_MS);
@@ -603,15 +602,15 @@ function handleSignals(app: ZelkovaApplication, out: OutputLine): () => void {
   let received = false;
   const onSignal = (signal: NodeJS.Signals): void => {
     if (received) {
-      writeLine(out, 'warn', 'A second signal arrived. The process exits now.', { signal });
+      writeLine(out, 'app', 'warn', 'A second signal arrived. The process exits now.', { signal });
       process.exit(1);
     }
     received = true;
-    writeLine(out, 'info', 'Zelkova stops.', { signal });
+    writeLine(out, 'app', 'info', 'Zelkova stops.', { signal });
     app.stop().then(
       () => process.exit(0),
       (error: unknown) => {
-        writeLine(out, 'error', (error as Error).message);
+        writeLine(out, 'app', 'error', (error as Error).message);
         process.exit(1);
       },
     );

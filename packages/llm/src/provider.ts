@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { ZelkovaError, isValidName, parseDuration, systemClock, toZelkovaError } from '@zelkovajs/contracts';
-import type { Clock, ErrorCode } from '@zelkovajs/contracts';
+import { ZelkovaError, isValidName, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { Clock, ErrorCode, OutputLine } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { RunHooks } from '@zelkovajs/runtime';
 import { openCredentialSwap } from '@zelkovajs/store';
@@ -9,8 +9,6 @@ import type { CredentialFailureStage, CredentialLease, CredentialSwap, OpenSyste
 
 import { modelAdapterKindOf } from './adapter.js';
 import type { ConfiguredModel } from './adapter.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
 import { LlmClient } from './types.js';
@@ -161,13 +159,13 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     // The message can hold the key or a vendor reply, so only the code goes out.
     const fields = { model: name, error: toZelkovaError(error).code };
     if (stage === 'close') {
-      writeLine(out, 'warn', 'An old model adapter did not close.', fields);
+      writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
     } else if (replacing) {
-      writeLine(out, 'error', stage === 'secret'
+      writeLine(out, 'llm', 'error', stage === 'secret'
         ? 'The new key of a model did not read. The model keeps its current adapter.'
         : 'A model adapter did not open with the new key. The model keeps its current adapter.', fields);
     } else {
-      writeLine(out, 'warn', stage === 'secret'
+      writeLine(out, 'llm', 'warn', stage === 'secret'
         ? 'The key of a model is missing. The model is unavailable.'
         : 'A model adapter did not open. The model is unavailable.', fields);
     }

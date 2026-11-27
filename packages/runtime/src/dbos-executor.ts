@@ -1,4 +1,5 @@
-import type { RunId } from '@zelkovajs/contracts';
+import { standardOutput } from '@zelkovajs/contracts';
+import type { OutputLine, RunId } from '@zelkovajs/contracts';
 import type { StoreContribution } from '@zelkovajs/store';
 
 import { createRunExecution, queueName } from './execution.js';
@@ -6,8 +7,6 @@ import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
 import { runtimeContribution } from './migrations.js';
-import { standardOutput } from './output.js';
-import type { OutputLine } from './output.js';
 
 /** The DBOS application name of Zelkova. */
 export const DBOS_APPLICATION_NAME = 'zelkova';

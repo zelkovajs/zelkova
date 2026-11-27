@@ -18,6 +18,7 @@ flowchart LR
         perms["Permissions"]
         errors["Error codes and rules"]
         log["Log entry"]
+        output["Operational output line"]
     end
     store["System store"] --> contracts
     logger["Logger"] --> contracts
@@ -35,7 +36,7 @@ The core contracts are the shared vocabulary of Zelkova. They define the IDs, th
 
 Many parts of the core must agree on the same facts. The router, the executor and the web server must give the same HTTP status and the same retry rule to one error. The logger and the runtime must agree on the shape of a log entry. The contracts hold each of these facts in one place.
 
-The contracts hold almost no behavior. They hold types, patterns and small helper functions. So a change to a contract is a change to every part of the core.
+The contracts hold almost no behavior. They hold types, patterns and small helper functions, such as the writer of an operational output line. So a change to a contract is a change to every part of the core.
 
 ## Related Work
 
@@ -119,6 +120,17 @@ An error has a message and optional details. The message can hold organization d
 ### The log entry
 
 A log entry has a kind, an outcome and optional IDs of the request, the run and the account. The kinds cover requests, run status changes, steps, tool calls, model calls, waits, access denials, administrative changes and conflicts. Safe metadata goes into a plain field. Organization data goes into a separate data field, and the logger encrypts it.
+
+### The operational output line
+
+A package writes an operational message to standard output as one JSON line. Examples are a warning about a lost connection and the message "Zelkova started.". Each package calls the same `writeLine` helper, and gives its own module name.
+
+```
+{"level":"warn","module":"store","msg":"The secret listener cannot connect. The store tries again."}
+ └─ info, warn or error  └─ package     └─ message, then the safe fields
+```
+
+The line has the level, the module name and the message, in this order. The safe fields follow. A field of the same name replaces the module name: the application names the module that failed to stop this way. A test gives its own `OutputLine` function and reads the lines.
 
 ## Conclusion
 
