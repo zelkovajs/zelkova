@@ -220,8 +220,8 @@ describe('createOwner', () => {
     const second = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice', appRoles: ['approver', 'sales-analyst'] });
     expect(second.account.appRoles).toEqual(['approver', 'sales-analyst']);
     expect(await rows(h, 'select role, assigned_by from role_assignments order by role')).toEqual([
-      { role: 'approver', assigned_by: first.account.id },
-      { role: 'sales-analyst', assigned_by: first.account.id },
+      { role: 'approver', assigned_by: null },
+      { role: 'sales-analyst', assigned_by: null },
     ]);
     const entries = await rows(h, "select meta from logs where kind = 'admin' and meta->>'action' = 'account.create-owner'");
     expect(entries.map((e) => e.meta['roles']).sort()).toEqual(['approver,sales-analyst', 'sales-analyst']);
