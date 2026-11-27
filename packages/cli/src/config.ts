@@ -1,3 +1,4 @@
+import { leafPaths } from '@zelkovajs/core';
 import type { ConfigSource, Configuration, Environment } from '@zelkovajs/core';
 
 /** The text that `zelkova config` prints in place of a secret value. */
@@ -30,7 +31,7 @@ const ENVIRONMENT_ONLY: ReadonlyArray<{ variable: string; secret?: 'always' | 'u
  */
 export function describeConfig(config: Configuration, env: Environment): string[] {
   const rows: Array<[string, string, string]> = [];
-  for (const path of leafPaths(config.values).sort()) {
+  for (const path of leafPaths(config.values as unknown as Record<string, unknown>).sort()) {
     rows.push([path, formatValue(config.get(path)), sourceText(config.source(path))]);
   }
   const lines = [`Configuration file: ${config.file ?? 'none. The defaults and the environment give each value.'}`, ''];
@@ -91,14 +92,6 @@ function hideUrlPassword(value: string, strict: boolean): string {
     .map(([name, item]) => `${encodeURIComponent(name)}=${SECRET_PARAM.test(name) ? SECRET_PLACEHOLDER : encodeURIComponent(item)}`)
     .join('&');
   return `${url.protocol}//${auth}${url.host}${url.pathname}${query === '' ? '' : `?${query}`}${url.hash}`;
-}
-
-/** Each dotted path to a value that is not a plain object. An array is one value. */
-function leafPaths(value: unknown, prefix = ''): string[] {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return prefix === '' ? [] : [prefix];
-  const entries = Object.entries(value);
-  if (entries.length === 0) return prefix === '' ? [] : [prefix];
-  return entries.flatMap(([key, item]) => leafPaths(item, prefix === '' ? key : `${prefix}.${key}`));
 }
 
 /** The rows in columns, with two spaces between the columns. */

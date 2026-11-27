@@ -203,8 +203,8 @@ function secretProblems(value: unknown, path: string): string[] {
   return problems;
 }
 
-/** Each dotted path to a value that is not a plain object. */
-function leafPaths(value: Record<string, unknown>, prefix = ''): string[] {
+/** Each dotted path to a value that is not a plain object. An array is one value. */
+export function leafPaths(value: Record<string, unknown>, prefix = ''): string[] {
   const paths: string[] = [];
   for (const [key, item] of Object.entries(value)) {
     const path = prefix === '' ? key : `${prefix}.${key}`;
