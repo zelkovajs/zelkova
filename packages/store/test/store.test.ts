@@ -18,7 +18,7 @@ import {
 } from '../src/index.js';
 import type { Database, StoreConnection } from '../src/index.js';
 import { newHarness, openMigrated } from './support/harness.js';
-import { newPglite, pgliteConnection } from './support/pglite.js';
+import { endAdvisoryLockSession, newPglite, pgliteConnection } from './support/pglite.js';
 
 /** A connection that records each use and reaches no database. */
 function unreachableConnection(): { connection: StoreConnection; uses: string[] } {
@@ -190,6 +190,34 @@ describe('a held advisory lock', () => {
       expect(next).not.toBeNull();
       await next!.release();
       await other!.release();
+    } finally {
+      await first.destroy();
+      await second.destroy();
+      await pg.close();
+    }
+  });
+});
+
+describe('a lost advisory lock', () => {
+  it('reports the loss after the server ends the session of the lock', async () => {
+    const pg = await newPglite();
+    const first = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    const second = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    try {
+      const held = await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1');
+      expect(await held!.check()).toBe(true);
+      expect(endAdvisoryLockSession(pg, advisoryLockKey('zelkova.instance.worker-1'))).toBe(true);
+      expect(await held!.check()).toBe(false);
+      expect(await held!.check()).toBe(false);
+
+      // PostgreSQL released the lock, so a different session can take it.
+      const next = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1');
+      expect(next).not.toBeNull();
+      // The release of the lost lock does not touch the lock of the other session.
+      await held!.release();
+      expect(await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1')).toBeNull();
+      expect(await next!.check()).toBe(true);
+      await next!.release();
     } finally {
       await first.destroy();
       await second.destroy();

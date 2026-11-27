@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { parseDuration } from '@zelkovajs/contracts';
-import type { Clock, Permission } from '@zelkovajs/contracts';
+import { parseDuration, systemClock } from '@zelkovajs/contracts';
+import type { Clock, Permission, Timer } from '@zelkovajs/contracts';
 import { checkRoles, createAccess } from '@zelkovajs/access';
 import type { DeclaredPermissions, RunningAccess } from '@zelkovajs/access';
 import { CONSOLE_ROOT } from '@zelkovajs/console';
@@ -85,6 +85,11 @@ export interface CreateOptions {
   /** The default is `true`: SIGTERM and SIGINT stop the application, and the process then exits. */
   handleSignals?: boolean;
   clock?: Clock;
+  /**
+   * The clock of the checks of the lock on the instance ID. The default is `clock`. A
+   * test that moves `clock` itself can give a different clock here.
+   */
+  instanceLockClock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
 }
@@ -266,6 +271,11 @@ function createApplication(parts: ApplicationParts): StartedApplication {
     }
   };
 
+  /** With its own signal handlers, the application owns the process, so it ends the process. */
+  const exitIfOwner = (code: number): void => {
+    if (options.handleSignals !== false) process.exit(code);
+  };
+
   const app: StartedApplication = {
     version: parts.version,
     config,
@@ -287,8 +297,24 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         stoppers.push({ name: 'store', stop: () => store.close() });
-        const instanceLock = await holdInstanceLock(store, parts.instanceId);
-        stoppers.push({ name: 'instance lock', stop: () => instanceLock.release() });
+        const instanceLock = watchInstanceLock({
+          store,
+          instanceId: parts.instanceId,
+          lock: await holdInstanceLock(store, parts.instanceId),
+          clock: options.instanceLockClock ?? options.clock ?? systemClock,
+          out,
+          onTaken: () => {
+            // A different instance runs with this ID, so this instance stops. The exit code is 1.
+            app.stop().then(
+              () => exitIfOwner(1),
+              (error: unknown) => {
+                writeLine(out, 'error', (error as Error).message);
+                exitIfOwner(1);
+              },
+            );
+          },
+        });
+        stoppers.push({ name: 'instance lock', stop: () => instanceLock.stop() });
 
         // Step 5: the logger, then identity.
         step = 5;
@@ -459,6 +485,98 @@ async function holdInstanceLock(store: OpenSystemStore, instanceId: string): Pro
     ],
     { exitCode: 2 },
   );
+}
+
+/** The time between two checks of the lock on the instance ID: the default of `runtime.heartbeat`. */
+export const INSTANCE_LOCK_CHECK_MS = 10_000;
+
+interface InstanceLockWatch {
+  store: OpenSystemStore;
+  instanceId: string;
+  lock: HeldLock;
+  clock: Clock;
+  out: OutputLine;
+  /** Called once, when a different session holds the lock after its loss. */
+  onTaken: () => void;
+}
+
+/**
+ * Checks the lock on the instance ID every `INSTANCE_LOCK_CHECK_MS`. If the server
+ * ended the connection of the lock, PostgreSQL released the lock. The watch then
+ * takes the lock again. If a different session holds it, the watch logs an error and
+ * calls `onTaken`. If the store is not reachable, the watch tries again at the next check.
+ * @returns `stop`, which ends the checks and releases the lock.
+ */
+function watchInstanceLock(watch: InstanceLockWatch): { stop(): Promise<void> } {
+  const { store, instanceId, clock, out } = watch;
+  const name = `zelkova.instance.${instanceId}`;
+  let lock: HeldLock | null = watch.lock;
+  let stopped = false;
+  let timer: Timer | null = null;
+  let current: Promise<void> = Promise.resolve();
+
+  const check = async (): Promise<void> => {
+    if (lock !== null && (await lock.check())) return;
+    if (lock !== null) {
+      lock = null;
+      writeLine(out, 'warn', 'The instance lost the lock of its instance ID. The connection of the lock ended.', {
+        instance: instanceId,
+      });
+    }
+    if (stopped) return;
+    let taken: HeldLock | null;
+    try {
+      taken = await tryHoldAdvisoryLock(store.db, name);
+    } catch (error) {
+      writeLine(out, 'warn', 'The instance cannot take the lock of its instance ID again. It tries again at the next check.', {
+        instance: instanceId,
+        error: (error as Error).message,
+      });
+      return;
+    }
+    if (stopped) {
+      await taken?.release();
+      return;
+    }
+    if (taken !== null) {
+      lock = taken;
+      writeLine(out, 'info', 'The instance took the lock of its instance ID again.', { instance: instanceId });
+      return;
+    }
+    stopped = true;
+    writeLine(
+      out,
+      'error',
+      `A different instance took the lock of the instance ID "${instanceId}" after this instance lost it. This instance stops. ` +
+        'Give each instance its own ZELKOVA_INSTANCE_ID.',
+      { instance: instanceId },
+    );
+    watch.onTaken();
+  };
+
+  const schedule = (): void => {
+    if (stopped) return;
+    timer = clock.setTimeout(() => {
+      timer = null;
+      current = check().then(schedule, (error: unknown) => {
+        writeLine(out, 'error', 'The check of the lock of the instance ID failed.', { instance: instanceId, error: (error as Error).message });
+        schedule();
+      });
+    }, INSTANCE_LOCK_CHECK_MS);
+  };
+  schedule();
+
+  return {
+    async stop() {
+      stopped = true;
+      timer?.cancel();
+      timer = null;
+      await current;
+      const held = lock;
+      lock = null;
+      await held?.release();
+    },
+  };
 }
 
 function defaultExecutor(deps: ExecutorDeps): ExecutorFactory {

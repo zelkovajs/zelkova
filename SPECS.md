@@ -1573,6 +1573,8 @@ When identity emits `account.suspended`, the runtime cancels that account's unfi
 
 Two instances must not run with the same ID at the same moment. Otherwise the second instance recovers the runs of the first at launch, and those runs execute on both. So at startup step 4, each instance takes the session advisory lock `zelkova.instance.<instance id>` with `pg_try_advisory_lock`. The lock holds one connection of the pool while the instance runs, and the instance releases it at shutdown, before the store closes. If a different session holds the lock, startup stops with exit code 2 and names the ID and `ZELKOVA_INSTANCE_ID`. Two processes of one project on one host, for example `zelkova dev` and `zelkova start`, get the same default ID, so the second one stops. To run both, give each instance its own `ZELKOVA_INSTANCE_ID`, for example a Kubernetes StatefulSet pod name. A container gets a new host name when it is made again, so a container deployment also sets `ZELKOVA_INSTANCE_ID`. Without it, a new container recovers the runs of the old one only through the sweeper.
 
+PostgreSQL releases a session lock when its connection ends, for example after a network cut or a server restart. So every 10 seconds, the default of `runtime.heartbeat`, the instance runs a query on the connection of the lock. Only the end of the session or an unlock releases the lock, so a live connection still holds it. If the query fails, the instance logs a warning and takes the lock again with `pg_try_advisory_lock` on a new connection. If the store is not reachable, it tries again at the next check. If a different session holds the lock, the instance logs an error that names the ID and `ZELKOVA_INSTANCE_ID`, stops, and exits with code 1. Between the loss and the next check, a second instance with the same ID can start; the check then stops the first one.
+
 A slow instance can be judged lost while it is still working, and its run then executes on two instances for a time. Saved step results keep the two from doing finished work twice, guarded status updates let only one of them move the run forward, and `run_unsafe_calls` stops a never-repeat tool from running twice. A repeat-safe step may run twice, which at-least-once already allows.
 
 **Sweeper.** Every `runtime.sweepInterval`, every instance does the following. Each action is idempotent, so several instances doing it at once is harmless:
@@ -1679,6 +1681,8 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 33 | A `running` run whose DBOS workflow has ended in `ERROR` | The sweeper runs | The run is `failed` with `internal` |
 | 34 | An expired run | The retention job deletes it | Its DBOS workflow and saved steps are gone too |
 | 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
+| 36 | An instance with `ZELKOVA_INSTANCE_ID=worker-1` whose lock connection the server ended | The next check of the lock runs | The instance holds the lock again, and a second instance with the ID stops at step 4 |
+| 37 | Test 36, but a second instance with the ID started before the check | The next check of the lock runs | The first instance logs an error that names `worker-1` and stops; the second keeps its lock |
 
 ## Tools, data contexts, and adapters
 
@@ -3071,6 +3075,7 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | The application module lists nothing to run | Startup succeeds; the console and API work with no workflows |
 | `zelkova dev` with `NODE_ENV=production` | It refuses to run |
 | Shutdown takes longer than `app.shutdownTimeout` | The process exits with code 1; its heartbeat goes stale and other instances recover its runs |
+| The connection that holds the lock of the instance ID ends, and a different instance takes the lock | At the next check, the instance logs an error, stops, and exits with code 1 (see Router and runs, "The instance ID") |
 
 ### 6. Configuration
 

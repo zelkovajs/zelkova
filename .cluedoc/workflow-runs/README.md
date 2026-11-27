@@ -2,6 +2,7 @@
 title: Workflow runs
 sources:
   - packages/runtime/src/
+  - packages/core/src/application.ts  # the lock on the instance ID
   - packages/contracts/src/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
   - trials/0001-dbos-on-pglite/
@@ -131,7 +132,7 @@ The production executor uses DBOS Transact. Its tables live in a separate schema
 
 DBOS uses the instance ID as its executor ID. When DBOS starts, it recovers the unfinished runs of its own executor ID. The instance ID comes from a variable of the environment, or else from the host name and the project path. So a restart of one project on one host gets the same ID and recovers its own runs at once.
 
-Two instances must not use one ID at the same moment, because the second one then also executes the runs of the first. So the application takes the advisory lock `zelkova.instance.<id>` at startup, and a second instance with the ID stops. Each instance of a deployment with more than one instance, or in containers, sets its own ID. The sweeper of a later milestone recovers the runs of a lost instance with a different ID.
+Two instances must not use one ID at the same moment, because the second one then also executes the runs of the first. So the application takes the advisory lock `zelkova.instance.<id>` at startup, and a second instance with the ID stops. The application also checks the lock while it runs. If the database ended its connection, the application takes the lock again, or stops when a different instance holds it. Each instance of a deployment with more than one instance, or in containers, sets its own ID. The sweeper of a later milestone recovers the runs of a lost instance with a different ID.
 
 ### Reads of a run
 

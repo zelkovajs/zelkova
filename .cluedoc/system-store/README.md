@@ -76,6 +76,8 @@ sequenceDiagram
 
 If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 
+The store also holds a session lock for a long time, on one connection of the pool. A check on that connection tells if the lock still exists. If the database ends such a connection, the process does not crash. The next query on the connection reports the failure.
+
 ### Startup of the store
 
 The store opens in four steps.
