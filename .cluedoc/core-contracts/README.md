@@ -63,7 +63,7 @@ IDs are opaque. Only one check reads an ID: the check of its prefix and of its U
 ### Names, durations and the clock
 
 - **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
-- **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value.
+- **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value. The logger, the runtime, the LLM provider and the web server share one check, `positiveDuration`. It refuses a duration of 0ms, and its error names the setting.
 - **Clock.** No part of the core reads the system time directly. Each part takes a clock, so a test can control the time.
 
 ### The caller and the internal request

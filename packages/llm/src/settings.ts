@@ -1,4 +1,4 @@
-import { ZelkovaError, isValidName, parseDuration } from '@zelkovajs/contracts';
+import { ZelkovaError, isValidName, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 /** The settings of SPECS.md, section "LLM provider", part "6. Configuration", that milestone 1 reads. */
@@ -61,19 +61,6 @@ export function resolveLlmSettings(input: LlmSettingsInput = {}): LlmSettings {
     retry: { attempts: positiveInteger('llm.retry.attempts', input.retry?.attempts ?? LLM_SETTING_DEFAULTS.retry.attempts) },
     credentialDrainTimeoutMs,
   };
-}
-
-function positiveDuration(setting: string, value: Duration): number {
-  let ms: number;
-  try {
-    ms = parseDuration(value);
-  } catch (error) {
-    throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${(error as Error).message}`, { setting });
-  }
-  if (ms < 1) {
-    throw new ZelkovaError('invalid_input', `The setting ${setting} must be longer than 0ms.`, { setting });
-  }
-  return ms;
 }
 
 function positiveInteger(setting: string, value: number): number {
