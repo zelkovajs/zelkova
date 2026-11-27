@@ -53,6 +53,12 @@ export interface TestingOptions {
   caller?: TestCaller;
   /** Settings, as in `zelkova.config.ts`. */
   config?: Record<string, unknown>;
+  /**
+   * The longest real time that a drive waits with no progress of a run. Then the action
+   * of the test fails, and the error names each run and step that made no progress.
+   * The default is `'2s'`.
+   */
+  stallTimeout?: Duration;
 }
 
 export interface TestRun {
@@ -82,6 +88,9 @@ export interface TestingModule {
   close(): Promise<void>;
 }
 
+/** The default of the `stallTimeout` option. It is shorter than the default test timeout of Vitest, 5 seconds. */
+export const DEFAULT_STALL_TIMEOUT: Duration = '2s';
+
 /** The settings that the testing module gives. The `config` option can change each one. */
 const TESTING_CONFIG = {
   server: { publicUrl: 'http://localhost', port: 0 },
@@ -106,6 +115,7 @@ interface Account {
  */
 export async function createTestingModule(options: TestingOptions): Promise<TestingModule> {
   const workflows = [...options.workflows];
+  const stallMs = parseDuration(options.stallTimeout ?? DEFAULT_STALL_TIMEOUT);
   const contexts = contextClasses(options.contexts ?? {});
   const models = modelAdapters(options, workflows);
   const declared = declaredPermissions(workflows, contexts, Object.keys(models));
@@ -129,6 +139,32 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   const ids = createIdGenerator(clock);
 
   const steps: Array<{ runId: RunId; step: string }> = [];
+  // The steps that run now, by run, with a count for each name. Each start, attempt and end of a step is progress.
+  const activeSteps = new Map<RunId, Map<string, number>>();
+  // The runs that made no progress in an earlier drive. A later drive does not wait for them.
+  const stalled = new Set<RunId>();
+  const progress: StepProgress = {
+    begin(runId, step) {
+      const active = activeSteps.get(runId) ?? new Map<string, number>();
+      active.set(step, (active.get(step) ?? 0) + 1);
+      activeSteps.set(runId, active);
+      stalled.delete(runId);
+      changes.bump();
+    },
+    attempt(runId) {
+      stalled.delete(runId);
+      changes.bump();
+    },
+    end(runId, step) {
+      const active = activeSteps.get(runId);
+      const count = (active?.get(step) ?? 1) - 1;
+      if (count > 0) active!.set(step, count);
+      else active?.delete(step);
+      if (active?.size === 0) activeSteps.delete(runId);
+      stalled.delete(runId);
+      changes.bump();
+    },
+  };
   const tools: Array<{ runId: RunId; tool: string; input: unknown; byModel: boolean; outcome: string }> = [];
   const modelCalls: Array<{ runId: RunId | undefined; model: string; request: ModelRequest }> = [];
 
@@ -153,7 +189,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
     executor(deps: ExecutorDeps) {
       memory = memoryExecutor({
-        instantiate: (workflow) => countSteps(deps.instantiate(workflow), steps),
+        instantiate: (workflow) => countSteps(deps.instantiate(workflow), steps, progress),
         tools: (runId) => recordTools(runId, deps.tools(runId), tools),
         // The jitter of each retry backoff is 0, so a test knows each backoff.
         random: () => 0.5,
@@ -200,13 +236,21 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   const modules = app.modules() as RunningModules;
   const engine = memory!;
 
-  /** Resolves when every run that executes waits in a sleep, or when no run executes. */
+  /**
+   * Resolves when every run that executes waits in a sleep, or when no run executes.
+   * Rejects when the runs make no progress for `stallMs` of real time. A step that waits
+   * on a promise outside Zelkova never ends, so without this limit the drive never ends.
+   */
   const settle = async (): Promise<void> => {
     for (;;) {
       const version = changes.version;
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (engine.executing().every((id) => clock.sleeping(id))) return;
-      if (changes.version === version) await changes.next();
+      const busy = engine.executing().filter((id) => !clock.sleeping(id) && !stalled.has(id));
+      if (busy.length === 0) return;
+      if (changes.version === version && !(await changes.next(stallMs))) {
+        for (const id of busy) stalled.add(id);
+        throw stallError(busy, activeSteps, stallMs);
+      }
     }
   };
 
@@ -390,16 +434,55 @@ class TestRunState implements TestRun {
 /** A version number and the waiters of its next change. */
 class Changes {
   version = 0;
-  #waiters: Array<() => void> = [];
+  readonly #waiters = new Set<() => void>();
 
   bump(): void {
     this.version += 1;
-    for (const waiter of this.#waiters.splice(0)) waiter();
+    const waiters = [...this.#waiters];
+    this.#waiters.clear();
+    for (const waiter of waiters) waiter();
   }
 
-  next(): Promise<void> {
-    return new Promise((resolve) => this.#waiters.push(resolve));
+  /** Resolves true at the next change, or false after `ms` of real time with no change. */
+  next(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const waiter = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      // A real timer: the test clock moves only when the testing module moves it.
+      const timer = setTimeout(() => {
+        this.#waiters.delete(waiter);
+        resolve(false);
+      }, ms);
+      this.#waiters.add(waiter);
+    });
   }
+}
+
+/** Calls at the start and the end of each step, and at each call of a step function. */
+interface StepProgress {
+  begin(runId: RunId, step: string): void;
+  attempt(runId: RunId): void;
+  end(runId: RunId, step: string): void;
+}
+
+/** The error of a drive that made no progress. It names each run and the step that it waits in. */
+function stallError(runIds: readonly RunId[], activeSteps: ReadonlyMap<RunId, ReadonlyMap<string, number>>, stallMs: number): ZelkovaError {
+  const runs = runIds.map((runId) => ({ runId, steps: [...(activeSteps.get(runId)?.keys() ?? [])] }));
+  const where = runs
+    .map(({ runId, steps }) =>
+      steps.length > 0 ? `the run ${runId} in the step ${steps.map((step) => `"${step}"`).join(', ')}` : `the run ${runId} outside a step`,
+    )
+    .join('; ');
+  return new ZelkovaError(
+    'internal',
+    `The testing module stopped the drive: ${where} made no progress for ${stallMs} ms. ` +
+      'The code possibly waits on a promise that Zelkova does not control, for example a real network call or a timer of the system. ' +
+      'Replace that call with a fake. If the step waits for its own timeout, call clock.advance. ' +
+      'To wait longer, set the stallTimeout option.',
+    { runs },
+  );
 }
 
 /** A database that the role check never opens: `Zelkova.create` only reads the options. */
@@ -519,20 +602,29 @@ function recordingModel(
 }
 
 /** The workflow instance, with a `ctx.step` that counts each call of a step function. */
-function countSteps(instance: WorkflowInstance, steps: Array<{ runId: RunId; step: string }>): WorkflowInstance {
+function countSteps(instance: WorkflowInstance, steps: Array<{ runId: RunId; step: string }>, progress: StepProgress): WorkflowInstance {
   return {
     run(input, ctx) {
       const counted = Object.create(ctx, {
         step: {
-          value: <T>(name: string, fn: () => Promise<T>, stepOptions?: Parameters<WorkflowContext['step']>[2]) =>
-            ctx.step(
-              name,
-              () => {
-                steps.push({ runId: ctx.runId, step: name });
-                return fn();
-              },
-              stepOptions,
-            ),
+          value: async <T>(name: string, fn: () => Promise<T>, stepOptions?: Parameters<WorkflowContext['step']>[2]): Promise<T> => {
+            // The step lasts from the call to the return of `ctx.step`. A body that a timeout
+            // ended can stay pending, but the step then no longer waits for it.
+            progress.begin(ctx.runId, name);
+            try {
+              return await ctx.step(
+                name,
+                () => {
+                  steps.push({ runId: ctx.runId, step: name });
+                  progress.attempt(ctx.runId);
+                  return fn();
+                },
+                stepOptions,
+              );
+            } finally {
+              progress.end(ctx.runId, name);
+            }
+          },
         },
       }) as WorkflowContext;
       return instance.run.call(instance, input, counted);

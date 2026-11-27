@@ -3129,6 +3129,7 @@ export interface TestingOptions {
   roles?: Record<string, RoleDefinition>;            // when given, the real startup role checks run
   caller?: TestCaller;                               // the default caller for start()
   config?: object;                                   // settings, as in zelkova.config.ts
+  stallTimeout?: Duration;                           // real time with no progress before a drive fails; default '2s'
 }
 export function createTestingModule(options: TestingOptions): Promise<TestingModule>;
 
@@ -3187,6 +3188,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Driving runs.** Nothing runs in the background. `start`, `answer`, `approve`, `decline`, `restart`, and `clock.advance` each drive the affected runs forward until every one is waiting, finished, or needs time to pass, and then return. This makes tests deterministic. When a step is waiting out a retry backoff, the module advances the clock past it automatically; wait, step, and run timeouts pass only when the test calls `clock.advance`.
 
+**Stalled drives.** A step that waits on a promise outside Zelkova, for example a real network call or a timer of the system, never reaches one of those states. So each drive has a limit of real time, `stallTimeout`, with a default of 2 seconds. The start of a step, each call of its function, the end of a step, and each start, end, or sleep of an execution count as progress. If no run makes progress for the limit, the action of the test fails with `internal`. The message names each run that made no progress and the step that it is in, or says that the run is outside a step. The default is shorter than the default test timeout of Vitest, so the test fails with this message and not with a timeout of the test runner. The limit does not change the result of a run that Zelkova controls: such a run makes progress in milliseconds, and the limit applies only to the time between two steps of progress. A step that waits for its own timeout also makes no progress, so a test that starts such a step calls `clock.advance` within the limit. A later drive does not wait for a run that stalled, until that run makes progress again.
+
 **Test runner.** Tests run under Vitest with its SWC transform, `unplugin-swc`. Vitest's default transform is esbuild, which drops the decorator metadata that injection reads, so a workflow under test would get none of its dependencies. `createTestingModule` runs the same check as startup and fails at once, naming the setting, when the metadata is missing.
 
 **Callers.** A `TestCaller` becomes a real account with a role that grants exactly its permissions, and a `Caller` of the given `via`. Without `roles`, the startup checks on the roles file are skipped; every other check is real, so a test with `via: 'grant'` can show that an OAuth client cannot answer an approval.
@@ -3211,6 +3214,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 | A fake omits an operation the workflow reaches | `internal`, naming the operation |
 | Two testing modules in one process | Each has its own database and clock; they share nothing |
 | `clock.advance` crosses several timeouts | They fire in time order, and runs are driven after each |
+| A step waits on a promise outside Zelkova | The action of the test fails with `internal` after `stallTimeout`, naming the run and the step |
 
 ### 6. Configuration
 
@@ -3233,6 +3237,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 | 7 | A scripted model with two turns | The workflow makes a third call | The step fails with `internal` |
 | 8 | `ZELKOVA_TEST_LLM=replay` and a changed prompt | The test runs | It fails, naming the step, without calling a model |
 | 9 | Two testing modules in one test file, used in parallel | It runs | Each has its own database and clock, and neither sees the other's runs |
+| 10 | A step that waits on a promise that never resolves, and the default `stallTimeout` | `start` | `start` fails with `internal` after about 2 seconds, and the message names the run and the step |
 
 ## Adapter kit
 
