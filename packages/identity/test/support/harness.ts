@@ -8,20 +8,16 @@ import type { Clock } from '@zelkovajs/contracts';
 import { createLogger, loggerContribution } from '@zelkovajs/logger';
 import type { RunningLogger } from '@zelkovajs/logger';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
-import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
+import type { Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection. Until then, the
-// identity tests read it from the store tests.
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+import { noCrypto } from '../../../store/test/support/harness.js';
 import { createIdentity, identityContribution } from '../../src/index.js';
 import type { IdentityModule, IdentitySettingsInput } from '../../src/index.js';
 
 export const PUBLIC_URL = 'https://zelkova.test';
-
-const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-};
 
 export interface IdentityHarness {
   pg: PGlite;

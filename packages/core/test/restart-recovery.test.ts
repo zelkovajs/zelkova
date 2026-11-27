@@ -7,10 +7,10 @@ import { dbosExecutor } from '@zelkovajs/runtime';
 import type { DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
 import { advisoryLockKey } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection, as in `./support/app.js`.
+// `@zelkovajs/testing` owns the PGlite connection, as in `./support/app.js`.
 import { manualClock } from '../../logger/test/support/clock.js';
 import { FakeDbos, FakeSystemDatabase } from '../../runtime/test/support/fake-dbos.js';
-import { endAdvisoryLockSession } from '../../store/test/support/pglite.js';
+import { endAdvisoryLockSession } from '../../testing/src/pglite.js';
 import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { ExecutorDeps, StartedApplication, WorkflowContext } from '../src/index.js';

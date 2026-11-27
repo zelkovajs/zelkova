@@ -9,20 +9,17 @@ import type { IdentityModule } from '@zelkovajs/identity';
 import { createLogger, loggerContribution } from '@zelkovajs/logger';
 import type { RunningLogger } from '@zelkovajs/logger';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
-import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
+import type { Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection and these helpers.
-// Until then, the access tests read them from the store and identity tests.
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+// The other helpers come from the store and identity tests.
 import { cookiesOf, send, tokenOf, PUBLIC_URL } from '../../identity/test/support/harness.js';
-import { newPglite, pgliteConnection } from '../../store/test/support/pglite.js';
+import { newPglite, pgliteConnection } from '../../testing/src/pglite.js';
+import { noCrypto } from '../../store/test/support/harness.js';
 import { accessContribution, createAccess, defineRoles } from '../src/index.js';
 import type { RunningAccess } from '../src/index.js';
 import { declared, fakeBinding, rejection } from './support/fakes.js';
-
-const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-};
 
 const roles = defineRoles({ 'sales-analyst': ['crm:read'] });
 const declaredPermissions = declared({ 'crm:read': ['operation:crm.findAccounts'] });

@@ -18,7 +18,7 @@ import {
 } from '../src/index.js';
 import type { Database, StoreConnection } from '../src/index.js';
 import { newHarness, openMigrated } from './support/harness.js';
-import { endAdvisoryLockSession, newPglite, pgliteConnection } from './support/pglite.js';
+import { endAdvisoryLockSession, newPglite, pgliteConnection } from '../../testing/src/pglite.js';
 
 /** A connection that records each use and reaches no database. */
 function unreachableConnection(): { connection: StoreConnection; uses: string[] } {

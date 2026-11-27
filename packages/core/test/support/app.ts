@@ -11,9 +11,11 @@ import type { ExecutorFactory, MemoryExecutor } from '@zelkovajs/runtime';
 import { envMasterKeyProvider } from '@zelkovajs/store';
 import type { MasterKeyProvider, StoreConnection } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection.
-// Until then, the core tests read it from the store tests.
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+// The core tests do not use `createTestingModule`, because the testing module starts
+// the application through the core itself.
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
 import {
   DataContext,
   DataSource,
