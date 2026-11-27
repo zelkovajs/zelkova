@@ -60,6 +60,8 @@ Each ID has a short prefix, an underscore and a ULID. The prefix shows the kind 
 
 IDs are opaque. Only one check reads an ID: the check of its prefix and of its ULID form. The ID generator takes its time from the clock.
 
+One account ID is fixed: `MIGRATE_ACTOR`. `zelkova migrate` records it as the actor of its changes, because no account exists at the first migrate. Identity and the runtime both use it.
+
 ### Names, durations and the clock
 
 - **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.

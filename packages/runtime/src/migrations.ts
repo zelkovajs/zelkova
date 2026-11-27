@@ -2,8 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { ColumnType } from 'kysely';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId } from '@zelkovajs/contracts';
+import { MIGRATE_ACTOR, ZelkovaError } from '@zelkovajs/contracts';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '@zelkovajs/store';
 
 /** The module name of the runtime in `schema_migrations`. */
@@ -11,12 +10,6 @@ export const RUNTIME_MODULE = 'runtime';
 
 /** The stored secret that is the HMAC key of `runs.idempotency_hash`. */
 export const IDEMPOTENCY_SECRET = 'runtime.idempotency-key';
-
-/**
- * The actor of the changes that `zelkova migrate` makes. No account exists at the first
- * migrate, so the actor is a fixed ID that no account row has. Identity uses the same ID.
- */
-const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 
