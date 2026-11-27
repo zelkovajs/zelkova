@@ -1,7 +1,7 @@
 {
   "name": "@zelkovajs/cli",
   "version": "0.1.0",
-  "description": "The zelkova command: start, dev, migrate and accounts create-owner.",
+  "description": "The zelkova command: start, dev, check, migrate and accounts create-owner.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -42,7 +42,8 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
-    "@zelkovajs/access": "workspace:*"
+    "@zelkovajs/access": "workspace:*",
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=24"

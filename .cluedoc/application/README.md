@@ -110,12 +110,15 @@ The first stop signal starts the shutdown. A second signal ends the process at o
 | --- | --- |
 | start | Imports the built entry file, which creates and starts the application |
 | dev | Prepares a development database, then compiles and runs the source, and restarts it after each change |
+| check | Runs startup steps 1 to 3 and exits; it connects to no database, for CI |
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
 
 The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
 
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
+
+The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It does not read the database address or the master key settings, so a CI job needs no database. It reports all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
 
 ### A new project
 
