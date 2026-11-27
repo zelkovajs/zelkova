@@ -42,7 +42,7 @@ describe('the published packages', () => {
         url: 'git+https://github.com/KontextMachine/zelkova.git',
         directory: `packages/${dir}`,
       });
-      expect(pkg.engines?.node).toBe(JSON.parse(read('package.json')).engines.node);
+      expect(pkg.engines?.node).toBe(rootPackage.engines?.node);
       expect(pkg.publishConfig?.access).toBe('public');
     });
 
