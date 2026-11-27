@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/data",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The data contexts and the database adapters of Zelkova.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/data"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/data#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -20,5 +32,11 @@
     "@zelkovajs/access": "workspace:*",
     "@zelkovajs/contracts": "workspace:*",
     "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

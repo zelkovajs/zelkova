@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/testing",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "Test support for Zelkova: the testing module, which runs a real application inside a test, and the conformance suites that every adapter must pass.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/testing"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/testing#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -43,5 +55,11 @@
   "devDependencies": {
     "vitest": "5.1.2",
     "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

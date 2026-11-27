@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/llm",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The LLM provider of Zelkova: the only path from a workflow to a model.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/llm"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/llm#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -30,5 +42,11 @@
     "@zelkovajs/access": "workspace:*",
     "@zelkovajs/identity": "workspace:*",
     "kysely": "0.29.9"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

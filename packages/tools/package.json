@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/tools",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The tools module of Zelkova: the tool registry, fromOperation tools and ctx.tools.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/tools"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/tools#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -29,5 +41,11 @@
     "@zelkovajs/identity": "workspace:*",
     "@zelkovajs/store": "workspace:*",
     "kysely": "0.29.9"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
