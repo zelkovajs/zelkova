@@ -1,7 +1,8 @@
 # @zelkovajs/cli
 
 The `zelkova` command for Zelkova, a framework for AI agent workflows. It runs an
-instance, checks the application, applies the migrations, and creates the first owner.
+instance, checks the application, shows the configuration, applies the migrations, and
+creates the first owner.
 
 > Zelkova is at version 0.1. The API can change in each minor version until 1.0.
 
@@ -20,6 +21,7 @@ the project of the application:
 | `zelkova dev [--src <dir>] [--entry <file>]` | Runs the application from source, and restarts it on each change |
 | `zelkova start [--entry <file>]` | Runs the built application |
 | `zelkova check [--entry <file>]` | Runs the startup checks that need no database, for CI. It exits with the code 2 if it finds a problem |
+| `zelkova config` | Prints each configuration value in effect and its source: the default, the file or the environment. It prints `<secret>` in place of each secret value |
 | `zelkova migrate [--status]` | Applies the migrations, or lists them |
 | `zelkova accounts create-owner --email <e> --name <n> [--role <name>]...` | Creates the first owner, or a recovery owner, with application roles from the roles file |
 

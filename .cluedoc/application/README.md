@@ -111,6 +111,7 @@ The first stop signal starts the shutdown. A second signal ends the process at o
 | start | Imports the built entry file, which creates and starts the application |
 | dev | Prepares a development database, then compiles and runs the source, and restarts it after each change |
 | check | Runs startup steps 1 to 3 and exits; it connects to no database, for CI |
+| config | Prints each configuration value in effect and its source; it prints a placeholder for each secret value |
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
 
@@ -119,6 +120,8 @@ The dev command refuses to run in production. It uses the database of the databa
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
 
 The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It does not read the database address or the master key settings, so a CI job needs no database. It reports all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
+
+The config command loads the configuration as step 1 does, and it reads no application module and no database. It prints each value of each section, with its source: the default, the file or the variable. It reads the sections from the loaded configuration, so a new section appears without a change to the command. Then it prints the variables that only the environment sets. The command shows the placeholder `<secret>` in place of the master key and in place of each password in a URL. If a database address is not a URL, the command shows only the placeholder. A key such as `clientSecret` holds the name of a stored secret, so the command shows that name.
 
 ### A new project
 
