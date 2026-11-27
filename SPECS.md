@@ -3059,6 +3059,13 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 
 **Metrics.** When `telemetry.otlpEndpoint` is set, each instance exports this fixed set of OpenTelemetry metrics every `telemetry.interval` (default `30s`); when it is not set, nothing is exported. v0 has no tracing: the logs already record each run step by step.
 
+**Collector headers.** The exporter reads the HTTP headers for the collector, such as an auth token, only from the environment. No `telemetry` setting holds them, because a header can hold a secret. Give each header as `name=value`, with a comma between two headers, for example `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>`. The exporter decodes each value as a URL component, so write a space as `%20`.
+
+- `OTEL_EXPORTER_OTLP_HEADERS` gives the headers of each OTLP export.
+- `OTEL_EXPORTER_OTLP_METRICS_HEADERS` gives the headers of the metrics export only. If both variables set one header, this variable wins.
+
+The exporter reads the two variables once, at startup. `zelkova config` prints `<secret>` in place of their values.
+
 | Metric | Meaning |
 | --- | --- |
 | `zelkova.runs` by status | Runs currently queued, running, and waiting |
@@ -3099,6 +3106,8 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | `app.*` | anything the application defines | none |
 | `telemetry.otlpEndpoint` | URL of an OpenTelemetry collector; metrics are exported only when it is set | none |
 | `telemetry.interval` | duration | `30s` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret | none |
+| `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret; wins over `OTEL_EXPORTER_OTLP_HEADERS` for each header | none |
 
 In the other specs' Configuration tables, every setting written with dots, such as `runtime.maxRunning`, comes from this configuration, and "Config file" means `zelkova.config.ts` with its environment overrides.
 

@@ -17,6 +17,9 @@ const ENVIRONMENT_ONLY: ReadonlyArray<{ variable: string; secret?: 'always' | 'u
   { variable: 'ZELKOVA_MASTER_KEY_PROVIDER' },
   { variable: 'ZELKOVA_MASTER_KEY', secret: 'always' },
   { variable: 'ZELKOVA_MASTER_KEY_REF' },
+  // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
+  { variable: 'OTEL_EXPORTER_OTLP_HEADERS', secret: 'always' },
+  { variable: 'OTEL_EXPORTER_OTLP_METRICS_HEADERS', secret: 'always' },
 ];
 
 /**
@@ -26,8 +29,8 @@ const ENVIRONMENT_ONLY: ReadonlyArray<{ variable: string; secret?: 'always' | 'u
  *
  * The rule for a secret: configuration never holds a secret value, because
  * `loadConfig` refuses one. A key such as `clientSecret` holds a secret name, and
- * the function prints the name. The function hides the master key, and the password
- * of each URL, in the configuration and in the environment.
+ * the function prints the name. The function hides the master key, the collector
+ * headers, and the password of each URL, in the configuration and in the environment.
  */
 export function describeConfig(config: Configuration, env: Environment): string[] {
   const rows: Array<[string, string, string]> = [];
