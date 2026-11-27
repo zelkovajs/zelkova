@@ -124,6 +124,8 @@ If the configuration sets a collector URL, the instance exports a fixed set of O
 
 Each module records through a small interface of the core contracts. So only the application module depends on the OpenTelemetry SDK. A label holds a name of the application, a route pattern or a status. It never holds an account ID, a run ID or organization data. The instance ID and the version go into the resource of the export, not into a label. A failed export writes one warning, and the next export tries again.
 
+The collector can ask for an auth header. The exporter reads the headers from `OTEL_EXPORTER_OTLP_HEADERS`, and from `OTEL_EXPORTER_OTLP_METRICS_HEADERS` for the metrics only. If both variables set one header, the metrics variable wins. No telemetry setting holds a header, because a header can hold a secret. The exporter reads the variables once, at startup. `zelkova config` prints `<secret>` in place of each value.
+
 ### The command line
 
 | Command | Does |
