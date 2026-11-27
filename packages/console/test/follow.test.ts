@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunStatus, RunView } from '../src/app/api.js';
-import { ERROR_PAUSE_MS, FOLLOW_WAIT_SECONDS, QUEUED_WAIT_SECONDS, QUICK_ANSWER_PAUSE_MS, followRun } from '../src/app/follow.js';
+import { ERROR_PAUSE_MS, FOLLOW_WAIT_SECONDS, QUICK_ANSWER_PAUSE_MS, followRun } from '../src/app/follow.js';
 
 function run(status: RunStatus): RunView {
   return {
@@ -20,14 +20,16 @@ function run(status: RunStatus): RunView {
 async function follow(initial: RunStatus, answers: { result: RunStatus | Error; ms: number }[]) {
   let time = 0;
   const waits: number[] = [];
+  const known: RunStatus[] = [];
   const seen: RunStatus[] = [];
   const slept: number[] = [];
   const errors: unknown[] = [];
   const stop = new AbortController();
   await followRun({
     initial: run(initial),
-    read: async (wait) => {
+    read: async (wait, status) => {
       waits.push(wait);
+      known.push(status);
       const answer = answers.shift();
       if (answer === undefined) {
         stop.abort();
@@ -49,7 +51,7 @@ async function follow(initial: RunStatus, answers: { result: RunStatus | Error; 
     },
     now: () => time,
   });
-  return { waits, seen, slept, errors };
+  return { waits, known, seen, slept, errors };
 }
 
 describe('followRun', () => {
@@ -64,15 +66,14 @@ describe('followRun', () => {
     expect(result.slept).toEqual([]);
   });
 
-  it('polls with wait=1 while the run is queued, because settle does not answer when a run starts', async () => {
+  it('sends the status that it knows, so the server answers at once when a queued run starts', async () => {
     const result = await follow('queued', [
-      { result: 'queued', ms: 1_000 },
-      { result: 'queued', ms: 1_000 },
       { result: 'running', ms: 1_000 },
       { result: 'succeeded', ms: 3_000 },
     ]);
-    expect(result.waits).toEqual([QUEUED_WAIT_SECONDS, QUEUED_WAIT_SECONDS, QUEUED_WAIT_SECONDS, FOLLOW_WAIT_SECONDS]);
-    expect(result.seen).toEqual(['queued', 'queued', 'running', 'succeeded']);
+    expect(result.waits).toEqual([FOLLOW_WAIT_SECONDS, FOLLOW_WAIT_SECONDS]);
+    expect(result.known).toEqual(['queued', 'running']);
+    expect(result.seen).toEqual(['running', 'succeeded']);
     expect(result.slept).toEqual([]);
   });
 

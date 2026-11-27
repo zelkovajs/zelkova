@@ -1435,8 +1435,10 @@ export interface Runs {
   /** For the console's System page; needs zelkova:runs-all. */
   stats(caller: Caller): Promise<{ byStatus: Record<RunStatus, number>; oldestQueuedSeconds: number | null;
                                    instances: Array<{ id: string; host: string; version: string; startedAt: Timestamp; lastSeenAt: Timestamp; running: number }> }>;
-  /** Resolves when the run is waiting or finished, or after `ms`; for MCP quick runs. */
-  settle(caller: Caller, id: RunId, ms: number): Promise<RunView>;
+  /** Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP quick runs.
+   *  With `known`, the status that the client knows, resolves when the status differs from it,
+   *  when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`. */
+  settle(caller: Caller, id: RunId, ms: number, known?: RunStatus): Promise<RunView>;
   /** Called after every committed status change, on every instance; for chat relays and MCP. */
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }
@@ -1595,6 +1597,8 @@ A slow instance can be judged lost while it is still working, and its run then e
 
 **Settling.** `runs.settle` returns once the run is `waiting` or finished, or after `ms`, whichever comes first. It listens on `zelkova_runs_changed` and also re-reads the run every second, in case a notification is missed. The MCP server uses it for quick runs.
 
+With `known`, `runs.settle` returns once the status of the run differs from `known`, or the run is finished, or after `ms`. So it also returns when a queued run starts. The client sends the status that it read last. If the status changed before `settle` reads the run, `settle` returns at once, and the client does not miss the change. A `known` that is not a run status is `invalid_input`. The web server uses `known` for `GET /v1/runs/{id}?status=`.
+
 ### 5. Errors and edge cases
 
 | Situation | Result |
@@ -1683,6 +1687,8 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
 | 36 | An instance with `ZELKOVA_INSTANCE_ID=worker-1` whose lock connection the server ended | The next check of the lock runs | The instance holds the lock again, and a second instance with the ID stops at step 4 |
 | 37 | Test 36, but a second instance with the ID started before the check | The next check of the lock runs | The first instance logs an error that names `worker-1` and stops; the second keeps its lock |
+| 38 | A queued run | `settle(caller, id, 10_000, 'queued')` is called, and the run starts after 300 ms | It resolves soon after the start with status `running` |
+| 39 | A queued run | `settle(caller, id, 10_000, 'running')` is called | It resolves at once with status `queued` |
 
 ## Tools, data contexts, and adapters
 
@@ -2282,7 +2288,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/workflows` | Any caller | `router.startable` |
 | `POST /v1/workflows/{name}/runs` | Any caller | `router.submit`; body `{ "input": ... }`; optional `Idempotency-Key` header. `202` with `Location`, or `200` when the key matched an existing run |
 | `GET /v1/runs` | Any caller | `runs.list`; query `workflow`, `status`, `waiting=mine`, `all=true`, `account`, `cursor`, `limit` |
-| `GET /v1/runs/{id}` | Any caller | `runs.get`; with `?wait=<seconds>` (at most 30), `runs.settle` first |
+| `GET /v1/runs/{id}` | Any caller | `runs.get`; with `?wait=<seconds>` (at most 30), `runs.settle` first; `?status=<status>` gives `settle` the status that the client knows |
 | `POST /v1/runs/{id}/answer` | Any caller | `runs.answer`; body `{ "waitId", "value" }` |
 | `POST /v1/runs/{id}/cancel` | Any caller | `runs.cancel`; body `{ "reason"? }` |
 | `GET /v1/runs/{id}/logs` | Starter, or administrator in a session | The logger's query for one run |
@@ -2344,7 +2350,7 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
-**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. `settle` does not answer when a queued run starts, so a client that shows the start polls a `queued` run with a shorter wait. User adapters use this to relay questions and results.
+**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last, and the server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run. User adapters use this to relay questions and results.
 
 **Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
@@ -2394,6 +2400,7 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | A body over `server.maxBodyBytes`, or not JSON | `invalid_input` (HTTP `413` for size) |
 | An invalid `Idempotency-Key` | `invalid_input` |
 | `?wait` over 30 | Treated as 30 |
+| `?status` that is not a run status | `invalid_input` |
 | An OAuth client or service credential on the chat endpoint | `permission_denied` |
 | An unlinked platform user on the chat endpoint | Passed to the chat session manager, never an error |
 | An unlinked platform user on any other endpoint | `401 unauthenticated`, `details.reason = 'not_linked'` |
@@ -2444,6 +2451,8 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 16 | A caller allowed two of five workflows | They call `tools/list`, `GET /v1/workflows`, and `GET /v1/openapi.json` | Each lists the same two workflows |
 | 17 | An instance receiving `SIGTERM` | A request is in flight | `/readyz` answers `503` at once, and the request completes |
 | 18 | Any request | It is handled | The access log line has the route pattern and IDs but no body, query value, or header value |
+| 19 | A queued run | A client calls `GET /v1/runs/{id}?wait=30&status=queued` and the run starts after 1 second | The response arrives after about 1 second with status `running` |
+| 20 | A queued run that starts after half a second | A client calls `GET /v1/runs/{id}?wait=3` without `status` | The response arrives after about 3 seconds with status `running` |
 
 ## Chat session manager
 
@@ -2828,7 +2837,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
-| Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
+| Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor |
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment |
@@ -2871,7 +2880,7 @@ The console has no tables and stores nothing in the browser except what the brow
 
 **Starting a run.** The workflow page renders a form from the workflow's input schema, validates it in the browser for quick feedback, and posts it with a fresh `Idempotency-Key` per form submission, so a double click starts one run. The response's run ID opens the run detail page.
 
-**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30` while the run is unfinished, and refreshes steps and logs when the status changes. `runs.settle` does not answer when a queued run starts. So while the run is `queued`, the page uses `?wait=1`, and the start shows within a second. It shows:
+**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30&status=<status>` while the run is unfinished, and refreshes steps and logs when the status changes. `status` is the status that the page read last, so the server answers as soon as the status changes, also when a queued run starts. It shows:
 
 - the status, timings, and cancel reason;
 - each step with its attempts and, for the starter and administrators, its saved result;

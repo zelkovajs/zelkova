@@ -161,7 +161,7 @@ The run service gives three reads.
 | --- | --- |
 | get | the view of one run |
 | list | a page of runs, with an opaque cursor |
-| settle | the view after the run waits or finishes, or after a time limit |
+| settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
 
 Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
 
