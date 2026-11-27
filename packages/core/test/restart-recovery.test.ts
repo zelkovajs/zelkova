@@ -96,6 +96,9 @@ class FakeDbos implements DbosApi {
   }
   async sleep(): Promise<void> {}
   async migrate(): Promise<void> {}
+  async deleteWorkflows(ids: string[]): Promise<void> {
+    for (const id of ids) this.system.workflows.delete(id);
+  }
 
   private execute(saved: SavedWorkflow): void {
     const fn = this.registered.get(saved.name)!;

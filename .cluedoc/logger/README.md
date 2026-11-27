@@ -127,7 +127,7 @@ When the runtime finishes a run, it calls `expireRun` in the same transaction. T
 
 The hook deletes the entries before the job deletes the row. If the job stops between the two steps, the row stays, and the next run deletes the entries again. The hook checks the time again, so a run that got a later time keeps its entries.
 
-The runtime does not call `expireRun` yet. The log query also arrives later.
+The run record of the runtime calls `expireRun` with the purge time of the run. The log query arrives later.
 
 ## Conclusion
 
