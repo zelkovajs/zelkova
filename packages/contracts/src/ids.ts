@@ -51,3 +51,10 @@ export function hasIdPrefix<P extends IdPrefix>(value: string, prefix: P): value
   const head = `${prefix}_`;
   return value.startsWith(head) && ULID_PATTERN.test(value.slice(head.length));
 }
+
+/**
+ * The actor of the changes that `zelkova migrate` makes, such as the creation of a
+ * stored secret. No account exists at the first migrate, so the actor is this fixed ID.
+ * No account row has it.
+ */
+export const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;

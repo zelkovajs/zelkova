@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId } from '@zelkovajs/contracts';
+import { MIGRATE_ACTOR, ZelkovaError } from '@zelkovajs/contracts';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '@zelkovajs/store';
 
 /** The module name of identity in `schema_migrations`. */
@@ -11,12 +10,8 @@ export const IDENTITY_MODULE = 'identity';
 /** The stored secret that Better Auth reads as its `secret`. */
 export const AUTH_SECRET = 'identity.auth-secret';
 
-/**
- * The actor of the changes that `zelkova migrate` makes, such as the creation of
- * `identity.auth-secret`. No account exists at the first migrate, so the actor is this
- * fixed ID. No account row has it.
- */
-export const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;
+/** `@zelkovajs/contracts` defines the actor of `zelkova migrate`. Identity exports it again. */
+export { MIGRATE_ACTOR };
 
 /**
  * The migrations of identity. The Application spec orders the modules as system
