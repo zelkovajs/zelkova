@@ -11,7 +11,15 @@ projects import only from `@zelkovajs/core`.
 
 ## Install
 
-Zelkova needs Node.js 24 or later and PostgreSQL 16 or later.
+Zelkova needs Node.js 24 or later and PostgreSQL 16 or later. To start a new
+project, run one command:
+
+    npm create zelkova@latest my-app
+
+The command writes a project with PostgreSQL, Anthropic, one workflow and one test.
+Then it installs the dependencies.
+
+To add Zelkova to an existing project, install the packages:
 
     npm install @zelkovajs/core zod
     npm install --save-dev @zelkovajs/cli

@@ -3,6 +3,7 @@ title: Application and command line
 sources:
   - packages/core/src/
   - packages/cli/src/
+  - packages/create-zelkova/  # the command that starts a new project
   - SPECS.md  # section "Application, configuration, and command line"
 ---
 
@@ -115,6 +116,21 @@ The first stop signal starts the shutdown. A second signal ends the process at o
 The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
 
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
+
+### A new project
+
+The `create-zelkova` package starts a new project. `npm create zelkova@latest <dir>` runs it, and it asks no questions. It refuses a directory that exists and is not empty.
+
+```
+ create-zelkova <dir>
+ 1. copy the template          zelkova.config.ts, src/roles.ts, src/app.module.ts,
+                               one workflow, one data context, one tool, one test
+ 2. write package.json         each @zelkovajs/* dependency at the version of create-zelkova
+ 3. install                    with the package manager of npm_config_user_agent,
+                               unless --no-install
+```
+
+The template uses the PostgreSQL adapter for its data and the Anthropic adapter for its model. A test writes a project into an empty directory, compiles it as the dev command does, typechecks it, and runs its own test against the workspace packages.
 
 ### Tests
 

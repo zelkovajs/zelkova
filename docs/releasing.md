@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 16 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 17 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -59,12 +59,39 @@ If a package fails in step 5, publish only the failed tarballs again. npm refuse
 version that it already has, so a second run of the whole loop prints an error for
 each package that it published before.
 
+## A release that adds a new package
+
+The `Stage on npm` job cannot stage a package that npm does not have. If a release
+adds a new package, the job stops at that package. So publish all the tarballs of
+that release from a computer, as in the first release.
+
+The first release after `v0.1.0` adds `create-zelkova`. That release needs these
+steps.
+
+1. Before the tag push, set the variable to `false`. The `Stage on npm` job then
+   does not run:
+
+       gh variable set NPM_TRUSTED_PUBLISHING --repo KontextMachine/zelkova --body false
+
+2. Do steps 1 to 6 of the first publish above. The loop publishes all 17 tarballs.
+3. Check the new package: `npm view create-zelkova version`.
+4. Do the steps of the next section for the new package. Then set
+   `NPM_TRUSTED_PUBLISHING` to `true` again.
+
+`create-zelkova` has no scope, because `npm create zelkova` runs the package
+`create-zelkova`. So npm adds it to the account of the maintainer, not to the
+organization `zelkovajs`. Give a team of the organization write access to it:
+
+    npm access grant read-write zelkovajs:<team> create-zelkova
+
 ## Set up the trusted publishers
 
 Do these steps once, after the first publish. Do the steps again for each new package
 that a later release adds.
 
-1. Add a trusted publisher to each package. Each call can stage only, not publish:
+1. Add a trusted publisher to each package. The loop reads the name of each package
+   from its tarball, so it includes `create-zelkova`. Each call can stage only, not
+   publish:
 
        for t in ./tarballs/*.tgz; do
          name=$(tar -xzOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')

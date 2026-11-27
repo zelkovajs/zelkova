@@ -23,16 +23,20 @@ interface PackageJson {
 const rootPackage = JSON.parse(read('package.json')) as PackageJson;
 const packages = readdirSync(`${root}packages`).sort();
 
+// `npm create zelkova` runs the package `create-zelkova`, so that one package has no scope.
+const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : `@zelkovajs/${dir}`);
+
 describe('the published packages', () => {
   it('finds the packages', () => {
     expect(packages.length).toBeGreaterThan(0);
+    expect(packages).toContain('create-zelkova');
   });
 
   describe.each(packages)('packages/%s', (dir) => {
     const pkg = JSON.parse(read(`packages/${dir}/package.json`)) as PackageJson;
 
     it('has the npm metadata', () => {
-      expect(pkg.name).toBe(`@zelkovajs/${dir}`);
+      expect(pkg.name).toBe(expectedName(dir));
       expect(pkg.private).toBeUndefined();
       expect(pkg.version).toBe(rootPackage.version);
       expect(pkg.description).toBeTruthy();
