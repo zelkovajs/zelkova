@@ -82,7 +82,7 @@ steps.
 `create-zelkova`. So npm adds it to the account of the maintainer, not to the
 organization `zelkovajs`. Give a team of the organization write access to it:
 
-    npm access grant read-write zelkovajs:<team> create-zelkova
+    npm access grant read-write zelkovajs:developers create-zelkova
 
 ## Set up the trusted publishers
 
