@@ -95,6 +95,57 @@ describe('entry points acceptance tests', () => {
     expect(h.executor.enqueued.map((queued) => queued.runId)).toContain(run.id);
   });
 
+  it('acceptance 2: the same request with Idempotency-Key k1 answers 202, then 200 with the same run ID', async () => {
+    const h = await open();
+    const key = `k1-${ids('req')}`;
+    const post = (input: unknown) =>
+      send(h, '/v1/workflows/monthly-sales-report/runs', {
+        method: 'POST',
+        cookie: h.alice.cookie,
+        headers: { 'idempotency-key': key },
+        body: { input },
+      });
+    const first = await post({ month: '2026-10' });
+    expect(first.statusCode).toBe(202);
+    const id = first.json<{ id: RunId }>().id;
+    const enqueued = h.executor.enqueued.filter((run) => run.runId === id).length;
+
+    const second = await post({ month: '2026-10' });
+    expect(second.statusCode).toBe(200);
+    expect(second.headers['location']).toBe(`/v1/runs/${id}`);
+    expect(second.json()).toMatchObject({ id, status: 'queued' });
+    expect(h.executor.enqueued.filter((run) => run.runId === id).length).toBe(enqueued);
+    const { rows } = await h.pg.query<{ n: number }>('select count(*)::int as n from runs where idempotency_key = $1', [key]);
+    expect(rows[0]?.n).toBe(1);
+
+    const other = await post({ month: '2026-11' });
+    expect(other.statusCode).toBe(409);
+    expect(other.json()).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('answers 400 invalid_input for an Idempotency-Key that is empty, too long or not printable ASCII', async () => {
+    const h = await open();
+    const runsBefore = await count(h, 'runs');
+    for (const key of ['', 'x'.repeat(256), 'tab\tkey', 'caf\u00e9']) {
+      const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+        method: 'POST',
+        cookie: h.alice.cookie,
+        headers: { 'idempotency-key': key },
+        body: { input: { month: '2026-10' } },
+      });
+      expect(response.statusCode, JSON.stringify(key)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'Idempotency-Key' } } });
+    }
+    expect(await count(h, 'runs')).toBe(runsBefore);
+    const longest = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      headers: { 'idempotency-key': `${ids('req')}${'~'.repeat(255)}`.slice(0, 255) },
+      body: { input: { month: '2026-10' } },
+    });
+    expect(longest.statusCode).toBe(202);
+  });
+
   it('acceptance 3: a page on another origin with the cookie gets 403 origin, and no run exists', async () => {
     const h = await open();
     const url = '/v1/workflows/monthly-sales-report/runs';

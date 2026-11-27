@@ -6,7 +6,7 @@ import { createRunExecution, queueName } from './execution.js';
 import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
-import { runtimeContribution } from './migrations.js';
+import { createIdempotencySecret, runtimeContribution } from './migrations.js';
 
 /** The DBOS application name of Zelkova. */
 export const DBOS_APPLICATION_NAME = 'zelkova';
@@ -160,7 +160,17 @@ export function dbosUpgrade(options: { databaseUrl: string; dbos?: DbosApi }): N
   };
 }
 
-/** The contribution of the runtime to the system store, with the DBOS upgrade hook. */
+/**
+ * The contribution of the runtime to the system store, with the DBOS upgrade hook. The
+ * hook creates the idempotency secret first, and then it migrates the DBOS tables.
+ */
 export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: DbosApi }): StoreContribution {
-  return { ...runtimeContribution, upgrade: dbosUpgrade(options) };
+  const migrateDbos = dbosUpgrade(options);
+  return {
+    ...runtimeContribution,
+    async upgrade(store) {
+      await createIdempotencySecret(store);
+      await migrateDbos(store);
+    },
+  };
 }

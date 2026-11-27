@@ -48,6 +48,7 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret in the secret store.
+- [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys in the secret store.
 - [Access management](../access-management/README.md) — reads the connection credentials from the secret store.
 - [Web server](../web-server/README.md) — serves the secret endpoints and the readiness check.
 
