@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type { DbosApi, DbosConfigUsed, DbosRunInput } from '../../src/index.js';
 
 type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
@@ -5,6 +7,7 @@ type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
 /** One DBOS workflow in the fake system database. */
 export interface SavedWorkflow {
   workflowID: string;
+  /** The name that `registerWorkflow` got for the workflow function. */
   name: string;
   executorID: string;
   status: 'PENDING' | 'SUCCESS' | 'ERROR';
@@ -45,7 +48,8 @@ export class FakeDbos implements DbosApi {
   /** The ID of each workflow that `launch` recovered. */
   recovered: string[] = [];
   runs: Promise<void>[] = [];
-  private current: string | undefined;
+  /** The ID of the workflow that the current async context runs. Each run has its own value. */
+  private readonly current = new AsyncLocalStorage<string>();
 
   constructor(readonly system: FakeSystemDatabase = new FakeSystemDatabase()) {}
 
@@ -73,13 +77,15 @@ export class FakeDbos implements DbosApi {
     this.queues.push({ name, options });
     return undefined;
   }
-  startWorkflow(_fn: DbosWorkflow, params: { workflowID: string; queueName: string }) {
+  startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }) {
+    const name = [...this.workflows].find(([, registered]) => registered === fn)?.[0];
+    if (name === undefined) throw new Error('DBOS starts only a registered workflow.');
     return async (input: DbosRunInput): Promise<unknown> => {
       if (this.system.workflows.has(params.workflowID)) return undefined;
       this.started.push({ ...params, input });
       const saved: SavedWorkflow = {
         workflowID: params.workflowID,
-        name: params.queueName,
+        name,
         executorID: this.config!.executorID,
         status: 'PENDING',
         input,
@@ -90,7 +96,8 @@ export class FakeDbos implements DbosApi {
     };
   }
   async runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T> {
-    const workflowID = this.current!;
+    const workflowID = this.current.getStore();
+    if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
     const key = `${workflowID}/${config.name}`;
     if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
     const output = await fn();
@@ -118,16 +125,15 @@ export class FakeDbos implements DbosApi {
   private execute(saved: SavedWorkflow): void {
     const fn = this.workflows.get(saved.name)!;
     this.runs.push(
-      (async () => {
+      this.current.run(saved.workflowID, async () => {
         await Promise.resolve();
-        this.current = saved.workflowID;
         try {
           await fn(saved.input);
           saved.status = 'SUCCESS';
         } catch {
           saved.status = 'ERROR';
         }
-      })(),
+      }),
     );
   }
 }
