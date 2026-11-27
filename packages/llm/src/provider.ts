@@ -1,15 +1,13 @@
 import { z } from 'zod';
 
-import { ZelkovaError, isValidName, parseDuration, systemClock, toZelkovaError } from '@zelkovajs/contracts';
-import type { Clock, ErrorCode } from '@zelkovajs/contracts';
+import { ZelkovaError, isValidName, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { Clock, ErrorCode, OutputLine } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { RunHooks } from '@zelkovajs/runtime';
 import type { SecretStore, StoreContribution } from '@zelkovajs/store';
 
 import { modelAdapterKindOf } from './adapter.js';
 import type { ConfiguredModel } from './adapter.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
 import { LlmClient } from './types.js';
@@ -165,7 +163,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         state.available = true;
       } catch (error) {
         // The message can hold the key or a vendor reply, so only the code goes out.
-        writeLine(out, 'warn', stage === 'secret'
+        writeLine(out, 'llm', 'warn', stage === 'secret'
           ? 'The key of a model is missing. The model is unavailable.'
           : 'A model adapter did not open. The model is unavailable.', {
           model: name,

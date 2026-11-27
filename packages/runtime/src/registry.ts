@@ -1,11 +1,9 @@
 import { z } from 'zod';
 
-import { ZelkovaError, isPermission, isValidName, parseDuration } from '@zelkovajs/contracts';
-import type { Permission } from '@zelkovajs/contracts';
+import { ZelkovaError, isPermission, isValidName, parseDuration, standardOutput, writeLine } from '@zelkovajs/contracts';
+import type { OutputLine, Permission } from '@zelkovajs/contracts';
 import type { DeclaredPermissions } from '@zelkovajs/access';
 
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { workflowOptionsOf } from './workflow.js';
 import type { WorkflowClass } from './workflow.js';
 
@@ -134,7 +132,7 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
   }
   for (const workflow of byName.values()) {
     for (const tool of workflow.autoApprove) {
-      writeLine(out, 'info', 'A workflow exempts a tool from approval.', { workflow: workflow.name, tool });
+      writeLine(out, 'runtime', 'info', 'A workflow exempts a tool from approval.', { workflow: workflow.name, tool });
     }
   }
 

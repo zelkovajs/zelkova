@@ -1,14 +1,12 @@
 import { sql } from 'kysely';
 
-import { ZelkovaError, toZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId, Clock, IdGenerator, InternalRequest, RunId } from '@zelkovajs/contracts';
+import { ZelkovaError, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { AccountId, Clock, IdGenerator, InternalRequest, OutputLine, RunId } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { Logger } from '@zelkovajs/logger';
 import type { SystemStore } from '@zelkovajs/store';
 
 import type { Executor } from './executor.js';
-import { writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { RUNS_CHANNEL, encContext, storedCaller } from './records.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
@@ -179,7 +177,7 @@ export function createRouter(options: RouterOptions): Router {
         await options.executor().enqueue({ runId, workflow: workflow.name, version: workflow.version });
       } catch (error) {
         // The run stays queued. The sweeper (milestone 6) gives it to the executor again.
-        writeLine(out, 'error', 'The executor did not take a queued run.', {
+        writeLine(out, 'runtime', 'error', 'The executor did not take a queued run.', {
           runId,
           errorCode: toZelkovaError(error).code,
         });
