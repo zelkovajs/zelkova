@@ -5,8 +5,6 @@ import type { MasterKeyProvider } from '@zelkovajs/store';
 import type { CliContext } from './context.js';
 import { bootstrap } from './store.js';
 
-const silent = (): void => {};
-
 export const KEYS_REWRAP_USAGE = `Usage: zelkova keys rewrap
 
 Wraps each data key with a new master key. No encrypted row changes.
@@ -47,7 +45,7 @@ export async function keysCommand(args: readonly string[], context: CliContext):
     access,
     newMasterKeyProvider: newProvider,
     env: context.env,
-    out: context.out ?? silent,
+    out: context.out ?? (() => {}),
   });
   const target = `${newProvider.id} ${newProvider.keyRef}`;
   if (result.rewrapped.length === 0) {
