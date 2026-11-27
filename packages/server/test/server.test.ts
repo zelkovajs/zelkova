@@ -181,6 +181,46 @@ describe('entry points acceptance tests', () => {
     }
   });
 
+  it('acceptance 19: GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = Date.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id, from: 'queued', to: 'running' }), 1_000);
+    try {
+      const response = await send(h, `/v1/runs/${id}?wait=30&status=queued`, { cookie: h.alice.cookie });
+      const elapsed = Date.now() - before;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id, status: 'running' });
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(4_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('acceptance 20: GET /v1/runs/{id}?wait without status still waits past the start of a run', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = Date.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id, from: 'queued', to: 'running' }), 500);
+    try {
+      const response = await send(h, `/v1/runs/${id}?wait=3`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id, status: 'running' });
+      expect(Date.now() - before).toBeGreaterThanOrEqual(2_900);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('refuses a ?status that is not a run status', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const response = await send(h, `/v1/runs/${id}?wait=30&status=done`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+
   it('acceptance 6: Bob reads Alice run and gets 404, the same as for a run that does not exist', async () => {
     const h = await open();
     const id = await startRun(h);

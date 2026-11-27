@@ -63,7 +63,7 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30` |
+| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30&status=<status>` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
@@ -115,7 +115,7 @@ The usual validator of the form library compiles code at run time. The content s
 stateDiagram-v2
     [*] --> Poll: run unfinished
     Poll --> Poll: answer, status unfinished
-    note right of Poll: wait=1 while queued, wait=30 after
+    note right of Poll: wait=30 and the status that the page knows
     Poll --> Pause: quick answer without a change
     Pause --> Poll: after 2 seconds
     Poll --> Wait: request failed
@@ -124,7 +124,7 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is unfinished. The server answers when the run waits or finishes, or after 30 seconds. So a change shows within a moment, without a reload. The server does not answer when a queued run starts, so the page sends `?wait=1` while the run is `queued`. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. The lists refresh every 15 seconds while the tab is visible.
 
 ### Errors and safe text
 

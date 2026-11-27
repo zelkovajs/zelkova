@@ -66,10 +66,12 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 const runParams = z.object({ id: z.string().min(1).max(128) });
 const workflowParams = z.object({ name: z.string().regex(NAME_PATTERN) });
 const startBody = z.object({ input: z.unknown() }).strict();
-const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional() });
+const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
+/** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
+const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
 const listRunsQuery = z.object({
   workflow: z.string().regex(NAME_PATTERN).optional(),
-  status: z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]).optional(),
+  status: runStatus.optional(),
   waiting: z.literal('mine').optional(),
   all: z.enum(['true', 'false']).optional(),
   account: z.string().min(1).max(128).optional(),
@@ -138,7 +140,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   route('GET', '/runs/:id', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
-    const { wait } = parse(getRunQuery, request.query, 'query');
+    const { wait, status } = parse(getRunQuery, request.query, 'query');
     const runId = id as RunId;
     if (wait === undefined || wait === 0 || draining.aborted) return runs.get(caller, runId);
     const ms = Math.min(wait, MAX_WAIT_SECONDS) * 1_000;
@@ -149,7 +151,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
     draining.addEventListener('abort', stop, { once: true });
     try {
-      const result = await Promise.race([runs.settle(caller, runId, ms), stopped]);
+      const result = await Promise.race([runs.settle(caller, runId, ms, status), stopped]);
       return result === 'drained' ? runs.get(caller, runId) : result;
     } finally {
       draining.removeEventListener('abort', stop);

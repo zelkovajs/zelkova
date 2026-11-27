@@ -20,8 +20,7 @@ function Field({ label, value }: { label: string; value: string | null }) {
 
 /**
  * `/runs/<id>`: the status, the times, and the result or the error of one run. While
- * the run is unfinished, the page follows it with `GET /v1/runs/<id>?wait=30`, or
- * with `?wait=1` while the run is `queued`.
+ * the run is unfinished, the page follows it with `GET /v1/runs/<id>?wait=30&status=<status>`.
  */
 export function RunPage({ id }: { id: string }) {
   const queryClient = useQueryClient();
@@ -35,7 +34,7 @@ export function RunPage({ id }: { id: string }) {
     const stop = new AbortController();
     void followRun({
       initial,
-      read: (wait, signal) => api.request<RunView>(runPath(id, wait), { signal }),
+      read: (wait, status, signal) => api.request<RunView>(runPath(id, wait, status), { signal }),
       onRun: (next) => {
         setFollowFailed(false);
         queryClient.setQueryData(['run', id], next);

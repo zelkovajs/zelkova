@@ -465,6 +465,51 @@ describe('runs.settle and runs.onChange', () => {
     expect(error.code).toBe('not_found');
   });
 
+  it('acceptance 38 and 39: with a known status, resolves when a queued run starts, and at once if the status already differs', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+
+    const already = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'running'));
+    expect(already.status).toBe('queued');
+
+    const startedAt = performance.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id: run.id, from: 'queued', to: 'running' }), 300);
+    try {
+      const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'queued'));
+      expect(view.status).toBe('running');
+      expect(performance.now() - startedAt).toBeLessThan(2_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('without a known status, does not resolve when a queued run starts', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    await h.executor.host.records.transition({ id: run.id, from: 'queued', to: 'running' });
+
+    const startedAt = performance.now();
+    const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 1_200));
+    expect(view.status).toBe('running');
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(1_100);
+  });
+
+  it('with a known status, resolves at once for a finished run, and refuses a status that does not exist', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    await h.executor.succeed(h.executor.enqueued[0]!, { month: '2026-10' });
+
+    const startedAt = performance.now();
+    const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'succeeded'));
+    expect(view.status).toBe('succeeded');
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    const error = await scoped(h, () => rejection(h.runtime.runs.settle(alice, run.id, 50, 'done' as RunStatus)));
+    expect(error.code).toBe('invalid_input');
+  });
+
   it('calls each onChange listener after each committed status change', async () => {
     const h = await start();
     expect(h.runtime.listening()).toBe(true);

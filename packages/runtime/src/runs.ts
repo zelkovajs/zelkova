@@ -126,12 +126,16 @@ export function createRunService(options: RunServiceOptions): Runs {
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
     },
 
-    async settle(caller, id, ms) {
+    async settle(caller, id, ms, known) {
       if (!Number.isFinite(ms) || ms < 0) {
         throw new ZelkovaError('invalid_input', 'The settle time must be 0 or more milliseconds.', { field: 'ms' });
       }
+      if (known !== undefined && !RUN_STATUSES.includes(known)) {
+        throw new ZelkovaError('invalid_input', 'The known status is not a run status.', { field: 'status' });
+      }
+      const ready = (status: RunStatus): boolean => (known === undefined ? settled(status) : changed(status, known));
       let view = await get(caller, id);
-      if (settled(view.status)) return view;
+      if (ready(view.status)) return view;
       const deadline = clock.now().getTime() + ms;
 
       for (;;) {
@@ -144,12 +148,12 @@ export function createRunService(options: RunServiceOptions): Runs {
             resolve();
           };
           const timer = clock.setTimeout(done, Math.min(SETTLE_POLL_MS, remaining));
-          const unsubscribe = subscribe((changed, status) => {
-            if (changed === id && settled(status)) done();
+          const unsubscribe = subscribe((changedId, status) => {
+            if (changedId === id && ready(status)) done();
           });
         });
         view = await get(caller, id);
-        if (settled(view.status)) return view;
+        if (ready(view.status)) return view;
       }
     },
 
@@ -161,6 +165,11 @@ export function createRunService(options: RunServiceOptions): Runs {
 
 function settled(status: RunStatus): boolean {
   return status === 'waiting' || FINISHED_STATUSES.includes(status);
+}
+
+/** True if the status differs from the status that the client knows, or if the run is finished. */
+function changed(status: RunStatus, known: RunStatus): boolean {
+  return status !== known || FINISHED_STATUSES.includes(status);
 }
 
 /** The cursor is the ID of the last run on the page, in base64url. Callers treat it as opaque. */

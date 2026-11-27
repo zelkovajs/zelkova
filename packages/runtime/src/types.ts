@@ -47,8 +47,12 @@ export interface RunListQuery {
 export interface Runs {
   get(caller: Caller, id: RunId): Promise<RunView>;
   list(caller: Caller, query: RunListQuery): Promise<{ items: RunView[]; next?: string }>;
-  /** Resolves when the run is waiting or finished, or after `ms`; for MCP quick runs. */
-  settle(caller: Caller, id: RunId, ms: number): Promise<RunView>;
+  /**
+   * Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP
+   * quick runs. With `known`, the status that the client knows, resolves when the status
+   * differs from it, when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`.
+   */
+  settle(caller: Caller, id: RunId, ms: number, known?: RunStatus): Promise<RunView>;
   /** Called after every committed status change, on every instance; for chat relays and MCP. */
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }
