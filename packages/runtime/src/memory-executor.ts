@@ -1,12 +1,10 @@
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { RunId } from '@zelkovajs/contracts';
+import { ZelkovaError, standardOutput, writeLine } from '@zelkovajs/contracts';
+import type { OutputLine, RunId } from '@zelkovajs/contracts';
 
 import { createRunExecution, queueName } from './execution.js';
 import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory, ExecutorHost } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 
 /**
  * Decision 0001 states that DBOS 5.7 does not run on PGlite. So the tests, and later
@@ -148,7 +146,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         (error: unknown) => {
           if (wf.generation !== generation) return;
           wf.status = 'ERROR';
-          writeLine(options.out ?? standardOutput, 'error', 'A run ended with an error of the engine.', {
+          writeLine(options.out ?? standardOutput, 'runtime', 'error', 'A run ended with an error of the engine.', {
             runId: id,
             error: error instanceof ZelkovaError ? error.code : 'internal',
           });
@@ -245,7 +243,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         clearTimeout(timer);
         if (result !== 'timeout') return;
         const left = [...executing].filter((id) => !ended.has(id));
-        writeLine(out, 'warn', 'The engine closed without the end of some runs. Each one waits outside a step.', {
+        writeLine(out, 'runtime', 'warn', 'The engine closed without the end of some runs. Each one waits outside a step.', {
           runIds: left,
         });
       },

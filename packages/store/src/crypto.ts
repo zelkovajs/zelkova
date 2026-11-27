@@ -1,9 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
+import { ZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { OutputLine } from '@zelkovajs/contracts';
 
-import { writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import type { Crypto, EncContext } from './types.js';
 
 /** The format version in byte 0 of each blob. */
@@ -118,7 +117,7 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
 
 /** Writes the error line that names the table, the column and the row, never the content. */
 function decryptFailure(out: OutputLine, ctx: EncContext, reason: string): ZelkovaError {
-  writeLine(out, 'error', 'A blob failed to decrypt.', {
+  writeLine(out, 'store', 'error', 'A blob failed to decrypt.', {
     table: ctx.table,
     column: ctx.column,
     rowId: ctx.rowId,

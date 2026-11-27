@@ -2,14 +2,13 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { ZelkovaError, createIdGenerator, systemClock } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
 import type { Caller, RequestId } from '@zelkovajs/contracts';
 import { findPendingMigrations } from '@zelkovajs/store';
 
 import { registerApi } from './api.js';
 import { webHeaders } from './authenticate.js';
 import { classify, errorBody, retryAfterSeconds } from './errors.js';
-import { standardOutput, writeLine } from './output.js';
 import { resolveServerSettings } from './settings.js';
 import type { RunningServer, ServerOptions } from './types.js';
 
@@ -113,7 +112,7 @@ export function createServer(options: ServerOptions): RunningServer {
     if (error.code === 'internal') {
       // The caller gets a generic message. The real message goes to the log with the request ID.
       const cause = error.cause instanceof Error ? error.cause : error;
-      writeLine(out, 'error', 'A request failed with an internal error.', {
+      writeLine(out, 'server', 'error', 'A request failed with an internal error.', {
         requestId,
         error: cause.message,
         stack: cause.stack,

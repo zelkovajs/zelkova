@@ -8,4 +8,4 @@ export { currentLogScope, withLogScope } from './scope.js';
 export type { LogScope } from './scope.js';
 export { LOG_SETTING_DEFAULTS, resolveLogSettings } from './settings.js';
 export type { LogSettings, LogSettingsInput } from './settings.js';
-export type { OutputLine } from './output.js';
+export type { OutputLine } from '@zelkovajs/contracts';

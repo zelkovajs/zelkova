@@ -1,16 +1,14 @@
 import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
-import { ZelkovaError, createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, LogEntry, Timer, Timestamp } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, LogEntry, OutputLine, Timer, Timestamp } from '@zelkovajs/contracts';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '@zelkovajs/store';
 
 import { prepareEntry } from './entry.js';
 import type { NewLogEntry, PreparedEntry } from './entry.js';
 import { loggerContribution } from './migrations.js';
 import type { LogsTable } from './migrations.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { currentLogScope } from './scope.js';
 import type { LogScope } from './scope.js';
 import { resolveLogSettings } from './settings.js';
@@ -171,7 +169,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
     drops.push({ at: now, count });
     droppedSinceWarning += count;
     if (now - lastWarningAt >= DROP_WARNING_INTERVAL_MS) {
-      writeLine(out, 'warn', 'The log buffer is full. The logger dropped the oldest entries.', {
+      writeLine(out, 'logger', 'warn', 'The log buffer is full. The logger dropped the oldest entries.', {
         dropped: droppedSinceWarning,
         bufferMax: settings.bufferMax,
       });
@@ -185,7 +183,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
     const now = clock.now().getTime();
     linesLostSinceWarning += 1;
     if (now - lastLineWarningAt < DROP_WARNING_INTERVAL_MS) return;
-    writeLine(out, 'warn', 'Too many writeInTx lines wait for their transactions. The logger did not print the oldest lines.', {
+    writeLine(out, 'logger', 'warn', 'Too many writeInTx lines wait for their transactions. The logger did not print the oldest lines.', {
       lost: linesLostSinceWarning,
     });
     lastLineWarningAt = now;
@@ -234,7 +232,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
         batch.forEach((item, index) => {
           const dataEnc = encrypted[index];
           if (dataEnc === ENCRYPTION_FAILED) {
-            writeLine(out, 'error', 'The logger dropped an entry because its data did not encrypt.', { id: item.row.id });
+            writeLine(out, 'logger', 'error', 'The logger dropped an entry because its data did not encrypt.', { id: item.row.id });
             return;
           }
           kept.push(item);
@@ -281,7 +279,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
     } catch (error) {
       failures += 1;
       if (failures === 1) {
-        writeLine(out, 'warn', 'The logger cannot write its entries. It tries again with backoff.', {
+        writeLine(out, 'logger', 'warn', 'The logger cannot write its entries. It tries again with backoff.', {
           buffered: buffer.length + inflight,
           error: errorName(error),
         });
@@ -310,7 +308,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
   };
 
   const report = (error: unknown): void => {
-    writeLine(out, 'error', 'The logger dropped an entry.', {
+    writeLine(out, 'logger', 'error', 'The logger dropped an entry.', {
       reason: error instanceof ZelkovaError ? error.message : 'The entry failed its checks.',
     });
   };
@@ -321,7 +319,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
     write(input) {
       try {
         if (input?.kind === 'admin') {
-          writeLine(out, 'error', 'The logger dropped an admin entry. Write an admin entry with writeInTx, in the transaction of the change.', {
+          writeLine(out, 'logger', 'error', 'The logger dropped an admin entry. Write an admin entry with writeInTx, in the transaction of the change.', {
             name: typeof input.name === 'string' ? input.name : undefined,
           });
           return;
@@ -422,7 +420,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
         // The database is not reachable. The pending lines are lost with the process.
       }
       if (buffer.length > 0) {
-        writeLine(out, 'error', 'The logger stopped before it wrote all its entries.', { lost: buffer.length });
+        writeLine(out, 'logger', 'error', 'The logger stopped before it wrote all its entries.', { lost: buffer.length });
         recordDrop(buffer.length);
         buffer = [];
       }

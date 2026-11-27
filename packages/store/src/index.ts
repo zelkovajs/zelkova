@@ -25,4 +25,4 @@ export { SECRETS_CHANNEL } from './secrets.js';
 export type { AdminLogWriter } from './secrets.js';
 export { migrate, openSystemStore } from './store.js';
 export type { MigrateOptions, OpenSystemStore, StoreOptions } from './store.js';
-export type { OutputLine } from './output.js';
+export type { OutputLine } from '@zelkovajs/contracts';

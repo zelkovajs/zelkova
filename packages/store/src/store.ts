@@ -1,7 +1,7 @@
 import { Kysely, sql } from 'kysely';
 
-import { ZelkovaError, systemClock } from '@zelkovajs/contracts';
-import type { Clock } from '@zelkovajs/contracts';
+import { ZelkovaError, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, OutputLine } from '@zelkovajs/contracts';
 
 import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
@@ -10,8 +10,6 @@ import type { Database } from './database.js';
 import { loadDataKeys } from './data-keys.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
 import type { AdminLogWriter, SecretStoreInternals } from './secrets.js';
 import { assertMasterKeyProviderAllowed, resolveStoreSettings } from './settings.js';
@@ -166,7 +164,7 @@ async function buildStore(
             listener = null;
             secrets.setCacheEnabled(false);
             if (closed) return;
-            writeLine(out, 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
+            writeLine(out, 'store', 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
             void startListener();
           },
         });
@@ -178,7 +176,7 @@ async function buildStore(
         secrets.setCacheEnabled(true);
         return;
       } catch {
-        writeLine(out, 'warn', 'The secret listener cannot connect. The store tries again.');
+        writeLine(out, 'store', 'warn', 'The secret listener cannot connect. The store tries again.');
         try {
           await clock.sleep(LISTEN_RETRY_MS, stop.signal);
         } catch {

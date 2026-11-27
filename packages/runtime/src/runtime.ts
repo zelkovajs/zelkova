@@ -1,5 +1,5 @@
-import { createIdGenerator, hasIdPrefix, systemClock } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, RunId, Timer } from '@zelkovajs/contracts';
+import { createIdGenerator, hasIdPrefix, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, OutputLine, RunId, Timer } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { Logger } from '@zelkovajs/logger';
 import type { Listener, StoreConnection, SystemStore } from '@zelkovajs/store';
@@ -7,8 +7,6 @@ import type { Listener, StoreConnection, SystemStore } from '@zelkovajs/store';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { RUNS_CHANNEL, createRunRecords } from './records.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
@@ -88,7 +86,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
         onNotify,
         onLost: () => {
           listener = null;
-          writeLine(out, 'warn', 'The run listener lost its connection. The runtime tries again.');
+          writeLine(out, 'runtime', 'warn', 'The run listener lost its connection. The runtime tries again.');
           scheduleListener();
         },
       });
@@ -98,7 +96,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       }
       listener = started;
     } catch {
-      writeLine(out, 'warn', 'The run listener cannot connect. The runtime tries again.');
+      writeLine(out, 'runtime', 'warn', 'The run listener cannot connect. The runtime tries again.');
       scheduleListener();
     }
   };

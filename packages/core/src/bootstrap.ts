@@ -1,6 +1,6 @@
 import { Kysely, sql } from 'kysely';
 
-import type { Clock } from '@zelkovajs/contracts';
+import type { Clock, OutputLine } from '@zelkovajs/contracts';
 import { accessContribution } from '@zelkovajs/access';
 import type { ConnectionBinding } from '@zelkovajs/access';
 import { identityContribution } from '@zelkovajs/identity';
@@ -27,7 +27,6 @@ import type {
 
 import type { Configuration, Environment } from './config.js';
 import { StartupError } from './errors.js';
-import type { OutputLine } from './output.js';
 
 /** How the instance reaches the system store. A test gives an embedded PostgreSQL. */
 export interface StoreAccess {
