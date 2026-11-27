@@ -117,6 +117,7 @@ stateDiagram-v2
 - Each change sends a database notification. Each instance then removes the name from its cache.
 - The cache keeps a value for 60 seconds by default.
 - If the listener of the notifications loses its connection, the cache turns off until the listener returns.
+- PostgreSQL keeps no notification for a listener without a connection. So when the listener returns, the cache forgets each value. Each part that listens then gets the name of each stored secret, and reads its secrets again.
 - A part can listen for the name of each changed secret. The LLM provider uses this to open a fresh model adapter with a new key.
 - The list of secrets shows the parts that use each secret, from the secret references of each contribution.
 
