@@ -1,0 +1,113 @@
+name: Release
+
+# A push of a `v*` tag packs the 16 packages and stages them on npm. A person then
+# approves the staged versions on npmjs.com with 2FA. `docs/releasing.md` states
+# the steps, and the first publish of a new package.
+#
+# `workflow_dispatch` runs the same checks and packs the tarballs, but it never
+# stages them. Use it as a dry run on any branch.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # A release tag must point at a commit on main. A tag on a task branch or on
+      # staging would publish code that no release pull request merged.
+      - name: Check that the tag commit is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main."
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check the versions
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: node scripts/release-check.mjs $TAG
+
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+
+      # pnpm pack replaces each `workspace:*` dependency with the real version.
+      - name: Pack the packages
+        run: pnpm -r --filter './packages/*' exec pnpm pack --pack-destination "$RUNNER_TEMP/tarballs"
+
+      - name: List the tarballs
+        run: |
+          ls -l "$RUNNER_TEMP/tarballs"
+          test "$(ls "$RUNNER_TEMP/tarballs" | wc -l)" -eq "$(ls packages | wc -l)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/tarballs/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+  stage:
+    name: Stage on npm
+    needs: pack
+    # Each package must exist on npm, with a trusted publisher for this workflow,
+    # before this job can stage it. Set the repository variable
+    # NPM_TRUSTED_PUBLISHING to `true` after the first publish. Without it, the
+    # job does not run, and the tarballs stay in the artifact of the pack job.
+    if: github.event_name == 'push' && vars.NPM_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      # Staged publish needs npm 11.15.0 or later.
+      - run: npm install -g npm@11.21.3
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarballs
+          path: tarballs
+
+      # `npm stage publish` packs the current folder. So unpack each tarball and
+      # stage it from its folder. The folder holds the package.json that pnpm
+      # wrote, with real versions in place of `workspace:*`.
+      - name: Stage each package
+        run: |
+          for tarball in tarballs/*.tgz; do
+            dir="$RUNNER_TEMP/unpacked/$(basename "$tarball" .tgz)"
+            mkdir -p "$dir"
+            tar -xzf "$tarball" -C "$dir"
+            (cd "$dir/package" && npm stage publish --access public)
+          done

@@ -423,6 +423,13 @@ several minutes.
 A workflow on `main` or on a `v*` tag can deploy or publish the release. If a deploy
 fails, tell the user. Do not move or delete a pushed tag without the user's approval.
 
+The tag push starts `.github/workflows/release.yml`. That workflow packs the packages
+and stages them on npm. `docs/releasing.md` states the steps after the tag push.
+
+- Do not approve a staged version on npm. Only the user approves it, with 2FA.
+- If the `Pack` job or the `Stage on npm` job fails, tell the user. Do not publish
+  from your own computer.
+
 ### Hotfix
 
 A hotfix repairs `main` before the next normal release.
