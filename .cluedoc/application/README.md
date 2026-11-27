@@ -71,7 +71,7 @@ The instance ID also comes from the environment. If no variable sets it, the app
 
 The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
 
-The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open.
+The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. The error names the variable, but it does not show the value, because the URL can hold a password.
 
 ### Settings in the application module
 
@@ -139,7 +139,7 @@ The dev command refuses to run in production. It uses the database of the databa
 
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
 
-The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It does not read the database address or the master key settings, so a CI job needs no database. It reports all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
+The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It connects to no database and to no key service, so a CI job needs neither. If the environment sets a bootstrap variable, the command checks its form with the rules of step 1. The database address must be a PostgreSQL URL, the key provider must be known, and the variables of the provider must be valid. A bootstrap variable that is not set gives no problem. The command reports these problems and all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
 
 The config command loads the configuration as step 1 does, and it reads no application module and no database. It prints each value of each section, with its source: the default, the file or the variable. It reads the sections from the loaded configuration, so a new section appears without a change to the command. Then it prints the variables that only the environment sets. The command shows the placeholder `<secret>` in place of the master key and in place of each password in a URL. If a database address is not a URL, the command shows only the placeholder. A key such as `clientSecret` holds the name of a stored secret, so the command shows that name.
 

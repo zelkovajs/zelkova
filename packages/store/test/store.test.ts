@@ -11,6 +11,7 @@ import {
   isConnectionError,
   migrate,
   openSystemStore,
+  checkStoreEnvironment,
   readStoreEnvironment,
   resolveStoreSettings,
   toStoreError,
@@ -149,6 +150,34 @@ describe('configuration', () => {
     expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db', ZELKOVA_MASTER_KEY_PROVIDER: 'other' })).toThrow(
       /not known/,
     );
+  });
+
+  it('refuses a database URL that is not a PostgreSQL URL, and the message does not hold the value', () => {
+    for (const url of ['not a url', 'http://db/zelkova', 'host=db password=pw-in-dsn']) {
+      expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key })).toThrow(/ZELKOVA_DATABASE_URL/);
+    }
+    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn', ZELKOVA_MASTER_KEY: key })).not.toThrow(
+      /pw-in-dsn/,
+    );
+    expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgresql://u:p@db:5432/z', ZELKOVA_MASTER_KEY: key }).databaseUrl).toBe(
+      'postgresql://u:p@db:5432/z',
+    );
+  });
+
+  it('checks only the bootstrap variables that are set, and gives each problem', () => {
+    expect(checkStoreEnvironment({})).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: '', ZELKOVA_MASTER_KEY_PROVIDER: '' })).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova' })).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual([]);
+    const problems = checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'not a url', ZELKOVA_MASTER_KEY_PROVIDER: 'other' });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain('ZELKOVA_DATABASE_URL');
+    expect(problems[1]).toContain('not known');
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual(['The environment variable ZELKOVA_MASTER_KEY is not set.']);
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })[0]).toContain('32 bytes');
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    ]);
   });
 
   it('applies the defaults of the store settings', () => {
