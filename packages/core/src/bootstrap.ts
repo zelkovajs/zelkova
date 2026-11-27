@@ -14,6 +14,7 @@ import {
   pgConnection,
   readStoreEnvironment,
   resolveStoreSettings,
+  rewrapMasterKey,
 } from '@zelkovajs/store';
 import type {
   ApplyResult,
@@ -21,6 +22,7 @@ import type {
   Database,
   MasterKeyProvider,
   RetentionTarget,
+  RewrapResult,
   StoreConnection,
   StoreContribution,
   StoreOptions,
@@ -126,11 +128,12 @@ function runtimeContributionOf(options: ContributionOptions): StoreContribution 
   return dbosRuntimeContribution({ databaseUrl: options.databaseUrl });
 }
 
-// The upgrade hooks of milestone 1 write admin entries with no data. So the logger of
-// `zelkova migrate` needs no encryption, and the store keeps the data keys closed.
+// The upgrade hooks of milestone 1 and `zelkova keys rewrap` write admin entries with
+// no data. So the logger of these commands needs no encryption, and the store keeps the
+// data keys closed.
 const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The logger of zelkova migrate has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The logger of zelkova migrate has no encryption.')),
+  encrypt: () => Promise.reject(new Error('The logger of this command has no encryption.')),
+  decrypt: () => Promise.reject(new Error('The logger of this command has no encryption.')),
 };
 
 export interface MigrateApplicationOptions {
@@ -152,6 +155,45 @@ export async function migrateApplication(options: MigrateApplicationOptions): Pr
   const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
   try {
     return await migrate({ ...storeOptions, logger });
+  } finally {
+    await logger.close();
+    await db.destroy();
+  }
+}
+
+export interface RewrapApplicationOptions {
+  /** The connection, and the master key that wraps the data keys now. */
+  access: StoreAccess;
+  /** The master key that wraps the data keys after the command. */
+  newMasterKeyProvider: MasterKeyProvider;
+  env?: Environment;
+  clock?: Clock;
+  out?: OutputLine;
+}
+
+/**
+ * The logic of `zelkova keys rewrap`. It starts a logger as `zelkova migrate` does, and
+ * the store writes the `keys.rewrap` admin entry in the rewrap transaction.
+ * @throws {ZelkovaError} if a step fails. Then each data key stays as it was, and no
+ *   admin entry exists.
+ */
+export async function rewrapApplication(options: RewrapApplicationOptions): Promise<RewrapResult> {
+  const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
+  const logger = createLogger({
+    store: { db, crypto: noCrypto },
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.out !== undefined ? { out: options.out } : {}),
+  });
+  try {
+    return await rewrapMasterKey({
+      connection: options.access.connection,
+      oldMasterKeyProvider: options.access.masterKeyProvider,
+      newMasterKeyProvider: options.newMasterKeyProvider,
+      logger,
+      contributions: [loggerContribution],
+      nodeEnv: (options.env ?? process.env)['NODE_ENV'],
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    });
   } finally {
     await logger.close();
     await db.destroy();

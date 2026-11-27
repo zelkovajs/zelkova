@@ -115,6 +115,18 @@ The command `zelkova keys rewrap` changes the master key. It unwraps each data k
 
 The command does all the data keys in one transaction, and it locks the table against writes first. It unwraps each new wrap again to check it before it writes. If a step fails, the transaction rolls back, and each data key stays as it was. A data key that the new master key wraps already stays as it is, so a second run changes nothing.
 
+The command writes one `keys.rewrap` admin entry in the same transaction. The entry commits with the new wraps, or it rolls back with them. A run that rewraps no data key writes no entry, because it changes nothing.
+
+| `meta` field | Value |
+| --- | --- |
+| `action` | `keys.rewrap` |
+| `dataKeys` | the count of data keys that the run rewrapped |
+| `alreadyRewrapped` | the count of data keys that the new master key wrapped before the run |
+| `oldMasterKeyProvider`, `oldMasterKeyRef` | the provider and the key reference of the old master key |
+| `newMasterKeyProvider`, `newMasterKeyRef` | the provider and the key reference of the new master key |
+
+The entry holds no key material. For the `env` provider, the key reference is a short SHA-256 fingerprint, not the key. No account runs the command, so the actor is `MIGRATE_ACTOR`. The command starts a logger with no encryption, as `zelkova migrate` does, because the entry has no `data`.
+
 ### Secrets
 
 The secret store keeps named secrets of four kinds: connection, model, adapter and internal. It encrypts each value, and it never returns a value through an API. Only the part that needs a value reads it.

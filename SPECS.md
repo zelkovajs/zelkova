@@ -531,6 +531,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 
 - *Data keys.* Every 30 days, the first instance to notice creates a new data key, wraps it with the master key, and retires the old one in the same transaction. Other instances load the new key when a write first needs it.
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
+  The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
 
 **Secrets.**
 

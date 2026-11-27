@@ -129,6 +129,13 @@ export interface RewrapOptions {
   oldMasterKeyProvider: MasterKeyProvider;
   /** The master key that wraps the data keys after the command. */
   newMasterKeyProvider: MasterKeyProvider;
+  /** The logger for the `keys.rewrap` admin entry. The entry commits with the new wraps. */
+  logger: AdminLogWriter;
+  /**
+   * The contributions whose migrations the command needs: the contribution of the
+   * logger, for the table of the admin entry. The store adds its own contribution first.
+   */
+  contributions?: readonly StoreContribution[];
   clock?: Clock;
   /** The value of `NODE_ENV`. The default is `process.env.NODE_ENV`. */
   nodeEnv?: string | undefined;
@@ -139,8 +146,8 @@ export interface RewrapOptions {
 /**
  * The logic of `zelkova keys rewrap`. Unwraps each data key with the old master key,
  * and wraps it with the new one, in one transaction. No encrypted row changes. The
- * migrations of the store must be applied first. Other modules do not matter, because
- * the command reads and writes only `data_keys`.
+ * migrations of the store and of `contributions` must be applied first. Other modules
+ * do not matter, because the command writes only `data_keys` and its admin entry.
  * @throws {ZelkovaError} if a step fails. Then each data key stays as it was.
  */
 export async function rewrapMasterKey(options: RewrapOptions): Promise<RewrapResult> {
@@ -151,9 +158,9 @@ export async function rewrapMasterKey(options: RewrapOptions): Promise<RewrapRes
   const db = new Kysely<Database>({ dialect: options.connection.createDialect() });
   try {
     await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
-    const pending = await findPendingMigrations(db, withStoreContribution([]));
+    const pending = await findPendingMigrations(db, withStoreContribution(options.contributions ?? []));
     if (pending.length > 0) throw pendingMigrationsError(pending);
-    return await rewrapDataKeys(db, options.oldMasterKeyProvider, options.newMasterKeyProvider);
+    return await rewrapDataKeys(db, options.oldMasterKeyProvider, options.newMasterKeyProvider, options.logger);
   } finally {
     await db.destroy();
   }
