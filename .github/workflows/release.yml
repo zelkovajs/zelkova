@@ -55,6 +55,12 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint
+
+      # The console test launches Chromium with Playwright. The runner has no
+      # Playwright browser, so install the one that the lockfile version expects.
+      - name: Install the Playwright browser
+        run: pnpm --filter @zelkovajs/console exec playwright install --with-deps chromium
+
       - run: pnpm test
 
       # pnpm pack replaces each `workspace:*` dependency with the real version.
