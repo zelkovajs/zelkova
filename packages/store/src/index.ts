@@ -40,6 +40,7 @@ export type {
   CredentialSwapOptions,
 } from './credential-swap.js';
 export type { AdminLogWriter } from './secrets.js';
-export { migrate, openSystemStore } from './store.js';
-export type { MigrateOptions, OpenSystemStore, SecretChangeListener, StoreOptions } from './store.js';
+export { migrate, openSystemStore, rewrapMasterKey } from './store.js';
+export type { MigrateOptions, OpenSystemStore, RewrapOptions, SecretChangeListener, StoreOptions } from './store.js';
+export type { RewrapResult } from './data-keys.js';
 export type { OutputLine } from '@zelkovajs/contracts';

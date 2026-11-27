@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
+import { sql } from 'kysely';
 import type { Kysely } from 'kysely';
 import { monotonicFactory } from 'ulid';
 
@@ -62,4 +63,83 @@ async function unwrapAll(db: Kysely<Database>, provider: MasterKeyProvider): Pro
     if (row.retired_at === null) activeKeyId = row.id;
   }
   return activeKeyId === null ? null : { activeKeyId, keys };
+}
+
+/** The result of `rewrapDataKeys`. */
+export interface RewrapResult {
+  /** The IDs of the data keys that the new master key now wraps. */
+  rewrapped: string[];
+  /** The IDs of the data keys that the new master key wrapped before this call. */
+  alreadyRewrapped: string[];
+}
+
+/**
+ * Unwraps each data key with the old master key, and wraps it with the new one. The
+ * function changes only the `data_keys` table. No encrypted row changes, because each
+ * blob names its data key, and the data key stays the same.
+ *
+ * The function runs in one transaction, and it locks `data_keys` against writes first.
+ * If a step fails, the transaction rolls back, and each data key stays as it was. A
+ * data key that the new master key wraps already stays as it is. So a second run
+ * after a success changes nothing.
+ * @throws {ZelkovaError} if the two master keys are the same, if a data key uses a
+ *   third master key, or if a provider fails.
+ */
+export async function rewrapDataKeys(
+  db: Kysely<Database>,
+  oldProvider: MasterKeyProvider,
+  newProvider: MasterKeyProvider,
+): Promise<RewrapResult> {
+  if (oldProvider.id === newProvider.id && oldProvider.keyRef === newProvider.keyRef) {
+    throw new ZelkovaError(
+      'invalid_input',
+      `The new master key is the same as the old master key: ${oldProvider.id} ${oldProvider.keyRef}.`,
+    );
+  }
+  const uses = (row: { master_key_provider: string; master_key_ref: string }, provider: MasterKeyProvider): boolean =>
+    row.master_key_provider === provider.id && row.master_key_ref === provider.keyRef;
+
+  return db.transaction().execute(async (tx) => {
+    // An instance that creates the first data key, or a rotation, waits for the commit.
+    // Reads of the data keys continue.
+    await sql`lock table data_keys in exclusive mode`.execute(tx);
+    const rows = await tx.selectFrom('data_keys').selectAll().orderBy('id').execute();
+    const result: RewrapResult = { rewrapped: [], alreadyRewrapped: [] };
+    for (const row of rows) {
+      if (uses(row, newProvider)) {
+        result.alreadyRewrapped.push(row.id);
+        continue;
+      }
+      if (!uses(row, oldProvider)) {
+        throw new ZelkovaError(
+          'internal',
+          `The data key ${row.id} uses the master key ${row.master_key_provider} ${row.master_key_ref}, ` +
+            `but the old master key is ${oldProvider.id} ${oldProvider.keyRef}. Give the master key that wrapped it.`,
+          { dataKey: row.id },
+        );
+      }
+      const dataKey = await oldProvider.unwrap(Buffer.from(row.wrapped_key));
+      try {
+        const wrapped = await newProvider.wrap(dataKey);
+        // The check catches a provider that cannot read its own output, before the old wrap is lost.
+        const check = await newProvider.unwrap(wrapped);
+        const same = check.equals(dataKey);
+        check.fill(0);
+        if (!same) {
+          throw new ZelkovaError('internal', `The new master key gave a different data key back for ${row.id}.`, {
+            dataKey: row.id,
+          });
+        }
+        await tx
+          .updateTable('data_keys')
+          .set({ wrapped_key: wrapped, master_key_provider: newProvider.id, master_key_ref: newProvider.keyRef })
+          .where('id', '=', row.id)
+          .execute();
+      } finally {
+        dataKey.fill(0);
+      }
+      result.rewrapped.push(row.id);
+    }
+    return result;
+  });
 }
