@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/cli",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The zelkova command: start, dev, migrate and accounts create-owner.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/cli#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "bin": {
     "zelkova": "./dist/bin.js"
@@ -31,5 +43,11 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
     "@zelkovajs/access": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

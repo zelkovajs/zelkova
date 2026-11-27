@@ -1,0 +1,67 @@
+# @zelkovajs/core
+
+The application module of Zelkova, a framework for AI agent workflows. Zelkova runs
+named workflows, and it governs each access to data and to models.
+
+This package holds the configuration, the dependency injection, and the startup and
+shutdown of an instance. It also re-exports what application code imports, so most
+projects import only from `@zelkovajs/core`.
+
+> Zelkova is at version 0.1. The API can change in each minor version until 1.0.
+
+## Install
+
+Zelkova needs Node.js 24 or later and PostgreSQL 16 or later.
+
+    npm install @zelkovajs/core zod
+    npm install --save-dev @zelkovajs/cli
+
+Add the adapter for each data source and each model vendor. For example:
+
+    npm install @zelkovajs/adapter-postgres @zelkovajs/model-anthropic
+
+## Example
+
+An application module declares the workflows, the tools, the roles, the data
+contexts, the adapters and the models:
+
+```ts
+import { PostgresAdapter } from '@zelkovajs/adapter-postgres';
+import { ZelkovaModule, setting } from '@zelkovajs/core';
+import { AnthropicModel } from '@zelkovajs/model-anthropic';
+
+@ZelkovaModule({
+  workflows: [MonthlySalesReport],
+  tools,
+  roles,
+  contexts: [CrmContext],
+  adapters: {
+    'crm-db': PostgresAdapter.configure({
+      host: setting('app.crm.host'),
+      database: setting('app.crm.database'),
+      user: setting('app.crm.user'),
+      credentials: 'crm-db',
+      operations: crmQueries,
+    }),
+  },
+  models: {
+    default: AnthropicModel.configure({ model: setting('app.model'), credentials: 'anthropic' }),
+  },
+})
+export class AppModule {}
+```
+
+`zelkova.config.ts` holds the values that change between environments. The
+passwords and the API keys are stored secrets, not settings.
+
+The full example is `examples/monthly-sales-report` in the repository. Run it with
+`zelkova dev`.
+
+## Documentation
+
+- `WHITEPAPER.md` in the repository states the design.
+- `SPECS.md` in the repository states the interfaces and the behaviour.
+
+## License
+
+Apache-2.0. See `LICENSE` and `NOTICE`.

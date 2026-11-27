@@ -1,6 +1,6 @@
 {
   "name": "monthly-sales-report",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "private": true,
   "description": "The example project of milestone 1: the monthly-sales-report workflow over a PostgreSQL table of sales.",
   "type": "module",

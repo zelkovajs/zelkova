@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/core",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The application module of Zelkova: configuration, dependency injection, startup and shutdown. It re-exports what application code imports.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -34,5 +46,11 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

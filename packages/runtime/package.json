@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/runtime",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The runtime of Zelkova: the workflow decorator, the router and the run service.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/runtime#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -28,5 +40,11 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
     "@zelkovajs/identity": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/contracts",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The types and rules that every Zelkova module shares.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/contracts"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/contracts#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -50,5 +62,11 @@
   },
   "dependencies": {
     "ulid": "3.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/model-anthropic",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The Anthropic model adapter of Zelkova.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/model-anthropic"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/model-anthropic#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -23,5 +35,11 @@
   },
   "devDependencies": {
     "@zelkovajs/testing": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

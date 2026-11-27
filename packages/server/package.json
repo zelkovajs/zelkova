@@ -1,10 +1,22 @@
 {
   "name": "@zelkovajs/server",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "The web server of Zelkova: the /v1 API, the sign-in endpoints, the console files and the health checks.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/server"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/server#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -31,5 +43,11 @@
     "@zelkovajs/logger": "workspace:*",
     "kysely": "0.29.9",
     "light-my-request": "6.8.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
