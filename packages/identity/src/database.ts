@@ -26,7 +26,8 @@ export interface AccountsTable {
 export interface RoleAssignmentsTable {
   account_id: string;
   role: string;
-  assigned_by: string;
+  /** Null when the system assigned the role. */
+  assigned_by: string | null;
   assigned_at: CreatedAt;
 }
 

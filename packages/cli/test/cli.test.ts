@@ -223,9 +223,11 @@ describe('zelkova accounts create-owner --role', () => {
     expect(printed[2]).toBe('The owner holds the roles: sales-analyst.');
     expect(existsSync(join(dir, 'started'))).toBe(false);
 
-    const assigned = await pg.query<{ role: string; assigned_by: string; account_id: string }>(`select * from role_assignments`);
+    // A null assigner means the system. The owner did not give the role to the owner.
+    const assigned = await pg.query<{ role: string; assigned_by: string | null; account_id: string }>(`select * from role_assignments`);
     expect(assigned.rows).toHaveLength(1);
-    expect(assigned.rows[0]?.assigned_by).toBe(assigned.rows[0]?.account_id);
+    expect(assigned.rows[0]?.role).toBe('sales-analyst');
+    expect(assigned.rows[0]?.assigned_by).toBeNull();
 
     const permissions = await permissionsAfterInvitation(printed[1]!, key.masterKeyProvider!);
     expect(permissions).toEqual(expect.arrayContaining(['reports:run', 'crm:read', 'zelkova:admins']));
