@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isDuration, parseDuration } from '../src/duration.js';
+import { isDuration, parseDuration, positiveDuration } from '../src/duration.js';
 import { ZelkovaError } from '../src/errors.js';
 
 describe('parseDuration', () => {
@@ -45,6 +45,39 @@ describe('parseDuration', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(ZelkovaError);
       expect((error as ZelkovaError).code).toBe('invalid_input');
+    }
+  });
+});
+
+describe('positiveDuration', () => {
+  it('returns the milliseconds of a duration longer than 0ms', () => {
+    expect(positiveDuration('logs.flushInterval', '1ms')).toBe(1);
+    expect(positiveDuration('logs.flushInterval', '30s')).toBe(30_000);
+  });
+
+  it('refuses a duration of 0ms and names the setting', () => {
+    try {
+      positiveDuration('logs.flushInterval', '0s');
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ZelkovaError);
+      expect((error as ZelkovaError).code).toBe('invalid_input');
+      expect((error as ZelkovaError).message).toBe('The setting logs.flushInterval must be longer than 0ms.');
+      expect((error as ZelkovaError).details).toEqual({ setting: 'logs.flushInterval' });
+    }
+  });
+
+  it('refuses a value that is not a duration and names the setting', () => {
+    try {
+      positiveDuration('llm.callTimeout', 'soon');
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ZelkovaError);
+      expect((error as ZelkovaError).code).toBe('invalid_input');
+      expect((error as ZelkovaError).message).toBe(
+        'The setting llm.callTimeout is not valid: Invalid duration "soon". Use a whole number and a unit: ms, s, m, h or d.',
+      );
+      expect((error as ZelkovaError).details).toEqual({ setting: 'llm.callTimeout' });
     }
   });
 });

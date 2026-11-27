@@ -1,4 +1,4 @@
-import { ZelkovaError, parseDuration } from '@zelkovajs/contracts';
+import { ZelkovaError, parseDuration, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 /** The `logs` section of `zelkova.config.ts`. */
@@ -67,12 +67,4 @@ function duration(setting: string, value: string): number {
   } catch (error) {
     throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${(error as Error).message}`, { setting });
   }
-}
-
-function positiveDuration(setting: string, value: string): number {
-  const ms = duration(setting, value);
-  if (ms < 1) {
-    throw new ZelkovaError('invalid_input', `The setting ${setting} must be longer than 0ms.`, { setting });
-  }
-  return ms;
 }

@@ -1,4 +1,4 @@
-import { ZelkovaError, parseDuration } from '@zelkovajs/contracts';
+import { ZelkovaError, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 /**
@@ -83,8 +83,8 @@ export function resolveServerSettings(input: ServerSettingsInput): ServerSetting
     origins,
     trustProxy: typeof trustProxy === 'boolean' ? trustProxy : [...trustProxy],
     maxBodyBytes,
-    requestTimeoutMs: duration('server.requestTimeout', input.requestTimeout ?? SERVER_SETTING_DEFAULTS.requestTimeout),
-    shutdownGraceMs: duration('server.shutdownGrace', input.shutdownGrace ?? SERVER_SETTING_DEFAULTS.shutdownGrace),
+    requestTimeoutMs: positiveDuration('server.requestTimeout', input.requestTimeout ?? SERVER_SETTING_DEFAULTS.requestTimeout),
+    shutdownGraceMs: positiveDuration('server.shutdownGrace', input.shutdownGrace ?? SERVER_SETTING_DEFAULTS.shutdownGrace),
   };
 }
 
@@ -94,17 +94,6 @@ function parseUrl(setting: string, value: string): URL {
   } catch {
     throw invalid(setting, `The setting ${setting} must hold absolute URLs.`);
   }
-}
-
-function duration(setting: string, value: string): number {
-  let ms: number;
-  try {
-    ms = parseDuration(value);
-  } catch (error) {
-    throw invalid(setting, `The setting ${setting} is not valid: ${(error as Error).message}`);
-  }
-  if (ms < 1) throw invalid(setting, `The setting ${setting} must be longer than 0ms.`);
-  return ms;
 }
 
 function invalid(setting: string, message: string): ZelkovaError {
