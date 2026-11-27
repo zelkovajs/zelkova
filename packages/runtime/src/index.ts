@@ -7,7 +7,10 @@ export type {
   WorkflowInstance,
   WorkflowOptions,
 } from './workflow.js';
-export type { AnswerRule, RunHooks, ToolCaller } from './hooks.js';
+export type { RunHooks, ToolCaller } from './hooks.js';
+// Access management defines `AnswerRule`. The runtime exports it again, so that a
+// workflow can import it from the runtime.
+export type { AnswerRule } from '@zelkovajs/access';
 export { defineWorkflows } from './registry.js';
 export type { DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
 export {

@@ -140,7 +140,9 @@ A wait has an answer rule. The rule tells who may answer the wait. `mayAnswer` c
 
 The permission "all runs" lets an administrator read and cancel each run. It does not let an administrator answer a wait for a different person.
 
-A rule can also require a person. Then the caller must be a person account that came through a session or a user adapter. A client grant, a service credential or a schedule cannot answer, because a model can act through a client grant. So a model cannot approve the action call that it made itself. The runtime does not call `mayAnswer` yet.
+A rule can also require a person. Then the caller must be a person account that came through a session or a user adapter. A client grant, a service credential or a schedule cannot answer, because a model can act through a client grant. So a model cannot approve the action call that it made itself.
+
+Access management defines the type of the rule, `AnswerRule`. The runtime imports it from access management for its waits and approvals, and exports it again. The runtime does not call `mayAnswer` yet.
 
 ## Conclusion
 

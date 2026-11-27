@@ -1,15 +1,5 @@
-import type { AccountId, Caller, Permission, RunId } from '@zelkovajs/contracts';
-
-/**
- * Who may answer a wait. Matches `run_waits.answerable_by`.
- *
- * SPECS.md puts this type in access management, section "Access management", part
- * "2. Public interface". Access management adds it with `mayAnswer` in milestone 2.
- * Until then the runtime holds this copy, so that `WaitOptions` and `RunHooks` compile.
- */
-export type AnswerRule =
-  ({ starter: true } | { permission: Permission; excludeStarter?: boolean })
-  & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
+import type { AnswerRule } from '@zelkovajs/access';
+import type { AccountId, Caller, RunId } from '@zelkovajs/contracts';
 
 /**
  * `ctx.tools`. The tools module (issue #16) implements it and gives it the types of
