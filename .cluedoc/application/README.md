@@ -125,12 +125,14 @@ The `create-zelkova` package starts a new project. `npm create zelkova@latest <d
  create-zelkova <dir>
  1. copy the template          zelkova.config.ts, src/roles.ts, src/app.module.ts,
                                one workflow, one data context, one tool, one test
- 2. write package.json         each @zelkovajs/* dependency at the version of create-zelkova
+ 2. write package.json         each @zelkovajs/* dependency at the version of create-zelkova,
+                               allowScripts for the @swc/core postinstall (npm)
+    write pnpm-workspace.yaml  allowBuilds for the same script (pnpm)
  3. install                    with the package manager of npm_config_user_agent,
                                unless --no-install
 ```
 
-The template uses the PostgreSQL adapter for its data and the Anthropic adapter for its model. A test writes a project into an empty directory, compiles it as the dev command does, typechecks it, and runs its own test against the workspace packages.
+The template uses the PostgreSQL adapter for its data and the Anthropic adapter for its model. The `@swc/core` postinstall checks the native SWC binary and installs `@swc/wasm` if the binary does not load. pnpm 11 stops the install when it skips a script that no setting allows, so the new project allows this script. A test writes a project into an empty directory, compiles it as the dev command does, typechecks it, and runs its own test against the workspace packages.
 
 ### Tests
 

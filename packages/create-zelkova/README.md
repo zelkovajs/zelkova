@@ -37,6 +37,10 @@ parts:
 Each `@zelkovajs/*` dependency gets the version of `create-zelkova`. The `README.md`
 of the project states how to run it.
 
+The project allows the postinstall of `@swc/core`: `allowScripts` in `package.json`
+for npm, and `allowBuilds` in `pnpm-workspace.yaml` for pnpm. The `README.md` of the
+project states the reason.
+
 ## License
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
