@@ -260,9 +260,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
   // The contribution follows the executor. A custom executor does not start DBOS, so
   // its `runs` target must not call DBOS.
   const customExecutor: CustomExecutorRetention | undefined =
-    options.executor === undefined
-      ? undefined
-      : { ...(options.beforeDeleteRuns !== undefined ? { beforeDeleteRuns: options.beforeDeleteRuns } : {}) };
+    options.executor === undefined ? undefined : { beforeDeleteRuns: options.beforeDeleteRuns };
   const contributions: StoreContribution[] = moduleContributions({
     databaseUrl: access.databaseUrl,
     ...(customExecutor !== undefined ? { customExecutor } : {}),
