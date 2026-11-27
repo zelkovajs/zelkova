@@ -55,7 +55,8 @@ afterEach(async () => {
 describe('zelkova check', () => {
   it('exits with the code 0 for an application with no problem, without a database', async () => {
     await entry('GoodModule');
-    expect(await main(['check', '--entry', 'main.js'], context()), errors.join('\n')).toBe(0);
+    expect(await main(['check', '--entry', 'main.js'], context())).toBe(0);
+    expect(errors).toEqual([]);
     expect(printed).toEqual(['The check found no problem: 1 workflow(s), 1 tool(s), 0 model(s).']);
     expect(existsSync(join(dir, 'started'))).toBe(false);
   });
