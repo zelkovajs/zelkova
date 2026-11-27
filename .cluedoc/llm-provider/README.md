@@ -26,7 +26,7 @@ flowchart LR
     turn --> retry --> adapter
     turn --> out
     retry --> logger
-    secrets -->|"at startup"| adapter
+    secrets -->|"at startup and at each key change"| adapter
 ```
 
 ## Abstract
@@ -62,6 +62,12 @@ At startup, the provider checks the list of models:
 - The default model is in the list.
 
 If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
+
+### A new key for a model
+
+An administrator can replace the key of a model while calls run. The secret store sends a notification, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
+
+If the fresh adapter does not open, the model keeps its current adapter, and the provider writes an error line. A model with a missing key becomes available when the key arrives. The provider uses the credential swap of the [System store](../system-store/README.md).
 
 ### One model call
 

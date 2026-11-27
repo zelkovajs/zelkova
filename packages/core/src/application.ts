@@ -358,6 +358,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             settings: values.llm,
             hooks: runHooks,
             secrets: store.secrets,
+            secretChanges: store,
             logger,
             ...clockOption,
             ...quiet,

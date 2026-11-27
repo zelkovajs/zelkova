@@ -39,9 +39,18 @@ export interface StoreOptions {
 export interface OpenSystemStore extends SystemStore {
   /** Gives the store the logger for the admin entries of `secrets.put` and `secrets.delete`. */
   attachLogger(logger: AdminLogWriter): void;
+  /**
+   * Calls the listener with the name of each secret that changed on any instance. The
+   * `zelkova_secrets` notification carries the name. Returns a function that removes
+   * the listener. This method is an addition to the spec.
+   */
+  onSecretChange(listener: SecretChangeListener): () => void;
   /** Stops the listener and ends the connection pool. */
   close(): Promise<void>;
 }
+
+/** Receives the name of a secret that changed. It must not throw. */
+export type SecretChangeListener = (name: string) => void;
 
 const CONNECT_RETRY_MS = 1_000;
 const LISTEN_RETRY_MS = 5_000;
@@ -153,13 +162,25 @@ async function buildStore(
 
   let listener: Listener | null = null;
   let closed = false;
+  const changeListeners = new Set<SecretChangeListener>();
+  const changed = (name: string): void => {
+    // The cache forgets the name first, so a listener that calls `use` reads the new value.
+    secrets.forget(name);
+    for (const each of [...changeListeners]) {
+      try {
+        each(name);
+      } catch {
+        // One listener must not stop the others.
+      }
+    }
+  };
   const stop = new AbortController();
 
   const startListener = async (): Promise<void> => {
     while (!closed) {
       try {
         const started = await options.connection.listen(SECRETS_CHANNEL, {
-          onNotify: (name) => secrets.forget(name),
+          onNotify: changed,
           onLost: () => {
             listener = null;
             secrets.setCacheEnabled(false);
@@ -194,6 +215,12 @@ async function buildStore(
     transaction: (fn) => db.transaction().execute(fn),
     attachLogger(next) {
       logger = next;
+    },
+    onSecretChange(next) {
+      changeListeners.add(next);
+      return () => {
+        changeListeners.delete(next);
+      };
     },
 
     async health() {

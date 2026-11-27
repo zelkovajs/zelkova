@@ -92,6 +92,7 @@ const schema = z.strictObject({
     defaultMaxTurns: count.optional(),
     callTimeout: duration.optional(),
     retry: z.strictObject({ attempts: count.optional() }).optional(),
+    credentialDrainTimeout: duration.optional(),
   }),
   tools: z.strictObject({ maxResultBytes: count.optional() }),
   server: z.strictObject({
@@ -170,6 +171,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.defaultMaxTurns', 'number'],
   ['llm.callTimeout', 'string'],
   ['llm.retry.attempts', 'number'],
+  ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
   ['server.publicUrl', 'string'],
   ['server.port', 'number'],

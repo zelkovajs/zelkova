@@ -4,7 +4,8 @@ import { ZelkovaError, isValidName, parseDuration, standardOutput, systemClock, 
 import type { Clock, ErrorCode, OutputLine } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { RunHooks } from '@zelkovajs/runtime';
-import type { SecretStore, StoreContribution } from '@zelkovajs/store';
+import { openCredentialSwap } from '@zelkovajs/store';
+import type { CredentialFailureStage, CredentialLease, CredentialSwap, OpenSystemStore, SecretStore, StoreContribution } from '@zelkovajs/store';
 
 import { modelAdapterKindOf } from './adapter.js';
 import type { ConfiguredModel } from './adapter.js';
@@ -72,7 +73,13 @@ export interface LlmProvider {
 export interface RunningLlm extends LlmProvider {
   /** True if the adapter of the model opened. False for a model that is not registered. */
   available(model: string): boolean;
-  /** Closes each adapter that startup opened. Used at shutdown. */
+  /**
+   * Reads the key of each model that uses the secret again, and swaps its adapter if
+   * the key changed. The provider calls it for each `zelkova_secrets` notification.
+   * Resolves when each swap ends.
+   */
+  secretChanged(name: string): Promise<void>;
+  /** Closes each adapter that the provider opened. Used at shutdown. */
   close(): Promise<void>;
 }
 
@@ -85,6 +92,12 @@ export interface LlmOptions {
   hooks: RunHooks;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
+  /**
+   * The source of the `zelkova_secrets` notifications. When a model key changes, the
+   * provider opens a fresh adapter with the new key. Without it, a new key has an
+   * effect only after a restart.
+   */
+  secretChanges?: Pick<OpenSystemStore, 'onSecretChange'>;
   /** The logger, for the `model.call` entries. */
   logger: Pick<Logger, 'write'>;
   clock?: Clock;
@@ -96,8 +109,8 @@ interface ModelState {
   name: string;
   kind: string;
   config: ModelConfig;
-  adapter: ModelAdapter | undefined;
-  available: boolean;
+  /** The open adapter. A key change swaps it for a fresh adapter. */
+  swap: CredentialSwap<ModelAdapter>;
 }
 
 /**
@@ -142,36 +155,47 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   }
 
   const models = new Map<string, ModelState>();
+  const failure = (name: string) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
+    // The message can hold the key or a vendor reply, so only the code goes out.
+    const fields = { model: name, error: toZelkovaError(error).code };
+    if (stage === 'close') {
+      writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
+    } else if (replacing) {
+      writeLine(out, 'llm', 'error', stage === 'secret'
+        ? 'The new key of a model did not read. The model keeps its current adapter.'
+        : 'A model adapter did not open with the new key. The model keeps its current adapter.', fields);
+    } else {
+      writeLine(out, 'llm', 'warn', stage === 'secret'
+        ? 'The key of a model is missing. The model is unavailable.'
+        : 'A model adapter did not open. The model is unavailable.', fields);
+    }
+  };
   await Promise.all(
     Object.entries(options.models).map(async ([name, configured]) => {
-      const state: ModelState = {
-        name,
-        kind: modelAdapterKindOf(configured.target)!,
-        config: configured.config ?? {},
-        adapter: undefined,
-        available: false,
-      };
-      models.set(name, state);
-      let stage: 'secret' | 'open' = 'secret';
-      try {
-        const credentials = state.config.credentials;
-        const credential = credentials === undefined ? null : await secrets.use(modelSecretName(credentials));
-        stage = 'open';
-        const adapter = new configured.target(state.config);
-        state.adapter = adapter;
-        await adapter.open(credential);
-        state.available = true;
-      } catch (error) {
-        // The message can hold the key or a vendor reply, so only the code goes out.
-        writeLine(out, 'llm', 'warn', stage === 'secret'
-          ? 'The key of a model is missing. The model is unavailable.'
-          : 'A model adapter did not open. The model is unavailable.', {
-          model: name,
-          error: toZelkovaError(error).code,
-        });
-      }
+      const config: ModelConfig = configured.config ?? {};
+      const credentials = config.credentials;
+      const swap = await openCredentialSwap<ModelAdapter>({
+        secret: credentials === undefined ? undefined : modelSecretName(credentials),
+        secrets,
+        create: () => new configured.target(config),
+        drainTimeoutMs: settings.credentialDrainTimeoutMs,
+        clock,
+        onFailure: failure(name),
+      });
+      models.set(name, { name, kind: modelAdapterKindOf(configured.target)!, config, swap });
     }),
   );
+
+  const secretChanged = async (secretName: string): Promise<void> => {
+    await Promise.all(
+      [...models.values()]
+        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
+        .map((model) => model.swap.replace()),
+    );
+  };
+  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
+    void secretChanged(secretName);
+  });
 
   const client = new ProviderClient(async (name, request) => {
     // Check 1: at the workflow level, with a name that is new in the run.
@@ -202,7 +226,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     const maxTurns = positive('maxTurns', request.maxTurns ?? settings.defaultMaxTurns);
     const maxOutputTokens = positive('maxOutputTokens', request.maxOutputTokens ?? settings.defaultMaxOutputTokens);
 
-    const capabilities = model.adapter?.capabilities;
+    const capabilities = model.swap.current()?.capabilities;
     const schema = request.output;
     let jsonSchema: object | undefined;
     if (schema !== undefined) {
@@ -280,17 +304,18 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
   /** One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with retries in place. */
   async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
-    // Check 2, second part: the model is available. The error goes to the step, which retries it.
-    if (!model.available || model.adapter === undefined) {
-      throw new ZelkovaError('source_unavailable', `The model "${model.name}" is unavailable.`, { model: model.name });
-    }
-    const adapter = model.adapter;
     const current = hooks.current();
     const idempotencyKey = `${current.runId}:${current.step ?? step}`;
     for (let attempt = 1; ; attempt += 1) {
+      // Check 2, second part: the model is available. The error goes to the step, which retries it.
+      // Each attempt takes the current adapter, so an attempt after a key change uses the new key.
+      const lease = model.swap.acquire();
+      if (lease === undefined) {
+        throw new ZelkovaError('source_unavailable', `The model "${model.name}" is unavailable.`, { model: model.name });
+      }
       const startedAt = clock.now().getTime();
       try {
-        const response = normalize(await callOnce(adapter, request, current.signal, idempotencyKey));
+        const response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
         const cost = costOf(response.usage, model.config.price);
         logger.write({
           kind: 'model.call',
@@ -325,8 +350,16 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }
   }
 
-  /** One adapter call, limited to `llm.callTimeout`. */
-  async function callOnce(adapter: ModelAdapter, request: ModelRequest, parent: AbortSignal, idempotencyKey: string): Promise<ModelResponse> {
+  /**
+   * One adapter call, limited to `llm.callTimeout`. The call releases the lease when the
+   * adapter call settles, also after a timeout, so an old adapter does not close under it.
+   */
+  async function callOnce(
+    lease: CredentialLease<ModelAdapter>,
+    request: ModelRequest,
+    parent: AbortSignal,
+    idempotencyKey: string,
+  ): Promise<ModelResponse> {
     const controller = new AbortController();
     const timeoutMs = settings.callTimeoutMs;
     const onParentAbort = (): void => controller.abort(parent.reason);
@@ -341,8 +374,14 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       });
       aborted.catch(() => {});
-      const body = adapter.complete(request, { signal: controller.signal, idempotencyKey });
-      body.catch(() => {});
+      let body: Promise<ModelResponse>;
+      try {
+        body = lease.instance.complete(request, { signal: controller.signal, idempotencyKey });
+      } catch (error) {
+        lease.release();
+        throw error;
+      }
+      body.then(lease.release, lease.release);
       return await Promise.race([body, aborted]);
     } finally {
       timer.cancel();
@@ -353,15 +392,11 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   return {
     client: () => client,
     store: llmContribution(options.models),
-    available: (name) => models.get(name)?.available === true,
+    available: (name) => models.get(name)?.swap.available === true,
+    secretChanged,
     async close() {
-      await Promise.allSettled(
-        [...models.values()].map(async (state) => {
-          if (state.adapter === undefined || !state.available) return;
-          state.available = false;
-          await state.adapter.close();
-        }),
-      );
+      unsubscribe?.();
+      await Promise.allSettled([...models.values()].map((state) => state.swap.close()));
     },
   };
 }
