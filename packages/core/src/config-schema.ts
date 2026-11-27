@@ -14,13 +14,17 @@ import { STORE_SETTING_DEFAULTS } from '@zelkovajs/store';
 import type { StoreSettingsInput } from '@zelkovajs/store';
 import { TOOL_SETTING_DEFAULTS } from '@zelkovajs/tools';
 import type { ToolSettingsInput } from '@zelkovajs/tools';
+import { positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
-// One zod schema for each section of `zelkova.config.ts` that milestone 1 reads. The
+import { TELEMETRY_SETTING_DEFAULTS } from './telemetry.js';
+import type { TelemetrySettingsInput } from './telemetry.js';
+
+// One zod schema for each section of `zelkova.config.ts` that the code reads. The
 // modules export their settings types and defaults, but no zod schemas. So this file
 // holds the schema of each section, and the startup checks of each module run after
-// the zod validation. A section of a later milestone, such as `telemetry`, is not
-// here, so a value in it stops startup as an unknown key.
+// the zod validation. A section of a later milestone is not here, so a value in it
+// stops startup as an unknown key.
 
 /** The settings of the application module itself. */
 export interface AppSettingsInput {
@@ -40,12 +44,14 @@ export interface ZelkovaConfigInput {
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
   server?: Partial<ServerSettingsInput>;
+  telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
 
 /** The configuration after the merge and the validation. `server.publicUrl` is then set. */
-export interface ZelkovaConfig extends Required<Omit<ZelkovaConfigInput, 'server' | 'app'>> {
+export interface ZelkovaConfig extends Required<Omit<ZelkovaConfigInput, 'server' | 'telemetry' | 'app'>> {
   server: ServerSettingsInput;
+  telemetry: TelemetrySettingsInput & { interval: Duration };
   app: AppSettingsInput & { shutdownTimeout: Duration };
 }
 
@@ -53,6 +59,15 @@ export const APP_SETTING_DEFAULTS = { shutdownTimeout: '45s' } as const;
 
 const duration = z.string().regex(/^\d+(ms|s|m|h|d)$/, 'Use a whole number and a unit: ms, s, m, h or d.');
 const count = z.number();
+/** A duration longer than 0ms. The check uses `positiveDuration`, as each module does for its own durations. */
+const positive = duration.refine((value) => {
+  try {
+    positiveDuration('', value);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'Use a duration longer than 0ms.');
 
 const schema = z.strictObject({
   store: z.strictObject({
@@ -106,6 +121,10 @@ const schema = z.strictObject({
     maxBodyBytes: count.optional(),
     requestTimeout: duration.optional(),
     shutdownGrace: duration.optional(),
+  }),
+  telemetry: z.strictObject({
+    otlpEndpoint: z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }).optional(),
+    interval: positive,
   }),
   app: z.looseObject({ shutdownTimeout: duration }),
 });
@@ -186,6 +205,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.maxBodyBytes', 'number'],
   ['server.requestTimeout', 'string'],
   ['server.shutdownGrace', 'string'],
+  ['telemetry.otlpEndpoint', 'string'],
+  ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
@@ -201,6 +222,7 @@ export function moduleDefaults(): Record<string, unknown> {
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
+    telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;
 }

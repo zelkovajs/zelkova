@@ -115,6 +115,8 @@ If the output is not valid, one more turn tells the model what is wrong. If that
 
 Each adapter call writes one model call entry. The entry holds the model, the tokens, the cost, the duration, the stop reason and the error code. It never holds the instructions, the input or the reply of the model.
 
+Each adapter call that returns a reply also adds its tokens and its cost to the model metrics, by model name.
+
 ## Conclusion
 
 The LLM provider gives a workflow one safe path to a model. Each turn is a saved sub-step, so a restart replays the turn and does not call the model again. Read the paper on workflow runs to learn how sub-steps save and replay their values.

@@ -1,4 +1,4 @@
-import type { Clock, RunId } from '@zelkovajs/contracts';
+import type { Clock, Metrics, RunId } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { Logger } from '@zelkovajs/logger';
 import type { SystemStore } from '@zelkovajs/store';
@@ -41,6 +41,8 @@ export interface ExecutorHost {
   store: SystemStore;
   clock: Clock;
   settings: RuntimeSettings;
+  /** Receives each step retry. The default records nothing. */
+  metrics?: Pick<Metrics, 'stepRetried'>;
 }
 
 /** Makes the executor. `createRuntime` calls it once, after the run record exists. */

@@ -74,7 +74,7 @@ describe('configuration', () => {
     const dir = await dirWith({
       ...BASE_CONFIG,
       runtime: { maxRuning: 20, defaultRunTimeout: 'soon' },
-      telemetry: { otlpEndpoint: 'http://otel' },
+      telemetry: { otlpEndpoint: 'http://otel', tracing: true },
       server: { publicUrl: 'http://localhost:8080', port: 'eighty' },
     });
     expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__LOGS__BATCH_SIZE: 'many' } }))).toEqual([
@@ -82,7 +82,7 @@ describe('configuration', () => {
       'The setting runtime.defaultRunTimeout is not valid: Use a whole number and a unit: ms, s, m, h or d.',
       'The setting runtime.maxRuning is not known. Check the name for a typo.',
       'The setting server.port is not valid: Invalid input: expected number, received string',
-      'The setting telemetry is not known. Check the name for a typo.',
+      'The setting telemetry.tracing is not known. Check the name for a typo.',
     ]);
   });
 

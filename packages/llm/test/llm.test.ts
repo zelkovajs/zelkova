@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
-import type { Clock, RunId } from '@zelkovajs/contracts';
+import type { Clock, ModelCallUsage, RunId } from '@zelkovajs/contracts';
 import { Workflow, runHooks } from '@zelkovajs/runtime';
 import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '@zelkovajs/runtime';
 
@@ -27,6 +27,7 @@ import type {
   AdapterCallContext,
   ConfigurableModel,
   ConfiguredModel,
+  LlmOptions,
   LlmSettingsInput,
   ModelConfig,
   ModelRequest,
@@ -134,6 +135,7 @@ interface Start {
   clock?: Clock;
   /** Stored secrets to put before the provider starts: name to value. */
   secrets?: Record<string, string>;
+  metrics?: LlmOptions['metrics'];
 }
 
 async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
@@ -156,6 +158,7 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     secrets: h.store.secrets,
     secretChanges: h.store,
     logger: h.logger,
+    ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
   });
@@ -235,13 +238,17 @@ async function logRows(h: Harness, id: RunId, kind?: string): Promise<LogRow[]> 
 describe('LLM provider', () => {
   it('generates text in one saved turn, and returns the usage and the cost', async () => {
     const config = scripted([{ text: 'The draft.' }], { price: { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 } });
-    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const calls: Array<[string, ModelCallUsage]> = [];
+    const metrics = { modelCalled: (model: string, usage: ModelCallUsage) => calls.push([model, usage]) };
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, metrics });
     script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft the report.', input: { month: '2026-10' } });
 
     const id = await submit(h);
     await finished(h, id);
 
     const cost = (1_000 * 3 + 100 * 0.3 + 500 * 15) / 1_000_000;
+    // The metrics `zelkova.model.tokens` and `zelkova.model.cost_usd` receive the call.
+    expect(calls).toEqual([['default', { inputTokens: 1_000, outputTokens: 500, costUsd: cost }]]);
     expect((await view(h, id)).result).toEqual({
       text: 'The draft.',
       model: 'default',

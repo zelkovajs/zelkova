@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId, Caller, Clock, ErrorCode, Permission, RunId } from '@zelkovajs/contracts';
+import { ZelkovaError, noMetrics } from '@zelkovajs/contracts';
+import type { AccountId, Caller, Clock, ErrorCode, Metrics, Permission, RunId, RunOutcome } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { EncContext, SystemStore } from '@zelkovajs/store';
 
@@ -80,6 +80,8 @@ export interface RunRecordsOptions {
   store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
   logger: Pick<Logger, 'write' | 'expireRun'>;
   clock: Clock;
+  /** Receives each committed change to a finished status. The default records nothing. */
+  metrics?: Pick<Metrics, 'runFinished'>;
 }
 
 export function encContext(column: 'input_enc' | 'result_enc' | 'error_message_enc', id: string): EncContext {
@@ -94,6 +96,7 @@ export function storedCaller(caller: Caller): string {
 
 export function createRunRecords(options: RunRecordsOptions): RunRecords {
   const { store, logger, clock } = options;
+  const metrics = options.metrics ?? noMetrics;
   const { db, crypto } = store;
 
   return {
@@ -187,6 +190,7 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
         ...(change.to === 'failed' && change.error !== undefined ? { errorCode: change.error.code } : {}),
         meta: { from: change.from, to: change.to },
       });
+      if (finished) metrics.runFinished(change.to as RunOutcome);
       return true;
     },
   };

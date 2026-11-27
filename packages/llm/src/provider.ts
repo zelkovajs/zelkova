@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { ZelkovaError, isValidName, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '@zelkovajs/contracts';
-import type { Clock, ErrorCode, OutputLine } from '@zelkovajs/contracts';
+import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { Clock, ErrorCode, Metrics, OutputLine } from '@zelkovajs/contracts';
 import type { Logger } from '@zelkovajs/logger';
 import type { RunHooks } from '@zelkovajs/runtime';
 import { openCredentialSwap } from '@zelkovajs/store';
@@ -100,6 +100,8 @@ export interface LlmOptions {
   secretChanges?: Pick<OpenSystemStore, 'onSecretChange'>;
   /** The logger, for the `model.call` entries. */
   logger: Pick<Logger, 'write'>;
+  /** Receives the tokens and the cost of each model call. The default records nothing. */
+  metrics?: Pick<Metrics, 'modelCalled'>;
   clock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
@@ -148,6 +150,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const clock = options.clock ?? systemClock;
   const out = options.out ?? standardOutput;
   const { hooks, secrets, logger } = options;
+  const metrics = options.metrics ?? noMetrics;
 
   const problems = checkModels(options.models, settings);
   if (problems.length > 0) {
@@ -317,6 +320,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       try {
         const response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
         const cost = costOf(response.usage, model.config.price);
+        metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
         logger.write({
           kind: 'model.call',
           name: model.name,

@@ -31,7 +31,7 @@ export { INTERNAL_MESSAGE, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, RUNS_ALL, SETTLE_
 export { RUNTIME_SETTING_DEFAULTS, resolveRuntimeSettings } from './settings.js';
 export type { RuntimeSettings, RuntimeSettingsInput } from './settings.js';
 export { createRuntime } from './runtime.js';
-export type { RunningRuntime, RuntimeOptions } from './runtime.js';
+export type { RunGauges, RunningRuntime, RuntimeOptions } from './runtime.js';
 export type * from './types.js';
 export { BACKOFF_JITTER, FINISH_STEP, START_STEP, createRunExecution, queueName, runHooks, stepEncContext } from './execution.js';
 export type { AttemptOutcome, Durable, RunExecution, RunExecutionOptions } from './execution.js';

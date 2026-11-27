@@ -29,6 +29,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "0.301.2",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/sdk-metrics": "3.1.1",
     "@zelkovajs/access": "workspace:*",
     "@zelkovajs/console": "workspace:*",
     "@zelkovajs/contracts": "workspace:*",

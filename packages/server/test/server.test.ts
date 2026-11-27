@@ -6,7 +6,7 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Caller, Clock, RunId } from '@zelkovajs/contracts';
+import type { Caller, Clock, HttpRequestRecord, RunId } from '@zelkovajs/contracts';
 import { createIdentity } from '@zelkovajs/identity';
 import type { Router } from '@zelkovajs/runtime';
 
@@ -345,6 +345,23 @@ describe('entry points acceptance tests', () => {
     expect(text).not.toContain(id);
     expect(text).not.toContain(h.alice.cookie.split('=')[1] ?? h.alice.cookie);
     expect(text).not.toContain('2026-10');
+  });
+});
+
+describe('metrics', () => {
+  it('records each answered request with the route pattern and no ID', async () => {
+    const h = await open();
+    const records: HttpRequestRecord[] = [];
+    const server = h.serverWith({ metrics: { httpRequest: (record) => records.push(record) } });
+    const id = await startRun(h);
+    await send(h, `/v1/runs/${id}?wait=0`, { cookie: h.alice.cookie, server });
+    await send(h, '/v1/workflows', { server });
+
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ method: 'GET', route: '/v1/runs/:id', status: 200 });
+    expect(records[1]).toMatchObject({ method: 'GET', route: '/v1/workflows', status: 401 });
+    expect(typeof records[0]?.durationMs).toBe('number');
+    expect(JSON.stringify(records)).not.toContain(id);
   });
 });
 

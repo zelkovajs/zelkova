@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
-import { ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, LogEntry, OutputLine, RunId, Timer, Timestamp } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, LogEntry, Metrics, OutputLine, RunId, Timer, Timestamp } from '@zelkovajs/contracts';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '@zelkovajs/store';
 
 import { prepareEntry } from './entry.js';
@@ -71,6 +71,8 @@ export interface LoggerOptions {
   ids?: IdGenerator;
   /** The scope IDs for an entry that leaves them out. The default reads `withLogScope`. */
   scope?: () => LogScope | undefined;
+  /** Receives the count of each drop from a full buffer. The default records nothing. */
+  metrics?: Pick<Metrics, 'logsDropped'>;
 }
 
 const BACKOFF_FIRST_MS = 1_000;
@@ -132,6 +134,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
   const out = options.out ?? standardOutput;
   const ids = options.ids ?? createIdGenerator(clock);
   const scope = options.scope ?? currentLogScope;
+  const metrics = options.metrics ?? noMetrics;
   const { db, crypto } = options.store;
 
   let buffer: BufferedEntry[] = [];
@@ -170,6 +173,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
 
   const recordDrop = (count: number): void => {
     if (count <= 0) return;
+    metrics.logsDropped(count);
     const now = clock.now().getTime();
     drops.push({ at: now, count });
     droppedSinceWarning += count;

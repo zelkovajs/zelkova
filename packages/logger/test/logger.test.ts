@@ -141,11 +141,15 @@ describe('Logger', () => {
 
   it('acceptance 5: a full buffer keeps the newest entries, counts the drops and reports degraded', async () => {
     const clock = manualClock();
-    harness = await newLoggerHarness({ clock, settings: { bufferMax: 100, stdout: false } });
+    let droppedTotal = 0;
+    const metrics = { logsDropped: (count: number) => (droppedTotal += count) };
+    harness = await newLoggerHarness({ clock, settings: { bufferMax: 100, stdout: false }, metrics });
     const { store, logger } = harness;
     harness.setDown(true);
 
     for (let i = 0; i < 150; i += 1) logger.write(step(i));
+    // The metric `zelkova.logs.dropped` receives each drop.
+    expect(droppedTotal).toBe(50);
 
     expect(logger.health()).toEqual({ status: 'degraded', buffered: 100, droppedLast5m: 50, lastWriteError: null });
     // The warning goes out at most once a minute.

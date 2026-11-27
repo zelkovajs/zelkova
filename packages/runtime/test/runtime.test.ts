@@ -569,3 +569,23 @@ describe('the in-memory engine at close', () => {
     );
   });
 });
+
+describe('runtime.gauges', () => {
+  it('counts the unfinished runs by status, and gives the age of the oldest queued run', async () => {
+    const h = await start();
+    expect(await h.runtime.gauges()).toEqual({ queued: 0, running: 0, waiting: 0, oldestQueuedSeconds: 0 });
+
+    const alice = sessionCaller(h.alice);
+    const submit = (month: string) => scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month })));
+    const first = await submit('2026-09');
+    const second = await submit('2026-10');
+    await submit('2026-11');
+    await h.pg.query(`update runs set created_at = now() - interval '90 seconds' where id = $1`, [first.run.id]);
+    await h.pg.query(`update runs set status = 'running' where id = $1`, [second.run.id]);
+
+    const gauges = await h.runtime.gauges();
+    expect(gauges).toMatchObject({ queued: 2, running: 1, waiting: 0 });
+    expect(gauges.oldestQueuedSeconds).toBeGreaterThanOrEqual(89);
+    expect(gauges.oldestQueuedSeconds).toBeLessThan(120);
+  });
+});
