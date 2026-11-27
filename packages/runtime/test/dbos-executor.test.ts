@@ -6,6 +6,7 @@ import type { RunId } from '@zelkovajs/contracts';
 import {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
+  IDEMPOTENCY_SECRET,
   RUNTIME_MODULE,
   dbosExecutor,
   dbosRuntimeContribution,
@@ -147,7 +148,15 @@ describe('dbosExecutor', () => {
     const dbos = new FakeDbos();
     const contribution = dbosRuntimeContribution({ databaseUrl: 'postgres://db/zelkova', dbos });
     expect(contribution.module).toBe(RUNTIME_MODULE);
-    await contribution.upgrade!({} as never);
+    const put: string[] = [];
+    const secrets = {
+      use: () => Promise.reject(new ZelkovaError('not_found', 'The secret does not exist.')),
+      put: async (name: string) => {
+        put.push(name);
+      },
+    };
+    await contribution.upgrade!({ secrets } as never);
+    expect(put).toEqual([IDEMPOTENCY_SECRET]);
     expect(dbos.migrated).toEqual(['postgres://db/zelkova']);
   });
 });

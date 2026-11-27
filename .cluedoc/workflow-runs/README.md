@@ -58,14 +58,33 @@ At startup, the runtime checks each workflow class. It reports each problem that
 
 ### Admission of a request
 
-The router admits a request in four checks.
+The router admits a request in five checks.
 
 1. The workflow exists in the code of this instance.
 2. The caller holds the permissions of the workflow.
 3. The input is JSON, has 1 MiB or less by default, and matches the input schema.
 4. The account started fewer than 60 runs in the last minute on this instance, by default.
+5. If the request has an idempotency key, no other run of the account holds the key with a different workflow or input.
 
 If a check fails, the router refuses the request with the error code of that check. If all checks pass, the router writes the run record with the status "queued" and gives the run ID to the executor. The record keeps the parsed input, encrypted.
+
+### Idempotency keys
+
+A caller can send a key with a request. A retry with the same key then gets the first run, and no second run starts. The key is unique for each account, so two accounts can use the same key.
+
+```mermaid
+flowchart TD
+    insert["Insert the run, on conflict do nothing"]
+    insert -->|"inserted"| created["created: true, enqueue the run"]
+    insert -->|"a run holds the key"| compare{"Same HMAC of the workflow and the input?"}
+    compare -->|"yes"| same["created: false, return that run"]
+    compare -->|"no"| conflict["conflict"]
+```
+
+- The record stores the key and an HMAC-SHA256 of the workflow name and the parsed input. The order of the keys in the input has no effect on the HMAC.
+- The HMAC key is the stored secret `runtime.idempotency-key`, kind internal, 32 random bytes. The upgrade hook of the migrate command creates it once, and later migrates keep it.
+- A repeated key does not enqueue the run again, and it gives back its place in the start rate.
+- The scheduler, the chat manager and the console use the key to prevent a second run.
 
 ### The life of a run
 

@@ -10,7 +10,14 @@ export type {
 export type { AnswerRule, RunHooks, ToolCaller } from './hooks.js';
 export { defineWorkflows } from './registry.js';
 export type { DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
-export { RUNTIME_MODULE, RUN_STATUSES, runtimeContribution, runtimeMigrations } from './migrations.js';
+export {
+  IDEMPOTENCY_SECRET,
+  RUNTIME_MODULE,
+  RUN_STATUSES,
+  createIdempotencySecret,
+  runtimeContribution,
+  runtimeMigrations,
+} from './migrations.js';
 export type { RunsTable } from './migrations.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';

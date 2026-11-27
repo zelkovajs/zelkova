@@ -1,9 +1,22 @@
+import { randomBytes } from 'node:crypto';
+
 import type { ColumnType } from 'kysely';
 
-import type { Migration, StoreContribution } from '@zelkovajs/store';
+import { ZelkovaError } from '@zelkovajs/contracts';
+import type { AccountId } from '@zelkovajs/contracts';
+import type { Migration, StoreContribution, SystemStore } from '@zelkovajs/store';
 
 /** The module name of the runtime in `schema_migrations`. */
 export const RUNTIME_MODULE = 'runtime';
+
+/** The stored secret that is the HMAC key of `runs.idempotency_hash`. */
+export const IDEMPOTENCY_SECRET = 'runtime.idempotency-key';
+
+/**
+ * The actor of the changes that `zelkova migrate` makes. No account exists at the first
+ * migrate, so the actor is a fixed ID that no account row has. Identity uses the same ID.
+ */
+const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -86,8 +99,29 @@ export const runtimeMigrations: Migration[] = [
 ];
 
 /**
+ * The upgrade hook of the runtime. On the first `zelkova migrate`, it creates the stored
+ * secret `runtime.idempotency-key`: kind `internal`, 32 random bytes. Each later migrate
+ * keeps the secret, because a new key makes each stored hash useless.
+ */
+export async function createIdempotencySecret(store: Pick<SystemStore, 'secrets'>): Promise<void> {
+  try {
+    await store.secrets.use(IDEMPOTENCY_SECRET);
+    return;
+  } catch (error) {
+    if (!(error instanceof ZelkovaError && error.code === 'not_found')) throw error;
+  }
+  await store.secrets.put(IDEMPOTENCY_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
+}
+
+/**
  * The contribution of the runtime to the system store. The retention target for
  * `runs` and its before-delete hook for DBOS arrive with the retention job of the
  * system store, so this version adds no retention target.
  */
-export const runtimeContribution: StoreContribution = { module: RUNTIME_MODULE, migrations: runtimeMigrations };
+export const runtimeContribution: StoreContribution = {
+  module: RUNTIME_MODULE,
+  migrations: runtimeMigrations,
+  // The router uses the key for the life of the deployment, so nobody can delete it.
+  secretReferences: () => ({ [IDEMPOTENCY_SECRET]: [RUNTIME_MODULE] }),
+  upgrade: createIdempotencySecret,
+};

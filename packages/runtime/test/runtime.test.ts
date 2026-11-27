@@ -5,7 +5,7 @@ import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { RunId } from '@zelkovajs/contracts';
 
 import { rejection } from '../../access/test/support/fakes.js';
-import { LIST_LIMIT_MAX, Workflow } from '../src/index.js';
+import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, RUNTIME_MODULE, Workflow, createIdempotencySecret } from '../src/index.js';
 import type { RunStatus, WorkflowContext } from '../src/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
@@ -161,12 +161,98 @@ describe('router.submit', () => {
     }
   });
 
-  it('refuses an idempotency key until milestone 3', async () => {
+  it('acceptance 2: a repeated key k1 returns the same run with created false; different input fails with conflict', async () => {
     const h = await start();
-    const req = request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k1' });
-    const error = await scoped(h, () => rejection(h.runtime.router.submit(req)));
-    expect(error.code).toBe('invalid_input');
-    expect(error.details).toMatchObject({ field: 'idempotencyKey' });
+    const alice = sessionCaller(h.alice);
+    const submit = (input: unknown) =>
+      scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', input, { idempotencyKey: 'k1' })));
+
+    const first = await submit({ month: '2026-10' });
+    expect(first.created).toBe(true);
+    const again = await submit({ month: '2026-10' });
+    expect(again.created).toBe(false);
+    expect(again.run.id).toBe(first.run.id);
+    expect(await count(h, 'runs')).toBe(1);
+    // The repeat starts no run, so the executor gets the run one time only.
+    expect(h.executor.enqueued.map((run) => run.runId)).toEqual([first.run.id]);
+
+    const error = await rejection(submit({ month: '2026-11' }));
+    expect(error.code).toBe('conflict');
+    expect(await count(h, 'runs')).toBe(1);
+  });
+
+  it('acceptance 6 of the core contracts: the same account sends key k again, then with different input', async () => {
+    const h = await start();
+    const caller = sessionCaller(h.alice);
+    const first = await scoped(h, () =>
+      h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10', note: 'a' }, { idempotencyKey: 'k' })),
+    );
+    // The keys of the input in a different order are the same input.
+    const repeat = await scoped(h, () =>
+      h.runtime.router.submit(request(caller, 'monthly-sales-report', { note: 'a', month: '2026-10' }, { idempotencyKey: 'k' })),
+    );
+    expect(repeat).toMatchObject({ created: false, run: { id: first.run.id } });
+    const error = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10', note: 'b' }, { idempotencyKey: 'k' }))),
+    );
+    expect(error.code).toBe('conflict');
+  });
+
+  it('keeps the key of each account apart, and stores the HMAC of the keyed run', async () => {
+    const h = await start();
+    h.roles.set(h.bob, { appRoles: ['reporter'] });
+    const input = { month: '2026-10' };
+    const alice = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', input, { idempotencyKey: 'shared' })),
+    );
+    const bob = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.bob), 'monthly-sales-report', input, { idempotencyKey: 'shared' })),
+    );
+    expect(bob.created).toBe(true);
+    expect(bob.run.id).not.toBe(alice.run.id);
+    const plain = await scoped(h, () => h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', input)));
+    const { rows } = await h.pg.query<{ id: string; idempotency_key: string | null; idempotency_hash: Uint8Array | null }>(
+      'select id, idempotency_key, idempotency_hash from runs',
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(alice.run.id)?.idempotency_hash?.length).toBe(32);
+    expect(byId.get(plain.run.id)).toMatchObject({ idempotency_key: null, idempotency_hash: null });
+  });
+
+  it('fails a repeated key with conflict when the workflow is different', async () => {
+    const h = await start();
+    h.roles.set(h.alice, { appRoles: ['reporter', 'analyst'] });
+    const caller = sessionCaller(h.alice);
+    await scoped(h, () => h.runtime.router.submit(request(caller, 'crm-export', {}, { idempotencyKey: 'k2' })));
+    const error = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k2' }))),
+    );
+    expect(error.code).toBe('conflict');
+  });
+
+  it('gives back the start place of a repeated key', async () => {
+    const h = await start({ settings: { startRate: 2 } });
+    const alice = sessionCaller(h.alice);
+    const req = () => request(alice, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k3' });
+    await scoped(h, () => h.runtime.router.submit(req()));
+    // Check 4 comes before check 5, so each repeat takes the second place. It then gives the place back.
+    for (let repeat = 0; repeat < 3; repeat += 1) {
+      expect((await scoped(h, () => h.runtime.router.submit(req()))).created).toBe(false);
+    }
+    const next = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-11' })));
+    expect(next.created).toBe(true);
+  });
+
+  it('creates runtime.idempotency-key on the first migrate, and keeps it at the next migrate', async () => {
+    const h = await start();
+    const secrets = await h.store.secrets.list();
+    expect(secrets).toContainEqual(
+      expect.objectContaining({ name: IDEMPOTENCY_SECRET, kind: 'internal', usedBy: [RUNTIME_MODULE] }),
+    );
+    const value = await h.store.secrets.use(IDEMPOTENCY_SECRET);
+    expect(Buffer.from(value, 'base64').length).toBe(32);
+    await createIdempotencySecret(h.store);
+    expect(await h.store.secrets.use(IDEMPOTENCY_SECRET)).toBe(value);
   });
 
   it('keeps the run queued and returns it if the executor does not take it', async () => {
