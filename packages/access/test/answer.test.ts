@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { AccountId, Caller } from '@zelkovajs/contracts';
 
 import { defineRoles } from '../src/index.js';
 import type { AnswerRule } from '../src/index.js';
-import { ALICE, BOB, declared, grantCaller, sessionCaller, startAccess } from './support/fakes.js';
-
-const ids = createIdGenerator(systemClock);
-const CAROL: AccountId = ids('acc');
-const DAVE: AccountId = ids('acc');
+import { ALICE, BOB, CAROL, DAVE, declared, grantCaller, sessionCaller, startAccess } from './support/fakes.js';
 
 const roles = defineRoles({
   'report-approver': ['reports:approve', 'reports:read'],
