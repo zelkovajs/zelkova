@@ -120,6 +120,26 @@ If an email has 10 failed sign-ins within 15 minutes, identity refuses each sign
 
 The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.
 
+### Retention
+
+Identity gives three retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+
+| Table | Purge time | Deleted |
+| --- | --- | --- |
+| Invitations | 30 days after the expiry, only if nobody used the invitation | An unused invitation, 30 days after it expires |
+| Library sessions | The expiry | An expired session, at once |
+| Library verifications | The expiry | An expired verification, at once |
+
+```mermaid
+flowchart LR
+    write["identity or the library writes a row"] --> pg["the database computes the purge time"]
+    pg --> job["the retention job deletes the row after its purge time"]
+```
+
+The library writes its own tables, so neither identity nor the library sets the purge time. When the library extends a session, the purge time moves with the expiry. A used invitation has no purge time, so it stays. The job never deletes an account, because runs and logs refer to accounts.
+
+SPECS.md also names link challenges, revoked grants, revoked service credentials and revoked adapter registrations. These have no tables yet, so they have no target.
+
 ## Conclusion
 
 Identity turns a session cookie into a caller, and it keeps the accounts and their roles. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

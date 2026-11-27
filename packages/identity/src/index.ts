@@ -9,6 +9,7 @@ export {
   createAuthSecret,
   identityContribution,
   identityMigrations,
+  identityRetention,
 } from './migrations.js';
 export { IDENTITY_SETTING_DEFAULTS, PASSWORD_MAX_LENGTH, resolveIdentitySettings } from './settings.js';
 export type { IdentitySettings, IdentitySettingsInput } from './settings.js';
