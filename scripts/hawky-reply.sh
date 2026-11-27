@@ -33,16 +33,18 @@ evidence="${body#"$PREFIX"}"
 evidence="${evidence//[[:space:]]/}"
 [ -n "$evidence" ] || fail "the body must give evidence after \"$PREFIX\""
 
-# Read the comment. GitHub answers 404 if the comment is not on this pull request.
+# Read the comment. GitHub answers 404 if the comment does not exist.
+# Each field must be non-empty: `read` treats a tab as white space, so it joins
+# two tabs into one and moves the fields after an empty field.
 info="$(gh api "repos/$REPO/pulls/comments/$comment" \
-  --jq '[.user.login, (.pull_request_url | split("/") | last), (.in_reply_to_id // ""), (.body | contains("<!-- hawky:v1:finding:"))] | @tsv')" \
+  --jq '[.user.login, (.pull_request_url | split("/") | last), (.in_reply_to_id // 0), (.body | contains("<!-- hawky:v1:finding:"))] | @tsv')" \
   || fail "cannot read comment $comment"
 IFS=$'\t' read -r login comment_pr reply_to has_marker <<<"$info"
 
 [ "$comment_pr" = "$pr" ] || fail "comment $comment is on pull request #$comment_pr, not #$pr"
 [ "$login" = "$HAWKY_LOGIN" ] || fail "comment $comment is by $login, not by Hawky"
 [ "$has_marker" = "true" ] || fail "comment $comment is not a Hawky finding"
-[ -z "$reply_to" ] || fail "comment $comment is a reply; give the ID of the first comment of the thread"
+[ "$reply_to" = "0" ] || fail "comment $comment is a reply; give the ID of the first comment of the thread"
 
 gh api -X POST "repos/$REPO/pulls/$pr/comments/$comment/replies" \
   -F "body=@$body_file" --jq .id
