@@ -158,7 +158,7 @@ sequenceDiagram
 - An interrupted run keeps its committed batches. The next run continues.
 - A child row with `on delete cascade` goes with its parent row.
 
-The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets, and the [runtime](../workflow-runs/README.md) gives the `runs` target.
+The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets, [identity](../identity/README.md) gives three, and the [runtime](../workflow-runs/README.md) gives the `runs` target.
 
 ## Conclusion
 
