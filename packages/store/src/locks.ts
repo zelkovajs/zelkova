@@ -19,8 +19,19 @@ export function advisoryLockKey(name: string): string {
 
 /** A session advisory lock that `tryHoldAdvisoryLock` took. */
 export interface HeldLock {
-  /** Releases the lock, and gives its connection back to the pool. */
+  /**
+   * Releases the lock, and gives its connection back to the pool. After the loss of
+   * the lock, it only gives the connection back.
+   */
   release(): Promise<void>;
+  /**
+   * Runs a query on the connection of the lock. Only the end of the session or an
+   * unlock releases a session lock, and only `release` unlocks. So a live connection
+   * still holds the lock.
+   * @returns `false` if the connection failed. PostgreSQL then released the lock, and
+   * the call gives the connection back to the pool.
+   */
+  check(): Promise<boolean>;
 }
 
 /**
@@ -35,6 +46,7 @@ export async function tryHoldAdvisoryLock(db: Kysely<Database>, name: string): P
   const freed = new Promise<void>((resolve) => {
     free = resolve;
   });
+  let lost = false;
   return new Promise<HeldLock | null>((resolve, reject) => {
     const held: Promise<void> = db.connection().execute(async (conn) => {
       const { rows } = await sql<{ locked: boolean }>`select pg_try_advisory_lock(${key}::bigint) as locked`.execute(conn);
@@ -47,9 +59,22 @@ export async function tryHoldAdvisoryLock(db: Kysely<Database>, name: string): P
           free();
           await held;
         },
+        async check() {
+          if (lost) return false;
+          try {
+            await sql`select 1`.execute(conn);
+            return true;
+          } catch {
+            lost = true;
+            free();
+            // The connection failed, so its end can fail too. The lock is gone in both cases.
+            await held.catch(() => {});
+            return false;
+          }
+        },
       });
       await freed;
-      await sql`select pg_advisory_unlock(${key}::bigint)`.execute(conn);
+      if (!lost) await sql`select pg_advisory_unlock(${key}::bigint)`.execute(conn);
     });
     // Before the lock exists, a failure rejects the call. After it, `release` reports it.
     held.catch(reject);

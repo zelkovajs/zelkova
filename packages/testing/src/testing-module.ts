@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '@zelkovajs/core';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '@zelkovajs/core';
-import { ZelkovaError, createIdGenerator, isPermission, parseDuration, toZelkovaError } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '@zelkovajs/contracts';
 import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId } from '@zelkovajs/contracts';
 import type { RoleDefinition } from '@zelkovajs/access';
 import { contextOf, operationsOf } from '@zelkovajs/data';
@@ -202,6 +202,9 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     host: '127.0.0.1',
     handleSignals: false,
     clock,
+    // The drive fires each timer of the test clock and then waits for the runs. A check
+    // of the lock on the instance ID is not a step of a run, so it uses the system clock.
+    instanceLockClock: systemClock,
     out: () => {},
   });
 

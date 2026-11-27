@@ -124,6 +124,11 @@ function unavailableOnConnectionError(pool: pg.Pool): PostgresPool {
       let wrapper = wrappers.get(client);
       if (wrapper === undefined) {
         const inner = client;
+        // The pool removes its own `error` handler while a client is out of the pool.
+        // The client of a held advisory lock stays out while the instance runs. If the
+        // server ends that connection, Node.js stops the process unless a handler exists.
+        // The next query of the client then reports the problem.
+        inner.on('error', () => {});
         wrapper = {
           processID: (inner as unknown as { processID?: number }).processID,
           release: (destroy?: boolean) => inner.release(destroy),

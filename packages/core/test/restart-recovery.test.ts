@@ -2,10 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { RequestId } from '@zelkovajs/contracts';
+import type { Clock, RequestId } from '@zelkovajs/contracts';
 import { dbosExecutor } from '@zelkovajs/runtime';
 import type { DbosApi, DbosConfigUsed, DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
+import { advisoryLockKey } from '@zelkovajs/store';
 
+// The testing module (issue #23) will own the PGlite connection, as in `./support/app.js`.
+import { manualClock } from '../../logger/test/support/clock.js';
+import { endAdvisoryLockSession } from '../../store/test/support/pglite.js';
+import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { ExecutorDeps, StartedApplication, WorkflowContext } from '../src/index.js';
 import { instanceIdOf } from '../src/instance-id.js';
@@ -313,5 +318,71 @@ describe('two instances with one instance ID', () => {
     const next = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
     apps.push(next);
     await expect(next.start()).resolves.toBeUndefined();
+  });
+});
+
+describe('a lost lock of the instance ID', () => {
+  const key = advisoryLockKey('zelkova.instance.worker-1');
+  const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
+
+  /** The options of an instance with the ID `worker-1`. Each output line goes into `lines`. */
+  const lockOptions = (clock: Clock, lines: string[]) => ({ ...testOptions(db, made.dir, env), instanceLockClock: clock, out: (line: string) => lines.push(line) });
+
+  /** A second instance with the ID `worker-1` that fails at startup, or the error of the start. */
+  const startError = async (): Promise<unknown> => {
+    const other = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    return other.start().then(
+      () => {
+        apps.push(other);
+        return undefined;
+      },
+      (e: unknown) => e,
+    );
+  };
+
+  it('takes the lock again at the next check after the server ends the connection of the lock', async () => {
+    await migrated(db, made.dir);
+    const clock = manualClock(new Date());
+    const lines: string[] = [];
+    const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
+    apps.push(first);
+    await first.start();
+
+    expect(endAdvisoryLockSession(db.pg, key)).toBe(true);
+
+    clock.advance(INSTANCE_LOCK_CHECK_MS);
+    await expect.poll(() => lines.some((line) => line.includes('took the lock of its instance ID again'))).toBe(true);
+    expect(lines.filter((line) => line.includes('lost the lock'))).toHaveLength(1);
+    expect(first.modules()).not.toBeNull();
+
+    // The instance holds the lock again, so a second instance with the ID stops at step 4.
+    const error = await startError();
+    expect(error).toBeInstanceOf(StartupError);
+    expect((error as StartupError).exitCode).toBe(2);
+  });
+
+  it('stops the instance and logs an error when a different instance took the lock after the loss', async () => {
+    await migrated(db, made.dir);
+    const clock = manualClock(new Date());
+    const lines: string[] = [];
+    const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
+    apps.push(first);
+    await first.start();
+    expect(endAdvisoryLockSession(db.pg, key)).toBe(true);
+
+    // Before the next check, a second instance with the ID starts and takes the free lock.
+    expect(await startError()).toBeUndefined();
+
+    clock.advance(INSTANCE_LOCK_CHECK_MS);
+    await expect.poll(() => first.modules()).toBeNull();
+    const stopped = lines.map((line) => JSON.parse(line) as { level: string; msg: string; instance?: string }).find((line) => line.level === 'error');
+    expect(stopped?.msg).toContain('A different instance took the lock of the instance ID "worker-1"');
+    expect(stopped?.msg).toContain('ZELKOVA_INSTANCE_ID');
+    expect(stopped?.instance).toBe('worker-1');
+
+    // The stop of the first instance did not release the lock of the second.
+    const error = await startError();
+    expect(error).toBeInstanceOf(StartupError);
+    expect((error as StartupError).exitCode).toBe(2);
   });
 });
