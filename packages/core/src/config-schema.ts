@@ -59,6 +59,9 @@ const schema = z.strictObject({
     pool: z.strictObject({ max: count.optional() }).optional(),
     statementTimeout: duration.optional(),
     secretCacheTtl: duration.optional(),
+    retention: z
+      .strictObject({ interval: duration.optional(), batchSize: count.optional(), maxRuntime: duration.optional() })
+      .optional(),
   }),
   logs: z.strictObject({
     flushInterval: duration.optional(),
@@ -145,6 +148,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['store.pool.max', 'number'],
   ['store.statementTimeout', 'string'],
   ['store.secretCacheTtl', 'string'],
+  ['store.retention.interval', 'string'],
+  ['store.retention.batchSize', 'number'],
+  ['store.retention.maxRuntime', 'string'],
   ['logs.flushInterval', 'string'],
   ['logs.batchSize', 'number'],
   ['logs.bufferMax', 'number'],

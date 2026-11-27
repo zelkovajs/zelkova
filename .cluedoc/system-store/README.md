@@ -16,6 +16,7 @@ flowchart TB
         crypto["Encryption"]
         secrets["Secret store"]
         keyring["Data keys in memory"]
+        ret["Retention job"]
     end
     mk["Master key provider"]
     pg[("PostgreSQL")]
@@ -29,6 +30,8 @@ flowchart TB
     keyring -->|"unwrap at startup"| mk
     db --> pg
     mig --> pg
+    modules -->|"retention targets"| ret
+    ret --> pg
     secrets --> pg
 ```
 
@@ -40,7 +43,7 @@ The system store keeps all the state of one Zelkova deployment in PostgreSQL. It
 
 Zelkova keeps connection credentials, run inputs, run results and log data. A copy of the database or of a backup must not show these values. So the store encrypts each sensitive value with a data key. The master key wraps each data key, and the master key stays in a separate key store.
 
-Each part of the core owns its own tables. The store does not know these tables. Each part gives the store a contribution: its migrations, its secret references and its upgrade hook.
+Each part of the core owns its own tables. The store does not know these tables. Each part gives the store a contribution: its migrations, its retention targets, its secret references and its upgrade hook.
 
 ## Related Work
 
@@ -126,6 +129,33 @@ The store also gives a credential swap. A swap holds one instance that a stored 
 If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
 
 The health check reports three facts: the database answers, the master key is ready, and the listener of the secret notifications has its connection.
+
+### Retention
+
+The retention job deletes expired rows. Each part names its tables with expired rows as retention targets in its contribution. Each row of a target has a `purge_after` time.
+
+```mermaid
+sequenceDiagram
+    participant J as Retention job
+    participant PG as PostgreSQL
+    participant H as Before-delete hook
+    J->>PG: try the retention lock (no wait)
+    loop each target, each batch
+        J->>PG: read the IDs of up to 1,000 expired rows
+        J->>H: give the IDs of the batch
+        J->>PG: delete the batch (it commits at once)
+    end
+    J->>PG: release the lock
+```
+
+- Each instance starts the job after the runtime. The job runs once in each interval, 10 minutes by default.
+- Only the instance that gets the lock runs the job. The other instances skip that interval.
+- One run stops after 5 minutes by default. The remaining rows wait for the next run.
+- If a before-delete hook fails, the job keeps that batch. The next run tries it again.
+- An interrupted run keeps its committed batches. The next run continues.
+- A child row with `on delete cascade` goes with its parent row.
+
+The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now no part gives a retention target. The runtime and the logger add theirs later.
 
 ## Conclusion
 

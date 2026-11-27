@@ -5,13 +5,15 @@ import { envMasterKeyProvider } from './master-key.js';
 import type { MasterKeyProvider } from './types.js';
 
 /**
- * The `store` section of `zelkova.config.ts`. The retention settings and
- * `store.dataKeyRotation` belong to a later milestone, so this version does not read them.
+ * The `store` section of `zelkova.config.ts`. `store.dataKeyRotation` belongs to a
+ * later milestone, so this version does not read it.
  */
 export interface StoreSettingsInput {
   pool?: { max?: number };
   statementTimeout?: Duration;
   secretCacheTtl?: Duration;
+  /** The settings of the retention job. */
+  retention?: { interval?: Duration; batchSize?: number; maxRuntime?: Duration };
 }
 
 /** The `store` settings after `resolveStoreSettings` parsed them. */
@@ -19,12 +21,19 @@ export interface StoreSettings {
   poolMax: number;
   statementTimeoutMs: number;
   secretCacheTtlMs: number;
+  /** The time between two runs of the retention job. */
+  retentionIntervalMs: number;
+  /** The number of rows that the retention job deletes in one batch. */
+  retentionBatchSize: number;
+  /** The limit of one run of the retention job. */
+  retentionMaxRuntimeMs: number;
 }
 
 export const STORE_SETTING_DEFAULTS = {
   pool: { max: 20 },
   statementTimeout: '30s',
   secretCacheTtl: '60s',
+  retention: { interval: '10m', batchSize: 1000, maxRuntime: '5m' },
 } as const satisfies StoreSettingsInput;
 
 /**
@@ -39,11 +48,34 @@ export function resolveStoreSettings(input: StoreSettingsInput = {}): StoreSetti
       setting: 'store.pool.max',
     });
   }
+  const defaults = STORE_SETTING_DEFAULTS.retention;
+  const retention = {
+    interval: input.retention?.interval ?? defaults.interval,
+    batchSize: input.retention?.batchSize ?? defaults.batchSize,
+    maxRuntime: input.retention?.maxRuntime ?? defaults.maxRuntime,
+  };
+  if (!Number.isInteger(retention.batchSize) || retention.batchSize < 1) {
+    throw new ZelkovaError('invalid_input', 'The setting store.retention.batchSize must be a whole number of 1 or more.', {
+      setting: 'store.retention.batchSize',
+    });
+  }
   return {
     poolMax,
     statementTimeoutMs: parseSetting('store.statementTimeout', input.statementTimeout ?? STORE_SETTING_DEFAULTS.statementTimeout),
     secretCacheTtlMs: parseSetting('store.secretCacheTtl', input.secretCacheTtl ?? STORE_SETTING_DEFAULTS.secretCacheTtl),
+    retentionIntervalMs: parsePositiveSetting('store.retention.interval', retention.interval),
+    retentionBatchSize: retention.batchSize,
+    retentionMaxRuntimeMs: parsePositiveSetting('store.retention.maxRuntime', retention.maxRuntime),
   };
+}
+
+/** Parses a duration that must be longer than zero. A zero interval makes the job run without a pause. */
+function parsePositiveSetting(setting: string, value: string): number {
+  const ms = parseSetting(setting, value);
+  if (ms <= 0) {
+    throw new ZelkovaError('invalid_input', `The setting ${setting} must be longer than zero.`, { setting });
+  }
+  return ms;
 }
 
 function parseSetting(setting: string, value: string): number {

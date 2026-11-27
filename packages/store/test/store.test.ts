@@ -152,12 +152,23 @@ describe('configuration', () => {
   });
 
   it('applies the defaults of the store settings', () => {
-    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000 });
+    const retentionDefaults = { retentionIntervalMs: 600_000, retentionBatchSize: 1000, retentionMaxRuntimeMs: 300_000 };
+    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000, ...retentionDefaults });
     expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
       poolMax: 5,
       statementTimeoutMs: 5_000,
       secretCacheTtlMs: 60_000,
+      ...retentionDefaults,
     });
+    expect(resolveStoreSettings({ retention: { interval: '1m', batchSize: 10, maxRuntime: '30s' } })).toMatchObject({
+      retentionIntervalMs: 60_000,
+      retentionBatchSize: 10,
+      retentionMaxRuntimeMs: 30_000,
+    });
+    expect(() => resolveStoreSettings({ retention: { batchSize: 0 } })).toThrow(/store.retention.batchSize/);
+    expect(() => resolveStoreSettings({ retention: { batchSize: 1.5 } })).toThrow(/store.retention.batchSize/);
+    expect(() => resolveStoreSettings({ retention: { interval: '0s' } })).toThrow(/store.retention.interval/);
+    expect(() => resolveStoreSettings({ retention: { maxRuntime: 'soon' as never } })).toThrow(/store.retention.maxRuntime/);
     expect(() => resolveStoreSettings({ pool: { max: 1 } })).toThrow(/store.pool.max/);
     expect(() => resolveStoreSettings({ statementTimeout: '5x' as never })).toThrow(/store.statementTimeout/);
   });

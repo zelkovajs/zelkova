@@ -22,6 +22,15 @@ export {
 } from './migrations.js';
 export type { ApplyResult } from './migrations.js';
 export { SECRETS_CHANNEL } from './secrets.js';
+export { RETENTION_LOCK, runRetention, startRetentionJob } from './retention.js';
+export type {
+  RetentionJob,
+  RetentionJobOptions,
+  RetentionResult,
+  RetentionRunOptions,
+  RetentionTargetEnd,
+  RetentionTargetResult,
+} from './retention.js';
 export { openCredentialSwap } from './credential-swap.js';
 export type {
   CredentialFailureStage,

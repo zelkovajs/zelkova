@@ -4,7 +4,8 @@ import type { AccountId } from '@zelkovajs/contracts';
 import type { Database } from './database.js';
 
 // The interfaces in this file are copied from SPECS.md, section "System store",
-// part "2. Public interface". `StoreContribution.upgrade` is the one addition.
+// part "2. Public interface". `StoreContribution.upgrade` and `RetentionTarget.idColumn`
+// are the two additions.
 
 export interface SystemStore {
   db: Kysely<Database>;
@@ -54,9 +55,7 @@ export interface MasterKeyProvider {
 export interface StoreContribution {
   module: string;                  // e.g. 'runtime'
   migrations: Migration[];
-  retention?: { table: string; column: 'purge_after';
-                /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
-                beforeDelete?: (ids: string[]) => Promise<void> }[];
+  retention?: RetentionTarget[];
   secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
   /**
    * The upgrade hook of the module. `zelkova migrate` calls it after it applies all
@@ -64,6 +63,19 @@ export interface StoreContribution {
    * no field, so this field is an addition.
    */
   upgrade?: (store: SystemStore) => Promise<void>;
+}
+
+/** A table that the retention job of the store clears of expired rows. */
+export interface RetentionTarget {
+  table: string;
+  column: 'purge_after';
+  /**
+   * The column that holds the ID of a row. The default is `id`. The spec names no
+   * such field, so this field is an addition.
+   */
+  idColumn?: string;
+  /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
+  beforeDelete?: (ids: string[]) => Promise<void>;
 }
 
 /**
