@@ -171,6 +171,8 @@ describe('console in the browser', () => {
     await page.goto(`/runs/${encodeURIComponent(id)}`);
     const status = page.locator('[data-run-status]');
     await expect.poll(() => status.getAttribute('data-run-status')).toBe('running');
+    // Issue 78: the text colour and the background change at the same moment.
+    expect(await status.evaluate((badge) => getComputedStyle(badge).transitionProperty)).toBe('box-shadow');
     // A reload would remove this mark.
     await page.evaluate("window.mark = 'same page'");
     // The long poll is open now. The change comes from the server, not from a poll timer.

@@ -74,9 +74,14 @@ const STATUS_VARIANTS: Record<RunStatus, BadgeVariant> = {
   cancelled: 'outline',
 };
 
+/**
+ * The badge changes its variant when the status changes. The shared badge fades its
+ * text colour, but not its background. During the fade the text can have low
+ * contrast, so this badge keeps only the transition of the focus ring.
+ */
 export function StatusBadge({ status }: { status: RunStatus }) {
   return (
-    <Badge variant={STATUS_VARIANTS[status]} data-run-status={status}>
+    <Badge variant={STATUS_VARIANTS[status]} data-run-status={status} className="transition-[box-shadow]">
       {statusLabel(status)}
     </Badge>
   );
