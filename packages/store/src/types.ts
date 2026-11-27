@@ -4,8 +4,8 @@ import type { AccountId } from '@zelkovajs/contracts';
 import type { Database } from './database.js';
 
 // The interfaces in this file are copied from SPECS.md, section "System store",
-// part "2. Public interface". `StoreContribution.upgrade` and `RetentionTarget.idColumn`
-// are the two additions.
+// part "2. Public interface". `StoreContribution.upgrade`, `RetentionTarget.idColumn` and
+// the second argument of `RetentionTarget.beforeDelete` are the additions.
 
 export interface SystemStore {
   db: Kysely<Database>;
@@ -74,8 +74,20 @@ export interface RetentionTarget {
    * such field, so this field is an addition.
    */
   idColumn?: string;
-  /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
-  beforeDelete?: (ids: string[]) => Promise<void>;
+  /**
+   * Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept.
+   * The spec gives the hook only the IDs. The second argument is an addition: a module
+   * contribution is a constant, so the hook gets the database from the job.
+   */
+  beforeDelete?: (ids: string[], context: RetentionHookContext) => Promise<void>;
+}
+
+/** What the retention job gives to the before-delete hook of a target. */
+export interface RetentionHookContext {
+  /** The database of the job. Each statement of the hook commits on its own. */
+  db: Kysely<Database>;
+  /** The time of the batch. The job deletes only the rows whose `purge_after` is before it. */
+  now: Date;
 }
 
 /**

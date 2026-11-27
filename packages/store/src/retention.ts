@@ -61,8 +61,8 @@ export interface RetentionRunOptions {
  * the rows with `purge_after` before now, in batches. Each batch commits on its own,
  * so an interrupted run keeps its deleted batches, and the next run continues.
  *
- * The job calls the `beforeDelete` hook of a target with the IDs of each batch. If the
- * hook throws, the job keeps the batch and goes to the next target. The next run tries
+ * The job calls the `beforeDelete` hook of a target with the IDs of each batch, the
+ * database and the time of the batch. If the hook throws, the job keeps the batch and goes to the next target. The next run tries
  * the batch again.
  *
  * The job never throws for a failed query. It writes a warning, and the next run continues.
@@ -101,9 +101,11 @@ export async function runRetention(options: RetentionRunOptions): Promise<Retent
           result.end = 'time';
           break;
         }
+        // The read, the hook and the delete of one batch use the same time.
+        const now = clock.now();
         let ids: unknown[];
         try {
-          ids = await expiredIds(options.db, target, clock.now(), options.batchSize);
+          ids = await expiredIds(options.db, target, now, options.batchSize);
         } catch (error) {
           result.end = 'failed';
           writeLine(out, 'store', 'warn', 'The retention job cannot read the expired rows. The next run continues.', {
@@ -116,7 +118,7 @@ export async function runRetention(options: RetentionRunOptions): Promise<Retent
         if (ids.length === 0) break;
         if (target.beforeDelete !== undefined) {
           try {
-            await target.beforeDelete(ids.map(String));
+            await target.beforeDelete(ids.map(String), { db: options.db, now });
           } catch (error) {
             result.end = 'hook_failed';
             writeLine(out, 'store', 'warn', 'The before-delete hook of a retention target failed. The job keeps the batch for the next run.', {
@@ -128,7 +130,7 @@ export async function runRetention(options: RetentionRunOptions): Promise<Retent
           }
         }
         try {
-          result.deleted += await deleteBatch(options.db, target, ids, clock.now());
+          result.deleted += await deleteBatch(options.db, target, ids, now);
           result.batches += 1;
         } catch (error) {
           result.end = 'failed';

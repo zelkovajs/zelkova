@@ -7,6 +7,8 @@ import { RETENTION_LOCK, runRetention, startRetentionJob, tryHoldAdvisoryLock } 
 import type { OpenSystemStore, RetentionResult, RetentionTarget, StoreContribution } from '../src/index.js';
 import { fakeLoggerContribution, newHarness, openMigrated } from './support/harness.js';
 
+type BeforeDelete = NonNullable<RetentionTarget['beforeDelete']>;
+
 // The `runs` target of the runtime arrives with issue #39. These tests use a test
 // table of runs and a child table of waits that goes by `on delete cascade`, as the
 // waits of a real run do.
@@ -20,7 +22,7 @@ const testRunsMigration = {
 };
 
 /** A contribution with a retention target for `test_runs`, and the given hook. */
-function runsContribution(beforeDelete?: (ids: string[]) => Promise<void>): StoreContribution {
+function runsContribution(beforeDelete?: BeforeDelete): StoreContribution {
   const target: RetentionTarget = { table: 'test_runs', column: 'purge_after', ...(beforeDelete ? { beforeDelete } : {}) };
   return { module: 'testruns', migrations: [testRunsMigration], retention: [target] };
 }
@@ -154,6 +156,21 @@ describe('retention job', () => {
     const second = await runRetention({ db: store.db, contributions: [contribution], batchSize: 1000, maxRuntimeMs: 300_000, out });
     expect(second.targets[0]).toMatchObject({ batches: 2, deleted: 1500, end: 'done' });
     expect(await countOf(store, 'test_runs')).toBe(0);
+  });
+
+  it('gives the hook the database and the time of the batch', async () => {
+    const clock = manualClock();
+    const seen: { ids: string[]; now: string; waits: number }[] = [];
+    const contribution = runsContribution(async (ids, { db, now }) => {
+      const { rows } = await sql<{ n: number }>`select count(*)::int as n from test_waits where run_id in (${sql.join(ids)})`.execute(db);
+      seen.push({ ids, now: now.toISOString(), waits: rows[0]!.n });
+    });
+    const store = await openWith(contribution);
+    await addRuns(store, 'old', 2, EXPIRED);
+
+    await runRetention({ db: store.db, contributions: [contribution], batchSize: 1000, maxRuntimeMs: 300_000, clock });
+
+    expect(seen).toEqual([{ ids: ['old1', 'old2'], now: clock.now().toISOString(), waits: 2 }]);
   });
 
   it('stops after store.retention.maxRuntime, and leaves the other targets for the next run', async () => {
