@@ -1,0 +1,508 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { parseDuration } from '@zelkovajs/contracts';
+import type { Clock, Permission } from '@zelkovajs/contracts';
+import { checkRoles, createAccess } from '@zelkovajs/access';
+import type { DeclaredPermissions, RunningAccess } from '@zelkovajs/access';
+import { CONSOLE_ROOT } from '@zelkovajs/console';
+import { createData, defineAdapters, defineContexts } from '@zelkovajs/data';
+import type { AdapterRegistry, ConfiguredAdapter, ContextRegistry } from '@zelkovajs/data';
+import { createIdentity } from '@zelkovajs/identity';
+import type { IdentityModule } from '@zelkovajs/identity';
+import { checkModels, createLlm, resolveLlmSettings } from '@zelkovajs/llm';
+import type { ConfiguredModel, RunningLlm } from '@zelkovajs/llm';
+import { createLogger } from '@zelkovajs/logger';
+import type { RunningLogger } from '@zelkovajs/logger';
+import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from '@zelkovajs/runtime';
+import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from '@zelkovajs/runtime';
+import { createServer } from '@zelkovajs/server';
+import type { RunningServer } from '@zelkovajs/server';
+import { openSystemStore, tryHoldAdvisoryLock } from '@zelkovajs/store';
+import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from '@zelkovajs/store';
+import { createTools, defineTools, mergeDeclared, runtimeTools } from '@zelkovajs/tools';
+import type { ToolRegistry } from '@zelkovajs/tools';
+
+import { moduleContributions, storeAccess } from './bootstrap.js';
+import type { StoreAccess } from './bootstrap.js';
+import { loadConfig } from './config.js';
+import type { Configuration, Environment } from './config.js';
+import { Container } from './container.js';
+import { ShutdownError, StartupError, problemsOf } from './errors.js';
+import { stopIfReading } from './inspect.js';
+import { instanceIdOf } from './instance-id.js';
+import { moduleOptionsOf } from './module.js';
+import type { Constructor } from './module.js';
+import { standardOutput, writeLine } from './output.js';
+import type { OutputLine } from './output.js';
+import { resolveSettingRefs } from './setting.js';
+
+// `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
+// and command line", part "2. Public interface". `config` is an addition.
+
+export interface ZelkovaApplication {
+  start(): Promise<void>;
+  /** Also runs on SIGTERM and SIGINT. */
+  stop(): Promise<void>;
+  /** ZELKOVA_APP_VERSION, else the project's package.json version. */
+  readonly version: string;
+  /** The configuration in effect. */
+  readonly config: Configuration;
+}
+
+/** What the executor of the runtime needs from the application. */
+export interface ExecutorDeps {
+  /** The ID of this instance. It stays the same across restarts. DBOS uses it as the executor ID. */
+  instanceId: string;
+  /** `ZELKOVA_DATABASE_URL`, or `null` when a test gives the connection. */
+  databaseUrl: string | null;
+  instantiate: NonNullable<RunExecutionOptions['instantiate']>;
+  tools: NonNullable<RunExecutionOptions['tools']>;
+  out: OutputLine;
+}
+
+/**
+ * The options of `Zelkova.create`. An application gives none of them. The CLI and the
+ * tests give the ones that they need.
+ */
+export interface CreateOptions {
+  /** The project root. The default is the current directory. */
+  cwd?: string;
+  /** The default is `process.env`. */
+  env?: Environment;
+  /** The values of a configuration file, in place of `zelkova.config.ts`. The testing module gives them. */
+  config?: Record<string, unknown>;
+  /** The store connection. The default connects to `ZELKOVA_DATABASE_URL`. A test gives an embedded PostgreSQL. */
+  connection?: StoreConnection;
+  /** The default reads the master key settings from the environment. */
+  masterKeyProvider?: MasterKeyProvider;
+  /** Makes the executor of the runtime. The default is the DBOS executor. A test gives `memoryExecutor`. */
+  executor?: (deps: ExecutorDeps) => ExecutorFactory;
+  /** The directory of the console files. The default is the console package. `null` serves no console. */
+  consoleRoot?: string | null;
+  /** The address that the web server binds. The default is `0.0.0.0`. */
+  host?: string;
+  /** The default is `true`: SIGTERM and SIGINT stop the application, and the process then exits. */
+  handleSignals?: boolean;
+  clock?: Clock;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+/** The modules of a running instance, for tests. */
+export interface RunningModules {
+  store: OpenSystemStore;
+  logger: RunningLogger;
+  identity: IdentityModule;
+  access: RunningAccess;
+  llm: RunningLlm | null;
+  runtime: RunningRuntime;
+  server: RunningServer;
+}
+
+/** A started application. `modules()` is for tests and for the commands of the CLI. */
+export interface StartedApplication extends ZelkovaApplication {
+  modules(): RunningModules | null;
+}
+
+interface Registries {
+  adapters: AdapterRegistry;
+  contexts: ContextRegistry;
+  tools: ToolRegistry;
+  workflows: WorkflowRegistry;
+  models: Readonly<Record<string, ConfiguredModel>>;
+  roles: Parameters<typeof checkRoles>[0];
+  container: Container;
+}
+
+export const Zelkova = {
+  /**
+   * Startup steps 1 to 3: it loads and validates the configuration, reads the
+   * application module, builds the registries and checks the roles.
+   * @throws {StartupError} with the exit code 2 and every problem that it found.
+   */
+  async create(appModule: Constructor | object, options: CreateOptions = {}): Promise<StartedApplication> {
+    stopIfReading(appModule);
+    const cwd = options.cwd ?? process.cwd();
+    const env = options.env ?? process.env;
+    const out = options.out ?? standardOutput;
+
+    // Step 1.
+    const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
+    const access = storeAccess(config, env, options);
+    const instanceId = instanceIdOf(cwd, env);
+
+    // Steps 2 and 3.
+    const registries = buildRegistries(appModule, config, out);
+    return createApplication({ options, config, access, registries, version: versionOf(cwd, env), instanceId, out, env });
+  },
+};
+
+/** Step 2 and step 3 of startup. All problems of both steps go out together. */
+function buildRegistries(appModule: Constructor | object, config: Configuration, out: OutputLine): Registries {
+  const options = moduleOptionsOf(appModule);
+  if (options === undefined) {
+    const name = (appModule as { name?: string }).name ?? 'anonymous';
+    throw new StartupError(2, [`The class ${name} has no @ZelkovaModule decorator.`]);
+  }
+  const problems: string[] = [];
+  const workflowClasses = options.workflows ?? [];
+  const providers = options.providers ?? [];
+  const contextClasses = options.contexts ?? [];
+  const roles = options.roles ?? {};
+
+  // `setting('app.*')` values in the config of each adapter and each model.
+  const read = (path: string): unknown => config.get(path);
+  const adapterInput: Record<string, ConfiguredAdapter> = {};
+  for (const [name, configured] of Object.entries(options.adapters ?? {})) {
+    adapterInput[name] = { ...configured, config: resolveSettingRefs(configured?.config, read, `The adapter "${name}"`, problems) };
+  }
+  const models: Record<string, ConfiguredModel> = {};
+  for (const [name, configured] of Object.entries(options.models ?? {})) {
+    models[name] = { ...configured, config: resolveSettingRefs(configured?.config, read, `The model "${name}"`, problems) as object };
+  }
+
+  const attempt = <T>(fn: () => T): T | null => {
+    try {
+      return fn();
+    } catch (error) {
+      problems.push(...problemsOf(error));
+      return null;
+    }
+  };
+  const adapters = attempt(() => defineAdapters(adapterInput));
+  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers] }));
+  const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts }));
+  const workflows = attempt(() =>
+    defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), out }),
+  );
+  // An application with no models starts with no LLM provider.
+  if (Object.keys(models).length > 0) problems.push(...checkModels(models, resolveLlmSettings(config.values.llm)));
+
+  const container = new Container({
+    workflows: workflowClasses,
+    providers,
+    contexts: contextClasses,
+    adapters: Object.values(adapterInput).map((a) => a?.adapter).filter((a) => a !== undefined),
+    hasModels: Object.keys(models).length > 0,
+  });
+  problems.push(...container.check());
+
+  // Step 3: the declared permissions, and the checks of access management on the roles.
+  // A tool declares the permissions of its operation, so the roles check can run
+  // without the tool registry. Without the contexts or the workflows, it cannot.
+  if (contexts !== null && workflows !== null) {
+    const parts = [workflows.declared(), contexts.declared(), modelPermissions(models)];
+    if (tools !== null) parts.push(tools.declared());
+    const declared = mergeDeclared(...parts);
+    problems.push(...checkRoles(roles, declared).problems);
+  }
+  if (problems.length > 0) throw new StartupError(2, problems);
+  return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, container };
+}
+
+/** `model:<name>` for each model. */
+function modelPermissions(models: Readonly<Record<string, ConfiguredModel>>): DeclaredPermissions {
+  const declared = new Map<Permission, string[]>();
+  for (const name of Object.keys(models)) declared.set(`model:${name}`, [`model:${name}`]);
+  return { all: () => declared };
+}
+
+/** ZELKOVA_APP_VERSION, else the version in the package.json of the project, else `0.0.0`. */
+function versionOf(cwd: string, env: Environment): string {
+  const fromEnv = env['ZELKOVA_APP_VERSION'];
+  if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
+  try {
+    const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as { version?: unknown };
+    if (typeof pkg.version === 'string') return pkg.version;
+  } catch {
+    // No package.json: the version stays unknown.
+  }
+  return '0.0.0';
+}
+
+interface ApplicationParts {
+  options: CreateOptions;
+  config: Configuration;
+  access: StoreAccess;
+  registries: Registries;
+  version: string;
+  /** `ZELKOVA_INSTANCE_ID`, else an ID from the host name and the project root. */
+  instanceId: string;
+  out: OutputLine;
+  env: Environment;
+}
+
+function createApplication(parts: ApplicationParts): StartedApplication {
+  const { options, config, access, registries, out, env } = parts;
+  const values = config.values;
+  const shutdownTimeoutMs = parseDuration(values.app.shutdownTimeout);
+  const clockOption = options.clock !== undefined ? { clock: options.clock } : {};
+  const quiet = { out };
+
+  let modules: RunningModules | null = null;
+  let state: 'created' | 'starting' | 'started' | 'stopping' | 'stopped' = 'created';
+  /** The close function of each started module, in start order. `stop` calls them in reverse. */
+  let stoppers: { name: string; stop: () => Promise<void> }[] = [];
+  let stopping: Promise<void> | null = null;
+  let removeSignals: (() => void) | null = null;
+
+  const contributions: StoreContribution[] = moduleContributions({
+    databaseUrl: access.databaseUrl,
+    bindings: registries.adapters.bindings(),
+    models: registries.models,
+  });
+
+  /** Stops each started module in reverse order. A failure of one module does not stop the others. */
+  const stopModules = async (): Promise<void> => {
+    const list = stoppers;
+    stoppers = [];
+    for (const { name, stop } of list.reverse()) {
+      try {
+        await stop();
+      } catch (error) {
+        writeLine(out, 'error', 'A module failed to stop.', { module: name, error: (error as Error).message });
+      }
+    }
+  };
+
+  const app: StartedApplication = {
+    version: parts.version,
+    config,
+    modules: () => modules,
+
+    async start() {
+      if (state !== 'created') throw new StartupError(4, ['The application started before. Create a new one.'], { exitCode: 1 });
+      state = 'starting';
+      let step = 4;
+      try {
+        // Step 4: the system store refuses pending migrations and unwraps the data keys.
+        const store = await openSystemStore({
+          connection: access.connection,
+          masterKeyProvider: access.masterKeyProvider,
+          contributions,
+          settings: values.store,
+          nodeEnv: env['NODE_ENV'],
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'store', stop: () => store.close() });
+        const instanceLock = await holdInstanceLock(store, parts.instanceId);
+        stoppers.push({ name: 'instance lock', stop: () => instanceLock.release() });
+
+        // Step 5: the logger, then identity.
+        step = 5;
+        const logger = createLogger({ store, settings: values.logs, ...clockOption, ...quiet });
+        store.attachLogger(logger);
+        // The spec flushes the logger after the runtime stops and before the adapters close.
+        let loggerClosed = false;
+        const closeLogger = async (): Promise<void> => {
+          if (loggerClosed) return;
+          loggerClosed = true;
+          await logger.close();
+        };
+        stoppers.push({ name: 'logger', stop: closeLogger });
+        const identity = await createIdentity({
+          store,
+          logger,
+          settings: { ...values.identity, publicUrl: values.server.publicUrl },
+          ...clockOption,
+        });
+
+        // Step 6: access management opens the data adapters. Then the LLM provider opens the model adapters.
+        step = 6;
+        const accessModule = await createAccess({
+          roles: registries.roles,
+          declared: mergeDeclared(
+            registries.workflows.declared(),
+            registries.contexts.declared(),
+            registries.tools.declared(),
+            modelPermissions(registries.models),
+          ),
+          identity: identity.roles,
+          logger,
+          secrets: store.secrets,
+          bindings: registries.adapters.bindings(),
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'access', stop: () => accessModule.close() });
+        let llm: RunningLlm | null = null;
+        if (Object.keys(registries.models).length > 0) {
+          const started = await createLlm({
+            models: registries.models,
+            settings: values.llm,
+            hooks: runHooks,
+            secrets: store.secrets,
+            logger,
+            ...clockOption,
+            ...quiet,
+          });
+          llm = started;
+          stoppers.push({ name: 'llm', stop: () => started.close() });
+          registries.container.provideLlm(() => started.client());
+        }
+
+        // Step 7: the data contexts, the tools and the runtime with its executor.
+        // The scheduler and the chat session manager arrive in milestone 4.
+        step = 7;
+        const data = createData({ contexts: registries.contexts, access: accessModule });
+        const tools = createTools({
+          tools: registries.tools,
+          data,
+          access: accessModule,
+          hooks: runHooks,
+          logger,
+          settings: values.tools,
+          ...clockOption,
+        });
+        const deps: ExecutorDeps = {
+          instanceId: parts.instanceId,
+          databaseUrl: access.databaseUrl,
+          instantiate: (workflow) => registries.container.get(workflow.target as unknown as Constructor<WorkflowInstance>),
+          tools: runtimeTools(tools),
+          out,
+        };
+        const executor = options.executor !== undefined ? options.executor(deps) : defaultExecutor(deps);
+        const runtime = await createRuntime({
+          store,
+          connection: access.connection,
+          logger,
+          access: accessModule,
+          workflows: registries.workflows,
+          executor,
+          settings: { ...values.runtime, ...values.router },
+          ...clockOption,
+          ...quiet,
+        });
+        // The runtime hands back its runs. Then the logger flushes, before the adapters close.
+        stoppers.push({
+          name: 'runtime',
+          stop: async () => {
+            await runtime.close();
+            await closeLogger();
+          },
+        });
+
+        // Step 8: the entry points. `/readyz` answers 200 only from now.
+        step = 8;
+        const consoleRoot = options.consoleRoot === undefined ? CONSOLE_ROOT : options.consoleRoot;
+        const server = createServer({
+          identity,
+          access: accessModule,
+          router: runtime.router,
+          runs: runtime.runs,
+          store,
+          settings: values.server,
+          contributions,
+          ...(consoleRoot !== null ? { consoleRoot } : {}),
+          ...(options.host !== undefined ? { host: options.host } : {}),
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'server', stop: () => server.close() });
+        await server.listen();
+
+        modules = { store, logger, identity, access: accessModule, llm, runtime, server };
+        state = 'started';
+        if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
+        writeLine(out, 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
+      } catch (error) {
+        await stopModules();
+        state = 'stopped';
+        if (error instanceof StartupError) throw error;
+        throw new StartupError(step, problemsOf(error), { cause: error, exitCode: 1 });
+      }
+    },
+
+    stop() {
+      if (stopping !== null) return stopping;
+      if (state === 'created' || state === 'stopped') {
+        state = 'stopped';
+        return Promise.resolve();
+      }
+      state = 'stopping';
+      removeSignals?.();
+      stopping = (async () => {
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), shutdownTimeoutMs);
+          timer.unref();
+        });
+        const result = await Promise.race([stopModules().then(() => 'done' as const), timeout]);
+        clearTimeout(timer);
+        state = 'stopped';
+        modules = null;
+        if (result === 'timeout') {
+          throw new ShutdownError(`The shutdown took longer than app.shutdownTimeout (${values.app.shutdownTimeout}).`);
+        }
+      })();
+      return stopping;
+    },
+  };
+  return app;
+}
+
+/**
+ * Step 4: takes the session advisory lock `zelkova.instance.<instance id>`. The lock
+ * stays while the instance runs, so a second instance with the same ID cannot start.
+ * @throws {StartupError} with the exit code 2 if a different instance holds the lock.
+ */
+async function holdInstanceLock(store: OpenSystemStore, instanceId: string): Promise<HeldLock> {
+  const lock = await tryHoldAdvisoryLock(store.db, `zelkova.instance.${instanceId}`);
+  if (lock !== null) return lock;
+  throw new StartupError(
+    4,
+    [
+      `A different instance runs with the instance ID "${instanceId}". ` +
+        'Give each instance its own ZELKOVA_INSTANCE_ID, or stop the other instance.',
+    ],
+    { exitCode: 2 },
+  );
+}
+
+function defaultExecutor(deps: ExecutorDeps): ExecutorFactory {
+  if (deps.databaseUrl === null) {
+    throw new StartupError(7, ['The DBOS executor needs ZELKOVA_DATABASE_URL. A test that gives a connection must also give an executor.'], {
+      exitCode: 1,
+    });
+  }
+  return dbosExecutor({
+    instanceId: deps.instanceId,
+    databaseUrl: deps.databaseUrl,
+    instantiate: deps.instantiate,
+    tools: deps.tools,
+    out: deps.out,
+  });
+}
+
+/**
+ * On the first SIGTERM or SIGINT, the application stops, and the process exits with
+ * the code 0, or 1 if the shutdown failed or took too long. A second signal exits at once.
+ */
+function handleSignals(app: ZelkovaApplication, out: OutputLine): () => void {
+  let received = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (received) {
+      writeLine(out, 'warn', 'A second signal arrived. The process exits now.', { signal });
+      process.exit(1);
+    }
+    received = true;
+    writeLine(out, 'info', 'Zelkova stops.', { signal });
+    app.stop().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        writeLine(out, 'error', (error as Error).message);
+        process.exit(1);
+      },
+    );
+  };
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  return () => {
+    // The handler stays for the second signal while the shutdown runs.
+    if (received) return;
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  };
+}

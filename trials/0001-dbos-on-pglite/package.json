@@ -1,0 +1,19 @@
+{
+  "name": "trial-0001-dbos-on-pglite",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trial": "node trial.mjs",
+    "trial:limits": "POOL_SIZE=1 USE_LISTEN_NOTIFY=false BYPASS_BACKGROUND_LOCK=true node trial.mjs",
+    "inprocess": "node inprocess.mjs",
+    "inprocess:limits": "POOL_SIZE=1 USE_LISTEN_NOTIFY=false BYPASS_BACKGROUND_LOCK=true node inprocess.mjs"
+  },
+  "dependencies": {
+    "@dbos-inc/dbos-sdk": "5.7.0",
+    "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite-socket": "0.3.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

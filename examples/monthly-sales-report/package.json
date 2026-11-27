@@ -1,0 +1,24 @@
+{
+  "name": "monthly-sales-report",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The example project of milestone 1: the monthly-sales-report workflow over a PostgreSQL table of sales.",
+  "type": "module",
+  "scripts": {
+    "dev": "zelkova dev",
+    "migrate": "zelkova migrate",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/adapter-postgres": "workspace:*",
+    "@zelkovajs/core": "workspace:*",
+    "@zelkovajs/model-anthropic": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/cli": "workspace:*",
+    "@zelkovajs/testing": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

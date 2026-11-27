@@ -1,0 +1,13 @@
+packages:
+  - packages/*
+  - examples/*
+minimumReleaseAgeExclude:
+  - '@types/node@26.6.11'
+  - '@vitest/mocker@5.1.2'
+  - '@vitest/spy@5.1.2'
+  - vitest@5.1.2
+
+# pnpm runs no dependency build scripts unless this list allows them.
+# @swc/core checks for its native binary after install.
+allowBuilds:
+  '@swc/core': true

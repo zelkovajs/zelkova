@@ -1,0 +1,123 @@
+---
+title: System store
+sources:
+  - packages/store/src/
+  - SPECS.md  # section "System store"
+---
+
+# System store
+
+```mermaid
+flowchart TB
+    modules["Each part of the core"]
+    subgraph store["System store"]
+        db["Database access and transactions"]
+        mig["Schema migrations"]
+        crypto["Encryption"]
+        secrets["Secret store"]
+        keyring["Data keys in memory"]
+    end
+    mk["Master key provider"]
+    pg[("PostgreSQL")]
+
+    modules --> db
+    modules --> crypto
+    modules --> secrets
+    modules -->|"migrations, at migrate time"| mig
+    secrets --> crypto
+    crypto --> keyring
+    keyring -->|"unwrap at startup"| mk
+    db --> pg
+    mig --> pg
+    secrets --> pg
+```
+
+## Abstract
+
+The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part, encrypts sensitive values, and keeps the secrets. A master key, which stays outside the database, protects each data key.
+
+## Introduction
+
+Zelkova keeps connection credentials, run inputs, run results and log data. A copy of the database or of a backup must not show these values. So the store encrypts each sensitive value with a data key. The master key wraps each data key, and the master key stays in a separate key store.
+
+Each part of the core owns its own tables. The store does not know these tables. Each part gives the store a contribution: its migrations, its secret references and its upgrade hook.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
+- [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
+- [Identity](../identity/README.md) — keeps its sign-in secret in the secret store.
+- [Access management](../access-management/README.md) — reads the connection credentials from the secret store.
+- [Web server](../web-server/README.md) — serves the secret endpoints and the readiness check.
+
+## Description
+
+### Schema migrations
+
+Each migration has an ID that starts with a time stamp, so the IDs sort in apply order. A migration has no "down" step. A fix is a new migration.
+
+A migration has one of two forms. A SQL migration holds a list of SQL statements, and its checksum is the SHA-256 of that list. A code migration holds an `up` function and a `version` string, and its checksum is the SHA-256 of the version. The compiled text of a function is never part of a checksum, because a different compiler or target changes that text.
+
+```mermaid
+sequenceDiagram
+    participant Op as Operator
+    participant M as Migrate command
+    participant PG as PostgreSQL
+    Op->>M: run migrate
+    M->>PG: take the migrate advisory lock
+    M->>PG: compare the checksums of applied migrations
+    loop each new migration
+        M->>PG: apply it in its own transaction
+    end
+    M->>M: run the upgrade hook of each part
+    M->>PG: release the lock
+```
+
+If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
+
+### Startup of the store
+
+The store opens in four steps.
+
+1. It refuses the test master key provider in production. This check runs before the store opens a connection.
+2. It waits up to 30 seconds for PostgreSQL.
+3. It refuses to start if the database lacks a migration of the code.
+4. It unwraps each data key into memory. If no data key exists, it creates the first one.
+
+### Encryption
+
+The store encrypts each value with AES-256-GCM and the current data key. The blob binds the value to its row: the table, the column and the row ID. So a blob that someone copies to a different row or column fails to decrypt.
+
+```
+ ┌─────────┬──────────────┬────────────┬───────┬────────────┬─────────┐
+ │ version │ key ID length│ key ID     │ nonce │ ciphertext │ GCM tag │
+ └─────────┴──────────────┴────────────┴───────┴────────────┴─────────┘
+             additional data: table | column | row ID
+```
+
+Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone.
+
+### Secrets
+
+The secret store keeps named secrets of four kinds: connection, model, adapter and internal. It encrypts each value, and it never returns a value through an API. Only the part that needs a value reads it.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Stored: put (writes an admin log entry)
+    Stored --> Stored: put again (replaces the value)
+    Stored --> [*]: delete (refused while a part uses it)
+```
+
+- Each change sends a database notification. Each instance then removes the name from its cache.
+- The cache keeps a value for 60 seconds by default.
+- If the listener of the notifications loses its connection, the cache turns off until the listener returns.
+- The list of secrets shows the parts that use each secret, from the secret references of each contribution.
+
+### Health
+
+The health check reports three facts: the database answers, the master key is ready, and the listener of the secret notifications has its connection.
+
+## Conclusion
+
+The system store gives each part of the core one database, one encryption and one secret store. Each part brings its own tables through a contribution. Read [Logger](../logger/README.md) next, because the logger is the first part that builds on the store.

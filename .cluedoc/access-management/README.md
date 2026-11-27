@@ -1,0 +1,131 @@
+---
+title: Access management
+sources:
+  - packages/access/src/
+  - packages/contracts/src/permissions.ts
+  - SPECS.md  # section "Access management"
+---
+
+# Access management
+
+```mermaid
+flowchart LR
+    caller["Caller"]
+    subgraph access["Access management"]
+        eff["Effective permissions, cached in a scope"]
+        req["Require: check, or deny and log"]
+        op["Operation: check, then give the declared adapters"]
+    end
+    identity["Identity: status and roles"]
+    rolesfile["Roles file"]
+    adapters["Outbound adapters"]
+    secrets["Secret store: connection credentials"]
+
+    caller --> req --> eff
+    caller --> op --> req
+    eff --> identity
+    eff --> rolesfile
+    op --> adapters
+    secrets -->|"at startup"| adapters
+```
+
+## Abstract
+
+Access management decides what each caller may do. It turns the roles of an account into effective permissions, and it refuses a caller that lacks a permission. It also holds each outbound adapter, and it gives an operation only the adapters that its data context declares.
+
+## Introduction
+
+In Zelkova, the server is the only part with authority over data. A workflow or a model reaches data only through a declared operation, and access management stands in front of each operation. So one part of the core makes each permission decision, and it logs each denial.
+
+The roles file of the application defines the application roles. Identity stores which roles each account holds. Access management joins the two.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Core contracts](../core-contracts/README.md) — defines the permission, the caller and the permission check.
+- [Identity](../identity/README.md) — gives the status, the system role and the application roles of each account.
+- [Logger](../logger/README.md) — records each denial as an access denial entry.
+- [System store](../system-store/README.md) — keeps the connection credentials of the adapters.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — defines the operations, the data clients and the adapters that access management checks and opens.
+- [Workflow runs](../workflow-runs/README.md) — checks the permissions of a workflow before it admits a run.
+- [Web server](../web-server/README.md) — opens one permission scope for each request.
+
+## Description
+
+### Roles and permissions
+
+A role grants a list of permissions. Zelkova has two kinds of role.
+
+| Kind | Roles | Grants |
+| --- | --- | --- |
+| system role | owner, admin, member | the built-in administrative permissions |
+| application role | names from the roles file | application permissions only |
+
+An admin gets the administrative permissions for accounts, roles, schedules, adapters, models, secrets, all runs and logs. An owner gets these permissions and also the permission to manage admins. A member gets no administrative permission. Only a system role grants a permission in the administrative namespace.
+
+### Startup checks
+
+Access management checks the roles file at startup. It reports each problem that it finds, not only the first.
+
+1. Each role name is valid and is not a system role name. Each grant is a valid permission outside the administrative namespace.
+2. Each granted permission has a declaration in a workflow, tool, operation or model. This check finds typos.
+3. At least one role grants each declared permission. A model permission without a role is only a warning.
+4. If an account holds a role that the roles file does not define, access management logs a warning and ignores the role.
+5. Each adapter reads its credential and opens. If this step fails, the adapter is unavailable, but the instance still starts.
+
+If check 1, 2 or 3 fails, the instance does not start.
+
+### Effective permissions
+
+```mermaid
+flowchart TB
+    start["Caller"] --> active{"Account active?"}
+    active -->|"no"| none["No permissions"]
+    active -->|"yes"| union["System role grants + application role grants"]
+    union --> via{"Came through a session?"}
+    via -->|"no"| strip["Remove the administrative permissions"]
+    via -->|"yes"| grant
+    strip --> grant{"Has a grant scope?"}
+    grant -->|"yes"| narrow["Keep only the permissions in the scope"]
+    grant -->|"no"| result["Effective permissions"]
+    narrow --> result
+```
+
+Access management caches the result inside a scope. An entry point opens one scope for each request, and the runtime opens one scope for each run execution. So a role change applies from the next request or the next execution, never in the middle of one. A permission check outside a scope is a bug, and it fails with an internal error.
+
+### Administration needs a session
+
+An administrative permission applies only to a person who signed in with a session. A client grant, an adapter, a service credential or a schedule never carries it, even for an owner. If a caller lacks such a permission only because it has no session, the denial gives the reason "session required".
+
+### Denials
+
+When a caller lacks a permission, access management does two things.
+
+1. It writes an access denial entry. The entry names the caller, the missing permissions and the attempted action.
+2. It throws "permission denied" with the list of missing permissions.
+
+### Operations and adapters
+
+An operation belongs to a data context. The context declares the adapters that it uses.
+
+```mermaid
+sequenceDiagram
+    participant Op as Operation
+    participant A as Access management
+    participant D as Data client
+    Op->>A: run the operation for the caller
+    A->>A: require the permissions of the operation
+    A->>A: check that each declared adapter is available
+    A->>Op: call the body with the declared adapters only
+    Op->>D: query
+    D->>A: find the adapters of the current operation
+    D-->>Op: result
+```
+
+A data client holds no adapter. Each call finds the adapter set of the current operation. If the call comes from outside an operation, or after the operation ended, it fails. If the operation asks for an adapter that its context did not declare, it fails too.
+
+The credentials stay inside access management. They leave only as the argument that opens an adapter. The rotation of a connection credential at run time arrives in a later milestone. The permission check for the answer to a wait also arrives later.
+
+## Conclusion
+
+Access management makes each permission decision in one place, and it keeps the adapters out of reach of workflow code. Read [Workflow runs](../workflow-runs/README.md) next to see the first check that a request meets.

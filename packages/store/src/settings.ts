@@ -1,0 +1,127 @@
+import { ZelkovaError, parseDuration } from '@zelkovajs/contracts';
+import type { Duration } from '@zelkovajs/contracts';
+
+import { envMasterKeyProvider } from './master-key.js';
+import type { MasterKeyProvider } from './types.js';
+
+/**
+ * The `store` section of `zelkova.config.ts`. The retention settings and
+ * `store.dataKeyRotation` belong to a later milestone, so this version does not read them.
+ */
+export interface StoreSettingsInput {
+  pool?: { max?: number };
+  statementTimeout?: Duration;
+  secretCacheTtl?: Duration;
+}
+
+/** The `store` settings after `resolveStoreSettings` parsed them. */
+export interface StoreSettings {
+  poolMax: number;
+  statementTimeoutMs: number;
+  secretCacheTtlMs: number;
+}
+
+export const STORE_SETTING_DEFAULTS = {
+  pool: { max: 20 },
+  statementTimeout: '30s',
+  secretCacheTtl: '60s',
+} as const satisfies StoreSettingsInput;
+
+/**
+ * Applies the defaults and parses the durations.
+ * @throws {ZelkovaError} with the code `invalid_input` if a value is not valid.
+ */
+export function resolveStoreSettings(input: StoreSettingsInput = {}): StoreSettings {
+  const poolMax = input.pool?.max ?? STORE_SETTING_DEFAULTS.pool.max;
+  // `zelkova migrate` holds one connection for the lock while the upgrade hooks use a second one.
+  if (!Number.isInteger(poolMax) || poolMax < 2) {
+    throw new ZelkovaError('invalid_input', 'The setting store.pool.max must be a whole number of 2 or more.', {
+      setting: 'store.pool.max',
+    });
+  }
+  return {
+    poolMax,
+    statementTimeoutMs: parseSetting('store.statementTimeout', input.statementTimeout ?? STORE_SETTING_DEFAULTS.statementTimeout),
+    secretCacheTtlMs: parseSetting('store.secretCacheTtl', input.secretCacheTtl ?? STORE_SETTING_DEFAULTS.secretCacheTtl),
+  };
+}
+
+function parseSetting(setting: string, value: string): number {
+  try {
+    return parseDuration(value);
+  } catch (error) {
+    throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${(error as Error).message}`, { setting });
+  }
+}
+
+/** The bootstrap settings that the store reads from the environment. */
+export interface StoreEnvironment {
+  databaseUrl: string;
+  masterKeyProvider: MasterKeyProvider;
+}
+
+const PROVIDERS_OF_LATER_MILESTONES = new Set(['aws-kms', 'gcp-kms', 'vault-transit']);
+
+/**
+ * Refuses the `env` master key provider when `NODE_ENV` is `production`.
+ * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
+ */
+export function assertMasterKeyProviderAllowed(providerId: string, nodeEnv: string | undefined): void {
+  if (providerId === 'env' && nodeEnv === 'production') {
+    throw new ZelkovaError(
+      'invalid_input',
+      'ZELKOVA_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production". ' +
+        'The env provider keeps the master key beside the database. Use a key service in production.',
+      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+    );
+  }
+}
+
+/**
+ * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment.
+ * The function connects to nothing.
+ * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
+ */
+export function readStoreEnvironment(env: Readonly<Record<string, string | undefined>> = process.env): StoreEnvironment {
+  const databaseUrl = env['ZELKOVA_DATABASE_URL'];
+  if (databaseUrl === undefined || databaseUrl === '') {
+    throw missing('ZELKOVA_DATABASE_URL');
+  }
+  const providerId = env['ZELKOVA_MASTER_KEY_PROVIDER'] || 'env';
+  assertMasterKeyProviderAllowed(providerId, env['NODE_ENV']);
+  if (PROVIDERS_OF_LATER_MILESTONES.has(providerId)) {
+    throw new ZelkovaError(
+      'invalid_input',
+      `ZELKOVA_MASTER_KEY_PROVIDER "${providerId}" is not available in this version of Zelkova.`,
+      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+    );
+  }
+  if (providerId !== 'env') {
+    throw new ZelkovaError(
+      'invalid_input',
+      `ZELKOVA_MASTER_KEY_PROVIDER "${providerId}" is not known. Use env, aws-kms, gcp-kms or vault-transit.`,
+      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+    );
+  }
+  const encoded = env['ZELKOVA_MASTER_KEY'];
+  if (encoded === undefined || encoded === '') {
+    throw missing('ZELKOVA_MASTER_KEY');
+  }
+  return { databaseUrl, masterKeyProvider: envMasterKeyProvider(decodeMasterKey(encoded)) };
+}
+
+/** Decodes a Base64 master key of 32 bytes. */
+function decodeMasterKey(encoded: string): Buffer {
+  const key = Buffer.from(encoded, 'base64');
+  const canonical = key.toString('base64');
+  if (key.length !== 32 || canonical.replace(/=+$/, '') !== encoded.trim().replace(/=+$/, '')) {
+    throw new ZelkovaError('invalid_input', 'ZELKOVA_MASTER_KEY must be 32 bytes in Base64.', {
+      setting: 'ZELKOVA_MASTER_KEY',
+    });
+  }
+  return key;
+}
+
+function missing(setting: string): ZelkovaError {
+  return new ZelkovaError('invalid_input', `The environment variable ${setting} is not set.`, { setting });
+}

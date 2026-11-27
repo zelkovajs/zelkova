@@ -1,0 +1,47 @@
+{
+  "name": "@zelkovajs/store",
+  "version": "0.1.0",
+  "description": "The system store of Zelkova: the PostgreSQL connection, migrations, encryption and stored secrets.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/store"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/store#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/contracts": "workspace:*",
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
+    "ulid": "3.0.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@types/pg": "8.23.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

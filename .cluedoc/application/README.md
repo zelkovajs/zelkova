@@ -1,0 +1,125 @@
+---
+title: Application and command line
+sources:
+  - packages/core/src/
+  - packages/cli/src/
+  - SPECS.md  # section "Application, configuration, and command line"
+---
+
+# Application and command line
+
+```mermaid
+flowchart TB
+    subgraph create["Create: steps 1 to 3, exit code 2 on a problem"]
+        s1["1. Load and validate the configuration"]
+        s2["2. Read the application module, build the registries, check the injection"]
+        s3["3. Collect the declared permissions, check the roles"]
+    end
+    subgraph start["Start: steps 4 to 8, exit code 1 on a problem"]
+        s4["4. Open the system store, lock the instance ID"]
+        s5["5. Logger, then identity"]
+        s6["6. Access management and data adapters, then the LLM provider"]
+        s7["7. Data contexts, tools, runtime and executor"]
+        s8["8. Web server: /readyz answers 200"]
+    end
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
+```
+
+## Abstract
+
+The application module turns the project of a developer into a running Zelkova instance. It loads the configuration, reads one decorated module class that lists the workflows, tools, roles, contexts, adapters and models, and starts each part of the core in a fixed order. The `zelkova` command runs the instance and its upkeep.
+
+## Introduction
+
+Each part of the core has its own startup checks and its own settings. Without one place that wires them, each project would repeat the same startup code, and a mistake in the order would open an adapter before the store refuses an old database. The application module holds no rules of its own. It decides the order, it gives each part the registrations that the part needs, and it reports all problems of one startup together.
+
+The same module class serves each environment. A value that changes between environments, such as the host of a database, comes from the configuration at startup.
+
+## Related Work
+
+- [Zelkova](../README.md) — the root paper and the layers of the core.
+- [System store](../system-store/README.md) — the migrations that the migrate command applies, and the startup checks of step 4.
+- [Logger](../logger/README.md) — the logger that flushes at shutdown, after the runtime stops.
+- [Identity](../identity/README.md) — the first owner that the command line creates.
+- [Access management](../access-management/README.md) — the roles check of step 3 and the data adapters of step 6.
+- [Workflow runs](../workflow-runs/README.md) — the runtime and the executor of step 7.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the registries of step 2.
+- [LLM provider](../llm-provider/README.md) — the model adapters of step 6.
+- [Web server](../web-server/README.md) — the entry point of step 8.
+- [Testing module](../testing-module/README.md) — starts the application inside a test, with configuration values in place of the file.
+
+## Description
+
+### Configuration
+
+The configuration comes from three layers. A later layer wins over an earlier one:
+
+```
+ 1. module defaults      each module's Configuration table
+ 2. configuration file   zelkova.config.ts, or the file that ZELKOVA_CONFIG names
+ 3. variables            ZELKOVA__RUNTIME__MAX_RUNNING  ->  runtime.maxRunning
+```
+
+The testing module can give the values of layer 2 directly. The application then reads no configuration file.
+
+The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
+
+The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store. Any other value stops startup, and the error does not show the value.
+
+The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. The [workflow runs](../workflow-runs/README.md) paper states the reason.
+
+The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open.
+
+### Settings in the application module
+
+The configuration of an adapter or a model can hold a setting reference to a value under the application section. At step 2, the application module replaces each reference with its value. If the configuration does not set the value, startup stops and names the adapter or the model. Thus one module class connects to a different host in each environment.
+
+### Dependency injection
+
+The container makes one instance of each workflow and each provider. It reads the type of each constructor parameter from the decorator metadata of the compiler.
+
+| Class | May inject |
+| --- | --- |
+| Workflow | the LLM client, providers |
+| Provider | other providers |
+| Data context | adapter clients, through the data module |
+
+At step 2, the container checks each class without an instance. A class that asks for a dependency outside its row stops startup, and the error names the class and the dependency. A class with constructor parameters but no metadata stops startup with the compiler settings to turn on. A circle of providers stops startup and shows the circle.
+
+### Startup and shutdown
+
+The hero diagram shows the eight startup steps. A problem in steps 1 to 3 gives the exit code 2, because the configuration or the application is not valid. A problem in a later step gives the exit code 1. If the database lacks a migration, startup stops at step 4, before any adapter opens. A held lock on the instance ID is the one exception to the exit codes: it also stops startup at step 4, but with the exit code 2.
+
+Shutdown runs in the reverse order, inside the shutdown timeout of the application:
+
+```mermaid
+flowchart LR
+    a["Web server stops new requests"] --> b["Runtime hands back its runs"]
+    b --> c["Logger flushes"]
+    c --> d["Model and data adapters close"]
+    d --> f["Lock on the instance ID releases"]
+    f --> e["Store closes"]
+```
+
+The first stop signal starts the shutdown. A second signal ends the process at once. If the shutdown takes longer than the timeout, the process exits with the code 1.
+
+### The command line
+
+| Command | Does |
+| --- | --- |
+| start | Imports the built entry file, which creates and starts the application |
+| dev | Prepares a development database, then compiles and runs the source, and restarts it after each change |
+| migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
+| accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
+
+The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
+
+The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
+
+### Tests
+
+The tests start the application on an embedded PostgreSQL with the in-memory engine of the runtime, because the durable engine does not run on that database. A manual check ran the dev command and the start command on a PostgreSQL server with the durable engine.
+
+## Conclusion
+
+The application module is the one place that knows the order of the core. Read the [system store](../system-store/README.md) for the migrations and step 4, and the [workflow runs](../workflow-runs/README.md) for the executor that step 7 starts.

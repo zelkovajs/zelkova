@@ -423,6 +423,13 @@ several minutes.
 A workflow on `main` or on a `v*` tag can deploy or publish the release. If a deploy
 fails, tell the user. Do not move or delete a pushed tag without the user's approval.
 
+The tag push starts `.github/workflows/release.yml`. That workflow packs the packages
+and stages them on npm. `docs/releasing.md` states the steps after the tag push.
+
+- Do not approve a staged version on npm. Only the user approves it, with 2FA.
+- If the `Pack` job or the `Stage on npm` job fails, tell the user. Do not publish
+  from your own computer.
+
 ### Hotfix
 
 A hotfix repairs `main` before the next normal release.
@@ -506,3 +513,9 @@ Give the ruleset these settings:
 - Allow the squash method and the merge-commit method.
 - Do not require an up-to-date branch. After each release, `main` holds a merge
   commit that `staging` lacks.
+
+<!-- cluedoc:start -->
+## Documentation (Cluedoc)
+
+This repository keeps human-readable, visual "papers" under `.cluedoc/`, one per feature. After finishing a set of code changes, use the **cluedoc** skill to update every affected paper — parent, self, and children — so the docs stay in sync with the code. When answering questions about how the system works, consult these papers and append a short Reading Guide.
+<!-- cluedoc:end -->

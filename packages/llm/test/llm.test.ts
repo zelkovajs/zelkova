@@ -1,0 +1,617 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { ZelkovaError } from '@zelkovajs/contracts';
+import type { Clock, RunId } from '@zelkovajs/contracts';
+import { Workflow, runHooks } from '@zelkovajs/runtime';
+import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '@zelkovajs/runtime';
+
+// The testing module (issue #23) will own these helpers. Until then, the LLM tests
+// read them from the runtime and logger tests.
+import { manualClock } from '../../logger/test/support/clock.js';
+import type { ManualClock } from '../../logger/test/support/clock.js';
+import { newHarness, request, sessionCaller } from '../../runtime/test/support/harness.js';
+import type { Harness, HarnessOptions } from '../../runtime/test/support/harness.js';
+import {
+  LlmClient,
+  ModelAdapterKind,
+  RETRY_AFTER_MAX_MS,
+  checkModels,
+  costOf,
+  createLlm,
+  llmContribution,
+  resolveLlmSettings,
+  retryDelayMs,
+} from '../src/index.js';
+import type {
+  AdapterCallContext,
+  ConfigurableModel,
+  ConfiguredModel,
+  LlmSettingsInput,
+  ModelConfig,
+  ModelRequest,
+  ModelResponse,
+  RunningLlm,
+} from '../src/index.js';
+
+/** One scripted reply: a response, an error, or a call that never ends. */
+type ScriptedReply = { text: string } | { toolCall: string } | { error: ZelkovaError } | 'hang';
+
+interface ScriptedConfig extends ModelConfig {
+  replies: ScriptedReply[];
+  structuredOutput?: boolean;
+  calls: Array<{ request: ModelRequest; at: number; key: string }>;
+  clock?: Clock;
+  opened?: Array<string | null>;
+  failOpen?: boolean;
+}
+
+/** A model adapter that returns its replies in order and records each call. */
+@ModelAdapterKind({ kind: 'scripted' })
+class ScriptedModel {
+  declare static configure: ConfigurableModel<ScriptedConfig>['configure'];
+
+  readonly capabilities;
+
+  constructor(readonly config: ScriptedConfig) {
+    this.capabilities = { tools: false, structuredOutput: config.structuredOutput ?? false, contextTokens: 100_000 };
+  }
+
+  async open(credential: string | null): Promise<void> {
+    if (this.config.failOpen === true) throw new Error('The vendor refused the key.');
+    (this.config.opened ??= []).push(credential);
+  }
+
+  async close(): Promise<void> {}
+
+  async complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse> {
+    this.config.calls.push({ request: structuredClone(request), at: this.config.clock?.now().getTime() ?? Date.now(), key: ctx.idempotencyKey });
+    const reply = this.config.replies.shift();
+    if (reply === undefined) throw new Error('The script has no more replies.');
+    if (reply === 'hang') return new Promise(() => {});
+    if ('error' in reply) throw reply.error;
+    const usage = { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
+    if ('toolCall' in reply) {
+      return { content: [{ type: 'tool_call', id: 'call-1', name: reply.toolCall, input: {} }], stopReason: 'tool_calls', usage };
+    }
+    return { content: [{ type: 'text', text: reply.text }], stopReason: 'end', usage };
+  }
+}
+
+/** A class that `@ModelAdapterKind` did not decorate. */
+class PlainModel extends ScriptedModel {}
+
+function scripted(replies: ScriptedReply[], extra: Partial<ScriptedConfig> = {}): ScriptedConfig {
+  return { replies, calls: [], ...extra };
+}
+
+/** The body of the scripted workflow. Each test sets it. */
+type Script = (input: { marker?: string }, ctx: WorkflowContext, llm: LlmClient) => Promise<unknown>;
+let script: Script = async () => null;
+
+@Workflow({
+  name: 'drafter',
+  description: 'Runs the script of the test with a model.',
+  input: z.object({ marker: z.string().optional() }),
+  version: 1,
+  permissions: ['reports:run'],
+})
+class Drafter {
+  constructor(private readonly llm: LlmClient) {}
+
+  run(input: { marker?: string }, ctx: WorkflowContext): Promise<unknown> {
+    return script(input, ctx, this.llm);
+  }
+}
+
+let harness: Harness | undefined;
+let llm: RunningLlm | undefined;
+
+afterEach(async () => {
+  await llm?.close();
+  llm = undefined;
+  await harness?.close();
+  harness = undefined;
+  script = async () => null;
+});
+
+interface Start {
+  models: Record<string, ConfiguredModel>;
+  settings?: LlmSettingsInput;
+  harness?: HarnessOptions;
+  clock?: Clock;
+  /** Stored secrets to put before the provider starts: name to value. */
+  secrets?: Record<string, string>;
+}
+
+async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
+  const instantiate = (workflow: WorkflowDefinition): WorkflowInstance => {
+    const Target = workflow.target as unknown as new (client: LlmClient) => WorkflowInstance;
+    return new Target(llm!.client());
+  };
+  const h = await newHarness({
+    memory: { random: () => 0.5, instantiate },
+    workflows: [Drafter],
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...options.harness,
+  });
+  harness = h;
+  for (const [name, value] of Object.entries(options.secrets ?? {})) await h.store.secrets.put(name, 'model', value, h.carol);
+  llm = await createLlm({
+    models: options.models,
+    ...(options.settings !== undefined ? { settings: options.settings } : {}),
+    hooks: runHooks,
+    secrets: h.store.secrets,
+    logger: h.logger,
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
+  });
+  return { h, llm };
+}
+
+async function submit(h: Harness, input: unknown = {}): Promise<RunId> {
+  const { run } = await h.access.scope(() => h.runtime.router.submit(request(sessionCaller(h.alice), 'drafter', input)));
+  return run.id;
+}
+
+const FINISHED: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+async function status(h: Harness, id: RunId): Promise<RunStatus | undefined> {
+  return (await h.runtime.records.read(id))?.status;
+}
+
+/** Waits in real time until the check is true. */
+async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error('The condition did not become true.');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function finished(h: Harness, id: RunId): Promise<void> {
+  await waitUntil(async () => FINISHED.includes((await status(h, id))!));
+}
+
+/** Moves the manual clock forward in small parts until the run finishes. */
+async function drive(h: Harness, clock: ManualClock, id: RunId, stepMs = 250): Promise<void> {
+  for (let i = 0; i < 2_000; i += 1) {
+    if (FINISHED.includes((await status(h, id))!)) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    clock.advance(stepMs);
+  }
+  throw new Error('The run did not finish.');
+}
+
+async function view(h: Harness, id: RunId) {
+  return h.access.scope(() => h.runtime.runs.get(sessionCaller(h.alice), id));
+}
+
+/** Runs the script, catches its error, and returns the code and the details of the error. */
+function caught(fn: (ctx: WorkflowContext, llm: LlmClient) => Promise<unknown>): Script {
+  return async (_input, ctx, client) => {
+    try {
+      return { ok: await fn(ctx, client) };
+    } catch (error) {
+      if (!(error instanceof ZelkovaError)) throw error;
+      return { code: error.code, details: error.details ?? null };
+    }
+  };
+}
+
+interface LogRow {
+  id: string;
+  kind: string;
+  name: string | null;
+  outcome: string;
+  error_code: string | null;
+  meta: Record<string, unknown> | null;
+  usage: Record<string, unknown> | null;
+  data_enc: Uint8Array | null;
+}
+
+async function logRows(h: Harness, id: RunId, kind?: string): Promise<LogRow[]> {
+  await h.logger.flush();
+  const { rows } = await h.pg.query<LogRow>(
+    `select * from logs where run_id = $1 ${kind !== undefined ? 'and kind = $2' : ''} order by id`,
+    kind !== undefined ? [id, kind] : [id],
+  );
+  return rows;
+}
+
+describe('LLM provider', () => {
+  it('generates text in one saved turn, and returns the usage and the cost', async () => {
+    const config = scripted([{ text: 'The draft.' }], { price: { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 } });
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft the report.', input: { month: '2026-10' } });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const cost = (1_000 * 3 + 100 * 0.3 + 500 * 15) / 1_000_000;
+    expect((await view(h, id)).result).toEqual({
+      text: 'The draft.',
+      model: 'default',
+      turns: 1,
+      stopReason: 'end',
+      usage: { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100, costUsd: cost },
+    });
+    expect(config.calls).toHaveLength(1);
+    expect(config.calls[0]!.request).toEqual({
+      system: 'Draft the report.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '{"month":"2026-10"}' }] }],
+      maxOutputTokens: 4_096,
+    });
+    expect(config.calls[0]!.key).toBe(`${id}:draft/turn-1`);
+    expect(h.memory!.saved(id)!.steps.map((s) => s.name)).toContain('draft/turn-1#1');
+
+    const [entry] = await logRows(h, id, 'model.call');
+    expect(entry).toMatchObject({
+      name: 'default',
+      outcome: 'ok',
+      meta: { call: 'draft', step: 'draft/turn-1', attempt: 1, stopReason: 'end', cachedInputTokens: 100 },
+      usage: { inputTokens: 1_000, outputTokens: 500, costUsd: cost },
+      data_enc: null,
+    });
+  });
+
+  it('done means: a run that restarts after a saved turn does not call the adapter again for that turn', async () => {
+    const config = scripted([{ text: 'First draft.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    let entered = 0;
+    script = async (_input, ctx, client) => {
+      const draft = await client.generate('draft', { instructions: 'Draft.', input: 'October' });
+      const after = await ctx.step('after', async () => {
+        entered += 1;
+        if (entered === 1) await new Promise(() => {}); // The first execution stops here, as at a crash.
+        return 'saved';
+      });
+      return { text: draft.text, after };
+    };
+
+    const id = await submit(h);
+    await waitUntil(() => entered === 1);
+    await h.memory!.restart(id);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({ text: 'First draft.', after: 'saved' });
+    expect(config.calls).toHaveLength(1);
+    expect(entered).toBe(2);
+  });
+
+  it('done means: a request with tools fails with invalid_input until milestone 3', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x', tools: ['lookup_customer'] }));
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({ code: 'invalid_input', details: { model: 'default' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('acceptance 10: fails with non_retryable and reason invalid_model_output after exactly two turns', async () => {
+    const config = scripted([{ text: 'not json' }, { text: '{"total": "many"}' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const output = z.object({ total: z.number() });
+    script = caught((_ctx, client) => client.generate('summary', { instructions: 'Sum the sales.', input: [1, 2], output }));
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({
+      code: 'non_retryable',
+      details: { reason: 'invalid_model_output', model: 'default', call: 'summary' },
+    });
+    expect(config.calls).toHaveLength(2);
+    // The instructions ask for JSON, because the adapter has no structured output.
+    expect(config.calls[0]!.request.system).toContain('JSON Schema');
+    expect(config.calls[0]!.request.responseSchema).toBeUndefined();
+    // The corrective turn shows the model its reply and what was wrong.
+    const second = config.calls[1]!.request.messages;
+    expect(second).toHaveLength(3);
+    expect(second[1]).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'not json' }] });
+    expect(second[2]!.role).toBe('user');
+    // The step names show two turns, each with one attempt.
+    const steps = h.memory!.saved(id)!.steps.map((s) => s.name).filter((n) => n.startsWith('summary/'));
+    expect(steps).toEqual(['summary/turn-1#1', 'summary/turn-2#1']);
+  });
+
+  it('acceptance 10: a run fails with non_retryable when the workflow does not catch the error', async () => {
+    const config = scripted([{ text: '[]' }, { text: '[]' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = (_input, _ctx, client) => client.generate('summary', { instructions: 'Sum.', input: 'x', output: z.object({ total: z.number() }) });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).error?.code).toBe('non_retryable');
+    expect(config.calls).toHaveLength(2);
+  });
+
+  it('accepts the output after one corrective turn, and sends the JSON Schema to an adapter with structured output', async () => {
+    const config = scripted([{ text: '{"total": "x"}' }, { text: '```json\n{"total": 3}\n```' }], { structuredOutput: true });
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = (_input, _ctx, client) => client.generate('summary', { instructions: 'Sum.', input: [1, 2], output: z.object({ total: z.number() }) });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toMatchObject({ output: { total: 3 }, turns: 2, stopReason: 'end' });
+    expect(config.calls[0]!.request.system).toBe('Sum.');
+    expect(config.calls[0]!.request.responseSchema).toMatchObject({ type: 'object', required: ['total'] });
+  });
+
+  it('acceptance 11: waits about 2 seconds for retryAfter, succeeds, and the step does not retry', async () => {
+    const clock = manualClock();
+    const config = scripted(
+      [{ error: new ZelkovaError('rate_limited', 'Slow down.', { retryAfter: '2s' }) }, { text: 'The draft.' }],
+      { clock },
+    );
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
+
+    const id = await submit(h);
+    await drive(h, clock, id);
+
+    expect((await view(h, id)).result).toMatchObject({ text: 'The draft.', turns: 1 });
+    expect(config.calls).toHaveLength(2);
+    expect(config.calls[1]!.at - config.calls[0]!.at).toBe(2_000);
+    // One attempt of the turn's step, and it succeeded.
+    const steps = (await logRows(h, id, 'step')).filter((row) => row.name === 'draft/turn-1');
+    expect(steps.map((row) => [row.outcome, row.meta?.attempt])).toEqual([['ok', 1]]);
+    const calls = await logRows(h, id, 'model.call');
+    expect(calls.map((row) => [row.outcome, row.error_code, row.meta?.retry])).toEqual([
+      ['error', 'rate_limited', true],
+      ['ok', null, undefined],
+    ]);
+  });
+
+  it('acceptance 15: no prompt or response text appears in any log entry', async () => {
+    const marker = 'MARKER-15-beef';
+    const config = scripted([{ text: `${marker} response` }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (input, _ctx, client) => {
+      const result = await client.generate('draft', { instructions: `${input.marker} instructions`, input: `${input.marker} input` });
+      return result.text.length;
+    };
+
+    const id = await submit(h, { marker });
+    await finished(h, id);
+    expect(await status(h, id)).toBe('succeeded');
+
+    const rows = await logRows(h, id);
+    expect(rows.some((row) => row.kind === 'model.call')).toBe(true);
+    for (const row of rows) {
+      const { data_enc: data, ...plain } = row;
+      expect(JSON.stringify(plain)).not.toContain(marker);
+      if (data === null) continue;
+      const value = await h.store.crypto.decrypt(Buffer.from(data), { table: 'logs', column: 'data_enc', rowId: row.id });
+      expect(JSON.stringify(value)).not.toContain(marker);
+    }
+    expect(rows.filter((row) => row.kind === 'model.call').every((row) => row.data_enc === null)).toBe(true);
+  });
+
+  it('refuses a call inside a step, a name used twice and an unregistered model', async () => {
+    const config = scripted([{ text: 'one' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (_input, ctx, client) => {
+      const inside = await caught(() => ctx.step('inner', async () => {
+        try {
+          await client.generate('nested', { instructions: 'x', input: 'x' });
+          return null;
+        } catch (error) {
+          return (error as ZelkovaError).code;
+        }
+      }))({}, ctx, client);
+      await client.generate('draft', { instructions: 'x', input: 'x' });
+      const twice = await caught(() => client.generate('draft', { instructions: 'x', input: 'x' }))({}, ctx, client);
+      const unknown = await caught(() => client.generate('other', { model: 'private', instructions: 'x', input: 'x' }))({}, ctx, client);
+      return { inside, twice, unknown };
+    };
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({
+      inside: { ok: 'internal' },
+      twice: { code: 'internal', details: { step: 'draft' } },
+      unknown: { code: 'invalid_input', details: { model: 'private' } },
+    });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('done means 1: refuses a model call with the name of a step of the run with internal', async () => {
+    const config = scripted([{ text: 'one' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (_input, ctx, client) => {
+      await ctx.step('draft', async () => 'saved');
+      const afterStep = await caught(() => client.generate('draft', { instructions: 'x', input: 'x' }))({}, ctx, client);
+      await client.generate('review', { instructions: 'x', input: 'x' });
+      const stepAfterCall = await caught(() => ctx.step('review', async () => 'x'))({}, ctx, client);
+      return { afterStep, stepAfterCall };
+    };
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({
+      afterStep: { code: 'internal', details: { step: 'draft' } },
+      stepAfterCall: { code: 'internal', details: { step: 'review' } },
+    });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('done means 2: a run with different step and call names succeeds after a restart', async () => {
+    const config = scripted([{ text: 'First draft.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    let entered = 0;
+    script = async (_input, ctx, client) => {
+      const month = await ctx.step('collect', async () => 'October');
+      const draft = await client.generate('draft', { instructions: 'Draft.', input: month });
+      const after = await ctx.step('publish', async () => {
+        entered += 1;
+        if (entered === 1) await new Promise(() => {}); // The first execution stops here, as at a crash.
+        return 'published';
+      });
+      return { text: draft.text, after };
+    };
+
+    const id = await submit(h);
+    await waitUntil(() => entered === 1);
+    await h.memory!.restart(id);
+    await finished(h, id);
+
+    expect(await status(h, id)).toBe('succeeded');
+    expect((await view(h, id)).result).toEqual({ text: 'First draft.', after: 'published' });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('refuses a call outside a run with internal', async () => {
+    const { llm: provider } = await start({ models: { default: ScriptedModel.configure(scripted([])) } });
+    await expect(provider.client().generate('draft', { instructions: 'x', input: 'x' })).rejects.toMatchObject({ code: 'internal' });
+  });
+
+  it('opens the adapter with the stored key model.<credentials>', async () => {
+    const config = scripted([{ text: 'ok' }], { credentials: 'anthropic' });
+    const { llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.anthropic': 'sk-test' } });
+    expect(config.opened).toEqual(['sk-test']);
+    expect(provider.available('default')).toBe(true);
+    expect(provider.store.secretReferences?.()).toEqual({ 'model.anthropic': ['model:default'] });
+  });
+
+  it('marks a model with a missing key unavailable, and its turns fail with source_unavailable', async () => {
+    const missing = scripted([{ text: 'unused' }], { credentials: 'absent' });
+    const broken = scripted([{ text: 'unused' }], { failOpen: true });
+    const { h, llm: provider } = await start({
+      models: { default: ScriptedModel.configure(missing), broken: ScriptedModel.configure(broken) },
+      harness: { settings: { defaultRetry: { attempts: 1 } } },
+    });
+    expect(provider.available('default')).toBe(false);
+    expect(provider.available('broken')).toBe(false);
+    expect(h.lines.filter((line) => line.module === 'llm').map((line) => [line.model, line.error])).toEqual(
+      expect.arrayContaining([['default', 'not_found'], ['broken', 'internal']]),
+    );
+    expect(JSON.stringify(h.lines)).not.toContain('refused the key');
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'x', input: 'x' });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).error).toMatchObject({ code: 'source_unavailable', step: 'draft/turn-1' });
+    expect(missing.calls).toHaveLength(0);
+  });
+
+  it('times out an adapter call after llm.callTimeout, retries it in place, and then gives the error to the step', async () => {
+    const clock = manualClock();
+    const config = scripted(['hang', 'hang'], { clock });
+    const { h } = await start({
+      models: { default: ScriptedModel.configure(config) },
+      settings: { callTimeout: '5s', retry: { attempts: 2 } },
+      clock,
+    });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'x', input: 'x' }));
+
+    const id = await submit(h);
+    await drive(h, clock, id, 500);
+
+    expect((await view(h, id)).result).toEqual({ code: 'timeout', details: { timeoutMs: 5_000 } });
+    expect(config.calls).toHaveLength(2);
+    // 5 seconds of timeout and 1 second of backoff.
+    expect(config.calls[1]!.at - config.calls[0]!.at).toBe(6_000);
+  });
+
+  it('does not retry an error outside rate_limited, source_unavailable and timeout', async () => {
+    const config = scripted([{ error: new ZelkovaError('invalid_input', 'Too long.', { reason: 'context_too_long' }) }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'x', input: 'x' }));
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({ code: 'invalid_input', details: { reason: 'context_too_long' } });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('returns a call to a tool that nobody offered to the model as invalid_input, and ends at maxTurns', async () => {
+    const config = scripted([{ toolCall: 'lookup_customer' }, { text: 'Done without the tool.' }, { toolCall: 'x' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (_input, _ctx, client) => ({
+      first: await client.generate('first', { instructions: 'x', input: 'x' }),
+      second: await client.generate('second', { instructions: 'x', input: 'x', maxTurns: 1 }),
+    });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const result = (await view(h, id)).result as Record<string, { text: string; turns: number; stopReason: string }>;
+    expect(result.first).toMatchObject({ text: 'Done without the tool.', turns: 2, stopReason: 'end' });
+    expect(result.second).toMatchObject({ turns: 1, stopReason: 'max_turns' });
+    const toolMessage = config.calls[1]!.request.messages[2]!;
+    expect(toolMessage.role).toBe('tool');
+    expect(toolMessage.content[0]).toMatchObject({ type: 'tool_result', callId: 'call-1', isError: true });
+    expect(JSON.parse((toolMessage.content[0] as { content: string }).content)).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+});
+
+describe('LLM provider startup', () => {
+  it('lists each problem of the models', () => {
+    const problems = checkModels(
+      {
+        'Bad Name': ScriptedModel.configure(scripted([])),
+        plain: { target: PlainModel, config: {} } as unknown as ConfiguredModel,
+      },
+      resolveLlmSettings(),
+    );
+    expect(problems).toHaveLength(3);
+    expect(problems.join('\n')).toContain('Bad Name');
+    expect(problems.join('\n')).toContain('"plain"');
+    expect(problems.join('\n')).toContain('llm.defaultModel');
+  });
+
+  it('refuses to start with invalid_input when the default model is not registered', async () => {
+    const h = await newHarness();
+    harness = h;
+    await expect(
+      createLlm({
+        models: { other: ScriptedModel.configure(scripted([])) },
+        hooks: runHooks,
+        secrets: h.store.secrets,
+        logger: h.logger,
+        out: () => {},
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_input', details: { problems: [expect.stringContaining('llm.defaultModel')] } });
+  });
+
+  it('applies the setting defaults and refuses invalid settings', () => {
+    expect(resolveLlmSettings()).toEqual({
+      defaultModel: 'default',
+      defaultMaxOutputTokens: 4_096,
+      defaultMaxTurns: 10,
+      callTimeoutMs: 120_000,
+      retry: { attempts: 3 },
+    });
+    expect(() => resolveLlmSettings({ callTimeout: '2 minutes' as never })).toThrow(ZelkovaError);
+    expect(() => resolveLlmSettings({ retry: { attempts: 0 } })).toThrow(ZelkovaError);
+    expect(() => resolveLlmSettings({ defaultModel: 'Default' })).toThrow(ZelkovaError);
+  });
+
+  it('declares no secret for a model without credentials', () => {
+    expect(llmContribution({ default: ScriptedModel.configure(scripted([])) }).secretReferences?.()).toEqual({});
+  });
+});
+
+describe('retries and cost', () => {
+  it('waits for retryAfter up to 60 seconds, and backs off from 1 second without it', () => {
+    expect(retryDelayMs(1, { retryAfter: '2s' })).toBe(2_000);
+    expect(retryDelayMs(1, { retryAfter: 500 })).toBe(500);
+    expect(retryDelayMs(1, { retryAfter: '5m' })).toBe(RETRY_AFTER_MAX_MS);
+    expect([1, 2, 3].map((n) => retryDelayMs(n, undefined))).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  it('costs 0 for a model without a price', () => {
+    expect(costOf({ inputTokens: 10, outputTokens: 10 }, undefined)).toBe(0);
+    expect(costOf({ inputTokens: 1_000_000, outputTokens: 0 }, { inputPerMTok: 3, outputPerMTok: 15 })).toBe(3);
+  });
+});

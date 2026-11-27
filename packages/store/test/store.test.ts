@@ -1,0 +1,210 @@
+import { randomBytes } from 'node:crypto';
+
+import { Kysely, PostgresDialect } from 'kysely';
+import { describe, expect, it } from 'vitest';
+
+import { ZelkovaError } from '@zelkovajs/contracts';
+
+import {
+  advisoryLockKey,
+  envMasterKeyProvider,
+  isConnectionError,
+  migrate,
+  openSystemStore,
+  readStoreEnvironment,
+  resolveStoreSettings,
+  toStoreError,
+  tryHoldAdvisoryLock,
+} from '../src/index.js';
+import type { Database, StoreConnection } from '../src/index.js';
+import { newHarness, openMigrated } from './support/harness.js';
+import { newPglite, pgliteConnection } from './support/pglite.js';
+
+/** A connection that records each use and reaches no database. */
+function unreachableConnection(): { connection: StoreConnection; uses: string[] } {
+  const uses: string[] = [];
+  return {
+    uses,
+    connection: {
+      createDialect() {
+        uses.push('createDialect');
+        return new PostgresDialect({
+          pool: {
+            options: {},
+            connect: async () => {
+              uses.push('connect');
+              throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+            },
+            end: async () => {},
+          },
+        });
+      },
+      async listen() {
+        uses.push('listen');
+        throw new Error('no database');
+      },
+    },
+  };
+}
+
+const key = randomBytes(32).toString('base64');
+
+describe('startup', () => {
+  it('acceptance 13: the env provider with NODE_ENV=production exits before the store opens, and names the setting', async () => {
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'env', ZELKOVA_MASTER_KEY: key, NODE_ENV: 'production' };
+    expect(() => readStoreEnvironment(env)).toThrow(/ZELKOVA_MASTER_KEY_PROVIDER/);
+
+    const { connection, uses } = unreachableConnection();
+    const failure = await openSystemStore({
+      connection,
+      masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+      nodeEnv: 'production',
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ZelkovaError);
+    expect((failure as ZelkovaError).message).toContain('ZELKOVA_MASTER_KEY_PROVIDER');
+    expect((failure as ZelkovaError).details).toEqual({ setting: 'ZELKOVA_MASTER_KEY_PROVIDER' });
+    expect(uses).toEqual([]);
+
+    await expect(
+      migrate({ connection, masterKeyProvider: envMasterKeyProvider(randomBytes(32)), nodeEnv: 'production' }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(uses).toEqual([]);
+  });
+
+  it('exits with source_unavailable when PostgreSQL stays unreachable for the connect time', async () => {
+    let now = 0;
+    const clock = {
+      now: () => new Date(now),
+      setTimeout: () => ({ cancel() {} }),
+      sleep: async (ms: number) => {
+        now += ms;
+      },
+    };
+    const { connection } = unreachableConnection();
+    const failure = await openSystemStore({
+      connection,
+      masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+      nodeEnv: 'test',
+      clock,
+    }).catch((error: unknown) => error);
+    expect((failure as ZelkovaError).code).toBe('source_unavailable');
+    expect((failure as ZelkovaError).details).toMatchObject({ source: 'system-store' });
+    expect(now).toBeGreaterThanOrEqual(29_000);
+    expect(now).toBeLessThanOrEqual(30_000);
+  });
+
+  it('refuses a master key that does not unwrap the stored data keys', async () => {
+    const harness = await newHarness();
+    try {
+      const store = await openMigrated(harness);
+      await store.close();
+      const failure = await openSystemStore({ ...harness.options, masterKeyProvider: envMasterKeyProvider(randomBytes(32)) }).catch(
+        (error: unknown) => error,
+      );
+      expect((failure as ZelkovaError).code).toBe('internal');
+      expect((failure as ZelkovaError).message).toContain('Use the same master key');
+    } finally {
+      await harness.pg.close();
+    }
+  });
+});
+
+describe('health and info', () => {
+  it('reports the database, the master key and the last migration', async () => {
+    const harness = await newHarness();
+    try {
+      const store = await openMigrated(harness);
+      expect(await store.health()).toEqual({
+        ok: true,
+        checks: { database: 'ok', masterKey: 'ok', secretNotifications: 'ok' },
+      });
+      expect(await store.info()).toEqual({
+        masterKeyProvider: 'env',
+        lastMigration: { id: '202611260100_fakelog_init', appliedAt: expect.any(String) },
+      });
+      await store.close();
+    } finally {
+      await harness.pg.close();
+    }
+  });
+});
+
+describe('configuration', () => {
+  it('reads the bootstrap settings from the environment', () => {
+    const result = readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY: key });
+    expect(result.databaseUrl).toBe('postgres://db/zelkova');
+    expect(result.masterKeyProvider.id).toBe('env');
+    expect(result.masterKeyProvider.keyRef).toMatch(/^sha256:[0-9a-f]{16}$/);
+  });
+
+  it('names each missing or invalid setting', () => {
+    expect(() => readStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toThrow(/ZELKOVA_DATABASE_URL/);
+    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db' })).toThrow(/ZELKOVA_MASTER_KEY/);
+    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).toThrow(
+      /32 bytes/,
+    );
+    expect(() =>
+      readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db', ZELKOVA_MASTER_KEY_PROVIDER: 'aws-kms' }),
+    ).toThrow(/not available/);
+    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db', ZELKOVA_MASTER_KEY_PROVIDER: 'other' })).toThrow(
+      /not known/,
+    );
+  });
+
+  it('applies the defaults of the store settings', () => {
+    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000 });
+    expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
+      poolMax: 5,
+      statementTimeoutMs: 5_000,
+      secretCacheTtlMs: 60_000,
+    });
+    expect(() => resolveStoreSettings({ pool: { max: 1 } })).toThrow(/store.pool.max/);
+    expect(() => resolveStoreSettings({ statementTimeout: '5x' as never })).toThrow(/store.statementTimeout/);
+  });
+});
+
+describe('advisory lock keys', () => {
+  it('hashes a lock name to the same signed 64-bit key each time', () => {
+    const k = advisoryLockKey('zelkova.migrate');
+    expect(k).toBe(advisoryLockKey('zelkova.migrate'));
+    expect(k).not.toBe(advisoryLockKey('zelkova.retention'));
+    const n = BigInt(k);
+    expect(n >= -(2n ** 63n) && n < 2n ** 63n).toBe(true);
+  });
+});
+
+describe('a held advisory lock', () => {
+  it('refuses a second session until the first releases the lock', async () => {
+    const pg = await newPglite();
+    // Two stores on one database, as two instances have.
+    const first = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    const second = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    try {
+      const held = await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1');
+      expect(held).not.toBeNull();
+      expect(await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1')).toBeNull();
+      const other = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-2');
+      expect(other).not.toBeNull();
+      await held!.release();
+      const next = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1');
+      expect(next).not.toBeNull();
+      await next!.release();
+      await other!.release();
+    } finally {
+      await first.destroy();
+      await second.destroy();
+      await pg.close();
+    }
+  });
+});
+
+describe('connection errors', () => {
+  it('turns a connection error into source_unavailable and keeps a statement error', () => {
+    const refused = toStoreError(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+    expect(refused).toMatchObject({ code: 'source_unavailable', details: { source: 'system-store' } });
+    expect(isConnectionError(Object.assign(new Error('admin shutdown'), { code: '57P01' }))).toBe(true);
+
+    const unique = Object.assign(new Error('duplicate key'), { code: '23505' });
+    expect(toStoreError(unique)).toBe(unique);
+  });
+});

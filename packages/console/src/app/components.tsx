@@ -1,0 +1,129 @@
+import { Link } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
+
+import { ApiError } from './api.js';
+import type { RunStatus, RunView } from './api.js';
+import { describeError, inputIssues } from './errors.js';
+import { formatTime, formatValue } from './format.js';
+import { t } from './messages.js';
+import type { MessageKey } from './messages.js';
+import { Alert, AlertDescription } from './ui/alert.js';
+import { Badge } from './ui/badge.js';
+import type { badgeVariants } from './ui/badge.js';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table.js';
+
+// This file composes the shadcn/ui components in `ui/` into the parts that the pages
+// share. It holds no component of its own that shadcn/ui replaces.
+
+/** A message in a destructive shadcn/ui alert. Each string shows as text. */
+export function ErrorAlert({ children }: { children: ReactNode }) {
+  return (
+    <Alert variant="destructive" className="my-4">
+      <AlertDescription>{children}</AlertDescription>
+    </Alert>
+  );
+}
+
+/** An error as a message. React shows each string as text, so no HTML from the API can run. */
+export function ErrorMessage({ error }: { error: unknown }) {
+  const issues = error instanceof ApiError && error.status === 400 ? inputIssues(error) : [];
+  return (
+    <ErrorAlert>
+      <p>{describeError(error)}</p>
+      {issues.length > 0 && (
+        <ul className="list-disc pl-5">
+          {issues.map((issue, index) => (
+            <li key={index}>{issue}</li>
+          ))}
+        </ul>
+      )}
+    </ErrorAlert>
+  );
+}
+
+export function Loading() {
+  return <p className="text-muted-foreground">{t('app.loading')}</p>;
+}
+
+/** A page heading of level 1. */
+export function PageTitle({ children }: { children: ReactNode }) {
+  return <h1 className="mb-4 text-2xl font-semibold tracking-tight">{children}</h1>;
+}
+
+/** A section heading of level 2. */
+export function SectionTitle({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <h2 id={id} className="mt-6 mb-3 text-lg font-semibold">
+      {children}
+    </h2>
+  );
+}
+
+export function statusLabel(status: RunStatus): string {
+  return t(`status.${status}` as MessageKey);
+}
+
+type BadgeVariant = NonNullable<Parameters<typeof badgeVariants>[0]>['variant'];
+
+const STATUS_VARIANTS: Record<RunStatus, BadgeVariant> = {
+  queued: 'outline',
+  running: 'secondary',
+  waiting: 'secondary',
+  succeeded: 'default',
+  failed: 'destructive',
+  cancelled: 'outline',
+};
+
+export function StatusBadge({ status }: { status: RunStatus }) {
+  return (
+    <Badge variant={STATUS_VARIANTS[status]} data-run-status={status}>
+      {statusLabel(status)}
+    </Badge>
+  );
+}
+
+/**
+ * A value of the API as text: a string as it is, and each other value as formatted
+ * JSON. The `<pre>` element holds a text node. A link or a script in the value stays text.
+ */
+export function ValueText({ value, label }: { value: unknown; label: string }) {
+  return (
+    <pre
+      className="overflow-x-auto rounded-md border bg-muted p-3 font-mono text-sm break-words whitespace-pre-wrap"
+      aria-label={label}
+    >
+      {formatValue(value)}
+    </pre>
+  );
+}
+
+export function RunTable({ runs }: { runs: readonly RunView[] }) {
+  return (
+    <Table className="mb-4">
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">{t('runs.column.run')}</TableHead>
+          <TableHead scope="col">{t('runs.column.workflow')}</TableHead>
+          <TableHead scope="col">{t('runs.column.status')}</TableHead>
+          <TableHead scope="col">{t('runs.column.created')}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {runs.map((run) => (
+          <TableRow key={run.id}>
+            <TableCell>
+              <Link to="/runs/$id" params={{ id: run.id }} className="font-mono underline-offset-4 hover:underline">
+                {run.id}
+              </Link>
+            </TableCell>
+            <TableCell>{run.workflow}</TableCell>
+            <TableCell>
+              <StatusBadge status={run.status} />
+            </TableCell>
+            <TableCell>{formatTime(run.createdAt)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}

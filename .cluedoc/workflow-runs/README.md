@@ -1,0 +1,150 @@
+---
+title: Workflow runs
+sources:
+  - packages/runtime/src/
+  - packages/contracts/src/errors.ts
+  - docs/decisions/0001-dbos-on-pglite.md
+  - trials/0001-dbos-on-pglite/
+  - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
+---
+
+# Workflow runs
+
+```mermaid
+flowchart LR
+    req["Internal request"]
+    subgraph runtime["Runtime"]
+        router["Router: admit"]
+        record[("Run record")]
+        exec["Executor: durable engine"]
+        wrapper["Run wrapper: steps, retries, timeouts"]
+        service["Run service: get, list, settle"]
+    end
+    caller["Caller"]
+
+    req --> router -->|"queued"| record
+    router -->|"enqueue the run ID"| exec --> wrapper
+    wrapper -->|"guarded status changes"| record
+    caller --> service --> record
+```
+
+## Abstract
+
+The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result.
+
+## Introduction
+
+An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
+
+A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. Approvals and waits for input arrive in later milestones.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Core contracts](../core-contracts/README.md) — defines the internal request and the retry rule of each error code.
+- [Access management](../access-management/README.md) — checks the permissions of the workflow, and opens a scope for each run execution.
+- [Logger](../logger/README.md) — records each status change and each step attempt.
+- [System store](../system-store/README.md) — keeps the run record, and encrypts the input, the result and the step results.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — supplies the tool caller of each run.
+- [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
+- [LLM provider](../llm-provider/README.md) — saves each model turn as a sub-step of the run, through the run hooks.
+
+## Description
+
+### Startup checks of the workflows
+
+At startup, the runtime checks each workflow class. It reports each problem that it finds. Each workflow must have a valid unique name, a description and a positive whole version. It must also have a valid permission list and an input schema that JSON Schema can express. If a check fails, the instance does not start.
+
+### Admission of a request
+
+The router admits a request in four checks.
+
+1. The workflow exists in the code of this instance.
+2. The caller holds the permissions of the workflow.
+3. The input is JSON, has 1 MiB or less by default, and matches the input schema.
+4. The account started fewer than 60 runs in the last minute on this instance, by default.
+
+If a check fails, the router refuses the request with the error code of that check. If all checks pass, the router writes the run record with the status "queued" and gives the run ID to the executor. The record keeps the parsed input, encrypted.
+
+### The life of a run
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running
+    queued --> cancelled
+    running --> waiting
+    running --> succeeded
+    running --> failed
+    running --> cancelled
+    waiting --> running
+    waiting --> failed
+    waiting --> cancelled
+    succeeded --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+Each status change is a guarded update: it succeeds only if the run still has the expected status. After each committed change, the store sends a notification. Each instance receives it and tells its listeners. A finished run never changes again. Now no run enters the "waiting" status, because waits arrive in a later milestone.
+
+### Execution of steps
+
+The executor registers one engine workflow and one queue for each workflow version. The queue has the name of the workflow and its version, so a run always executes on the code of its own version.
+
+```mermaid
+sequenceDiagram
+    participant E as Engine
+    participant W as Run wrapper
+    participant R as Run record
+    participant C as Workflow code
+    E->>W: execute the run ID
+    W->>W: take a place in the instance limit
+    W->>R: queued to running, in a durable step
+    W->>C: run the workflow
+    loop each step
+        C->>W: step with a name
+        W->>W: attempt, encrypt the result, save it
+        W->>W: on an error, retry by the error code
+    end
+    W->>R: running to succeeded or failed, with the result
+```
+
+- **Replay.** After a restart, the engine executes the run again from the start. Each finished step returns its saved result, and its body does not run again.
+- **Names.** Each step name is unique in the run. A model call reserves its name through the run hooks, so a step and a model call cannot share a name. A second use of a name fails with "internal". Each execution starts with no names, so a replay uses the same names again.
+- **Retries.** A step retries an error only if the retry rule of its error code allows it. By default, a step has 3 attempts with an exponential backoff from 1 second to 5 minutes and a jitter of ±20%. A "retry after" detail on the error sets the delay.
+- **Non-retryable errors.** Workflow code can throw a non-retryable error to stop the retries of a step.
+- **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it.
+- **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once.
+- **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
+
+### The engine and the tests
+
+The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
+
+```
+ run wrapper (all of Zelkova's run rules)
+      ├── DBOS executor      → production
+      └── memory executor    → automated tests
+```
+
+### Recovery after a restart
+
+DBOS uses the instance ID as its executor ID. When DBOS starts, it recovers the unfinished runs of its own executor ID. The instance ID comes from a variable of the environment, or else from the host name and the project path. So a restart of one project on one host gets the same ID and recovers its own runs at once.
+
+Two instances must not use one ID at the same moment, because the second one then also executes the runs of the first. So the application takes the advisory lock `zelkova.instance.<id>` at startup, and a second instance with the ID stops. Each instance of a deployment with more than one instance, or in containers, sets its own ID. The sweeper of a later milestone recovers the runs of a lost instance with a different ID.
+
+### Reads of a run
+
+The run service gives three reads.
+
+| Read | Result |
+| --- | --- |
+| get | the view of one run |
+| list | a page of runs, with an opaque cursor |
+| settle | the view after the run waits or finishes, or after a time limit |
+
+Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default. The retention job that deletes old runs arrives in a later milestone.
+
+## Conclusion
+
+The runtime turns one admitted request into a durable run with one record. The router answers at once, and the engine does the work in steps that survive a restart. Read the [web server](../web-server/README.md) next to see how a client starts and reads a run.

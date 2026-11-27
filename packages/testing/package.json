@@ -1,0 +1,65 @@
+{
+  "name": "@zelkovajs/testing",
+  "version": "0.1.0",
+  "description": "Test support for Zelkova: the testing module, which runs a real application inside a test, and the conformance suites that every adapter must pass.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/testing"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/testing#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "default": "./dist/database.js"
+    },
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "default": "./dist/model.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/access": "workspace:*",
+    "@zelkovajs/contracts": "workspace:*",
+    "@zelkovajs/core": "workspace:*",
+    "@zelkovajs/data": "workspace:*",
+    "@zelkovajs/llm": "workspace:*",
+    "@zelkovajs/logger": "workspace:*",
+    "@zelkovajs/runtime": "workspace:*",
+    "@zelkovajs/store": "workspace:*",
+    "@zelkovajs/tools": "workspace:*",
+    "kysely": "0.29.9"
+  },
+  "peerDependencies": {
+    "vitest": "^5.1.2"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

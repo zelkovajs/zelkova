@@ -1,2 +1,11 @@
 # Task worktrees. AGENTS.md states the worktree policy.
 .worktrees/
+
+# Dependencies and build output.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local state of `zelkova dev`, such as the development master key.
+.zelkova/

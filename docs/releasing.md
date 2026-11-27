@@ -1,0 +1,96 @@
+# Releasing to npm
+
+This page states how a release of Zelkova goes to the public npm registry. The
+Releases section of `AGENTS.md` states the steps on GitHub: the release pull request,
+the merge commit, the tag and the GitHub release.
+
+The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has two
+jobs:
+
+| Job | What it does | When it runs |
+| --- | --- | --- |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 16 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
+
+A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
+then npm publishes it. The workflow cannot publish a package without that approval.
+
+The repository is private, so npm makes no provenance for the packages. If the
+repository becomes public, npm makes provenance for each trusted publish.
+
+## What you need
+
+- An npm account with 2FA, and write access to the npm organization `zelkovajs`.
+- npm 11.15.0 or later on your computer: `npm install -g npm@latest`.
+- The GitHub CLI, `gh`, signed in to `KontextMachine`.
+
+## The first publish of a new package
+
+npm sets up a trusted publisher only for a package that already exists. So a
+maintainer publishes the first version of each new package from a computer. The
+first release, `v0.1.0`, needs these steps for all 16 packages.
+
+1. Do the GitHub steps of the release up to the tag push. Keep `NPM_TRUSTED_PUBLISHING`
+   unset, so the `Stage on npm` job does not run.
+2. Wait for the `Pack` job of the tag to pass.
+3. Download its tarballs into an empty folder:
+
+       gh run download <run-id> --repo KontextMachine/zelkova --name npm-tarballs --dir tarballs
+
+4. Sign in to npm: `npm login`.
+5. Publish each tarball. npm asks for a one-time password from your 2FA app:
+
+       for t in tarballs/*.tgz; do npm publish "$t" --access public; done
+
+6. Check that npm has each package: `npm view @zelkovajs/core version`.
+
+If a package fails in step 5, publish only the failed tarballs again. npm refuses a
+version that it already has, so a second run of the whole loop prints an error for
+each package that it published before.
+
+## Set up the trusted publishers
+
+Do these steps once, after the first publish. Do the steps again for each new package
+that a later release adds.
+
+1. Add a trusted publisher to each package. Each call can stage only, not publish:
+
+       for t in tarballs/*.tgz; do
+         name=$(tar -xzOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+         npm trust github "$name" --repo KontextMachine/zelkova --file release.yml --allow-stage-publish --yes
+         sleep 2
+       done
+
+   npm asks for 2FA at the first call. The next calls in the same 5 minutes need no
+   2FA.
+2. Check one package: `npm trust list @zelkovajs/core`.
+3. Set the repository variable:
+
+       gh variable set NPM_TRUSTED_PUBLISHING --repo KontextMachine/zelkova --body true
+
+4. On npmjs.com, open each package. Then select Settings, Publishing access, and
+   "Require two-factor authentication and disallow tokens". Trusted publishing
+   continues to work after this change.
+
+## A later release
+
+1. Do the GitHub steps of the release, with the tag push.
+2. Wait for the `Pack` and `Stage on npm` jobs to pass.
+3. Open the Staged Packages tab on npmjs.com, or run `npm stage list`.
+4. Read each staged version. Then approve it on npmjs.com, or with
+   `npm stage approve <stage-id>`.
+
+If one package of a release fails, do not approve the others. Reject each staged
+version with `npm stage reject <stage-id>`. Then fix the cause, and release a new
+`PATCH` version.
+
+## A dry run
+
+Run the workflow by hand on any branch: `gh workflow run release.yml --ref <branch>`.
+The `Pack` job runs all its checks except the check of the tag, and it keeps the
+tarballs. The `Stage on npm` job never runs without a tag.
+
+## When the publish fails
+
+Do not move or delete a pushed tag. Tell the user. A tag is a public record of a
+release, and `AGENTS.md` forbids a change to a pushed tag without the user's approval.

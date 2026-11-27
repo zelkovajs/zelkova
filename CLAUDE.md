@@ -25,6 +25,23 @@ Add Claude-specific instructions below the import, not in AGENTS.md.
 - The same rules apply to the pre-push hook. A push that returns at once possibly did
   not run it.
 
+### Replies to Hawky
+
+The auto mode classifier refuses a `gh api` call that posts `@hawky ignore`. So
+`.claude/settings.json` allows one script for that reply, and no other `gh api` call.
+
+- Use only `scripts/hawky-reply.sh <pr> <comment-id> <body-file>` to reply to a Hawky
+  finding.
+- Run the script from the root of the checkout or the worktree. The allow rule
+  matches only the relative path `scripts/hawky-reply.sh`.
+- Start the body with `@hawky ignore`. Then give the evidence: the commit, the lines
+  and the command output that show why the finding is wrong.
+- Give the ID of the first comment of the thread, not the ID of a reply.
+
+The script refuses a comment that Hawky did not write. It also refuses a body that
+has no evidence. This evidence is the check that remains, because no person reads the
+reply before Hawky acts on it.
+
 ### Sub-agents
 
 The Sub-agents section of `AGENTS.md` states the roles. These rules apply to the

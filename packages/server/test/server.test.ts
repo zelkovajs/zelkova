@@ -1,0 +1,701 @@
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import inject from 'light-my-request';
+
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
+import type { Caller, Clock, RunId } from '@zelkovajs/contracts';
+import { createIdentity } from '@zelkovajs/identity';
+import type { Router } from '@zelkovajs/runtime';
+
+import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveServerSettings } from '../src/index.js';
+import type { RunningServer } from '../src/index.js';
+import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
+import type { ServerHarness } from './support/harness.js';
+
+const ids = createIdGenerator(systemClock);
+
+// The tests share one harness, because each harness starts an embedded database and
+// hashes two passwords. So each test reads only the rows and the lines that it made.
+let shared: Promise<ServerHarness> | undefined;
+
+afterAll(async () => {
+  await (await shared)?.close();
+});
+
+function open(): Promise<ServerHarness> {
+  shared ??= newServerHarness();
+  return shared;
+}
+
+interface Send {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD';
+  cookie?: string;
+  origin?: string | null;
+  body?: unknown;
+  headers?: Record<string, string>;
+  server?: RunningServer;
+}
+
+/** Sends a request through `inject`, as the console sends it: with the session cookie and the console's origin. */
+async function send(h: ServerHarness, url: string, options: Send = {}) {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { ...options.headers };
+  if (options.cookie !== undefined) headers['cookie'] = options.cookie;
+  const origin = options.origin === undefined ? PUBLIC_URL : options.origin;
+  if (origin !== null) headers['origin'] = origin;
+  if (options.body !== undefined) headers['content-type'] ??= 'application/json';
+  return (options.server ?? h.server).fastify.inject({
+    method,
+    url,
+    headers,
+    ...(options.body !== undefined
+      ? { payload: typeof options.body === 'string' ? options.body : JSON.stringify(options.body) }
+      : {}),
+  });
+}
+
+async function startRun(h: ServerHarness, cookie = h.alice.cookie): Promise<RunId> {
+  const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+    method: 'POST',
+    cookie,
+    body: { input: { month: '2026-10' } },
+  });
+  expect(response.statusCode).toBe(202);
+  return response.json<{ id: RunId }>().id;
+}
+
+async function count(h: ServerHarness, table: string): Promise<number> {
+  const { rows } = await h.pg.query<{ n: number }>(`select count(*)::int as n from ${table}`);
+  return rows[0]?.n ?? 0;
+}
+
+describe('entry points acceptance tests', () => {
+  it('acceptance 1: a signed-in person starts a workflow: 202 with Location, trigger api, via session', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { input: { month: '2026-10' } },
+    });
+    expect(response.statusCode).toBe(202);
+    const run = response.json<{ id: RunId; status: string; trigger: string }>();
+    expect(response.headers['location']).toBe(`/v1/runs/${run.id}`);
+    expect(run).toMatchObject({ workflow: 'monthly-sales-report', status: 'queued', trigger: 'api' });
+
+    const { rows } = await h.pg.query<{ trigger: string; caller: { via: { kind: string } }; caller_account_id: string }>(
+      'select trigger, caller, caller_account_id from runs where id = $1',
+      [run.id],
+    );
+    expect(rows[0]?.trigger).toBe('api');
+    expect(rows[0]?.caller.via.kind).toBe('session');
+    expect(rows[0]?.caller_account_id).toBe(h.alice.id);
+    expect(h.executor.enqueued.map((queued) => queued.runId)).toContain(run.id);
+  });
+
+  it('acceptance 3: a page on another origin with the cookie gets 403 origin, and no run exists', async () => {
+    const h = await open();
+    const url = '/v1/workflows/monthly-sales-report/runs';
+    const body = { input: { month: '2026-10' } };
+    const runsBefore = await count(h, 'runs');
+    const other = await send(h, url, { method: 'POST', cookie: h.alice.cookie, origin: 'https://evil.example', body });
+    expect(other.statusCode).toBe(403);
+    expect(other.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'origin' } } });
+
+    const none = await send(h, url, { method: 'POST', cookie: h.alice.cookie, origin: null, body });
+    expect(none.statusCode).toBe(403);
+    expect(none.json()).toMatchObject({ error: { details: { reason: 'origin' } } });
+    expect(await count(h, 'runs')).toBe(runsBefore);
+  });
+
+  it('acceptance 5: GET /v1/runs/{id}?wait=30 answers when the run finishes after 3 seconds', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const queued = h.executor.enqueued.find((run) => run.runId === id);
+    if (queued === undefined) throw new Error('The run is not in the executor.');
+
+    const before = Date.now();
+    const timer = setTimeout(() => void h.executor.succeed(queued, { draft: 'done' }), 3_000);
+    try {
+      const response = await send(h, `/v1/runs/${id}?wait=30`, { cookie: h.alice.cookie });
+      const elapsed = Date.now() - before;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id, status: 'succeeded', result: { draft: 'done' } });
+      expect(elapsed).toBeGreaterThanOrEqual(2_900);
+      expect(elapsed).toBeLessThan(5_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('acceptance 6: Bob reads Alice run and gets 404, the same as for a run that does not exist', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const missing = ids('run');
+
+    const alice = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
+    expect(alice.statusCode).toBe(200);
+
+    const theirs = await send(h, `/v1/runs/${id}`, { cookie: h.bob.cookie });
+    const nothing = await send(h, `/v1/runs/${missing}`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(nothing.statusCode).toBe(404);
+    const shape = (body: { error: Record<string, unknown> }) => {
+      const rest = { ...body.error };
+      delete rest['requestId'];
+      delete rest['runId'];
+      return rest;
+    };
+    expect(shape(theirs.json())).toEqual(shape(nothing.json()));
+    expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: id } });
+  });
+
+  it('acceptance 16: a caller allowed two of five workflows sees the same two in GET /v1/workflows', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ items: { name: string; version: number; inputSchema: object }[]; next?: string }>();
+    expect(body.items.map((workflow) => workflow.name)).toEqual(['monthly-sales-report', 'weekly-digest']);
+    expect(body.next).toBeUndefined();
+    expect(body.items[0]).toMatchObject({ version: 1, description: 'Drafts the sales report.' });
+    expect(body.items[0]?.inputSchema).toMatchObject({ type: 'object' });
+  });
+
+  it('acceptance 17: after close, /readyz answers 503 at once, and the request in flight completes', async () => {
+    const h = await open();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const slow: Router = {
+      startable: (caller) => h.runtime.router.startable(caller),
+      async submit(request) {
+        entered();
+        await gate;
+        return h.runtime.router.submit(request);
+      },
+    };
+    const server = h.serverWith({ router: slow, host: '127.0.0.1', settings: { publicUrl: PUBLIC_URL, port: 0 } });
+    await server.listen();
+    const { port } = server.fastify.server.address() as AddressInfo;
+
+    const body = JSON.stringify({ input: { month: '2026-10' } });
+    const answer = new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/v1/workflows/monthly-sales-report/runs',
+          headers: {
+            cookie: h.alice.cookie,
+            origin: PUBLIC_URL,
+            'content-type': 'application/json',
+            'content-length': Buffer.byteLength(body),
+          },
+        },
+        (res) => {
+          let text = '';
+          res.on('data', (chunk: Buffer) => {
+            text += chunk.toString('utf8');
+          });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+        },
+      );
+      req.on('error', reject);
+      req.end(body);
+    });
+    await inFlight;
+
+    const closed = server.close();
+    // Fastify refuses `inject` while it closes. A load balancer still holds an open
+    // connection, so the probe goes straight to the request handler of the server.
+    const probe = await inject(server.fastify.routing.bind(server.fastify), { method: 'GET', url: '/readyz' });
+    expect(probe.statusCode).toBe(503);
+    expect(probe.json()).toMatchObject({ status: 'not ready', checks: { shutdown: 'shutting down' } });
+
+    release();
+    const result = await answer;
+    expect(result.status).toBe(202);
+    expect(JSON.parse(result.body)).toMatchObject({ status: 'queued', trigger: 'api' });
+    await closed;
+  });
+
+  it('acceptance 18: the access log line has the route pattern and IDs but no body, query value or header value', async () => {
+    const h = await open();
+    const marker = 'MARKER-7f3a';
+    const id = await startRun(h);
+    const got = await send(h, `/v1/runs/${id}?wait=0&note=${marker}`, { cookie: h.alice.cookie, headers: { 'x-note': marker } });
+    const refused = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { input: { month: marker } },
+    });
+
+    const lineOf = (requestId: unknown) => h.lines.find((line) => line['msg'] === 'request' && line['requestId'] === requestId);
+    const read = lineOf(got.headers['zelkova-request-id']);
+    expect(read).toMatchObject({ method: 'GET', route: '/v1/runs/:id', status: 200, accountId: h.alice.id });
+    expect(read?.['requestId']).toMatch(/^req_/);
+    expect(typeof read?.['durationMs']).toBe('number');
+    expect(lineOf(refused.headers['zelkova-request-id'])).toMatchObject({
+      method: 'POST',
+      route: '/v1/workflows/:name/runs',
+      status: 400,
+    });
+
+    const text = JSON.stringify(h.lines);
+    expect(text).not.toContain(marker);
+    expect(text).not.toContain(id);
+    expect(text).not.toContain(h.alice.cookie.split('=')[1] ?? h.alice.cookie);
+    expect(text).not.toContain('2026-10');
+  });
+});
+
+describe('conventions of /v1', () => {
+  it('sends the request ID and Cache-Control: no-store on each response', async () => {
+    const h = await open();
+    const ok = await send(h, '/v1/workflows', { cookie: h.alice.cookie });
+    const denied = await send(h, '/v1/workflows');
+    for (const response of [ok, denied]) {
+      expect(response.headers['zelkova-request-id']).toMatch(/^req_/);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-content-type-options']).toBe('nosniff');
+    }
+    expect(ok.headers['zelkova-request-id']).not.toBe(denied.headers['zelkova-request-id']);
+  });
+
+  it('does not take the request ID from the client', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie, headers: { 'zelkova-request-id': 'req_evil' } });
+    expect(response.headers['zelkova-request-id']).not.toBe('req_evil');
+  });
+
+  it('answers 401 unauthenticated with WWW-Authenticate: Bearer without a credential', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/runs');
+    expect(response.statusCode).toBe(401);
+    expect(response.headers['www-authenticate']).toBe('Bearer');
+    const body = response.json<{ error: { code: string; requestId: string; message: string } }>();
+    expect(body.error.code).toBe('unauthenticated');
+    expect(body.error.requestId).toBe(response.headers['zelkova-request-id']);
+    expect(typeof body.error.message).toBe('string');
+  });
+
+  it('refuses a Bearer token in milestone 1', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization: 'Bearer abc' } });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'unsupported_credential' } } });
+  });
+
+  it('answers not_found for an unknown /v1 path, also with the console', async () => {
+    const h = await open();
+    for (const method of ['GET', 'POST'] as const) {
+      const response = await send(h, '/v1/nothing-here', { method, cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({ error: { code: 'not_found' } });
+    }
+  });
+
+  it('answers 413 invalid_input for a body over server.maxBodyBytes', async () => {
+    const h = await open();
+    const runsBefore = await count(h, 'runs');
+    const server = h.serverWith({ settings: { publicUrl: PUBLIC_URL, maxBodyBytes: 64 } });
+    const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { input: { month: '2026-10', padding: 'x'.repeat(200) } },
+      server,
+    });
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'too_large' } } });
+    expect(await count(h, 'runs')).toBe(runsBefore);
+  });
+
+  it('answers 400 invalid_input for a body that is not JSON', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: '{"input": ',
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+
+  it('answers invalid_input when the path, the query or the body does not match the schema', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const badName = await send(h, '/v1/workflows/Not_A_Name/runs', { method: 'POST', cookie, body: { input: {} } });
+    expect(badName.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'path' } } });
+    const extra = await send(h, '/v1/workflows/weekly-digest/runs', { method: 'POST', cookie, body: { input: {}, other: 1 } });
+    expect(extra.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    const limit = await send(h, '/v1/runs?limit=500', { cookie });
+    expect(limit.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'query' } } });
+    const wait = await send(h, `/v1/runs/${ids('run')}?wait=soon`, { cookie });
+    expect(wait.statusCode).toBe(400);
+    const input = await send(h, '/v1/workflows/monthly-sales-report/runs', { method: 'POST', cookie, body: { input: { month: 'x' } } });
+    expect(input.statusCode).toBe(400);
+  });
+
+  it('answers 404 for a workflow that the caller may not start or that does not exist', async () => {
+    const h = await open();
+    const missing = await send(h, '/v1/workflows/no-such-workflow/runs', { method: 'POST', cookie: h.alice.cookie, body: { input: {} } });
+    expect(missing.statusCode).toBe(404);
+    const denied = await send(h, '/v1/workflows/payroll/runs', { method: 'POST', cookie: h.alice.cookie, body: { input: {} } });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['finance:run'] } } });
+  });
+
+  it('lists runs as items and next, and reads the next page with the cursor', async () => {
+    const h = await open();
+    const first = await startRun(h);
+    const second = await startRun(h);
+    await startRun(h, h.bob.cookie);
+
+    const page = await send(h, '/v1/runs?limit=1', { cookie: h.alice.cookie });
+    const body = page.json<{ items: { id: string }[]; next?: string }>();
+    expect(body.items.map((run) => run.id)).toEqual([second]);
+    expect(typeof body.next).toBe('string');
+    const rest = await send(h, `/v1/runs?limit=1&cursor=${body.next}`, { cookie: h.alice.cookie });
+    expect(rest.json<{ items: { id: string }[] }>().items.map((run) => run.id)).toEqual([first]);
+
+    const all = await send(h, '/v1/runs?all=true', { cookie: h.bob.cookie });
+    expect(all.statusCode).toBe(403);
+  });
+
+  it('treats ?wait over 30 as 30', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const asked: number[] = [];
+    const server = h.serverWith({
+      runs: {
+        ...h.runtime.runs,
+        settle: async (caller: Caller, runId: RunId, ms: number) => {
+          asked.push(ms);
+          return h.runtime.runs.get(caller, runId);
+        },
+      },
+    });
+    const response = await send(h, `/v1/runs/${id}?wait=600`, { cookie: h.alice.cookie, server });
+    expect(response.statusCode).toBe(200);
+    expect(asked).toEqual([MAX_WAIT_SECONDS * 1_000]);
+  });
+
+  it('ends a long poll at once with the current state when the server closes', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const server = h.serverWith({ host: '127.0.0.1', settings: { publicUrl: PUBLIC_URL, port: 0 } });
+    await server.listen();
+    const { port } = server.fastify.server.address() as AddressInfo;
+    const before = Date.now();
+    const poll = fetch(`http://127.0.0.1:${port}/v1/runs/${id}?wait=30`, { headers: { cookie: h.alice.cookie } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await server.close();
+    const response = await poll;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id, status: 'queued' });
+    expect(Date.now() - before).toBeLessThan(5_000);
+  });
+
+  it('gives a generic message for an internal error and writes the real one to the log', async () => {
+    const h = await open();
+    const broken: Router = {
+      startable: () => Promise.reject(new TypeError('secret detail 42')),
+      submit: (request) => h.runtime.router.submit(request),
+    };
+    const server = h.serverWith({ router: broken });
+    const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie, server });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({
+      error: { code: 'internal', message: INTERNAL_MESSAGE, requestId: response.headers['zelkova-request-id'] },
+    });
+    const requestId = response.headers['zelkova-request-id'];
+    expect(h.lines.find((line) => line['level'] === 'error' && line['requestId'] === requestId)).toMatchObject({
+      error: 'secret detail 42',
+    });
+  });
+});
+
+describe('GET /v1/me', () => {
+  it('returns the account and the explanation of its permissions', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ account: object; via: string; access: { permissions: string[] } }>();
+    expect(body.account).toEqual({
+      id: h.alice.id,
+      kind: 'person',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      serviceName: null,
+      status: 'active',
+      systemRole: 'owner',
+      appRoles: ['reporter'],
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    });
+    expect(body.via).toBe('session');
+    expect(body.access.permissions).toContain('reports:run');
+    expect(body.access.permissions).toContain('zelkova:secrets');
+  });
+
+  it('returns the displayName and the email of the owner after a sign-in with a password', async () => {
+    const h = await open();
+    const signIn = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'alice@example.com', password: PASSWORD },
+    });
+    expect(signIn.statusCode).toBe(200);
+    const response = await send(h, '/v1/me', { cookie: cookiesOf(signIn.headers['set-cookie']) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      account: { id: h.alice.id, displayName: 'Alice', email: 'alice@example.com', systemRole: 'owner' },
+    });
+  });
+
+  it('returns no field that the Account of the spec does not list', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
+    expect(Object.keys(response.json<{ account: object }>().account).sort()).toEqual(
+      ['appRoles', 'createdAt', 'displayName', 'email', 'id', 'kind', 'serviceName', 'status', 'systemRole'],
+    );
+  });
+});
+
+describe('the secrets endpoints', () => {
+  it('stores, lists and deletes a secret, and never returns a value', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const put = await send(h, '/v1/admin/secrets/connection.crm-db', {
+      method: 'PUT',
+      cookie,
+      body: { kind: 'connection', value: 'postgres-password-123' },
+    });
+    expect(put.statusCode).toBe(204);
+    expect(await h.store.secrets.use('connection.crm-db')).toBe('postgres-password-123');
+
+    const list = await send(h, '/v1/admin/secrets', { cookie });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain('postgres-password-123');
+    const items = list.json<{ items: { name: string; kind: string; updatedBy: string }[] }>().items;
+    expect(items.find((item) => item.name === 'connection.crm-db')).toMatchObject({ kind: 'connection', updatedBy: h.alice.id });
+
+    const removed = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
+    expect(removed.statusCode).toBe(204);
+    const again = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
+    expect(again.statusCode).toBe(404);
+  });
+
+  it('refuses a member without zelkova:secrets', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/secrets', { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:secrets'] } } });
+  });
+
+  it('refuses a caller without a session with details.reason session_required', async () => {
+    const h = await open();
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({
+      identity: { ...h.identity, authenticate: { session: async () => grant } },
+    });
+    const response = await send(h, '/v1/admin/secrets', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+
+  it('refuses the kind internal, and refuses to change or delete an internal secret', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const kind = await send(h, '/v1/admin/secrets/model.default', { method: 'PUT', cookie, body: { kind: 'internal', value: 'x' } });
+    expect(kind.statusCode).toBe(400);
+    const replace = await send(h, '/v1/admin/secrets/identity.auth-secret', {
+      method: 'PUT',
+      cookie,
+      body: { kind: 'model', value: 'x' },
+    });
+    expect(replace.statusCode).toBe(403);
+    expect(replace.json()).toMatchObject({ error: { details: { reason: 'internal_secret' } } });
+    const remove = await send(h, '/v1/admin/secrets/identity.auth-secret', { method: 'DELETE', cookie });
+    expect(remove.statusCode).toBe(403);
+  });
+});
+
+describe('the /auth mount', () => {
+  it('signs in with a password through identity and returns a session cookie that /v1 accepts', async () => {
+    const h = await open();
+    const response = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'alice@example.com', password: PASSWORD },
+    });
+    expect(response.statusCode).toBe(200);
+    const cookie = cookiesOf(response.headers['set-cookie']);
+    expect(cookie).not.toBe('');
+    const me = await send(h, '/v1/me', { cookie });
+    expect(me.json()).toMatchObject({ account: { id: h.alice.id } });
+  });
+
+  it('sends a new session cookie on a /v1 response when identity extends the session', async () => {
+    const h = await open();
+    // A second identity on the same store, with a Clock that the test moves.
+    let now = Date.now();
+    const clock: Clock = {
+      now: () => new Date(now),
+      setTimeout: (callback, ms) => systemClock.setTimeout(callback, ms),
+      sleep: (ms, signal) => systemClock.sleep(ms, signal),
+    };
+    const identity = await createIdentity({ store: h.store, logger: h.logger, settings: { publicUrl: PUBLIC_URL }, clock });
+    const server = h.serverWith({ identity });
+    const signIn = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'bob@example.com', password: PASSWORD },
+      server,
+    });
+    expect(signIn.statusCode).toBe(200);
+    const cookie = cookiesOf(signIn.headers['set-cookie']);
+    const DAY_MS = 24 * 60 * 60 * 1_000;
+
+    // Within 1 day the session does not change, so the response has no cookie.
+    now += DAY_MS / 2;
+    const unchanged = await send(h, '/v1/me', { cookie, server });
+    expect(unchanged.statusCode).toBe(200);
+    expect(unchanged.headers['set-cookie']).toBeUndefined();
+
+    now += DAY_MS / 2 + 60_000;
+    const extended = await send(h, '/v1/me', { cookie, server });
+    expect(extended.statusCode).toBe(200);
+    const setCookie = [extended.headers['set-cookie'] ?? []].flat().map(String);
+    expect(setCookie).toHaveLength(1);
+    expect(setCookie[0]).toMatch(/^__Secure-better-auth\.session_token=/);
+    expect(setCookie[0]).toMatch(/; Max-Age=604800;/);
+    const { rows } = await h.pg.query<{ expires_at: Date }>(
+      'select expires_at from auth_sessions where token = $1',
+      [decodeURIComponent(cookie.split('=')[1] ?? '').split('.')[0]],
+    );
+    expect(rows[0]?.expires_at.getTime()).toBe(now + 7 * DAY_MS);
+
+    // The session row has the new expiry also when a later step refuses the request.
+    now += DAY_MS + 60_000;
+    const refused = await send(h, '/v1/workflows/weekly-digest/runs', {
+      method: 'POST',
+      cookie,
+      origin: 'https://other.example.com',
+      body: { input: {} },
+      server,
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.headers['set-cookie']).toBeDefined();
+  });
+
+  it('passes the error of identity through', async () => {
+    const h = await open();
+    const response = await send(h, '/auth/sign-in/email', {
+      method: 'POST',
+      body: { email: 'alice@example.com', password: 'wrong password here' },
+    });
+    expect(response.statusCode).toBeGreaterThanOrEqual(400);
+    expect(response.headers['set-cookie']).toBeUndefined();
+  });
+});
+
+describe('health checks', () => {
+  it('answers /healthz and /readyz with 200 while the store is healthy', async () => {
+    const h = await open();
+    expect((await send(h, '/healthz')).statusCode).toBe(200);
+    const ready = await send(h, '/readyz');
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: 'ready', checks: { store: 'ok', migrations: 'ok' } });
+  });
+
+  it('answers /readyz with 503 while a migration is pending', async () => {
+    const h = await open();
+    const later = { module: 'later', migrations: [{ id: '209901010000_later_table', sql: ['create table later_table (id text primary key)'] }] };
+    const server = h.serverWith({ contributions: [...h.contributions, later] });
+    const ready = await send(h, '/readyz', { server });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json()).toMatchObject({ checks: { migrations: 'pending' } });
+  });
+
+  it('answers /readyz with 503 when the store is not healthy', async () => {
+    const h = await open();
+    const server = h.serverWith({ store: { ...h.store, health: async () => ({ ok: false, checks: { database: 'unreachable' } }) } });
+    expect((await send(h, '/readyz', { server })).statusCode).toBe(503);
+  });
+});
+
+describe('the console files', () => {
+  it('serves a file, and index.html for an unknown path, with the security headers', async () => {
+    const h = await open();
+    const file = await send(h, '/app.js');
+    expect(file.statusCode).toBe(200);
+    expect(file.body).toContain('zelkova');
+
+    for (const path of ['/', '/runs/run_123', '/admin/secrets']) {
+      const page = await send(h, path);
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toBe(INDEX_HTML);
+      expect(page.headers['content-type']).toMatch(/^text\/html/);
+      expect(page.headers['content-security-policy']).toBe(
+        "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      );
+      expect(page.headers['x-content-type-options']).toBe('nosniff');
+      expect(page.headers['referrer-policy']).toBe('same-origin');
+    }
+  });
+
+  it('answers not_found for an unknown path when the server has no console', async () => {
+    const h = await open();
+    const server = h.serverWith({ consoleRoot: undefined });
+    const response = await send(h, '/runs/run_123', { server });
+    expect(response.statusCode).toBe(404);
+  });
+});
+
+describe('resolveServerSettings', () => {
+  it('applies the defaults', () => {
+    const settings = resolveServerSettings({ publicUrl: 'https://zelkova.example.com/' });
+    expect(settings).toMatchObject({
+      publicUrl: 'https://zelkova.example.com',
+      port: 8080,
+      maxBodyBytes: 2 * 1024 * 1024,
+      requestTimeoutMs: 60_000,
+      shutdownGraceMs: 30_000,
+      trustProxy: false,
+    });
+    expect([...settings.origins]).toEqual(['https://zelkova.example.com']);
+  });
+
+  it('refuses an http public URL except for localhost', () => {
+    expect(() => resolveServerSettings({ publicUrl: 'http://zelkova.example.com' })).toThrow(/https/);
+    expect(resolveServerSettings({ publicUrl: 'http://localhost:8080' }).publicUrl).toBe('http://localhost:8080');
+  });
+
+  it('refuses a duration or a number that is not valid', () => {
+    expect(() => resolveServerSettings({ publicUrl: PUBLIC_URL, shutdownGrace: '5 minutes' as never })).toThrow();
+    expect(() => resolveServerSettings({ publicUrl: PUBLIC_URL, maxBodyBytes: 0 })).toThrow();
+    expect(() => resolveServerSettings({ publicUrl: PUBLIC_URL, allowedOrigins: ['not a url'] })).toThrow();
+  });
+
+  it('allows a cookie write from an allowed origin', async () => {
+    const h = await open();
+    const server = h.serverWith({ settings: { publicUrl: PUBLIC_URL, allowedOrigins: ['https://app.example.com'] } });
+    const response = await send(h, '/v1/workflows/weekly-digest/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      origin: 'https://app.example.com',
+      body: { input: {} },
+      server,
+    });
+    expect(response.statusCode).toBe(202);
+  });
+});
