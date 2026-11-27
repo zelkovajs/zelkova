@@ -18,7 +18,7 @@ import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from '@zelkova
 import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from '@zelkovajs/runtime';
 import { createServer } from '@zelkovajs/server';
 import type { RunningServer } from '@zelkovajs/server';
-import { openSystemStore, tryHoldAdvisoryLock } from '@zelkovajs/store';
+import { openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from '@zelkovajs/store';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from '@zelkovajs/store';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from '@zelkovajs/tools';
 import type { ToolRegistry } from '@zelkovajs/tools';
@@ -408,6 +408,10 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             await closeLogger();
           },
         });
+        // The retention job starts after the runtime, because a before-delete hook can need
+        // the runtime. So the job also stops before the runtime.
+        const retention = startRetentionJob({ db: store.db, contributions, settings: values.store, ...clockOption, ...quiet });
+        stoppers.push({ name: 'retention', stop: () => retention.stop() });
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;

@@ -144,7 +144,7 @@ The run service gives three reads.
 | list | a page of runs, with an opaque cursor |
 | settle | the view after the run waits or finishes, or after a time limit |
 
-Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default. The retention job that deletes old runs arrives in a later milestone.
+Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default. The [system store](../system-store/README.md) runs the retention job, but the runtime gives it no target for runs yet. So no run goes away yet.
 
 ## Conclusion
 

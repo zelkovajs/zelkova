@@ -104,7 +104,7 @@ Each entry gets a purge time.
 | an administrative entry | one year |
 | each other entry | 90 days by default |
 
-The logger records the purge time now. The retention job that deletes old entries arrives in a later milestone. The log query also arrives later.
+The logger records the purge time now. The [system store](../system-store/README.md) runs the retention job, but the logger gives it no rules yet. So no entry goes away yet. The log query also arrives later.
 
 ## Conclusion
 
