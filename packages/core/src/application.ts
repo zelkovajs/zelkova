@@ -33,7 +33,7 @@ import { ShutdownError, StartupError, problemsOf } from './errors.js';
 import { stopIfReading } from './inspect.js';
 import { instanceIdOf } from './instance-id.js';
 import { moduleOptionsOf } from './module.js';
-import type { Constructor } from './module.js';
+import type { Constructor, ZelkovaModuleOptions } from './module.js';
 import { resolveSettingRefs } from './setting.js';
 
 // `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
@@ -143,18 +143,66 @@ export const Zelkova = {
     const instanceId = instanceIdOf(cwd, env);
 
     // Steps 2 and 3.
-    const registries = buildRegistries(appModule, config, out);
+    const registries = buildRegistries(optionsOfModule(appModule), config, out);
     return createApplication({ options, config, access, registries, version: versionOf(cwd, env), instanceId, out, env });
   },
 };
 
-/** Step 2 and step 3 of startup. All problems of both steps go out together. */
-function buildRegistries(appModule: Constructor | object, config: Configuration, out: OutputLine): Registries {
+/** The options of `checkApplication`. */
+export interface CheckOptions {
+  /** The project root. The default is the current directory. */
+  cwd?: string;
+  /** The default is `process.env`. */
+  env?: Environment;
+  /** The values of a configuration file, in place of `zelkova.config.ts`. */
+  config?: Record<string, unknown>;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+/** What `checkApplication` found in an application with no problem. */
+export interface CheckResult {
+  config: Configuration;
+  /** The number of workflows, tools and models in the registries. */
+  counts: { workflows: number; tools: number; models: number };
+}
+
+/**
+ * The logic of `zelkova check`: startup steps 1 to 3, as `Zelkova.create` runs them.
+ * It connects to no database, and it does not read `ZELKOVA_DATABASE_URL` or the
+ * master key settings. The application module comes from `readApplicationModule`.
+ * @throws {StartupError} with the exit code 2 and every problem that it found.
+ */
+export async function checkApplication(moduleOptions: ZelkovaModuleOptions, options: CheckOptions = {}): Promise<CheckResult> {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  // Step 1.
+  const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
+  instanceIdOf(cwd, env);
+  // Steps 2 and 3.
+  const registries = buildRegistries(moduleOptions, config, options.out ?? standardOutput);
+  return {
+    config,
+    counts: {
+      workflows: registries.workflows.all().length,
+      tools: registries.tools.names().size,
+      models: Object.keys(registries.models).length,
+    },
+  };
+}
+
+/** The options of the application module class. */
+function optionsOfModule(appModule: Constructor | object): ZelkovaModuleOptions {
   const options = moduleOptionsOf(appModule);
   if (options === undefined) {
     const name = (appModule as { name?: string }).name ?? 'anonymous';
     throw new StartupError(2, [`The class ${name} has no @ZelkovaModule decorator.`]);
   }
+  return options;
+}
+
+/** Step 2 and step 3 of startup. All problems of both steps go out together. */
+function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, out: OutputLine): Registries {
   const problems: string[] = [];
   const workflowClasses = options.workflows ?? [];
   const providers = options.providers ?? [];

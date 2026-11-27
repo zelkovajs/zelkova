@@ -13,8 +13,10 @@ export type { AppSettingsInput, ZelkovaConfig, ZelkovaConfigInput } from './conf
 export { Container, METADATA_SETTINGS } from './container.js';
 export { ShutdownError, StartupError, exitCodeOf } from './errors.js';
 export type { ExitCode } from './errors.js';
-export { Zelkova } from './application.js';
+export { Zelkova, checkApplication } from './application.js';
 export type {
+  CheckOptions,
+  CheckResult,
   CreateOptions,
   ExecutorDeps,
   RunningModules,

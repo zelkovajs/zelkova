@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
+import { StartupError, checkApplication, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
 import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 
 import { defaultContext } from './context.js';
@@ -22,6 +22,7 @@ export const USAGE = `Usage: zelkova <command>
 Commands:
   start [--entry <file>]                         Run the built application
   dev [--src <dir>] [--entry <file>]             Run from source, and restart on changes
+  check [--entry <file>]                         Run the startup checks that need no database
   migrate [--status]                             Apply the migrations, or list them
   accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
       [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file
@@ -40,6 +41,8 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await start(rest, context);
       case 'dev':
         return await dev(rest, context);
+      case 'check':
+        return await check(rest, context);
       case 'migrate':
         return await migrateCommand(rest, context);
       case 'accounts':
@@ -110,6 +113,24 @@ async function dev(args: readonly string[], context: CliContext): Promise<number
     ...(values.src !== undefined ? { src: values.src } : {}),
     ...(values.entry !== undefined ? { entry: values.entry } : {}),
   });
+}
+
+/**
+ * `zelkova check`: reads the application module as `readApplication` states, and runs
+ * startup steps 1 to 3. The application does not start, and the command connects to
+ * no database.
+ * @throws {StartupError} with the exit code 2 and every problem of the checks.
+ */
+async function check(args: readonly string[], context: CliContext): Promise<number> {
+  const { values } = parse(args, { entry: { type: 'string' } });
+  const appModule = await readApplication(context, values.entry);
+  const { counts } = await checkApplication(appModule, {
+    cwd: context.cwd,
+    env: context.env,
+    ...(context.out !== undefined ? { out: context.out } : {}),
+  });
+  context.print(`The check found no problem: ${counts.workflows} workflow(s), ${counts.tools} tool(s), ${counts.models} model(s).`);
+  return 0;
 }
 
 async function migrateCommand(args: readonly string[], context: CliContext): Promise<number> {
