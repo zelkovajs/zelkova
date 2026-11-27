@@ -3,14 +3,20 @@ import { randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { MIGRATE_ACTOR } from '@zelkovajs/contracts';
 import type { AccountId } from '@zelkovajs/contracts';
 
 import { envMasterKeyProvider, openSystemStore, readNewMasterKeyProvider, rewrapMasterKey } from '../src/index.js';
 import type { MasterKeyProvider, OpenSystemStore } from '../src/index.js';
-import { fakeLogger, newHarness, openMigrated } from './support/harness.js';
+import { fakeLogger, fakeLoggerContribution, newHarness, openMigrated, readFakeLogs } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 const admin = 'acc_01JD3Q0000000000000000000A' as AccountId;
+
+/** The admin entries of the rewrap. The secret store writes entries of its own. */
+async function rewrapEntries(store: OpenSystemStore): Promise<Awaited<ReturnType<typeof readFakeLogs>>> {
+  return (await readFakeLogs(store)).filter((entry) => entry.meta?.['action'] === 'keys.rewrap');
+}
 
 /** Reads each `_enc` column of each table, so that a test can compare the bytes. */
 async function everyEncValue(store: OpenSystemStore): Promise<Record<string, string[]>> {
@@ -74,6 +80,8 @@ describe('zelkova keys rewrap (store)', () => {
       connection: harness.options.connection,
       oldMasterKeyProvider: oldKey,
       newMasterKeyProvider: newKey,
+      logger: fakeLogger,
+      contributions: [fakeLoggerContribution],
       nodeEnv: 'test',
     });
     expect(result.rewrapped).toEqual(keysBefore.map((row) => row.id));
@@ -85,6 +93,7 @@ describe('zelkova keys rewrap (store)', () => {
     expect(await store.secrets.use('model.openai')).toBe('sk-old-row');
     expect(await store.secrets.use('connection.crm-db')).toBe('postgres://crm:pw@db/crm');
     expect(await store.crypto.decrypt(blob, ctx)).toBe('kept');
+    expect(await rewrapEntries(store)).toMatchObject([{ kind: 'admin', meta: { action: 'keys.rewrap', dataKeys: 2 } }]);
 
     const keysAfter = await readDataKeys(store);
     expect(keysAfter.map((row) => row.master_key_ref)).toEqual([newKey.keyRef, newKey.keyRef]);
@@ -98,9 +107,84 @@ describe('zelkova keys rewrap (store)', () => {
       connection: harness.options.connection,
       oldMasterKeyProvider: oldKey,
       newMasterKeyProvider: newKey,
+      logger: fakeLogger,
+      contributions: [fakeLoggerContribution],
       nodeEnv: 'test',
     });
     expect(again).toEqual({ rewrapped: [], alreadyRewrapped: keysAfter.map((row) => row.id) });
+    // The second run changes no data key, so it writes no second entry.
+    expect(await rewrapEntries(store)).toHaveLength(1);
+  });
+
+  it('writes one admin entry with the count and the two master keys, and no key material', async () => {
+    await addSecondDataKey(store, oldKey);
+    const keysBefore = await readDataKeys(store);
+    const dataKeys = await Promise.all(keysBefore.map((row) => oldKey.unwrap(row.wrapped_key)));
+    const oldSecret = randomBytes(32);
+    const newSecret = randomBytes(32);
+    const oldProvider = envMasterKeyProvider(oldSecret);
+    await store.close();
+    // The test needs the bytes of the old master key, so it rewraps to a known key first.
+    await rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: oldProvider, logger: fakeLogger, nodeEnv: 'test' });
+    const newProvider = envMasterKeyProvider(newSecret);
+    await rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldProvider, newMasterKeyProvider: newProvider, logger: fakeLogger, nodeEnv: 'test' });
+    store = await openSystemStore({ ...harness.options, masterKeyProvider: newProvider });
+    store.attachLogger(fakeLogger);
+
+    const entries = await rewrapEntries(store);
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toEqual({
+      kind: 'admin',
+      accountId: MIGRATE_ACTOR,
+      outcome: 'ok',
+      meta: {
+        action: 'keys.rewrap',
+        dataKeys: 2,
+        alreadyRewrapped: 0,
+        oldMasterKeyProvider: 'env',
+        oldMasterKeyRef: oldProvider.keyRef,
+        newMasterKeyProvider: 'env',
+        newMasterKeyRef: newProvider.keyRef,
+      },
+    });
+
+    const keysAfter = await readDataKeys(store);
+    const text = JSON.stringify(entries);
+    const material = [oldSecret, newSecret, ...dataKeys, ...keysBefore.map((row) => row.wrapped_key), ...keysAfter.map((row) => row.wrapped_key)];
+    for (const bytes of material) {
+      for (const encoding of ['base64', 'base64url', 'hex'] as const) expect(text).not.toContain(bytes.toString(encoding));
+    }
+  });
+
+  it('writes no admin entry when the transaction rolls back', async () => {
+    const real = envMasterKeyProvider(randomBytes(32));
+    const failing: MasterKeyProvider = { ...real, wrap: () => Promise.reject(new Error('The key service is not reachable.')) };
+    await expect(
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: failing, logger: fakeLogger, nodeEnv: 'test' }),
+    ).rejects.toThrow('The key service is not reachable.');
+
+    // A logger that fails rolls back the new wraps too.
+    const before = await readDataKeys(store);
+    const broken = { writeInTx: () => Promise.reject(new Error('The log table is not reachable.')) };
+    await expect(
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: real, logger: broken, nodeEnv: 'test' }),
+    ).rejects.toThrow('The log table is not reachable.');
+    expect(await readDataKeys(store)).toEqual(before);
+    expect(await rewrapEntries(store)).toEqual([]);
+  });
+
+  it('refuses to run while the migration of the logger table is pending', async () => {
+    const pendingLog = { module: 'laterlog', migrations: [{ id: '209901010000_laterlog_init', sql: ['select 1'] }] };
+    await expect(
+      rewrapMasterKey({
+        connection: harness.options.connection,
+        oldMasterKeyProvider: oldKey,
+        newMasterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+        logger: fakeLogger,
+        contributions: [pendingLog],
+        nodeEnv: 'test',
+      }),
+    ).rejects.toThrow(/lacks 1 migration\(s\): 209901010000_laterlog_init/);
   });
 
   it('leaves each data key as it was when the new provider fails at the second key', async () => {
@@ -117,10 +201,11 @@ describe('zelkova keys rewrap (store)', () => {
       },
     };
     await expect(
-      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: failing, nodeEnv: 'test' }),
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: failing, logger: fakeLogger, nodeEnv: 'test' }),
     ).rejects.toThrow('The key service is not reachable.');
     expect(calls).toBe(2);
     expect(await readDataKeys(store)).toEqual(before);
+    expect(await rewrapEntries(store)).toEqual([]);
   });
 
   it('refuses a new provider that cannot unwrap its own output, and changes nothing', async () => {
@@ -128,9 +213,10 @@ describe('zelkova keys rewrap (store)', () => {
     const real = envMasterKeyProvider(randomBytes(32));
     const broken: MasterKeyProvider = { ...real, unwrap: async () => randomBytes(32) };
     await expect(
-      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: broken, nodeEnv: 'test' }),
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: broken, logger: fakeLogger, nodeEnv: 'test' }),
     ).rejects.toThrow(/gave a different data key back/);
     expect(await readDataKeys(store)).toEqual(before);
+    expect(await rewrapEntries(store)).toEqual([]);
   });
 
   it('refuses a wrong old master key, and the same key as old and new', async () => {
@@ -138,13 +224,13 @@ describe('zelkova keys rewrap (store)', () => {
     const other = envMasterKeyProvider(randomBytes(32));
     const third = envMasterKeyProvider(randomBytes(32));
     await expect(
-      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: other, newMasterKeyProvider: third, nodeEnv: 'test' }),
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: other, newMasterKeyProvider: third, logger: fakeLogger, nodeEnv: 'test' }),
     ).rejects.toThrow(/Give the master key that wrapped it/);
     await expect(
-      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: oldKey, nodeEnv: 'test' }),
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: oldKey, logger: fakeLogger, nodeEnv: 'test' }),
     ).rejects.toMatchObject({ code: 'invalid_input' });
     await expect(
-      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: other, nodeEnv: 'production' }),
+      rewrapMasterKey({ connection: harness.options.connection, oldMasterKeyProvider: oldKey, newMasterKeyProvider: other, logger: fakeLogger, nodeEnv: 'production' }),
     ).rejects.toThrow(/ZELKOVA_MASTER_KEY_PROVIDER is "env"/);
     expect(await readDataKeys(store)).toEqual(before);
   });

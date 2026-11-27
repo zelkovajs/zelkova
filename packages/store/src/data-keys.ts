@@ -4,11 +4,12 @@ import { sql } from 'kysely';
 import type { Kysely } from 'kysely';
 import { monotonicFactory } from 'ulid';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { Clock } from '@zelkovajs/contracts';
+import { MIGRATE_ACTOR, ZelkovaError } from '@zelkovajs/contracts';
+import type { Clock, LogEntry } from '@zelkovajs/contracts';
 
 import type { DataKeyring } from './crypto.js';
 import type { Database } from './database.js';
+import type { AdminLogWriter } from './secrets.js';
 import type { MasterKeyProvider } from './types.js';
 
 const UNIQUE_VIOLATION = '23505';
@@ -82,6 +83,9 @@ export interface RewrapResult {
  * If a step fails, the transaction rolls back, and each data key stays as it was. A
  * data key that the new master key wraps already stays as it is. So a second run
  * after a success changes nothing.
+ *
+ * If the call rewraps a data key, it writes one `keys.rewrap` admin entry in the same
+ * transaction. A call that rewraps no data key changes nothing, so it writes no entry.
  * @throws {ZelkovaError} if the two master keys are the same, if a data key uses a
  *   third master key, or if a provider fails.
  */
@@ -89,6 +93,7 @@ export async function rewrapDataKeys(
   db: Kysely<Database>,
   oldProvider: MasterKeyProvider,
   newProvider: MasterKeyProvider,
+  logger: AdminLogWriter,
 ): Promise<RewrapResult> {
   if (oldProvider.id === newProvider.id && oldProvider.keyRef === newProvider.keyRef) {
     throw new ZelkovaError(
@@ -140,6 +145,33 @@ export async function rewrapDataKeys(
       }
       result.rewrapped.push(row.id);
     }
+    if (result.rewrapped.length > 0) await logger.writeInTx(tx, rewrapEntry(oldProvider, newProvider, result));
     return result;
   });
+}
+
+/**
+ * The admin entry of a rewrap. It holds the count of data keys and the provider and
+ * the key reference of each master key, never key material. The command runs with no
+ * account, as `zelkova migrate` does, so the actor is `MIGRATE_ACTOR`.
+ */
+function rewrapEntry(
+  oldProvider: MasterKeyProvider,
+  newProvider: MasterKeyProvider,
+  result: RewrapResult,
+): Omit<LogEntry, 'id' | 'at'> {
+  return {
+    kind: 'admin',
+    accountId: MIGRATE_ACTOR,
+    outcome: 'ok',
+    meta: {
+      action: 'keys.rewrap',
+      dataKeys: result.rewrapped.length,
+      alreadyRewrapped: result.alreadyRewrapped.length,
+      oldMasterKeyProvider: oldProvider.id,
+      oldMasterKeyRef: oldProvider.keyRef,
+      newMasterKeyProvider: newProvider.id,
+      newMasterKeyRef: newProvider.keyRef,
+    },
+  };
 }

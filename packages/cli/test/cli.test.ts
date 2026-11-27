@@ -8,6 +8,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createAccess } from '@zelkovajs/access';
+import { MIGRATE_ACTOR } from '@zelkovajs/contracts';
 import type { Permission } from '@zelkovajs/contracts';
 import { moduleContributions } from '@zelkovajs/core';
 import { createIdentity } from '@zelkovajs/identity';
@@ -316,6 +317,12 @@ describe('zelkova keys rewrap', () => {
       out: () => {},
     });
   const ctx = { table: 't', column: 'c_enc', rowId: 'r' };
+  const rewrapEntries = async () =>
+    (
+      await pg.query<{ account_id: string; meta: Record<string, unknown>; data_enc: Buffer | null }>(
+        `select account_id, meta, data_enc from logs where meta->>'action' = 'keys.rewrap' order by id`,
+      )
+    ).rows;
 
   it('acceptance 7: wraps each data key with the new master key, and the old rows still decrypt', async () => {
     const oldKey = randomBytes(32);
@@ -335,6 +342,27 @@ describe('zelkova keys rewrap', () => {
     const reopened = await openWith(newKey);
     expect(await reopened.crypto.decrypt(blob, ctx)).toBe('old row');
     await reopened.close();
+
+    expect(await rewrapEntries()).toEqual([
+      {
+        account_id: MIGRATE_ACTOR,
+        data_enc: null,
+        meta: {
+          action: 'keys.rewrap',
+          dataKeys: 1,
+          alreadyRewrapped: 0,
+          oldMasterKeyProvider: 'env',
+          oldMasterKeyRef: envMasterKeyProvider(oldKey).keyRef,
+          newMasterKeyProvider: 'env',
+          newMasterKeyRef: envMasterKeyProvider(newKey).keyRef,
+        },
+      },
+    ]);
+
+    // A second run changes nothing, so it writes no second entry.
+    expect(await main(['keys', 'rewrap'], context({ env: keyEnv(oldKey, newKey) }))).toBe(0);
+    expect(printed.join('\n')).toContain('No data key changed.');
+    expect(await rewrapEntries()).toHaveLength(1);
   });
 
   it('exits with the code 2 without the new key, and prints the help with --help', async () => {
@@ -354,5 +382,6 @@ describe('zelkova keys rewrap', () => {
     expect(await main(['keys', 'rewrap'], context({ env: keyEnv(randomBytes(32), randomBytes(32)) }))).toBe(1);
     expect(errors.join('\n')).toContain('Give the master key that wrapped it');
     expect((await pg.query('select * from data_keys')).rows).toEqual(before);
+    expect(await rewrapEntries()).toEqual([]);
   });
 });

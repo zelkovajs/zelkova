@@ -1,9 +1,11 @@
-import { StartupError } from '@zelkovajs/core';
-import { readNewMasterKeyProvider, rewrapMasterKey } from '@zelkovajs/store';
+import { StartupError, rewrapApplication } from '@zelkovajs/core';
+import { readNewMasterKeyProvider } from '@zelkovajs/store';
 import type { MasterKeyProvider } from '@zelkovajs/store';
 
 import type { CliContext } from './context.js';
 import { bootstrap } from './store.js';
+
+const silent = (): void => {};
 
 export const KEYS_REWRAP_USAGE = `Usage: zelkova keys rewrap
 
@@ -21,7 +23,8 @@ Give the new master key in the same variables with NEW_ after ZELKOVA_:
   ZELKOVA_NEW_MASTER_KEY_REF
 
 The command changes all the data keys in one transaction. If a step fails, each data
-key stays as it was. After a success, put the new key in the ZELKOVA_MASTER_KEY
+key stays as it was. A run that changes a data key writes a keys.rewrap admin
+entry in the same transaction. After a success, put the new key in the ZELKOVA_MASTER_KEY
 variables of each instance, and restart each instance.`;
 
 /** `zelkova keys <command>`. Only `rewrap` exists. */
@@ -40,11 +43,11 @@ export async function keysCommand(args: readonly string[], context: CliContext):
 
   const { access } = await bootstrap(context);
   const newProvider = readNewKey(context);
-  const result = await rewrapMasterKey({
-    connection: access.connection,
-    oldMasterKeyProvider: access.masterKeyProvider,
+  const result = await rewrapApplication({
+    access,
     newMasterKeyProvider: newProvider,
-    nodeEnv: context.env['NODE_ENV'],
+    env: context.env,
+    out: context.out ?? silent,
   });
   const target = `${newProvider.id} ${newProvider.keyRef}`;
   if (result.rewrapped.length === 0) {
