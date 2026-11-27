@@ -215,6 +215,51 @@ describe('console in the browser', () => {
     expect(instance.executor.enqueued.length).toBe(before + 1);
   }, BROWSER_TIMEOUT_MS);
 
+  it('a retry after a network error sends the same Idempotency-Key, and one run starts', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    const sent: { key: string | null; status: number }[] = [];
+    // The first start reaches the server, and the server starts the run. Then the
+    // browser gets a network error in place of the answer, and the console sends the
+    // start again. The server answers 200 with the same run.
+    await page.route('**/v1/workflows/monthly-sales-report/runs', async (route) => {
+      const response = await route.fetch();
+      sent.push({ key: await route.request().headerValue('idempotency-key'), status: response.status() });
+      if (sent.length === 1) await route.abort('failed');
+      else await route.fulfill({ response });
+    });
+    await page.goto('/workflows/monthly-sales-report');
+    await page.getByLabel(/month/i).fill('2026-09');
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+    await page.getByRole('heading', { name: /^Run / }).waitFor();
+
+    expect(sent.map((item) => item.status)).toEqual([202, 200]);
+    expect(sent[0]?.key).toMatch(/^[0-9a-f]{32}$/);
+    expect(sent[1]?.key).toBe(sent[0]?.key);
+    expect(instance.executor.enqueued.length).toBe(before + 1);
+    const id = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
+    expect(instance.executor.enqueued.at(-1)?.runId).toBe(id);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a new submission after a success sends a new Idempotency-Key, and a second run starts', async () => {
+    const { page } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    const keys: (string | null)[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/v1/workflows/monthly-sales-report/runs')) {
+        keys.push(request.headers()['idempotency-key'] ?? null);
+      }
+    });
+    const first = await startFromForm(page);
+    const second = await startFromForm(page);
+    expect(second).not.toBe(first);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(instance.executor.enqueued.length).toBe(before + 2);
+  }, BROWSER_TIMEOUT_MS);
+
   it('the form checks the input in the browser before it sends it', async () => {
     const { page } = await signedIn(instance.bob);
     const before = instance.executor.enqueued.length;

@@ -8,6 +8,7 @@ import type { RunView } from '../api.js';
 import { api, workflowsQuery } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle } from '../components.js';
 import { ThemedForm } from '../form-theme.js';
+import { IDEMPOTENCY_KEY_HEADER, SubmissionKeys, retryStart } from '../idempotency.js';
 import { t } from '../messages.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
@@ -15,7 +16,10 @@ import { formValidator } from '../validator.js';
 
 /**
  * `/workflows/<name>`: a form from the input schema of the workflow. A submission
- * starts one run and opens the page of the run.
+ * starts one run and opens the page of the run. Each submission sends an
+ * `Idempotency-Key`. A retry of the same submission sends the same key, so the server
+ * starts one run. The server answers `202` for a new run and `200` for the run that
+ * already holds the key. The page opens the run for both.
  */
 export function WorkflowPage({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -25,11 +29,19 @@ export function WorkflowPage({ name }: { name: string }) {
   // The state of the mutation changes one render later. This flag stops a second
   // click in the same moment, so a double click starts one run.
   const submitting = useRef(false);
+  const keys = useRef(new SubmissionKeys());
 
+  // A retry of the mutation uses the same variables, so it sends the same key.
   const start = useMutation({
-    mutationFn: (input: unknown) =>
-      api.request<RunView>(`/v1/workflows/${encodeURIComponent(name)}/runs`, { method: 'POST', body: { input } }),
+    mutationFn: ({ input, key }: { input: unknown; key: string }) =>
+      api.request<RunView>(`/v1/workflows/${encodeURIComponent(name)}/runs`, {
+        method: 'POST',
+        body: { input },
+        headers: { [IDEMPOTENCY_KEY_HEADER]: key },
+      }),
+    retry: retryStart,
     onSuccess: async (run) => {
+      keys.current.succeeded();
       await queryClient.invalidateQueries({ queryKey: ['runs'] });
       await navigate({ to: '/runs/$id', params: { id: run.id } });
     },
@@ -63,7 +75,9 @@ export function WorkflowPage({ name }: { name: string }) {
   const submit = ({ formData: data }: IChangeEvent): void => {
     if (submitting.current || pending) return;
     submitting.current = true;
-    start.mutate(data ?? {});
+    const input: unknown = data ?? {};
+    // The workflow name is part of the submission. The same input for a different workflow gets a new key.
+    start.mutate({ input, key: keys.current.keyFor({ workflow: name, input }) });
   };
 
   return (

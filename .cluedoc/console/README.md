@@ -93,6 +93,20 @@ sequenceDiagram
 
 The workflow page builds a form from the JSON Schema of the workflow input. The form checks the input in the browser, and the server checks it again. The start button stops at the first click, so a double click starts one run. The answer of the server gives the run ID, and the console opens the page of the run.
 
+```mermaid
+sequenceDiagram
+    participant C as Console
+    participant S as Web server
+    C->>S: POST /v1/workflows/<name>/runs, Idempotency-Key k1
+    S->>S: start the run
+    S--xC: no answer arrives
+    C->>S: the same request, Idempotency-Key k1
+    S-->>C: 200 and the same run
+    C->>C: open the page of the run
+```
+
+Each submission sends an `Idempotency-Key` of 32 random hexadecimal characters. If no answer arrives, the console sends the same request again, up to two times, with the same key. The server then gives the run that already holds the key, so one run starts. The console opens the run for a `202` and for a `200`. A submission of the same input after an error also uses the same key. Changed input, a different workflow, or a submission after a success gets a new key.
+
 The usual validator of the form library compiles code at run time. The content security policy of the console refuses that code. So the console checks the input with a JSON Schema library that reads the schema without code generation.
 
 ### Follow a run
