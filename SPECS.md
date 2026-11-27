@@ -3195,6 +3195,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Stalled drives.** A step that waits on a promise outside Zelkova, for example a real network call or a timer of the system, never reaches one of those states. So each drive has a limit of real time, `stallTimeout`, with a default of 2 seconds. The start of a step, each call of its function, the end of a step, and each start, end, or sleep of an execution count as progress. If no run makes progress for the limit, the action of the test fails with `internal`. The message names each run that made no progress and the step that it is in, or says that the run is outside a step. The default is shorter than the default test timeout of Vitest, so the test fails with this message and not with a timeout of the test runner. The limit does not change the result of a run that Zelkova controls: such a run makes progress in milliseconds, and the limit applies only to the time between two steps of progress. A step that waits for its own timeout also makes no progress, so a test that starts such a step calls `clock.advance` within the limit. A later drive does not wait for a run that stalled, until that run makes progress again.
 
+**Close after a stall.** The in-memory engine abandons a run at its next step. Workflow code that waits outside a step reaches no step, so its run never ends. So `close()` waits for the runs for `stallTimeout` of real time at most. Then it logs a warning that names each run that did not end, and it returns.
+
 **Test runner.** Tests run under Vitest with its SWC transform, `unplugin-swc`. Vitest's default transform is esbuild, which drops the decorator metadata that injection reads, so a workflow under test would get none of its dependencies. `createTestingModule` runs the same check as startup and fails at once, naming the setting, when the metadata is missing.
 
 **Callers.** A `TestCaller` becomes a real account with a role that grants exactly its permissions, and a `Caller` of the given `via`. Without `roles`, the startup checks on the roles file are skipped; every other check is real, so a test with `via: 'grant'` can show that an OAuth client cannot answer an approval.
@@ -3214,6 +3216,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 | Situation | Result |
 | --- | --- |
 | A test leaves a run unfinished | `close()` cancels it; nothing leaks into the next test |
+| A run waits outside a step on a promise that never resolves | `close()` returns after `stallTimeout`, and logs a warning that names the run |
 | A scripted model runs out of turns | The call throws `internal`, naming the step |
 | A replayed request has no recording | The test fails and prints the request's hash and the step |
 | A fake omits an operation the workflow reaches | `internal`, naming the operation |

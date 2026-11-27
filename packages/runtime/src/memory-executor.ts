@@ -20,7 +20,16 @@ export interface MemoryExecutorOptions {
   /** A number in [0, 1) for the jitter of a retry backoff. The default is `Math.random`. */
   random?: () => number;
   out?: OutputLine;
+  /**
+   * The real time in milliseconds that `close` waits for the abandoned executions. The
+   * engine abandons a run only at a step, so a run that waits outside a step never ends.
+   * After this time, `close` reports each such run and returns. The default is 2000.
+   */
+  closeTimeoutMs?: number;
 }
+
+/** The default of `closeTimeoutMs`. */
+export const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
 
 /** What the engine saved for one engine workflow, in the form that DBOS saves it: JSON. */
 export interface SavedWorkflow {
@@ -224,7 +233,21 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       async close() {
         closed = true;
         for (const wf of workflows.values()) wf.abandon.abort();
-        await Promise.allSettled([...workflows.values()].map((wf) => wf.done));
+        const ended = new Set<RunId>();
+        const waits = [...workflows].map(([id, wf]) => wf.done.finally(() => ended.add(id)));
+        // A real timer, not the clock of the host: a test clock does not move during close.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        const result = await Promise.race([Promise.allSettled(waits), limit]);
+        clearTimeout(timer);
+        if (result !== 'timeout') return;
+        const left = [...executing].filter((id) => !ended.has(id));
+        writeLine(out, 'warn', 'The engine closed without the end of some runs. Each one waits outside a step.', {
+          runIds: left,
+        });
       },
     };
     return executor;

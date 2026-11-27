@@ -253,14 +253,11 @@ describe('the parts of the testing module', () => {
     expect(waited).toBeLessThan(4500);
   });
 
-  it('names no step when the workflow code waits outside a step, and drives other runs after a stall', async () => {
-    // The engine abandons a run only at a step, so `close` waits for this promise. The test releases it at the end.
-    let release!: () => void;
-    const outside = new Promise<void>((resolve) => (release = resolve));
+  it('names no step when the workflow code waits outside a step, drives other runs after a stall, and closes', async () => {
     @Workflow({ name: 'outside-step', description: 'Waits outside a step.', input: z.object({}), version: 1, permissions: [] })
     class OutsideStep {
       async run(): Promise<unknown> {
-        await outside;
+        await new Promise<never>(() => {});
         return null;
       }
     }
@@ -271,15 +268,16 @@ describe('the parts of the testing module', () => {
       }
     }
     const t = await testing({ workflows: [OutsideStep, Quick], stallTimeout: '200ms' });
-    try {
-      await expect(t.start('outside-step', {})).rejects.toThrow(/outside a step made no progress for 200 ms/);
-      // The stalled run does not block the drive of a new run.
-      const quick = await t.start('quick', {});
-      expect(quick.status).toBe('succeeded');
-      expect(quick.result).toBe('ok');
-    } finally {
-      release();
-    }
+    await expect(t.start('outside-step', {})).rejects.toThrow(/outside a step made no progress for 200 ms/);
+    // The stalled run does not block the drive of a new run.
+    const quick = await t.start('quick', {});
+    expect(quick.status).toBe('succeeded');
+    expect(quick.result).toBe('ok');
+
+    // Issue 129: the run never ends, and close still returns after stallTimeout.
+    const before = Date.now();
+    await t.close();
+    expect(Date.now() - before).toBeLessThan(2000);
   });
 
   it('refuses a stallTimeout that is not a duration', async () => {
