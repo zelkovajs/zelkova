@@ -114,9 +114,16 @@ stateDiagram-v2
 - Each change sends a database notification. Each instance then removes the name from its cache.
 - The cache keeps a value for 60 seconds by default.
 - If the listener of the notifications loses its connection, the cache turns off until the listener returns.
+- A part can listen for the name of each changed secret. The LLM provider uses this to open a fresh model adapter with a new key.
 - The list of secrets shows the parts that use each secret, from the secret references of each contribution.
 
 ### Health
+
+### Credential swap
+
+The store also gives a credential swap. A swap holds one instance that a stored secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
+
+If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
 
 The health check reports three facts: the database answers, the master key is ready, and the listener of the secret notifications has its connection.
 

@@ -22,7 +22,15 @@ export {
 } from './migrations.js';
 export type { ApplyResult } from './migrations.js';
 export { SECRETS_CHANNEL } from './secrets.js';
+export { openCredentialSwap } from './credential-swap.js';
+export type {
+  CredentialFailureStage,
+  CredentialInstance,
+  CredentialLease,
+  CredentialSwap,
+  CredentialSwapOptions,
+} from './credential-swap.js';
 export type { AdminLogWriter } from './secrets.js';
 export { migrate, openSystemStore } from './store.js';
-export type { MigrateOptions, OpenSystemStore, StoreOptions } from './store.js';
+export type { MigrateOptions, OpenSystemStore, SecretChangeListener, StoreOptions } from './store.js';
 export type { OutputLine } from './output.js';
