@@ -23,7 +23,7 @@ export type {
 } from './application.js';
 export { readApplicationModule } from './inspect.js';
 export { migrateApplication, migrationStatus, moduleContributions, storeAccess } from './bootstrap.js';
-export type { MigrationStatus, StoreAccess, StoreAccessOverride } from './bootstrap.js';
+export type { ContributionOptions, CustomExecutorRetention, MigrationStatus, StoreAccess, StoreAccessOverride } from './bootstrap.js';
 
 // What application code imports, from the module that owns it.
 export { ZelkovaError } from '@zelkovajs/contracts';

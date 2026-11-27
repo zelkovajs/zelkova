@@ -181,7 +181,9 @@ sequenceDiagram
     J->>PG: delete the runs of the batch
 ```
 
-With the DBOS executor, `dbosRuntimeContribution` gives the target a before-delete hook. The hook deletes the DBOS workflow and the saved steps of each run in the batch. If DBOS fails, the job keeps the batch for its next run. Without DBOS, the target has no hook. Waits and unsafe-call records go by cascade.
+With the DBOS executor, `dbosRuntimeContribution` gives the target a before-delete hook. The hook deletes the DBOS workflow and the saved steps of each run in the batch. If DBOS fails, the job keeps the batch for its next run. Waits and unsafe-call records go by cascade.
+
+`moduleContributions` in `packages/core/src/bootstrap.ts` chooses the contribution from the executor that the instance uses. The URL alone does not decide it. If the application gives its own executor, DBOS does not start, so the target gets no DBOS hook. That executor can give its own hook through the `beforeDeleteRuns` option of `Zelkova.create`. Without a database URL, the target has no hook. `zelkova migrate` always uses the DBOS contribution when the URL is set, so it runs the DBOS upgrade hook.
 
 ## Conclusion
 
