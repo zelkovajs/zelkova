@@ -1,9 +1,10 @@
 import type { z } from 'zod';
 
+import type { AnswerRule } from '@zelkovajs/access';
 import { ZelkovaError } from '@zelkovajs/contracts';
 import type { Duration, Permission, RunId } from '@zelkovajs/contracts';
 
-import type { AnswerRule, ToolCaller } from './hooks.js';
+import type { ToolCaller } from './hooks.js';
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
 // "2. Public interface", file `workflow.ts`. `WorkflowInstance`, `WorkflowClass`,
