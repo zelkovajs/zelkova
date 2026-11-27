@@ -41,7 +41,7 @@ An operator must see what happened in each request and each run. But a log write
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the log entry and its kinds.
-- [System store](../system-store/README.md) — keeps the log table and encrypts the data field.
+- [System store](../system-store/README.md) — keeps the log table, encrypts the data field and runs the retention rules.
 - [Access management](../access-management/README.md) — writes an entry for each access denial.
 - [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each step attempt.
 - [Identity](../identity/README.md) — writes an administrative entry for each account change.
@@ -104,7 +104,30 @@ Each entry gets a purge time.
 | an administrative entry | one year |
 | each other entry | 90 days by default |
 
-The logger records the purge time now. The [system store](../system-store/README.md) runs the retention job, but the logger gives it no rules yet. So no entry goes away yet. The log query also arrives later.
+The logger gives two rules to the retention job of the [system store](../system-store/README.md).
+
+1. The job deletes each entry whose purge time has passed.
+2. The job deletes the entries of each run whose run expiry has passed. Then it deletes the run expiry row.
+
+```mermaid
+sequenceDiagram
+    participant R as Runtime
+    participant L as Logger
+    participant J as Retention job
+    participant PG as PostgreSQL
+    R->>L: expireRun(tx, runId, purgeAfter)
+    L->>PG: upsert log_run_expiry, in the transaction of the run
+    Note over J,PG: the purge time passes
+    J->>PG: read a batch of expired run IDs
+    J->>PG: hook: delete the entries of these runs
+    J->>PG: delete the log_run_expiry rows
+```
+
+When the runtime finishes a run, it calls `expireRun` in the same transaction. The logger never reads the runs table. The second rule goes by run ID, so an entry that the logger flushes after `expireRun` also goes. A second call of `expireRun` for a run replaces its time.
+
+The hook deletes the entries before the job deletes the row. If the job stops between the two steps, the row stays, and the next run deletes the entries again. The hook checks the time again, so a run that got a later time keeps its entries.
+
+The runtime does not call `expireRun` yet. The log query also arrives later.
 
 ## Conclusion
 

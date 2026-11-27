@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
 import { ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, LogEntry, OutputLine, Timer, Timestamp } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, LogEntry, OutputLine, RunId, Timer, Timestamp } from '@zelkovajs/contracts';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '@zelkovajs/store';
 
 import { prepareEntry } from './entry.js';
@@ -15,14 +15,19 @@ import { resolveLogSettings } from './settings.js';
 import type { LogSettingsInput } from './settings.js';
 
 /**
- * The logger of SPECS.md, section "Logger". `query` and `expireRun` belong to later
- * milestones, so this version does not have them.
+ * The logger of SPECS.md, section "Logger". `query` belongs to a later milestone, so
+ * this version does not have it.
  */
 export interface Logger {
   /** Best effort. Never throws and never waits for the database. Refuses kind 'admin'. */
   write(entry: NewLogEntry): void;
   /** Inside the caller's transaction. Required for kind 'admin'; allowed for any kind. */
   writeInTx(tx: Transaction, entry: NewLogEntry): Promise<void>;
+  /**
+   * Called by the runtime in the transaction that finishes a run: sets when that run's entries are deleted.
+   * A second call for the same run replaces the time.
+   */
+  expireRun(tx: Transaction, runId: RunId, purgeAfter: Timestamp): Promise<void>;
   /** Writes everything buffered; used at shutdown and in tests. */
   flush(): Promise<void>;
   health(): LoggerHealth;
@@ -378,6 +383,18 @@ export function createLogger(options: LoggerOptions): RunningLogger {
         }
         ensureTimer();
       }
+    },
+
+    async expireRun(tx, runId, purgeAfter) {
+      const at = new Date(purgeAfter);
+      if (typeof runId !== 'string' || runId.length === 0 || Number.isNaN(at.getTime())) {
+        throw new ZelkovaError('internal', 'expireRun needs a run ID and a valid purge time.');
+      }
+      await tx
+        .insertInto('log_run_expiry')
+        .values({ run_id: runId, purge_after: at })
+        .onConflict((conflict) => conflict.column('run_id').doUpdateSet({ purge_after: at }))
+        .execute();
     },
 
     async flush() {

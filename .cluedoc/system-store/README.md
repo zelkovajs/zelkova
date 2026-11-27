@@ -153,11 +153,12 @@ sequenceDiagram
 - Each instance starts the job after the runtime. The job runs once in each interval, 10 minutes by default.
 - Only the instance that gets the lock runs the job. The other instances skip that interval.
 - One run stops after 5 minutes by default. The remaining rows wait for the next run.
+- The job gives the hook the IDs, the database and the time of the batch. A contribution is a constant, so the hook gets the database from the job.
 - If a before-delete hook fails, the job keeps that batch. The next run tries it again.
 - An interrupted run keeps its committed batches. The next run continues.
 - A child row with `on delete cascade` goes with its parent row.
 
-The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now no part gives a retention target. The runtime and the logger add theirs later.
+The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets. The runtime adds its target later.
 
 ## Conclusion
 
