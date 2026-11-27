@@ -4,7 +4,7 @@ import type { ColumnType } from 'kysely';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
 import type { AccountId } from '@zelkovajs/contracts';
-import type { Migration, StoreContribution, SystemStore } from '@zelkovajs/store';
+import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '@zelkovajs/store';
 
 /** The module name of the runtime in `schema_migrations`. */
 export const RUNTIME_MODULE = 'runtime';
@@ -114,13 +114,20 @@ export async function createIdempotencySecret(store: Pick<SystemStore, 'secrets'
 }
 
 /**
- * The contribution of the runtime to the system store. The retention target for
- * `runs` and its before-delete hook for DBOS arrive with the retention job of the
- * system store, so this version adds no retention target.
+ * The retention target for `runs`. The retention job is the only thing that deletes a
+ * run. The waits and the unsafe-call records of a run go by `on delete cascade`.
+ */
+export const RUNS_RETENTION: RetentionTarget = { table: 'runs', column: 'purge_after' };
+
+/**
+ * The contribution of the runtime to the system store. Its `runs` target has no
+ * before-delete hook, because no DBOS state exists without the DBOS executor.
+ * `dbosRuntimeContribution` adds the hook that deletes the DBOS workflow of each run.
  */
 export const runtimeContribution: StoreContribution = {
   module: RUNTIME_MODULE,
   migrations: runtimeMigrations,
+  retention: [RUNS_RETENTION],
   // The router uses the key for the life of the deployment, so nobody can delete it.
   secretReferences: () => ({ [IDEMPOTENCY_SECRET]: [RUNTIME_MODULE] }),
   upgrade: createIdempotencySecret,

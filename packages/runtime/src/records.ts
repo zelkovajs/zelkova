@@ -44,7 +44,10 @@ export interface Transition {
   error?: { code: ErrorCode; step: string | null; message: string };
   /** For `cancelled`, for example 'user' or 'upgrade'. */
   cancelReason?: string;
-  /** For a finished status: how long the run stays after it ends. */
+  /**
+   * For a finished status: how long the run stays after it ends. The record sets
+   * `runs.purge_after`, and it gives the same time to `logger.expireRun`.
+   */
   retentionMs?: number;
 }
 
@@ -65,6 +68,7 @@ export interface RunRecords {
   /**
    * Changes the status with one `UPDATE … WHERE id = $1 AND status = <from>`. Sends the
    * notification in the same transaction, and writes a `run.state` entry after the commit.
+   * For a finished status, the same transaction also calls `logger.expireRun`.
    * @throws {ZelkovaError} `internal` if the table "Transitions" does not allow the change.
    * @returns false if no row changed. The change then already happened or lost a race,
    *   and the record writes a `conflict` entry.
@@ -74,7 +78,7 @@ export interface RunRecords {
 
 export interface RunRecordsOptions {
   store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
-  logger: Pick<Logger, 'write'>;
+  logger: Pick<Logger, 'write' | 'expireRun'>;
   clock: Clock;
 }
 
@@ -129,12 +133,14 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
       const finished = FINISHED_STATUSES.includes(change.to);
       const set: Record<string, unknown> = { status: change.to };
       if (change.from === 'queued' && change.to === 'running') set.started_at = now;
+      let purgeAfter: Date | null = null;
       if (finished) {
         set.finished_at = now;
         if (change.retentionMs === undefined) {
           throw new ZelkovaError('internal', 'A change to a finished status needs the retention of the run.');
         }
-        set.purge_after = new Date(now.getTime() + change.retentionMs);
+        purgeAfter = new Date(now.getTime() + change.retentionMs);
+        set.purge_after = purgeAfter;
       }
       if (change.to === 'succeeded' && change.result !== undefined) {
         set.result_enc = await crypto.encrypt(change.result, encContext('result_enc', change.id));
@@ -155,7 +161,10 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
           .where('status', '=', change.from)
           .returning(['caller_account_id', 'workflow'])
           .executeTakeFirst();
-        if (row !== undefined) await sql`select pg_notify(${RUNS_CHANNEL}, ${`${change.id}:${change.to}`})`.execute(tx);
+        if (row === undefined) return row;
+        // The log entries of the run expire at the time of the run, in the same transaction.
+        if (purgeAfter !== null) await logger.expireRun(tx, change.id, purgeAfter.toISOString());
+        await sql`select pg_notify(${RUNS_CHANNEL}, ${`${change.id}:${change.to}`})`.execute(tx);
         return row;
       });
 

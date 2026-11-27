@@ -17,6 +17,7 @@ export {
   IDEMPOTENCY_SECRET,
   RUNTIME_MODULE,
   RUN_STATUSES,
+  RUNS_RETENTION,
   createIdempotencySecret,
   runtimeContribution,
   runtimeMigrations,
@@ -41,6 +42,7 @@ export type { MemoryExecutor, MemoryExecutorOptions, SavedWorkflow } from './mem
 export {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
+  dbosDeleteRuns,
   dbosExecutor,
   dbosRuntimeContribution,
   dbosUpgrade,

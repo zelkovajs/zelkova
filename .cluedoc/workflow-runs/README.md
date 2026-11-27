@@ -163,7 +163,25 @@ The run service gives three reads.
 | list | a page of runs, with an opaque cursor |
 | settle | the view after the run waits or finishes, or after a time limit |
 
-Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default. The [system store](../system-store/README.md) runs the retention job, but the runtime gives it no target for runs yet. So no run goes away yet.
+Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+
+### Retention of a run
+
+The transaction that finishes a run also calls `logger.expireRun` with the same purge time. So the run and its [log](../logger/README.md) entries go at the same time. The runtime gives the `runs` table to the retention job of the [system store](../system-store/README.md) as a target. The retention job is the only thing that deletes a run.
+
+```mermaid
+sequenceDiagram
+    participant R as Run record
+    participant PG as PostgreSQL
+    participant J as Retention job
+    participant D as DBOS
+    R->>PG: finish the run, set purge_after, expireRun (one transaction)
+    Note over J,PG: the purge time passes
+    J->>D: deleteWorkflows(the run IDs of the batch)
+    J->>PG: delete the runs of the batch
+```
+
+With the DBOS executor, `dbosRuntimeContribution` gives the target a before-delete hook. The hook deletes the DBOS workflow and the saved steps of each run in the batch. If DBOS fails, the job keeps the batch for its next run. Without DBOS, the target has no hook. Waits and unsafe-call records go by cascade.
 
 ## Conclusion
 
