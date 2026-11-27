@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { compileProject } from '@zelkovajs/cli';
 
-import { THIRD_PARTY_VERSIONS, VERSION, detectPackageManager, main, packageName } from '../src/index.js';
+import { THIRD_PARTY_VERSIONS, VERSION, detectPackageManager, main, packageName, writeProject } from '../src/index.js';
 import type { CreateContext, PackageManager } from '../src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -164,6 +164,18 @@ export default mergeConfig(config, {
     expect(errors.join('\n')).toContain('is not empty');
     expect(await readdir(project)).toEqual(['notes.txt']);
     expect(installs).toEqual([]);
+  });
+
+  // The root user passes each permission check, so this test needs a normal user.
+  it.skipIf(process.getuid?.() === 0)('gives a stat error other than ENOENT to the caller', async () => {
+    const locked = join(dir, 'locked');
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      await expect(writeProject(join(locked, 'app'))).rejects.toMatchObject({ code: 'EACCES', syscall: 'stat' });
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 
   it('accepts an empty directory, and installs with the package manager that started it', async () => {

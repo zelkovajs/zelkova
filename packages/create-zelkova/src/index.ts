@@ -112,7 +112,11 @@ export function packageName(dir: string): string {
  * an empty directory. Returns the error message, or `null` after the write.
  */
 export async function writeProject(target: string, version = VERSION): Promise<string | null> {
-  const found = await stat(target).catch(() => null);
+  // Only ENOENT means "the target does not exist". Each other error, such as EACCES, goes to the caller.
+  const found = await stat(target).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  });
   if (found !== null) {
     if (!found.isDirectory()) return `${target} exists and is not a directory.`;
     if ((await readdir(target)).length > 0) return `The directory ${target} is not empty. Give a new or empty directory.`;
