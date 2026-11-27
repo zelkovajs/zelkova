@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Clock, RequestId, Timer } from '@zelkovajs/contracts';
+import type { Clock, RequestId } from '@zelkovajs/contracts';
 import { dbosExecutor } from '@zelkovajs/runtime';
 import type { DbosApi, DbosConfigUsed, DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
 import { advisoryLockKey } from '@zelkovajs/store';
 
 // The testing module (issue #23) will own the PGlite connection, as in `./support/app.js`.
+import { manualClock } from '../../logger/test/support/clock.js';
 import { endAdvisoryLockSession } from '../../store/test/support/pglite.js';
 import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
@@ -320,33 +321,6 @@ describe('two instances with one instance ID', () => {
   });
 });
 
-/** A clock whose timers fire only when the test moves it. A sleep uses the system clock. The lock checks use it. */
-class ManualClock implements Clock {
-  #now = Date.now();
-  readonly #timers = new Set<{ at: number; fire: () => void }>();
-
-  now(): Date {
-    return new Date(this.#now);
-  }
-  setTimeout(callback: () => void, ms: number): Timer {
-    const timer = { at: this.#now + ms, fire: callback };
-    this.#timers.add(timer);
-    return { cancel: () => this.#timers.delete(timer) };
-  }
-  sleep(ms: number, signal?: AbortSignal): Promise<void> {
-    return systemClock.sleep(ms, signal);
-  }
-  /** Moves the time forward by `ms`, and fires each timer that is due. */
-  advance(ms: number): void {
-    this.#now += ms;
-    for (const timer of [...this.#timers]) {
-      if (timer.at > this.#now) continue;
-      this.#timers.delete(timer);
-      timer.fire();
-    }
-  }
-}
-
 describe('a lost lock of the instance ID', () => {
   const key = advisoryLockKey('zelkova.instance.worker-1');
   const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
@@ -368,7 +342,7 @@ describe('a lost lock of the instance ID', () => {
 
   it('takes the lock again at the next check after the server ends the connection of the lock', async () => {
     await migrated(db, made.dir);
-    const clock = new ManualClock();
+    const clock = manualClock(new Date());
     const lines: string[] = [];
     const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
     apps.push(first);
@@ -389,7 +363,7 @@ describe('a lost lock of the instance ID', () => {
 
   it('stops the instance and logs an error when a different instance took the lock after the loss', async () => {
     await migrated(db, made.dir);
-    const clock = new ManualClock();
+    const clock = manualClock(new Date());
     const lines: string[] = [];
     const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
     apps.push(first);
