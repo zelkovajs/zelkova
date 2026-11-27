@@ -35,8 +35,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const packages = readdirSync(`${root}packages`)
     .sort()
     .map((dir) => read(`packages/${dir}/package.json`));
-  const problems = releaseProblems(process.argv[2], read('package.json'), packages);
+  const rootPackage = read('package.json');
+  const problems = releaseProblems(process.argv[2], rootPackage, packages);
   for (const problem of problems) console.error(`release-check: ${problem}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`release-check: ${packages.length} packages have the version ${read('package.json').version}.`);
+  console.log(`release-check: ${packages.length} packages have the version ${rootPackage.version}.`);
 }
