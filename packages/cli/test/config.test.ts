@@ -57,7 +57,7 @@ describe('zelkova config', () => {
       join(dir, 'zelkova.config.ts'),
       `export default {
   server: { publicUrl: 'https://ops:${secrets[2]}@zelkova.example.com' },
-  app: { crm: { host: 'crm-db.internal', password: 'crm-db', dsn: 'postgres://crm@db.internal/crm?sslpassword=${secrets[3]}' } },
+  app: { crm: { host: 'crm-db.internal', password: 'connection.crm-db', dsn: 'postgres://crm@db.internal/crm?sslpassword=${secrets[3]}' } },
 };\n`,
     );
     const env = {
@@ -74,7 +74,7 @@ describe('zelkova config', () => {
     expect(row('server.publicUrl')).toContain(`"https://ops:${SECRET_PLACEHOLDER}@zelkova.example.com/"`);
     expect(row('app.crm.dsn')).toContain(`sslpassword=${SECRET_PLACEHOLDER}`);
     // A key such as `password` holds the name of a stored secret, not the secret.
-    expect(row('app.crm.password')).toContain('"crm-db"');
+    expect(row('app.crm.password')).toContain('"connection.crm-db"');
     expect(row('ZELKOVA_INSTANCE_ID')).toMatch(/\(not set\)$/);
   });
 

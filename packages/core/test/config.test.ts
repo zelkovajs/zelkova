@@ -114,6 +114,16 @@ describe('configuration', () => {
     ]);
   });
 
+  it('accepts a stored secret name with a dot, and refuses a literal password', async () => {
+    const good = await dirWith({ ...BASE_CONFIG, app: { crm: { password: 'connection.crm-db' } } });
+    const config = await loadConfig({ cwd: good, env: {} });
+    expect(config.get('app.crm.password')).toBe('connection.crm-db');
+    const bad = await dirWith({ ...BASE_CONFIG, app: { crm: { password: 'Hunter2!' } } });
+    expect(await problems(loadConfig({ cwd: bad, env: {} }))).toEqual([
+      'The setting app.crm.password holds a value that is not a secret name. Configuration never holds a secret. Put the secret in the secret store, and give its name here.',
+    ]);
+  });
+
   it('defineConfig returns the configuration as it is', () => {
     const input = { server: { publicUrl: 'https://zelkova.example.com' }, runtime: { maxRunning: 20 } };
     expect(defineConfig(input)).toBe(input);
