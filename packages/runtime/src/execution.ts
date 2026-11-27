@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 
-import { ERROR_RULES, ZelkovaError, isErrorCode, parseDuration, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import { ERROR_RULES, ZelkovaError, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '@zelkovajs/contracts';
 import type { AccountId, Caller, ErrorCode, OutputLine, RunId } from '@zelkovajs/contracts';
 import { withLogScope } from '@zelkovajs/logger';
 import type { EncContext } from '@zelkovajs/store';
@@ -189,6 +189,7 @@ function retryAfterMs(details: Record<string, unknown> | undefined): number | un
 export function createRunExecution(options: RunExecutionOptions): RunExecution {
   const { host, limiter, out } = options;
   const { records, workflows, access, logger, store, clock, settings } = host;
+  const metrics = host.metrics ?? noMetrics;
   const random = options.random ?? Math.random;
   const instantiate =
     options.instantiate ??
@@ -411,6 +412,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         failure.scope !== 'run' &&
         n < attempts &&
         (rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step'));
+      // The attempt runs inside the engine step, so a replay does not count the retry again.
+      if (willRetry) metrics.stepRetried(workflow.name);
       logger.write({
         kind: 'step',
         name,

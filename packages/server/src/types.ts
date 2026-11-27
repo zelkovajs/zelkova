@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import type { Clock, IdGenerator } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, Metrics } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { IdentityModule } from '@zelkovajs/identity';
 import type { Router, Runs } from '@zelkovajs/runtime';
@@ -50,6 +50,8 @@ export interface ServerOptions extends ServerModules {
   ids?: IdGenerator;
   /** Receives each line for standard output: the access log and the errors. The default writes to standard output. */
   out?: OutputLine;
+  /** Receives each answered request, with its route pattern. The default records nothing. */
+  metrics?: Pick<Metrics, 'httpRequest'>;
 }
 
 /** A server that `createServer` made. */

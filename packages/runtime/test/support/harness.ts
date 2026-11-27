@@ -24,6 +24,7 @@ import { noCrypto } from '../../../store/test/support/harness.js';
 import { Workflow, createRuntime, defineWorkflows, memoryExecutor, runtimeContribution } from '../../src/index.js';
 import type {
   Executor,
+  RuntimeOptions,
   ExecutorFactory,
   ExecutorHost,
   MemoryExecutor,
@@ -153,6 +154,7 @@ export interface HarnessOptions {
   executor?: ExecutorFactory;
   /** More workflow classes, beside the two of this file. */
   workflows?: readonly WorkflowClass[];
+  metrics?: RuntimeOptions['metrics'];
 }
 
 /**
@@ -217,6 +219,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
     executor: options.executor ?? memory?.factory ?? test.factory,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     out,
   });
 

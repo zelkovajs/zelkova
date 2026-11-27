@@ -24,6 +24,8 @@ export type {
   ZelkovaApplication,
 } from './application.js';
 export { readApplicationModule } from './inspect.js';
+export { METRIC_NAMES, TELEMETRY_SETTING_DEFAULTS, metricsUrl } from './telemetry.js';
+export type { TelemetrySettingsInput } from './telemetry.js';
 export { migrateApplication, migrationStatus, moduleContributions, storeAccess } from './bootstrap.js';
 export type { ContributionOptions, CustomExecutorRetention, MigrationStatus, StoreAccess, StoreAccessOverride } from './bootstrap.js';
 

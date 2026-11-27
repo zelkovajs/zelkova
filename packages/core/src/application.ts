@@ -22,6 +22,7 @@ import { openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from '@zelkov
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from '@zelkovajs/store';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from '@zelkovajs/tools';
 import type { ToolRegistry } from '@zelkovajs/tools';
+import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
 import { moduleContributions, storeAccess } from './bootstrap.js';
 import type { CustomExecutorRetention } from './bootstrap.js';
@@ -35,6 +36,8 @@ import { instanceIdOf } from './instance-id.js';
 import { moduleOptionsOf } from './module.js';
 import type { Constructor, ZelkovaModuleOptions } from './module.js';
 import { resolveSettingRefs } from './setting.js';
+import { startTelemetry } from './telemetry.js';
+import type { AdapterAvailability, TelemetrySources } from './telemetry.js';
 
 // `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
 // and command line", part "2. Public interface". `config` is an addition.
@@ -97,6 +100,8 @@ export interface CreateOptions {
   instanceLockClock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
+  /** Replaces the OTLP exporter of the metrics. A test gives an exporter that keeps each export. */
+  metricExporter?: PushMetricExporter;
 }
 
 /** The modules of a running instance, for tests. */
@@ -259,6 +264,21 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, container };
 }
 
+/** Each data and storage adapter of access management, and each model of the LLM provider. */
+function adapterAvailability(
+  started: { access?: RunningAccess; llm?: RunningLlm },
+  models: Readonly<Record<string, ConfiguredModel>>,
+): AdapterAvailability[] {
+  const list: AdapterAvailability[] = [];
+  for (const connection of started.access?.connections() ?? []) {
+    list.push({ adapter: connection.adapter, type: 'data', available: connection.status === 'available' });
+  }
+  if (started.llm !== undefined) {
+    for (const name of Object.keys(models)) list.push({ adapter: name, type: 'model', available: started.llm.available(name) });
+  }
+  return list;
+}
+
 /** `model:<name>` for each model. */
 function modelPermissions(models: Readonly<Record<string, ConfiguredModel>>): DeclaredPermissions {
   const declared = new Map<Permission, string[]>();
@@ -355,6 +375,26 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         stoppers.push({ name: 'store', stop: () => store.close() });
+        // The metrics start after the store, because the run gauges read it. They stop
+        // just before the store closes, so the last export still reads the runs.
+        // An adapter that closes at shutdown leaves the gauge, so the last export does not report it as unavailable.
+        const started: { runtime?: RunningRuntime; access?: RunningAccess; llm?: RunningLlm } = {};
+        const sources: TelemetrySources = {
+          runGauges: () => started.runtime?.gauges() ?? null,
+          adapters: () => adapterAvailability(started, registries.models),
+        };
+        const telemetry = startTelemetry({
+          settings: values.telemetry,
+          instanceId: parts.instanceId,
+          version: parts.version,
+          workflows: registries.workflows.all().map((workflow) => workflow.name),
+          models: Object.keys(registries.models),
+          sources,
+          out,
+          ...(options.metricExporter !== undefined ? { exporter: options.metricExporter } : {}),
+        });
+        const { metrics } = telemetry;
+        stoppers.push({ name: 'telemetry', stop: () => telemetry.stop() });
         const instanceLock = watchInstanceLock({
           store,
           instanceId: parts.instanceId,
@@ -376,7 +416,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
 
         // Step 5: the logger, then identity.
         step = 5;
-        const logger = createLogger({ store, settings: values.logs, ...clockOption, ...quiet });
+        const logger = createLogger({ store, settings: values.logs, metrics, ...clockOption, ...quiet });
         store.attachLogger(logger);
         // The spec flushes the logger after the runtime stops and before the adapters close.
         let loggerClosed = false;
@@ -410,22 +450,37 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
           ...quiet,
         });
-        stoppers.push({ name: 'access', stop: () => accessModule.close() });
+        stoppers.push({
+          name: 'access',
+          stop: () => {
+            delete started.access;
+            return accessModule.close();
+          },
+        });
+        started.access = accessModule;
         let llm: RunningLlm | null = null;
         if (Object.keys(registries.models).length > 0) {
-          const started = await createLlm({
+          const provider = await createLlm({
             models: registries.models,
             settings: values.llm,
             hooks: runHooks,
             secrets: store.secrets,
             secretChanges: store,
             logger,
+            metrics,
             ...clockOption,
             ...quiet,
           });
-          llm = started;
-          stoppers.push({ name: 'llm', stop: () => started.close() });
-          registries.container.provideLlm(() => started.client());
+          llm = provider;
+          stoppers.push({
+            name: 'llm',
+            stop: () => {
+              delete started.llm;
+              return provider.close();
+            },
+          });
+          registries.container.provideLlm(() => provider.client());
+          started.llm = provider;
         }
 
         // Step 7: the data contexts, the tools and the runtime with its executor.
@@ -457,9 +512,11 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           workflows: registries.workflows,
           executor,
           settings: { ...values.runtime, ...values.router },
+          metrics,
           ...clockOption,
           ...quiet,
         });
+        started.runtime = runtime;
         // The runtime hands back its runs. Then the logger flushes, before the adapters close.
         stoppers.push({
           name: 'runtime',
@@ -484,6 +541,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           store,
           settings: values.server,
           contributions,
+          metrics,
           ...(consoleRoot !== null ? { consoleRoot } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
           ...clockOption,

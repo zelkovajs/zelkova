@@ -109,7 +109,10 @@ async function stepEntries(h: Harness, id: RunId) {
 describe('steps and retries', () => {
   it('acceptance 6: runs three attempts with backoff for a step that fails with source_unavailable twice, and the run succeeds', async () => {
     const clock = manualClock();
-    const h = await start({ clock });
+    const retried: string[] = [];
+    const finished: string[] = [];
+    const metrics = { stepRetried: (workflow: string) => retried.push(workflow), runFinished: (outcome: string) => finished.push(outcome) };
+    const h = await start({ clock, metrics });
     const times: number[] = [];
     script = async (_input, ctx) =>
       ctx.step('load', async () => {
@@ -120,6 +123,9 @@ describe('steps and retries', () => {
 
     const id = await submit(h);
     await drive(h, clock, id);
+    // The metrics `zelkova.steps.retries` and `zelkova.runs.finished` receive the retries and the outcome.
+    expect(retried).toEqual(['scripted', 'scripted']);
+    expect(finished).toEqual(['succeeded']);
 
     expect(await view(h, id)).toMatchObject({ status: 'succeeded', result: { rows: 3 } });
     expect(times).toHaveLength(3);

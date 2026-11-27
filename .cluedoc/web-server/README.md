@@ -83,6 +83,7 @@ sequenceDiagram
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
 - A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
+- The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.
 
 ### The API
 

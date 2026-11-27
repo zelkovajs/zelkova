@@ -69,6 +69,8 @@ The configuration never holds a secret. A key named password, secret, token or k
 
 The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason.
 
+The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
+
 The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open.
 
 ### Settings in the application module
@@ -99,10 +101,28 @@ flowchart LR
     b --> c["Logger flushes"]
     c --> d["Model and data adapters close"]
     d --> f["Lock on the instance ID releases"]
-    f --> e["Store closes"]
+    f --> m["Metrics export the last values"]
+    m --> e["Store closes"]
 ```
 
 The first stop signal starts the shutdown. A second signal ends the process at once. If the shutdown takes longer than the timeout, the process exits with the code 1.
+
+### Metrics
+
+If the configuration sets a collector URL, the instance exports a fixed set of OpenTelemetry metrics over OTLP and HTTP. The default interval is 30 seconds. Without the URL, the instance starts no exporter, and each module records into an empty recorder. The exporter starts after the store opens, because the run gauges read the store. At shutdown it exports the last values once, and then it stops before the store closes.
+
+```
+ module             records                             metric
+ runtime            unfinished runs, from the database  zelkova.runs (status), zelkova.queue.oldest_seconds
+ runtime            each finished run of this instance  zelkova.runs.finished (outcome)
+ runtime            each step retry                     zelkova.steps.retries (workflow)
+ LLM provider       tokens and cost of each call        zelkova.model.tokens (model, type), zelkova.model.cost_usd (model)
+ access, LLM        1 or 0 for each adapter and model   zelkova.adapters.available (adapter, type)
+ logger             entries dropped from a full buffer  zelkova.logs.dropped
+ web server         each answered request, in seconds   zelkova.http.requests (method, route, status)
+```
+
+Each module records through a small interface of the core contracts. So only the application module depends on the OpenTelemetry SDK. A label holds a name of the application, a route pattern or a status. It never holds an account ID, a run ID or organization data. The instance ID and the version go into the resource of the export, not into a label. A failed export writes one warning, and the next export tries again.
 
 ### The command line
 

@@ -85,7 +85,7 @@ stateDiagram-v2
 ```
 
 - If an insert fails, the batch goes back to the front of the buffer. The loop waits 1 second, then up to 30 seconds, before the next attempt.
-- If the buffer holds more than 10,000 entries, the logger drops the oldest entries. It warns about the drops at most once a minute.
+- If the buffer holds more than 10,000 entries, the logger drops the oldest entries. It warns about the drops at most once a minute. It also adds each drop to the metric of dropped log entries.
 - The health of the logger is "degraded" in three cases: the buffer is more than half full, the logger dropped an entry in the last 5 minutes, or the last batch insert failed.
 - A failed batch insert sets `lastWriteError` on the health: the time and the error code. The next batch insert that succeeds clears it.
 - At shutdown, the logger flushes the buffer for up to 5 seconds. Then it reports each entry that it did not write.

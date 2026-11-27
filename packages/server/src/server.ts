@@ -2,7 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
 import type { Caller, RequestId } from '@zelkovajs/contracts';
 import { findPendingMigrations } from '@zelkovajs/store';
 
@@ -52,6 +52,7 @@ export function createServer(options: ServerOptions): RunningServer {
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? createIdGenerator(clock);
   const out = options.out ?? standardOutput;
+  const metrics = options.metrics ?? noMetrics;
   const { identity, store } = options;
 
   const started = new WeakMap<FastifyRequest, number>();
@@ -91,15 +92,19 @@ export function createServer(options: ServerOptions): RunningServer {
   fastify.addHook('onResponse', async (request, reply) => {
     const start = started.get(request) ?? clock.now().getTime();
     const accountId = callers.get(request)?.accountId;
+    const route = request.routeOptions.url ?? '*';
+    const durationMs = Math.max(0, clock.now().getTime() - start);
+    // The metric takes the same safe labels as the access log, without the request ID and the account ID.
+    metrics.httpRequest({ method: request.method, route, status: reply.statusCode, durationMs });
     out(
       JSON.stringify({
         level: 'info',
         module: 'server',
         msg: 'request',
         method: request.method,
-        route: request.routeOptions.url ?? '*',
+        route,
         status: reply.statusCode,
-        durationMs: Math.max(0, clock.now().getTime() - start),
+        durationMs,
         requestId: request.id,
         ...(accountId !== undefined ? { accountId } : {}),
       }),
