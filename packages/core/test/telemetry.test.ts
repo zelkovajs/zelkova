@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import type { Server } from 'node:http';
+import type { IncomingHttpHeaders, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ import {
   metricsUrl,
 } from '../src/index.js';
 import type { ConfigurableModel, ModelConfig, ModelResponse, StartedApplication, WorkflowContext } from '../src/index.js';
+import { startTelemetry } from '../src/telemetry.js';
 import { BASE_CONFIG, CrmContext, adapters, configFile, migrated, newDatabase, newProject, testOptions, tools } from './support/app.js';
 import type { Database, Project, TestEngine } from './support/app.js';
 
@@ -46,10 +47,11 @@ interface OtlpRequest {
   resourceMetrics: Array<{ scopeMetrics: Array<{ metrics: OtlpMetric[] }> }>;
 }
 
-/** A fake collector: a local HTTP server that keeps the body of each OTLP request. */
+/** A fake collector: a local HTTP server that keeps the body and the headers of each OTLP request. */
 interface Collector {
   endpoint: string;
   paths: string[];
+  headers: IncomingHttpHeaders[];
   requests: OtlpRequest[];
   bodies: string[];
   close(): Promise<void>;
@@ -57,6 +59,7 @@ interface Collector {
 
 async function newCollector(): Promise<Collector> {
   const paths: string[] = [];
+  const headers: IncomingHttpHeaders[] = [];
   const requests: OtlpRequest[] = [];
   const bodies: string[] = [];
   const server: Server = createServer((request, response) => {
@@ -65,6 +68,7 @@ async function newCollector(): Promise<Collector> {
     request.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8');
       paths.push(request.url ?? '');
+      headers.push(request.headers);
       bodies.push(body);
       requests.push(JSON.parse(body) as OtlpRequest);
       response.writeHead(200, { 'content-type': 'application/json' });
@@ -76,6 +80,7 @@ async function newCollector(): Promise<Collector> {
   return {
     endpoint: `http://127.0.0.1:${port}`,
     paths,
+    headers,
     requests,
     bodies,
     close: () => new Promise((resolve) => server.close(() => resolve())),
@@ -268,6 +273,48 @@ describe('the metrics', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await app.stop();
     expect(collector.requests).toEqual([]);
+  });
+});
+
+describe('the collector headers', () => {
+  // The exporter reads the variables once, when `startTelemetry` constructs it. So
+  // each test sets them before the start, and the hook restores the environment.
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function exportOnce(): Promise<void> {
+    const telemetry = startTelemetry({
+      settings: { otlpEndpoint: collector.endpoint, interval: '1h' },
+      instanceId: 'test-instance',
+      version: '0.0.0',
+      workflows: [],
+      models: [],
+      sources: { runGauges: () => null, adapters: () => [] },
+      out: () => {},
+    });
+    // The stop exports the values once.
+    await telemetry.stop();
+  }
+
+  it('the collector receives the headers of OTEL_EXPORTER_OTLP_HEADERS', async () => {
+    vi.stubEnv('OTEL_EXPORTER_OTLP_HEADERS', 'authorization=Bearer%20collector-token,x-tenant=ops');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_HEADERS', '');
+    await exportOnce();
+    expect(collector.headers.length).toBeGreaterThan(0);
+    for (const headers of collector.headers) {
+      expect(headers.authorization).toBe('Bearer collector-token');
+      expect(headers['x-tenant']).toBe('ops');
+    }
+  });
+
+  it('gives OTEL_EXPORTER_OTLP_METRICS_HEADERS the priority for a header that both variables set', async () => {
+    vi.stubEnv('OTEL_EXPORTER_OTLP_HEADERS', 'authorization=general,x-tenant=ops');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_HEADERS', 'authorization=metrics');
+    await exportOnce();
+    expect(collector.headers.length).toBeGreaterThan(0);
+    expect(collector.headers[0]!.authorization).toBe('metrics');
+    expect(collector.headers[0]!['x-tenant']).toBe('ops');
   });
 });
 

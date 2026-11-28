@@ -23,6 +23,7 @@ the project of the application:
 | `zelkova check [--entry <file>]` | Runs the startup checks that need no database, for CI. It also checks the form of each bootstrap variable that is set. It exits with the code 2 if it finds a problem |
 | `zelkova config` | Prints each configuration value in effect and its source: the default, the file or the environment. It prints `<secret>` in place of each secret value |
 | `zelkova migrate [--status]` | Applies the migrations, or lists them |
+| `zelkova keys rewrap` | Wraps each data key with a new master key. No encrypted row changes. `zelkova keys rewrap --help` states how to give the old key and the new key |
 | `zelkova accounts create-owner --email <e> --name <n> [--role <name>]...` | Creates the first owner, or a recovery owner, with application roles from the roles file |
 
 `zelkova --help` prints the full list.
@@ -36,6 +37,17 @@ the project of the application:
 
 At the first start, `zelkova dev` creates a development master key in
 `.zelkova/dev.key`. Do not use that key in production.
+
+## Change the master key
+
+1. Keep the old key in `ZELKOVA_MASTER_KEY_PROVIDER`, `ZELKOVA_MASTER_KEY` and `ZELKOVA_MASTER_KEY_REF`.
+2. Put the new key in `ZELKOVA_NEW_MASTER_KEY_PROVIDER`, `ZELKOVA_NEW_MASTER_KEY` and `ZELKOVA_NEW_MASTER_KEY_REF`.
+3. Run `zelkova keys rewrap`.
+4. Put the new key in the `ZELKOVA_MASTER_KEY` variables of each instance.
+5. Restart each instance.
+
+The command changes all the data keys in one transaction. If it fails, each data key
+stays as it was.
 
 `docs/milestones/1-first-run.md` in the repository gives the full steps with the
 example project.

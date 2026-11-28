@@ -104,6 +104,29 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
 
 Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone. The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules, so the check passes only if step 1 accepts the variables that are set.
 
+The command `zelkova keys rewrap` changes the master key. It unwraps each data key with the old master key, and it wraps the same data key with the new one. Each blob names its data key, and the data key does not change. So no encrypted row changes, and the command takes seconds for any size of data.
+
+```
+ data_keys row          before                          after
+ wrapped_key            data key, wrapped by old key    the same data key, wrapped by new key
+ master key columns     old provider and fingerprint    new provider and fingerprint
+ each _enc column       not changed                     not changed
+```
+
+The command does all the data keys in one transaction, and it locks the table against writes first. It unwraps each new wrap again to check it before it writes. If a step fails, the transaction rolls back, and each data key stays as it was. A data key that the new master key wraps already stays as it is, so a second run changes nothing.
+
+The command writes one `keys.rewrap` admin entry in the same transaction. The entry commits with the new wraps, or it rolls back with them. A run that rewraps no data key writes no entry, because it changes nothing.
+
+| `meta` field | Value |
+| --- | --- |
+| `action` | `keys.rewrap` |
+| `dataKeys` | the count of data keys that the run rewrapped |
+| `alreadyRewrapped` | the count of data keys that the new master key wrapped before the run |
+| `oldMasterKeyProvider`, `oldMasterKeyRef` | the provider and the key reference of the old master key |
+| `newMasterKeyProvider`, `newMasterKeyRef` | the provider and the key reference of the new master key |
+
+The entry holds no key material. For the `env` provider, the key reference is a short SHA-256 fingerprint, not the key. No account runs the command, so the actor is `MIGRATE_ACTOR`. The command starts a logger with no encryption, as `zelkova migrate` does, because the entry has no `data`.
+
 ### Secrets
 
 The secret store keeps named secrets of four kinds: connection, model, adapter and internal. It encrypts each value, and it never returns a value through an API. Only the part that needs a value reads it.

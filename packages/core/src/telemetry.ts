@@ -18,7 +18,10 @@ export interface TelemetrySettingsInput {
   /**
    * The base URL of an OpenTelemetry collector, for example `http://collector:4318`.
    * The exporter sends OTLP over HTTP to `<otlpEndpoint>/v1/metrics`. Without it, the
-   * instance exports no metrics.
+   * instance exports no metrics. The exporter reads the collector headers, such as
+   * an auth token, from `OTEL_EXPORTER_OTLP_HEADERS` and
+   * `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. No setting holds them, because a header
+   * can hold a secret.
    */
   otlpEndpoint?: string;
   /** The time between two exports. */

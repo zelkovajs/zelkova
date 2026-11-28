@@ -7,7 +7,8 @@ import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
 import { createCrypto } from './crypto.js';
 import type { Database } from './database.js';
-import { loadDataKeys } from './data-keys.js';
+import { loadDataKeys, rewrapDataKeys } from './data-keys.js';
+import type { RewrapResult } from './data-keys.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
@@ -117,6 +118,49 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
         await contribution.upgrade?.(store);
       }
     });
+  } finally {
+    await db.destroy();
+  }
+}
+
+export interface RewrapOptions {
+  connection: StoreConnection;
+  /** The master key that wraps the data keys now. */
+  oldMasterKeyProvider: MasterKeyProvider;
+  /** The master key that wraps the data keys after the command. */
+  newMasterKeyProvider: MasterKeyProvider;
+  /** The logger for the `keys.rewrap` admin entry. The entry commits with the new wraps. */
+  logger: AdminLogWriter;
+  /**
+   * The contributions whose migrations the command needs: the contribution of the
+   * logger, for the table of the admin entry. The store adds its own contribution first.
+   */
+  contributions?: readonly StoreContribution[];
+  clock?: Clock;
+  /** The value of `NODE_ENV`. The default is `process.env.NODE_ENV`. */
+  nodeEnv?: string | undefined;
+  /** How long the command waits for PostgreSQL. The default is 30 seconds. */
+  connectTimeoutMs?: number;
+}
+
+/**
+ * The logic of `zelkova keys rewrap`. Unwraps each data key with the old master key,
+ * and wraps it with the new one, in one transaction. No encrypted row changes. The
+ * migrations of the store and of `contributions` must be applied first. Other modules
+ * do not matter, because the command writes only `data_keys` and its admin entry.
+ * @throws {ZelkovaError} if a step fails. Then each data key stays as it was.
+ */
+export async function rewrapMasterKey(options: RewrapOptions): Promise<RewrapResult> {
+  const nodeEnv = 'nodeEnv' in options ? options.nodeEnv : process.env['NODE_ENV'];
+  assertMasterKeyProviderAllowed(options.oldMasterKeyProvider.id, nodeEnv);
+  assertMasterKeyProviderAllowed(options.newMasterKeyProvider.id, nodeEnv, 'ZELKOVA_NEW_MASTER_KEY_PROVIDER');
+  const clock = options.clock ?? systemClock;
+  const db = new Kysely<Database>({ dialect: options.connection.createDialect() });
+  try {
+    await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
+    const pending = await findPendingMigrations(db, withStoreContribution(options.contributions ?? []));
+    if (pending.length > 0) throw pendingMigrationsError(pending);
+    return await rewrapDataKeys(db, options.oldMasterKeyProvider, options.newMasterKeyProvider, options.logger);
   } finally {
     await db.destroy();
   }

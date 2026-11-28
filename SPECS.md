@@ -531,6 +531,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 
 - *Data keys.* Every 30 days, the first instance to notice creates a new data key, wraps it with the master key, and retires the old one in the same transaction. Other instances load the new key when a write first needs it.
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
+  The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
 
 **Secrets.**
 
@@ -913,7 +914,7 @@ create unique index accounts_service_name on accounts (service_name) where servi
 create table role_assignments (                    -- application roles only; the system role is a column
   account_id   text not null references accounts(id),
   role         text not null,
-  assigned_by  text not null references accounts(id),
+  assigned_by  text references accounts(id),      -- null when the system assigns the role
   assigned_at  timestamptz not null default now(),
   primary key (account_id, role)
 );
@@ -1014,7 +1015,7 @@ Better Auth protects its own sensitive columns: passwords are hashed, and two-fa
 
 **First owner.** `zelkova accounts create-owner --email <email> --name <name>` creates an invited account with the system role `owner` and prints an invitation URL valid for 24 hours. It works only while no active owner exists, so it doubles as the recovery path; it needs database access, which already means full trust.
 
-Each `--role <name>` also gives the owner an application role; the option can occur more than once. The command reads the roles file through the application's built entry file, as `zelkova start` does (`--entry`, else `main` in package.json, else `dist/main.js`), and the application does not start. If `--entry` is not given and the built entry file does not exist, the command compiles `src` as `zelkova dev` does, into a temporary directory in `.zelkova`, and reads `src/main.ts` from there. If the roles file does not declare a name, the command stops with exit code 2, names the role, and creates no account. Otherwise the command assigns the roles in the same transaction as the account. No account acts, so `assigned_by` holds the owner's own ID, and the `account.create-owner` admin entry lists the roles.
+Each `--role <name>` also gives the owner an application role; the option can occur more than once. The command reads the roles file through the application's built entry file, as `zelkova start` does (`--entry`, else `main` in package.json, else `dist/main.js`), and the application does not start. If `--entry` is not given and the built entry file does not exist, the command compiles `src` as `zelkova dev` does, into a temporary directory in `.zelkova`, and reads `src/main.ts` from there. If the roles file does not declare a name, the command stops with exit code 2, names the role, and creates no account. Otherwise the command assigns the roles in the same transaction as the account. No account acts, so `assigned_by` is null, which means the system, and the `account.create-owner` admin entry lists the roles.
 
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
@@ -3013,7 +3014,7 @@ export interface ZelkovaApplication {
 | `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It refuses to run when `NODE_ENV` is `production` |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
-| `zelkova keys rewrap` | Rewraps data keys under a new master key |
+| `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
 | `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
 | `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret |
 
@@ -3058,6 +3059,13 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 
 **Metrics.** When `telemetry.otlpEndpoint` is set, each instance exports this fixed set of OpenTelemetry metrics every `telemetry.interval` (default `30s`); when it is not set, nothing is exported. v0 has no tracing: the logs already record each run step by step.
 
+**Collector headers.** The exporter reads the HTTP headers for the collector, such as an auth token, only from the environment. No `telemetry` setting holds them, because a header can hold a secret. Give each header as `name=value`, with a comma between two headers, for example `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>`. The exporter decodes each value as a URL component, so write a space as `%20`.
+
+- `OTEL_EXPORTER_OTLP_HEADERS` gives the headers of each OTLP export.
+- `OTEL_EXPORTER_OTLP_METRICS_HEADERS` gives the headers of the metrics export only. If both variables set one header, this variable wins.
+
+The exporter reads the two variables once, at startup. `zelkova config` prints `<secret>` in place of their values.
+
 | Metric | Meaning |
 | --- | --- |
 | `zelkova.runs` by status | Runs currently queued, running, and waiting |
@@ -3098,6 +3106,8 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | `app.*` | anything the application defines | none |
 | `telemetry.otlpEndpoint` | URL of an OpenTelemetry collector; metrics are exported only when it is set | none |
 | `telemetry.interval` | duration | `30s` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret | none |
+| `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret; wins over `OTEL_EXPORTER_OTLP_HEADERS` for each header | none |
 
 In the other specs' Configuration tables, every setting written with dots, such as `runtime.maxRunning`, comes from this configuration, and "Config file" means `zelkova.config.ts` with its environment overrides.
 

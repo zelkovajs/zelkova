@@ -95,16 +95,21 @@ export interface StoreEnvironment {
 const PROVIDERS_OF_LATER_MILESTONES = new Set(['aws-kms', 'gcp-kms', 'vault-transit']);
 
 /**
- * Refuses the `env` master key provider when `NODE_ENV` is `production`.
+ * Refuses the `env` master key provider when `NODE_ENV` is `production`. `setting`
+ * names the variable of the provider in the message.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function assertMasterKeyProviderAllowed(providerId: string, nodeEnv: string | undefined): void {
+export function assertMasterKeyProviderAllowed(
+  providerId: string,
+  nodeEnv: string | undefined,
+  setting = 'ZELKOVA_MASTER_KEY_PROVIDER',
+): void {
   if (providerId === 'env' && nodeEnv === 'production') {
     throw new ZelkovaError(
       'invalid_input',
-      'ZELKOVA_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production". ' +
+      `${setting} is "env", and NODE_ENV is "production". ` +
         'The env provider keeps the master key beside the database. Use a key service in production.',
-      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+      { setting },
     );
   }
 }
@@ -117,7 +122,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
 export function readStoreEnvironment(env: Env = process.env): StoreEnvironment {
-  return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env) };
+  return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
 }
 
 const MASTER_KEY_VARIABLES = ['ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
@@ -139,7 +144,7 @@ export function checkStoreEnvironment(env: Env = process.env): string[] {
     }
   };
   if (isSet(env, 'ZELKOVA_DATABASE_URL')) attempt(readDatabaseUrl);
-  if (MASTER_KEY_VARIABLES.some((name) => isSet(env, name))) attempt(readMasterKeyProvider);
+  if (MASTER_KEY_VARIABLES.some((name) => isSet(env, name))) attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
   return problems;
 }
 
@@ -165,39 +170,51 @@ function readDatabaseUrl(env: Env): string {
   return databaseUrl;
 }
 
-/** The master key provider of `ZELKOVA_MASTER_KEY_PROVIDER`, with the variables that it needs. */
-function readMasterKeyProvider(env: Env): MasterKeyProvider {
-  const providerId = env['ZELKOVA_MASTER_KEY_PROVIDER'] || 'env';
-  assertMasterKeyProviderAllowed(providerId, env['NODE_ENV']);
+/**
+ * Reads the new master key of `zelkova keys rewrap` from `ZELKOVA_NEW_MASTER_KEY_PROVIDER`,
+ * `ZELKOVA_NEW_MASTER_KEY` and `ZELKOVA_NEW_MASTER_KEY_REF`. These variables have the
+ * rules of the master key settings.
+ * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
+ */
+export function readNewMasterKeyProvider(env: Env = process.env): MasterKeyProvider {
+  return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY');
+}
+
+/**
+ * Reads `<prefix>_PROVIDER` and `<prefix>`. The providers of later milestones will read
+ * `<prefix>_REF` as well.
+ */
+function readMasterKeyProvider(env: Env, prefix: string): MasterKeyProvider {
+  const providerSetting = `${prefix}_PROVIDER`;
+  const providerId = env[providerSetting] || 'env';
+  assertMasterKeyProviderAllowed(providerId, env['NODE_ENV'], providerSetting);
   if (PROVIDERS_OF_LATER_MILESTONES.has(providerId)) {
     throw new ZelkovaError(
       'invalid_input',
-      `ZELKOVA_MASTER_KEY_PROVIDER "${providerId}" is not available in this version of Zelkova.`,
-      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+      `${providerSetting} "${providerId}" is not available in this version of Zelkova.`,
+      { setting: providerSetting },
     );
   }
   if (providerId !== 'env') {
     throw new ZelkovaError(
       'invalid_input',
-      `ZELKOVA_MASTER_KEY_PROVIDER "${providerId}" is not known. Use env, aws-kms, gcp-kms or vault-transit.`,
-      { setting: 'ZELKOVA_MASTER_KEY_PROVIDER' },
+      `${providerSetting} "${providerId}" is not known. Use env, aws-kms, gcp-kms or vault-transit.`,
+      { setting: providerSetting },
     );
   }
-  const encoded = env['ZELKOVA_MASTER_KEY'];
+  const encoded = env[prefix];
   if (encoded === undefined || encoded === '') {
-    throw missing('ZELKOVA_MASTER_KEY');
+    throw missing(prefix);
   }
-  return envMasterKeyProvider(decodeMasterKey(encoded));
+  return envMasterKeyProvider(decodeMasterKey(encoded, prefix));
 }
 
 /** Decodes a Base64 master key of 32 bytes. */
-function decodeMasterKey(encoded: string): Buffer {
+function decodeMasterKey(encoded: string, setting: string): Buffer {
   const key = Buffer.from(encoded, 'base64');
   const canonical = key.toString('base64');
   if (key.length !== 32 || canonical.replace(/=+$/, '') !== encoded.trim().replace(/=+$/, '')) {
-    throw new ZelkovaError('invalid_input', 'ZELKOVA_MASTER_KEY must be 32 bytes in Base64.', {
-      setting: 'ZELKOVA_MASTER_KEY',
-    });
+    throw new ZelkovaError('invalid_input', `${setting} must be 32 bytes in Base64.`, { setting });
   }
   return key;
 }

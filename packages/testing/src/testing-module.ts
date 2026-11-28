@@ -331,7 +331,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
         // A permission that nothing declares changes no check, so it needs no role.
         const role = permissionRoles.get(permission);
         if (role === undefined) continue;
-        await sql`insert into role_assignments (account_id, role, assigned_by) values (${id}, ${role}, ${id})`.execute(modules.store.db);
+        await sql`insert into role_assignments (account_id, role, assigned_by) values (${id}, ${role}, null)`.execute(modules.store.db);
       }
       account = { id, kind, permissions };
       if (testCaller.name !== undefined) accounts.set(testCaller.name, account);

@@ -65,6 +65,7 @@ One account ID is fixed: `MIGRATE_ACTOR`. `zelkova migrate` records it as the ac
 ### Names, durations and the clock
 
 - **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
+- **Secret names.** A stored secret has a name of one or more such parts, with a dot between them, for example `connection.crm-db`. The configuration check uses `isSecretName` for these names.
 - **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value. The logger, the runtime, the LLM provider and the web server share one check, `positiveDuration`. It refuses a duration of 0ms, and its error names the setting.
 - **Clock.** No part of the core reads the system time directly. Each part takes a clock, so a test can control the time.
 

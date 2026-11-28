@@ -103,6 +103,13 @@ export const identityMigrations: Migration[] = [
       `create index "auth_verifications_by_purge" on "auth_verifications" ("purge_after")`,
     ],
   },
+  {
+    // A null assigner means that the system assigned the role, as `created_by` does
+    // for the first owner. No account row holds `MIGRATE_ACTOR`, so the foreign key
+    // refuses it. The migration only relaxes a constraint, so each old row stays valid.
+    id: '202611270240_identity_system-assigner',
+    sql: [`alter table role_assignments alter column assigned_by drop not null`],
+  },
 ];
 
 /**

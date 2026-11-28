@@ -65,7 +65,7 @@ The testing module can give the values of layer 2 directly. The application then
 
 The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
 
-The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store. Any other value stops startup, and the error does not show the value.
+The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
 
 The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason.
 
@@ -124,6 +124,8 @@ If the configuration sets a collector URL, the instance exports a fixed set of O
 
 Each module records through a small interface of the core contracts. So only the application module depends on the OpenTelemetry SDK. A label holds a name of the application, a route pattern or a status. It never holds an account ID, a run ID or organization data. The instance ID and the version go into the resource of the export, not into a label. A failed export writes one warning, and the next export tries again.
 
+The collector can ask for an auth header. The exporter reads the headers from `OTEL_EXPORTER_OTLP_HEADERS`, and from `OTEL_EXPORTER_OTLP_METRICS_HEADERS` for the metrics only. If both variables set one header, the metrics variable wins. No telemetry setting holds a header, because a header can hold a secret. The exporter reads the variables once, at startup. `zelkova config` prints `<secret>` in place of each value.
+
 ### The command line
 
 | Command | Does |
@@ -133,6 +135,7 @@ Each module records through a small interface of the core contracts. So only the
 | check | Runs startup steps 1 to 3 and exits; it connects to no database, for CI |
 | config | Prints each configuration value in effect and its source; it prints a placeholder for each secret value |
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
+| keys rewrap | Wraps each data key with a new master key; no encrypted row changes |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
 
 The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
@@ -140,6 +143,8 @@ The dev command refuses to run in production. It uses the database of the databa
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
 
 The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It connects to no database and to no key service, so a CI job needs neither. If the environment sets a bootstrap variable, the command checks its form with the rules of step 1. The database address must be a PostgreSQL URL, the key provider must be known, and the variables of the provider must be valid. A bootstrap variable that is not set gives no problem. The command reports these problems and all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
+
+The keys rewrap command reads the old master key from the usual master key variables. It reads the new master key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY`. A missing or bad variable gives the exit code 2. A failure in the database gives the exit code 1, and each data key stays as it was. A run that rewraps a data key writes one `keys.rewrap` admin entry in the same transaction. The entry holds the count of data keys and the provider and reference of each master key, but no key material. A run that changes nothing writes no entry. After a success, the operator puts the new key in the master key variables and restarts each instance.
 
 The config command loads the configuration as step 1 does, and it reads no application module and no database. It prints each value of each section, with its source: the default, the file or the variable. It reads the sections from the loaded configuration, so a new section appears without a change to the command. Then it prints the variables that only the environment sets. The command shows the placeholder `<secret>` in place of the master key and in place of each password in a URL. If a database address is not a URL, the command shows only the placeholder. A key such as `clientSecret` holds the name of a stored secret, so the command shows that name.
 

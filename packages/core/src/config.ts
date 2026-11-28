@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { isValidName, parseDuration } from '@zelkovajs/contracts';
+import { isSecretName, parseDuration } from '@zelkovajs/contracts';
 import { resolveIdentitySettings } from '@zelkovajs/identity';
 import { resolveLlmSettings } from '@zelkovajs/llm';
 import { resolveLogSettings } from '@zelkovajs/logger';
@@ -193,7 +193,7 @@ function secretProblems(value: unknown, path: string): string[] {
     }
     const words = key.split(/(?=[A-Z])|[_-]/).filter((w) => w !== '');
     const last = words[words.length - 1]?.toLowerCase() ?? '';
-    if (SECRET_WORDS.has(last) && !(typeof item === 'string' && isValidName(item))) {
+    if (SECRET_WORDS.has(last) && !(typeof item === 'string' && isSecretName(item))) {
       problems.push(
         `The setting ${full} holds a value that is not a secret name. Configuration never holds a secret. ` +
           'Put the secret in the secret store, and give its name here.',
