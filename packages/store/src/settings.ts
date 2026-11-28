@@ -114,17 +114,60 @@ export function assertMasterKeyProviderAllowed(
   }
 }
 
+type Env = Readonly<Record<string, string | undefined>>;
+
 /**
  * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment.
  * The function connects to nothing.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readStoreEnvironment(env: Readonly<Record<string, string | undefined>> = process.env): StoreEnvironment {
+export function readStoreEnvironment(env: Env = process.env): StoreEnvironment {
+  return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
+}
+
+const MASTER_KEY_VARIABLES = ['ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
+
+/**
+ * The checks of `zelkova check` on the bootstrap variables. They use the rules of
+ * `readStoreEnvironment`, and they connect to nothing. If `ZELKOVA_DATABASE_URL` is
+ * set, the URL must be valid. If a master key variable is set, the provider must be
+ * known and its variables must be valid. A variable that is not set gives no problem.
+ * @returns each problem, or an empty list.
+ */
+export function checkStoreEnvironment(env: Env = process.env): string[] {
+  const problems: string[] = [];
+  const attempt = (read: (env: Env) => unknown): void => {
+    try {
+      read(env);
+    } catch (error) {
+      problems.push((error as Error).message);
+    }
+  };
+  if (isSet(env, 'ZELKOVA_DATABASE_URL')) attempt(readDatabaseUrl);
+  if (MASTER_KEY_VARIABLES.some((name) => isSet(env, name))) attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
+  return problems;
+}
+
+function isSet(env: Env, name: string): boolean {
+  const value = env[name];
+  return value !== undefined && value !== '';
+}
+
+/** `ZELKOVA_DATABASE_URL`. It must be a `postgres:` or a `postgresql:` URL. */
+function readDatabaseUrl(env: Env): string {
   const databaseUrl = env['ZELKOVA_DATABASE_URL'];
   if (databaseUrl === undefined || databaseUrl === '') {
     throw missing('ZELKOVA_DATABASE_URL');
   }
-  return { databaseUrl, masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
+  // The message does not hold the value, because the URL can hold a password.
+  if (!URL.canParse(databaseUrl) || !['postgres:', 'postgresql:'].includes(new URL(databaseUrl).protocol)) {
+    throw new ZelkovaError(
+      'invalid_input',
+      'ZELKOVA_DATABASE_URL is not a PostgreSQL URL. Use the form postgres://<user>:<password>@<host>:<port>/<database>.',
+      { setting: 'ZELKOVA_DATABASE_URL' },
+    );
+  }
+  return databaseUrl;
 }
 
 /**
@@ -133,7 +176,7 @@ export function readStoreEnvironment(env: Readonly<Record<string, string | undef
  * rules of the master key settings.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readNewMasterKeyProvider(env: Readonly<Record<string, string | undefined>> = process.env): MasterKeyProvider {
+export function readNewMasterKeyProvider(env: Env = process.env): MasterKeyProvider {
   return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY');
 }
 
@@ -141,7 +184,7 @@ export function readNewMasterKeyProvider(env: Readonly<Record<string, string | u
  * Reads `<prefix>_PROVIDER` and `<prefix>`. The providers of later milestones will read
  * `<prefix>_REF` as well.
  */
-function readMasterKeyProvider(env: Readonly<Record<string, string | undefined>>, prefix: string): MasterKeyProvider {
+function readMasterKeyProvider(env: Env, prefix: string): MasterKeyProvider {
   const providerSetting = `${prefix}_PROVIDER`;
   const providerId = env[providerSetting] || 'env';
   assertMasterKeyProviderAllowed(providerId, env['NODE_ENV'], providerSetting);

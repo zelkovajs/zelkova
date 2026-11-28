@@ -17,10 +17,10 @@ let errors: string[];
 
 // The context gives no connection, and the environment holds no ZELKOVA_DATABASE_URL.
 // So a command that opens the store fails.
-function context(): CliContext {
+function context(env: Record<string, string> = {}): CliContext {
   return {
     cwd: dir,
-    env: {},
+    env,
     print: (line) => printed.push(line),
     printError: (line) => errors.push(line),
     out: () => {},
@@ -77,6 +77,30 @@ describe('zelkova check', () => {
     const message = errors.join('\n');
     expect(message).toContain('The workflow "bundled-report" (class BundledReport) has constructor parameters that carry no types.');
     expect(message).toContain('experimentalDecorators and emitDecoratorMetadata');
+  });
+
+  it('gives the code 2 and names ZELKOVA_DATABASE_URL for a database URL that does not parse', async () => {
+    await entry('GoodModule');
+    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn' }))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('ZELKOVA_DATABASE_URL is not a PostgreSQL URL.');
+    expect(message).not.toContain('pw-in-dsn');
+  });
+
+  it('gives the code 2 for an unknown ZELKOVA_MASTER_KEY_PROVIDER, with the problems of steps 2 and 3', async () => {
+    await entry('BrokenModule');
+    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_MASTER_KEY_PROVIDER: 'other' }))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('ZELKOVA_MASTER_KEY_PROVIDER "other" is not known.');
+    expect(message).toContain('The tool registry lists the tool "sales_by_month" twice.');
+  });
+
+  it('exits with the code 0 for valid bootstrap variables, and connects to no database', async () => {
+    await entry('GoodModule');
+    // Nothing listens at this address. A connection attempt would fail.
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova:pw@127.0.0.1:1/zelkova', ZELKOVA_MASTER_KEY: Buffer.alloc(32, 7).toString('base64') };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(0);
+    expect(errors).toEqual([]);
   });
 
   it('reports an invalid configuration with the code 2', async () => {
