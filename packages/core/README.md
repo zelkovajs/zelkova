@@ -7,7 +7,7 @@ This package holds the framework: the application module, the workflow runtime, 
 system store, the web server, the console and the testing module. Most projects
 import only from `@zelkovajs/core`.
 
-> Zelkova is at version 0.1. The API can change in each minor version until 1.0.
+> Zelkova is before version 1.0. The API can change in each minor version until 1.0.
 
 ## Install
 
