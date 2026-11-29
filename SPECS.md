@@ -44,6 +44,32 @@ Every module spec has the same seven parts, in this order:
 
 A module may only read or write tables it owns. To use another module's data, it calls that module's public interface.
 
+### Modules and npm packages
+
+A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
+
+Zelkova publishes five npm packages:
+
+| Package | Holds |
+| --- | --- |
+| `@zelkovajs/core` | Each module, the console and the testing module |
+| `@zelkovajs/cli` | The `zelkova` command |
+| `create-zelkova` | The starter, for `npm create zelkova` |
+| `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
+| `@zelkovajs/model-anthropic` | The Anthropic model adapter |
+
+Application code imports from these entry points of `@zelkovajs/core`:
+
+| Entry point | Holds |
+| --- | --- |
+| `@zelkovajs/core` | What application code imports |
+| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules |
+| `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database` and `@zelkovajs/core/testing/model` hold the conformance suites. |
+
+`@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
+
+A new module goes into `packages/core/src/`. Only a new integration with its own third-party dependency gets a new package. Each integration lists `@zelkovajs/core` as a peer dependency, so a project holds one copy of the core.
+
 ## Core contracts
 
 The types, tables, and rules every module shares. They live in one package, `@zelkovajs/contracts`, which every other package imports and which imports nothing from them.
@@ -1744,7 +1770,7 @@ export function fromOperation(operation: `${string}.${string}`,
   options: { name: string; description: string; repeatSafe?: boolean }): ToolDefinition;
 
 /** Filled in by the application, so ctx.tools.call is typed:
- *  declare module '@zelkovajs/tools' { interface Registry { tools: typeof tools } } */
+ *  declare module '@zelkovajs/core' { interface Registry { tools: typeof tools } } */
 export interface Registry {}
 
 export interface ToolCaller {
@@ -1947,7 +1973,7 @@ Operations of one context may call each other through `this`; those calls are pa
 
 A database adapter runs only the operations it lists in `operations()`, so neither workflows nor models can send it arbitrary queries; `execute` with an unlisted name throws `internal`. The module validates `execute`'s input against the adapter operation's schema before calling it.
 
-**Conformance suites.** `@zelkovajs/testing` ships one suite per adapter kind, which every adapter's own tests run against a local emulator or a fake of its system, never the real one. The storage suite checks put-then-get, listing with paging, delete, missing files as `null`, and error mapping. The database suite checks that only listed operations run, that inputs are validated, and error mapping. Both check that an aborted signal stops a long call.
+**Conformance suites.** `@zelkovajs/core/testing` ships one suite per adapter kind, which every adapter's own tests run against a local emulator or a fake of its system, never the real one. The storage suite checks put-then-get, listing with paging, delete, missing files as `null`, and error mapping. The database suite checks that only listed operations run, that inputs are validated, and error mapping. Both check that an aborted signal stops a long call.
 
 ### 5. Errors and edge cases
 
@@ -3131,7 +3157,7 @@ In the other specs' Configuration tables, every setting written with dots, such 
 
 ### 1. Responsibility
 
-`@zelkovajs/testing` lets a developer test workflows, tools, and contexts without any real system, and lets Zelkova's own acceptance tests run. It starts a real Zelkova application inside the test process, with the real router, runtime, access management, tools module, and LLM provider, and replaces only the edges: adapters and contexts with fakes, models with scripted or recorded ones, the clock with one the test controls, and the caller with one the test describes. Because the machinery is real, a test exercises the same steps, waits, retries, and permission checks as production.
+`@zelkovajs/core/testing` lets a developer test workflows, tools, and contexts without any real system, and lets Zelkova's own acceptance tests run. It starts a real Zelkova application inside the test process, with the real router, runtime, access management, tools module, and LLM provider, and replaces only the edges: adapters and contexts with fakes, models with scripted or recorded ones, the clock with one the test controls, and the caller with one the test describes. Because the machinery is real, a test exercises the same steps, waits, retries, and permission checks as production.
 
 It also ships the conformance suites that every adapter must pass.
 

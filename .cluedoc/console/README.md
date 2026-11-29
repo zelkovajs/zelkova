@@ -1,8 +1,8 @@
 ---
 title: Console
 sources:
-  - packages/console/src/
-  - packages/console/test/
+  - packages/core/console/src/
+  - packages/core/test/console/
   - SPECS.md  # section "Console"
 ---
 
@@ -161,7 +161,7 @@ The built console loads its stylesheet and its script from its own origin. No co
 
 ### Build and tests
 
-Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
 
 ## Conclusion
 

@@ -1,8 +1,8 @@
 ---
 title: Logger
 sources:
-  - packages/logger/src/
-  - packages/contracts/src/log.ts
+  - packages/core/src/logger/
+  - packages/core/src/contracts/log.ts
   - SPECS.md  # section "Logger"
 ---
 

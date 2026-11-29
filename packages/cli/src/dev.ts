@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { transformFile } from '@swc/core';
 
 import { StartupError } from '@zelkovajs/core';
-import { envMasterKeyProvider } from '@zelkovajs/store';
+import { envMasterKeyProvider } from '@zelkovajs/core/internal';
 
 import type { CliContext } from './context.js';
 import { applyMigrations, bootstrap, withIdentity } from './store.js';

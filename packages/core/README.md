@@ -3,9 +3,9 @@
 The application module of Zelkova, a framework for AI agent workflows. Zelkova runs
 named workflows, and it governs each access to data and to models.
 
-This package holds the configuration, the dependency injection, and the startup and
-shutdown of an instance. It also re-exports what application code imports, so most
-projects import only from `@zelkovajs/core`.
+This package holds the framework: the application module, the workflow runtime, the
+system store, the web server, the console and the testing module. Most projects
+import only from `@zelkovajs/core`.
 
 > Zelkova is at version 0.1. The API can change in each minor version until 1.0.
 
@@ -27,6 +27,19 @@ To add Zelkova to an existing project, install the packages:
 Add the adapter for each data source and each model vendor. For example:
 
     npm install @zelkovajs/adapter-postgres @zelkovajs/model-anthropic
+
+## Entry points
+
+| Entry point | Holds |
+| --- | --- |
+| `@zelkovajs/core` | What application code imports |
+| `@zelkovajs/core/testing` | The testing module, and the conformance suites for adapters |
+| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter or a model adapter |
+
+The testing module runs PostgreSQL in PGlite, and it runs on Vitest. Install both
+before you import `@zelkovajs/core/testing`:
+
+    npm install --save-dev @electric-sql/pglite vitest
 
 ## Example
 

@@ -1,7 +1,7 @@
 {
   "name": "@zelkovajs/core",
   "version": "0.2.1",
-  "description": "The application module of Zelkova: configuration, dependency injection, startup and shutdown. It re-exports what application code imports.",
+  "description": "The Zelkova framework: the application module, the workflow runtime, the system store, the web server, the console and the testing module.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,34 +22,83 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/exports/contracts.d.ts",
+      "default": "./dist/exports/contracts.js"
+    },
+    "./internal": {
+      "types": "./dist/exports/internal.d.ts",
+      "default": "./dist/exports/internal.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./testing/database": {
+      "types": "./dist/testing/database.d.ts",
+      "default": "./dist/testing/database.js"
+    },
+    "./testing/model": {
+      "types": "./dist/testing/model.d.ts",
+      "default": "./dist/testing/model.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json"
+    "build": "vite build -c console/vite.config.ts && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.console.json"
   },
   "dependencies": {
+    "@dbos-inc/dbos-sdk": "5.7.0",
+    "@fastify/static": "10.1.12",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-metrics-otlp-http": "0.301.2",
     "@opentelemetry/resources": "3.1.1",
     "@opentelemetry/sdk-metrics": "3.1.1",
-    "@zelkovajs/access": "workspace:*",
-    "@zelkovajs/console": "workspace:*",
-    "@zelkovajs/contracts": "workspace:*",
-    "@zelkovajs/data": "workspace:*",
-    "@zelkovajs/identity": "workspace:*",
-    "@zelkovajs/llm": "workspace:*",
-    "@zelkovajs/logger": "workspace:*",
-    "@zelkovajs/runtime": "workspace:*",
-    "@zelkovajs/server": "workspace:*",
-    "@zelkovajs/store": "workspace:*",
-    "@zelkovajs/tools": "workspace:*",
+    "better-auth": "1.7.28",
+    "fastify": "5.12.8",
     "kysely": "0.29.9",
+    "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
+    "ulid": "3.0.2",
     "zod": "4.6.7"
   },
+  "peerDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "vitest": "^5.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@electric-sql/pglite": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.0"
+    "@cfworker/json-schema": "4.1.6",
+    "@electric-sql/pglite": "0.6.0",
+    "@rjsf/core": "6.11.1",
+    "@rjsf/utils": "6.11.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-router": "1.170.46",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "light-my-request": "6.8.1",
+    "lucide-react": "1.77.0",
+    "playwright": "1.65.1",
+    "radix-ui": "1.8.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=24"

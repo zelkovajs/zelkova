@@ -1,7 +1,7 @@
 ---
 title: System store
 sources:
-  - packages/store/src/
+  - packages/core/src/store/
   - SPECS.md  # section "System store"
 ---
 

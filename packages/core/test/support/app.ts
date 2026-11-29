@@ -6,16 +6,16 @@ import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 
-import { memoryExecutor } from '@zelkovajs/runtime';
-import type { ExecutorFactory, MemoryExecutor } from '@zelkovajs/runtime';
-import { envMasterKeyProvider } from '@zelkovajs/store';
-import type { MasterKeyProvider, StoreConnection } from '@zelkovajs/store';
+import { memoryExecutor } from '../../src/runtime/index.js';
+import type { ExecutorFactory, MemoryExecutor } from '../../src/runtime/index.js';
+import { envMasterKeyProvider } from '../../src/store/index.js';
+import type { MasterKeyProvider, StoreConnection } from '../../src/store/index.js';
 
-// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
-// this package, so the tests import its source file by a relative path.
+// The testing module owns the PGlite connection. The tests import its source file
+// by a relative path.
 // The core tests do not use `createTestingModule`, because the testing module starts
 // the application through the core itself.
-import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+import { newPglite, pgliteConnection } from '../../src/testing/pglite.js';
 import {
   DataContext,
   DataSource,

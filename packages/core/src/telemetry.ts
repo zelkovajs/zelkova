@@ -4,9 +4,9 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
-import { noMetrics, positiveDuration, writeLine } from '@zelkovajs/contracts';
-import type { Duration, Metrics, OutputLine, RunOutcome } from '@zelkovajs/contracts';
-import type { RunGauges } from '@zelkovajs/runtime';
+import { noMetrics, positiveDuration, writeLine } from './contracts/index.js';
+import type { Duration, Metrics, OutputLine, RunOutcome } from './contracts/index.js';
+import type { RunGauges } from './runtime/index.js';
 
 // The metrics of SPECS.md, section "Application", part "Metrics". Only this file
 // depends on the OpenTelemetry SDK. Each other module records into `Metrics` of the

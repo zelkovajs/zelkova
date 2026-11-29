@@ -33,16 +33,11 @@
   },
   "dependencies": {
     "@swc/core": "1.16.22",
-    "@zelkovajs/contracts": "workspace:*",
     "@zelkovajs/core": "workspace:*",
-    "@zelkovajs/identity": "workspace:*",
-    "@zelkovajs/logger": "workspace:*",
-    "@zelkovajs/store": "workspace:*",
     "kysely": "0.29.9"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
-    "@zelkovajs/access": "workspace:*",
     "zod": "4.6.7"
   },
   "engines": {

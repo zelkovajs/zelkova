@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 17 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 5 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -142,6 +142,23 @@ the tag of a release, or run the failed `Stage on npm` job again.
 4. On npmjs.com, open each package. Then select Settings, Publishing access, and
    "Require two-factor authentication and disallow tokens". Trusted publishing
    continues to work after this change.
+
+## The packages that `0.3.0` removed
+
+Up to `0.2.1`, Zelkova published 17 packages. From `0.3.0`, `@zelkovajs/core` holds
+the code of 12 of them. Issue #216 states the reason.
+
+The 12 packages stay on npm at their last version: `@zelkovajs/access`, `console`,
+`contracts`, `data`, `identity`, `llm`, `logger`, `runtime`, `server`, `store`,
+`testing` and `tools`. After the `0.3.0` release, a maintainer marks each one as
+deprecated. Run the loop in a terminal, because npm asks for 2FA:
+
+    for p in access console contracts data identity llm logger runtime server store testing tools; do
+      npm deprecate "@zelkovajs/$p" "Use @zelkovajs/core 0.3.0 or later. Issue #216 folded this package into it."
+    done
+
+A release does not stage these packages, so their trusted publishers have no use.
+Delete each one on npmjs.com, in the "Trusted Publisher" section of the package.
 
 ## Before the release pull request
 

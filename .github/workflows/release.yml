@@ -1,6 +1,6 @@
 name: Release
 
-# A push of a `v*` tag packs the 17 packages and stages them on npm. A person then
+# A push of a `v*` tag packs the 5 packages and stages them on npm. A person then
 # approves the staged versions on npmjs.com with 2FA. `docs/releasing.md` states
 # the steps, and the first publish of a new package.
 #
@@ -59,7 +59,7 @@ jobs:
       # The console test launches Chromium with Playwright. The runner has no
       # Playwright browser, so install the one that the lockfile version expects.
       - name: Install the Playwright browser
-        run: pnpm --filter @zelkovajs/console exec playwright install --with-deps chromium
+        run: pnpm --filter @zelkovajs/core exec playwright install --with-deps chromium
 
       - run: pnpm test
 

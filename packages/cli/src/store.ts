@@ -1,11 +1,11 @@
 import { loadConfig, migrateApplication, migrationStatus, moduleContributions, storeAccess } from '@zelkovajs/core';
 import type { Configuration, MigrationStatus, StoreAccess } from '@zelkovajs/core';
-import { createIdentity } from '@zelkovajs/identity';
-import type { Account, AccountsTable, CreateOwnerInput } from '@zelkovajs/identity';
+import { createIdentity } from '@zelkovajs/core/internal';
+import type { Account, AccountsTable, CreateOwnerInput } from '@zelkovajs/core/internal';
 import type { Kysely } from 'kysely';
-import { createLogger } from '@zelkovajs/logger';
-import { openSystemStore } from '@zelkovajs/store';
-import type { ApplyResult } from '@zelkovajs/store';
+import { createLogger } from '@zelkovajs/core/internal';
+import { openSystemStore } from '@zelkovajs/core/internal';
+import type { ApplyResult } from '@zelkovajs/core/internal';
 
 import { overrideOf } from './context.js';
 import type { CliContext } from './context.js';

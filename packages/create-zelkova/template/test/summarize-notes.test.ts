@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createTestingModule, fakeContext, scriptedLlm } from '@zelkovajs/testing';
-import type { TestingModule } from '@zelkovajs/testing';
+import { createTestingModule, fakeContext, scriptedLlm } from '@zelkovajs/core/testing';
+import type { TestingModule } from '@zelkovajs/core/testing';
 
 import { NotesContext } from '../src/contexts/notes.context.js';
 import { roles } from '../src/roles.js';

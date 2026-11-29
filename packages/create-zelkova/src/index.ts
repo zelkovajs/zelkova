@@ -19,6 +19,8 @@ export const VERSION: string = (
  */
 export const THIRD_PARTY_VERSIONS = {
   zod: '4.6.7',
+  // `@zelkovajs/core/testing` runs PostgreSQL in PGlite. Core lists it as an optional peer dependency.
+  '@electric-sql/pglite': '0.6.0',
   '@swc/core': '1.16.22',
   '@types/node': '26.6.11',
   typescript: '6.0.3',
@@ -100,10 +102,10 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
       zod: v.zod,
     },
     devDependencies: {
+      '@electric-sql/pglite': v['@electric-sql/pglite'],
       '@swc/core': v['@swc/core'],
       '@types/node': v['@types/node'],
       '@zelkovajs/cli': version,
-      '@zelkovajs/testing': version,
       typescript: v.typescript,
       'unplugin-swc': v['unplugin-swc'],
       vitest: v.vitest,

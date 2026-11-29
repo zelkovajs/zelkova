@@ -1,0 +1,87 @@
+import type { ColumnType } from 'kysely';
+
+import type { AccountStatus, SystemRole } from './types.js';
+
+/** A column that PostgreSQL fills with a default on insert, and that no update changes. */
+type CreatedAt = ColumnType<Date, Date | undefined, never>;
+
+/** A nullable timestamp that an insert can leave out. */
+type OptionalTime = ColumnType<Date | null, Date | null | undefined, Date | null>;
+
+export interface AccountsTable {
+  id: string;
+  kind: 'person' | 'service';
+  display_name: string;
+  email: string | null;
+  service_name: string | null;
+  status: AccountStatus;
+  system_role: ColumnType<SystemRole, SystemRole | undefined, SystemRole>;
+  created_by: string | null;
+  created_at: CreatedAt;
+  updated_at: ColumnType<Date, Date | undefined, Date>;
+  suspended_at: OptionalTime;
+  suspended_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+export interface RoleAssignmentsTable {
+  account_id: string;
+  role: string;
+  /** Null when the system assigned the role. */
+  assigned_by: string | null;
+  assigned_at: CreatedAt;
+}
+
+export interface InvitationsTable {
+  id: string;
+  account_id: string;
+  token_hash: Buffer;
+  expires_at: Date;
+  used_at: OptionalTime;
+  created_by: string | null;
+  created_at: CreatedAt;
+  /** A generated column. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date | null, never, never>;
+}
+
+export interface SignInFailuresTable {
+  id: ColumnType<string, never, never>;
+  email: string;
+  failed_at: Date;
+}
+
+/**
+ * The tables of Better Auth that identity reads directly. Better Auth writes them
+ * through its own adapter. The tests read the other columns.
+ */
+export interface AuthUsersTable {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AuthSessionsTable {
+  id: string;
+  token: string;
+  user_id: string;
+  expires_at: Date;
+  updated_at: Date;
+}
+
+export interface AuthCredentialsTable {
+  id: string;
+  user_id: string;
+  provider_id: string;
+  password: string | null;
+}
+
+declare module '../store/index.js' {
+  interface Database {
+    accounts: AccountsTable;
+    role_assignments: RoleAssignmentsTable;
+    invitations: InvitationsTable;
+    sign_in_failures: SignInFailuresTable;
+    auth_users: AuthUsersTable;
+    auth_sessions: AuthSessionsTable;
+    auth_credentials: AuthCredentialsTable;
+  }
+}
