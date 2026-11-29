@@ -20,6 +20,7 @@ export const DRAFT_INSTRUCTIONS =
  * Milestone 1 stops at the draft. The approval and the saved report of the whitepaper's
  * example arrive in milestone 2.
  */
+// #region workflow
 @Workflow({
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region',
@@ -45,3 +46,4 @@ export class MonthlySalesReport {
     return { month: input.month, region: input.region, draft: draft.text };
   }
 }
+// #endregion workflow
