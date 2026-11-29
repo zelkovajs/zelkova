@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/console",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The console of Zelkova: the single-page web client that the web server serves as static files.",
   "license": "Apache-2.0",
   "repository": {

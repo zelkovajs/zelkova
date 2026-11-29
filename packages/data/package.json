@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/data",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The data contexts and the database adapters of Zelkova.",
   "license": "Apache-2.0",
   "repository": {
