@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The application module of Zelkova: configuration, dependency injection, startup and shutdown. It re-exports what application code imports.",
   "license": "Apache-2.0",
   "repository": {
