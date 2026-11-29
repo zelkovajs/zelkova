@@ -12,7 +12,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "build": "pnpm -r --if-present run build",
-    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present run typecheck"
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present run typecheck",
+    "docs:dev": "pnpm --filter zelkova-docs run docs:dev",
+    "docs:build": "pnpm --filter zelkova-docs run docs:build"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

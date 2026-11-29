@@ -1,0 +1,15 @@
+{
+  "name": "zelkova-docs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The documentation website of Zelkova, built with VitePress.",
+  "type": "module",
+  "scripts": {
+    "docs:dev": "vitepress dev",
+    "docs:build": "vitepress build",
+    "docs:preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4"
+  }
+}

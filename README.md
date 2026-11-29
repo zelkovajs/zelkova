@@ -101,6 +101,11 @@ the same scenario as a test.
 
 ## Documentation
 
+The documentation website is at <https://kontextmachine.github.io/zelkova/>. It shows
+the released version. Its source is in [`docs/site/`](docs/site).
+
+The files below are for the contributors.
+
 | File | What it holds |
 | --- | --- |
 | [`WHITEPAPER.md`](WHITEPAPER.md) | The design of Zelkova, and the plan of the milestones |

@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - examples/*
+  - docs/site
 minimumReleaseAgeExclude:
   - '@types/node@26.6.11'
   - '@vitest/mocker@5.1.2'
@@ -11,3 +12,6 @@ minimumReleaseAgeExclude:
 # @swc/core checks for its native binary after install.
 allowBuilds:
   '@swc/core': true
+# esbuild comes with VitePress, and it installs its binary as an optional
+# dependency. Its build script only checks that binary, so it does not run.
+  esbuild: false
