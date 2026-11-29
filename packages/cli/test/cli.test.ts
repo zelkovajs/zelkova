@@ -7,19 +7,19 @@ import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createAccess } from '@zelkovajs/access';
-import { MIGRATE_ACTOR } from '@zelkovajs/contracts';
-import type { Permission } from '@zelkovajs/contracts';
+import { createAccess } from '@zelkovajs/core/internal';
+import { MIGRATE_ACTOR } from '@zelkovajs/core/contracts';
+import type { Permission } from '@zelkovajs/core/contracts';
 import { moduleContributions } from '@zelkovajs/core';
-import { createIdentity } from '@zelkovajs/identity';
-import { createLogger } from '@zelkovajs/logger';
-import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/store';
-import type { MasterKeyProvider } from '@zelkovajs/store';
+import { createIdentity } from '@zelkovajs/core/internal';
+import { createLogger } from '@zelkovajs/core/internal';
+import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/core/internal';
+import type { MasterKeyProvider } from '@zelkovajs/core/internal';
 
-// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
-// this package, so the tests import its source file by a relative path.
-import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../identity/test/support/harness.js';
-import { newPglite, pgliteConnection } from '../../testing/src/pglite.js';
+// The testing module owns the PGlite connection. The tests import its source file
+// by a relative path.
+import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../core/test/identity/support/harness.js';
+import { newPglite, pgliteConnection } from '../../core/src/testing/pglite.js';
 import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
 import type { CliContext } from '../src/index.js';
 

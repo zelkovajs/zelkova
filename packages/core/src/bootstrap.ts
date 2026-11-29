@@ -1,13 +1,13 @@
 import { Kysely, sql } from 'kysely';
 
-import type { Clock, OutputLine } from '@zelkovajs/contracts';
-import { accessContribution } from '@zelkovajs/access';
-import type { ConnectionBinding } from '@zelkovajs/access';
-import { identityContribution } from '@zelkovajs/identity';
-import { llmContribution } from '@zelkovajs/llm';
-import type { ConfiguredModel } from '@zelkovajs/llm';
-import { createLogger, loggerContribution } from '@zelkovajs/logger';
-import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution } from '@zelkovajs/runtime';
+import type { Clock, OutputLine } from './contracts/index.js';
+import { accessContribution } from './access/index.js';
+import type { ConnectionBinding } from './access/index.js';
+import { identityContribution } from './identity/index.js';
+import { llmContribution } from './llm/index.js';
+import type { ConfiguredModel } from './llm/index.js';
+import { createLogger, loggerContribution } from './logger/index.js';
+import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution } from './runtime/index.js';
 import {
   findPendingMigrations,
   migrate,
@@ -15,7 +15,7 @@ import {
   readStoreEnvironment,
   resolveStoreSettings,
   rewrapMasterKey,
-} from '@zelkovajs/store';
+} from './store/index.js';
 import type {
   ApplyResult,
   Crypto,
@@ -26,7 +26,7 @@ import type {
   StoreConnection,
   StoreContribution,
   StoreOptions,
-} from '@zelkovajs/store';
+} from './store/index.js';
 
 import type { Configuration, Environment } from './config.js';
 import { StartupError } from './errors.js';

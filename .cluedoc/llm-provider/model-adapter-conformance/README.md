@@ -1,7 +1,7 @@
 ---
 title: Model adapter conformance
 sources:
-  - packages/testing/src/model.ts
+  - packages/core/src/testing/model.ts
   - packages/model-anthropic/test/
   - SPECS.md  # section "Testing module", part "Conformance suites"
 ---

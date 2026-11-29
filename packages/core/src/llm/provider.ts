@@ -1,0 +1,513 @@
+import { z } from 'zod';
+
+import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import type { Clock, ErrorCode, Metrics, OutputLine } from '../contracts/index.js';
+import type { Logger } from '../logger/index.js';
+import type { RunHooks } from '../runtime/index.js';
+import { openCredentialSwap } from '../store/index.js';
+import type { CredentialFailureStage, CredentialLease, CredentialSwap, OpenSystemStore, SecretStore, StoreContribution } from '../store/index.js';
+
+import { modelAdapterKindOf } from './adapter.js';
+import type { ConfiguredModel } from './adapter.js';
+import { resolveLlmSettings } from './settings.js';
+import type { LlmSettings, LlmSettingsInput } from './settings.js';
+import { LlmClient } from './types.js';
+import type {
+  ContentPart,
+  GenerateRequest,
+  GenerateResult,
+  Message,
+  ModelAdapter,
+  ModelConfig,
+  ModelRequest,
+  ModelResponse,
+  Usage,
+} from './types.js';
+
+/** The name of the store contribution of the LLM provider. */
+export const LLM_MODULE = 'llm';
+
+/** The errors that a turn retries in place, before the step sees them. */
+export const RETRY_IN_PLACE: readonly ErrorCode[] = ['rate_limited', 'source_unavailable', 'timeout'];
+
+/** The longest wait that `details.retryAfter` can ask for. */
+export const RETRY_AFTER_MAX_MS = 60_000;
+
+/** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
+export const RETRY_BACKOFF_FIRST_MS = 1_000;
+
+/** The name of the stored secret that holds the key of a model: `model.<credentials>`. */
+export function modelSecretName(credentials: string): string {
+  return `model.${credentials}`;
+}
+
+/**
+ * The store contribution of the LLM provider. Milestone 1 has no tables. Its
+ * `secretReferences` names the key of each model, so the store refuses to delete a key
+ * that a model uses. The store opens before the provider starts, so the application
+ * calls this function with the models of the application module.
+ */
+export function llmContribution(models: Readonly<Record<string, ConfiguredModel>>): StoreContribution {
+  return {
+    module: LLM_MODULE,
+    migrations: [],
+    secretReferences() {
+      const references: Record<string, string[]> = {};
+      for (const [name, model] of Object.entries(models)) {
+        const credentials = model?.config?.credentials;
+        if (typeof credentials !== 'string') continue;
+        (references[modelSecretName(credentials)] ??= []).push(`model:${name}`);
+      }
+      return references;
+    },
+  };
+}
+
+/** What other modules use. Milestone 1 builds `client` and `store`; `forChat`, `models` and `admin` arrive later. */
+export interface LlmProvider {
+  client(): LlmClient;
+  store: StoreContribution;
+}
+
+/** An LLM provider that `createLlm` started. */
+export interface RunningLlm extends LlmProvider {
+  /** True if the adapter of the model opened. False for a model that is not registered. */
+  available(model: string): boolean;
+  /**
+   * Reads the key of each model that uses the secret again, and swaps its adapter if
+   * the key changed. The provider calls it for each `zelkova_secrets` notification.
+   * Resolves when each swap ends.
+   */
+  secretChanged(name: string): Promise<void>;
+  /** Closes each adapter that the provider opened. Used at shutdown. */
+  close(): Promise<void>;
+}
+
+export interface LlmOptions {
+  /** The `models` field of the application module: model name to configured adapter. */
+  models: Readonly<Record<string, ConfiguredModel>>;
+  /** The `llm` section of the configuration. */
+  settings?: LlmSettingsInput;
+  /** The run hooks of the runtime. The turns of a model call are sub-steps of the run. */
+  hooks: RunHooks;
+  /** The secret store, for the model keys. */
+  secrets: Pick<SecretStore, 'use'>;
+  /**
+   * The source of the `zelkova_secrets` notifications. When a model key changes, the
+   * provider opens a fresh adapter with the new key. Without it, a new key has an
+   * effect only after a restart.
+   */
+  secretChanges?: Pick<OpenSystemStore, 'onSecretChange'>;
+  /** The logger, for the `model.call` entries. */
+  logger: Pick<Logger, 'write'>;
+  /** Receives the tokens and the cost of each model call. The default records nothing. */
+  metrics?: Pick<Metrics, 'modelCalled'>;
+  clock?: Clock;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+interface ModelState {
+  name: string;
+  kind: string;
+  config: ModelConfig;
+  /** The open adapter. A key change swaps it for a fresh adapter. */
+  swap: CredentialSwap<ModelAdapter>;
+}
+
+/**
+ * Checks the `models` field of the application module: each name is valid, each class
+ * carries `@ModelAdapterKind`, and `llm.defaultModel` is registered.
+ * Returns each problem. An empty list means that the models are valid.
+ */
+export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, settings: Pick<LlmSettings, 'defaultModel'>): string[] {
+  const problems: string[] = [];
+  for (const [name, model] of Object.entries(models)) {
+    if (!isValidName(name)) problems.push(`The model name "${name}" is not valid. Use ^[a-z][a-z0-9_-]{0,62}$.`);
+    if (typeof model?.target !== 'function' || modelAdapterKindOf(model.target) === undefined) {
+      problems.push(`The model "${name}" does not have a class that @ModelAdapterKind decorated.`);
+    }
+    const credentials = model?.config?.credentials;
+    if (credentials !== undefined && (typeof credentials !== 'string' || credentials === '')) {
+      problems.push(`The model "${name}" has credentials that are not a secret name.`);
+    }
+  }
+  if (!Object.hasOwn(models, settings.defaultModel)) {
+    problems.push(`The setting llm.defaultModel names "${settings.defaultModel}", which is not a registered model.`);
+  }
+  return problems;
+}
+
+/**
+ * Starts the LLM provider. It runs the startup checks of SPECS.md, section "LLM
+ * provider", part "4. Behavior", and opens each model adapter with its key. A missing
+ * key or a failed open marks the model unavailable, and startup continues.
+ * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
+ *   `details.problems` lists each problem. The instance then does not start.
+ */
+export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
+  const settings = resolveLlmSettings(options.settings);
+  const clock = options.clock ?? systemClock;
+  const out = options.out ?? standardOutput;
+  const { hooks, secrets, logger } = options;
+  const metrics = options.metrics ?? noMetrics;
+
+  const problems = checkModels(options.models, settings);
+  if (problems.length > 0) {
+    throw new ZelkovaError('invalid_input', `The models have problems:\n- ${problems.join('\n- ')}`, { problems });
+  }
+
+  const models = new Map<string, ModelState>();
+  const failure = (name: string) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
+    // The message can hold the key or a vendor reply, so only the code goes out.
+    const fields = { model: name, error: toZelkovaError(error).code };
+    if (stage === 'close') {
+      writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
+    } else if (replacing) {
+      writeLine(out, 'llm', 'error', stage === 'secret'
+        ? 'The new key of a model did not read. The model keeps its current adapter.'
+        : 'A model adapter did not open with the new key. The model keeps its current adapter.', fields);
+    } else {
+      writeLine(out, 'llm', 'warn', stage === 'secret'
+        ? 'The key of a model is missing. The model is unavailable.'
+        : 'A model adapter did not open. The model is unavailable.', fields);
+    }
+  };
+  await Promise.all(
+    Object.entries(options.models).map(async ([name, configured]) => {
+      const config: ModelConfig = configured.config ?? {};
+      const credentials = config.credentials;
+      const swap = await openCredentialSwap<ModelAdapter>({
+        secret: credentials === undefined ? undefined : modelSecretName(credentials),
+        secrets,
+        create: () => new configured.target(config),
+        drainTimeoutMs: settings.credentialDrainTimeoutMs,
+        clock,
+        onFailure: failure(name),
+      });
+      models.set(name, { name, kind: modelAdapterKindOf(configured.target)!, config, swap });
+    }),
+  );
+
+  const secretChanged = async (secretName: string): Promise<void> => {
+    await Promise.all(
+      [...models.values()]
+        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
+        .map((model) => model.swap.replace()),
+    );
+  };
+  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
+    void secretChanged(secretName);
+  });
+
+  const client = new ProviderClient(async (name, request) => {
+    // Check 1: at the workflow level, with a name that is new in the run.
+    if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A model call needs a name.');
+    const current = hooks.current();
+    if (current.step !== null) {
+      throw new ZelkovaError('internal', `The model call "${name}" runs inside the step "${current.step}". Call generate from the workflow code.`, {
+        call: name,
+      });
+    }
+    // A step and a model call share the names of the run, so their saved results cannot collide.
+    hooks.reserveStep(name);
+
+    if (typeof request !== 'object' || request === null) throw new ZelkovaError('invalid_input', 'A model call needs a request.');
+    // Check 2, first part: the model is registered.
+    const modelName = request.model ?? settings.defaultModel;
+    const model = models.get(modelName);
+    if (model === undefined) {
+      throw new ZelkovaError('invalid_input', `The model "${modelName}" is not registered.`, { model: modelName });
+    }
+    // Check 7. Milestone 1 offers no tools to a model.
+    if (request.tools !== undefined) {
+      throw new ZelkovaError('invalid_input', 'A model call cannot offer tools before milestone 3 of Zelkova.', { model: modelName });
+    }
+    if (typeof request.instructions !== 'string') {
+      throw new ZelkovaError('invalid_input', 'A model call needs instructions as a string.', { model: modelName });
+    }
+    const maxTurns = positive('maxTurns', request.maxTurns ?? settings.defaultMaxTurns);
+    const maxOutputTokens = positive('maxOutputTokens', request.maxOutputTokens ?? settings.defaultMaxOutputTokens);
+
+    const capabilities = model.swap.current()?.capabilities;
+    const schema = request.output;
+    let jsonSchema: object | undefined;
+    if (schema !== undefined) {
+      try {
+        jsonSchema = z.toJSONSchema(schema) as object;
+      } catch {
+        throw new ZelkovaError('invalid_input', 'The output schema of the model call has no JSON Schema form.', { model: modelName });
+      }
+    }
+    const nativeSchema = jsonSchema !== undefined && capabilities?.structuredOutput === true;
+    const system = jsonSchema !== undefined && !nativeSchema
+      ? `${request.instructions}\n\nReply with only a JSON value that matches this JSON Schema, and no other text:\n${JSON.stringify(jsonSchema)}`
+      : request.instructions;
+
+    const messages: Message[] = [{ role: 'user', content: [{ type: 'text', text: inputText(request.input) }] }];
+    const usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
+    let corrected = false;
+
+    for (let k = 1; ; k += 1) {
+      const step = `${name}/turn-${k}`;
+      const modelRequest: ModelRequest = {
+        system,
+        messages: structuredClone(messages),
+        ...(nativeSchema ? { responseSchema: jsonSchema! } : {}),
+        maxOutputTokens,
+        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      };
+      const response = await hooks.subStep(step, () => turn(model, name, step, modelRequest));
+      addUsage(usage, response.usage, model.config.price);
+      messages.push({ role: 'assistant', content: response.content });
+
+      const toolCalls = response.content.filter((part) => part.type === 'tool_call');
+      const text = textOf(response.content);
+      if (toolCalls.length > 0) {
+        // The model asks for a tool that nobody offered. It gets invalid_input as the result.
+        messages.push({
+          role: 'tool',
+          content: toolCalls.map((call) => ({
+            type: 'tool_result',
+            callId: call.id,
+            content: JSON.stringify({ error: { code: 'invalid_input', message: `The tool "${call.name}" is not offered.` } }),
+            isError: true,
+          })),
+        });
+        if (k >= maxTurns) return finish(text, 'max_turns', k);
+        continue;
+      }
+
+      const stopReason = response.stopReason === 'max_tokens' ? 'max_tokens' : 'end';
+      if (schema === undefined) return finish(text, stopReason, k);
+      const parsed = parseOutput(schema, text);
+      if (parsed.ok) return { ...finish(text, stopReason, k), output: parsed.value };
+      if (corrected) {
+        throw new ZelkovaError('non_retryable', `The model "${modelName}" did not return output that matches the schema.`, {
+          reason: 'invalid_model_output',
+          model: modelName,
+          call: name,
+        });
+      }
+      corrected = true;
+      messages.push({
+        role: 'user',
+        content: [{
+          type: 'text',
+          text: `Your reply does not match the JSON Schema: ${parsed.problem}\nReply again with only a JSON value that matches the schema.`,
+        }],
+      });
+    }
+
+    function finish(text: string, stopReason: GenerateResult<unknown>['stopReason'], turns: number): GenerateResult<undefined> {
+      // Without a schema the result has no `output` key, so a workflow can return the result as JSON.
+      return { text, model: modelName, turns, stopReason, usage: { ...usage } } as GenerateResult<undefined>;
+    }
+  });
+
+  /** One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with retries in place. */
+  async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
+    const current = hooks.current();
+    const idempotencyKey = `${current.runId}:${current.step ?? step}`;
+    for (let attempt = 1; ; attempt += 1) {
+      // Check 2, second part: the model is available. The error goes to the step, which retries it.
+      // Each attempt takes the current adapter, so an attempt after a key change uses the new key.
+      const lease = model.swap.acquire();
+      if (lease === undefined) {
+        throw new ZelkovaError('source_unavailable', `The model "${model.name}" is unavailable.`, { model: model.name });
+      }
+      const startedAt = clock.now().getTime();
+      try {
+        const response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
+        const cost = costOf(response.usage, model.config.price);
+        metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
+        logger.write({
+          kind: 'model.call',
+          name: model.name,
+          outcome: 'ok',
+          durationMs: clock.now().getTime() - startedAt,
+          usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
+          meta: {
+            call,
+            step,
+            attempt,
+            stopReason: response.stopReason,
+            cachedInputTokens: response.usage.cachedInputTokens ?? 0,
+          },
+        });
+        return response;
+      } catch (raw) {
+        if (current.signal.aborted) throw raw;
+        const error = toZelkovaError(raw);
+        const retry = RETRY_IN_PLACE.includes(error.code) && attempt < settings.retry.attempts;
+        logger.write({
+          kind: 'model.call',
+          name: model.name,
+          outcome: 'error',
+          errorCode: error.code,
+          durationMs: clock.now().getTime() - startedAt,
+          meta: { call, step, attempt, retry },
+        });
+        if (!retry) throw error;
+        await clock.sleep(retryDelayMs(attempt, error.details), current.signal);
+      }
+    }
+  }
+
+  /**
+   * One adapter call, limited to `llm.callTimeout`. The call releases the lease when the
+   * adapter call settles, also after a timeout, so an old adapter does not close under it.
+   */
+  async function callOnce(
+    lease: CredentialLease<ModelAdapter>,
+    request: ModelRequest,
+    parent: AbortSignal,
+    idempotencyKey: string,
+  ): Promise<ModelResponse> {
+    const controller = new AbortController();
+    const timeoutMs = settings.callTimeoutMs;
+    const onParentAbort = (): void => controller.abort(parent.reason);
+    if (parent.aborted) onParentAbort();
+    parent.addEventListener('abort', onParentAbort, { once: true });
+    const timer = clock.setTimeout(() => {
+      controller.abort(new ZelkovaError('timeout', `The model call took longer than ${timeoutMs} ms.`, { timeoutMs }));
+    }, timeoutMs);
+    try {
+      const aborted = new Promise<never>((_, reject) => {
+        if (controller.signal.aborted) reject(controller.signal.reason);
+        controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+      });
+      aborted.catch(() => {});
+      let body: Promise<ModelResponse>;
+      try {
+        body = lease.instance.complete(request, { signal: controller.signal, idempotencyKey });
+      } catch (error) {
+        lease.release();
+        throw error;
+      }
+      body.then(lease.release, lease.release);
+      return await Promise.race([body, aborted]);
+    } finally {
+      timer.cancel();
+      parent.removeEventListener('abort', onParentAbort);
+    }
+  }
+
+  return {
+    client: () => client,
+    store: llmContribution(options.models),
+    available: (name) => models.get(name)?.swap.available === true,
+    secretChanged,
+    async close() {
+      unsubscribe?.();
+      await Promise.allSettled([...models.values()].map((state) => state.swap.close()));
+    },
+  };
+}
+
+type GenerateFn = (name: string, request: GenerateRequest<z.ZodTypeAny | undefined>) => Promise<GenerateResult<unknown>>;
+
+class ProviderClient extends LlmClient {
+  constructor(private readonly fn: GenerateFn) {
+    super();
+  }
+
+  override generate<S extends z.ZodTypeAny | undefined = undefined>(
+    name: string,
+    request: GenerateRequest<S>,
+  ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>> {
+    return this.fn(name, request) as Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
+  }
+}
+
+function positive(field: string, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ZelkovaError('invalid_input', `The field ${field} of a model call must be a whole number of 1 or more.`, { field });
+  }
+  return value;
+}
+
+/** A string goes to the model as it is. Other data goes as JSON. */
+function inputText(input: unknown): string {
+  if (typeof input === 'string') return input;
+  const text = JSON.stringify(input);
+  if (text === undefined) throw new ZelkovaError('invalid_input', 'The input of a model call is not JSON.');
+  return text;
+}
+
+function textOf(content: readonly ContentPart[]): string {
+  return content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+}
+
+const contentPart = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({ type: z.literal('tool_call'), id: z.string(), name: z.string(), input: z.unknown() }),
+  z.object({ type: z.literal('tool_result'), callId: z.string(), content: z.string(), isError: z.boolean() }),
+]);
+
+const tokens = z.number().int().nonnegative();
+
+const modelResponse = z.object({
+  content: z.array(contentPart),
+  stopReason: z.enum(['end', 'tool_calls', 'max_tokens']),
+  usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens.optional() }),
+});
+
+/**
+ * Checks the shape of an adapter response, and returns it as plain JSON. The sub-step
+ * saves the response as JSON, so a value that JSON changes would fail the step.
+ */
+function normalize(response: unknown): ModelResponse {
+  const parsed = modelResponse.safeParse(response);
+  if (!parsed.success) throw new ZelkovaError('internal', 'The model adapter returned a response that is not a ModelResponse.');
+  const text = JSON.stringify(parsed.data);
+  return JSON.parse(text) as ModelResponse;
+}
+
+/** The cost in USD of the tokens. A model without a price costs 0. */
+export function costOf(usage: ModelResponse['usage'], price: ModelConfig['price']): number {
+  if (price === undefined) return 0;
+  const cached = usage.cachedInputTokens ?? 0;
+  const cost = usage.inputTokens * price.inputPerMTok
+    + cached * (price.cachedInputPerMTok ?? price.inputPerMTok)
+    + usage.outputTokens * price.outputPerMTok;
+  return cost / 1_000_000;
+}
+
+function addUsage(sum: Usage, usage: ModelResponse['usage'], price: ModelConfig['price']): void {
+  sum.inputTokens += usage.inputTokens;
+  sum.outputTokens += usage.outputTokens;
+  sum.cachedInputTokens += usage.cachedInputTokens ?? 0;
+  sum.costUsd += costOf(usage, price);
+}
+
+/** The wait before in-place retry `attempt + 1`: `details.retryAfter`, at most 60 seconds, or a backoff from 1 second. */
+export function retryDelayMs(attempt: number, details: Record<string, unknown> | undefined): number {
+  const asked = details?.retryAfter;
+  let ms: number | undefined;
+  if (typeof asked === 'number' && Number.isFinite(asked) && asked >= 0) ms = asked;
+  if (typeof asked === 'string') {
+    try {
+      ms = parseDuration(asked);
+    } catch {
+      ms = undefined;
+    }
+  }
+  if (ms === undefined) ms = RETRY_BACKOFF_FIRST_MS * 2 ** (attempt - 1);
+  return Math.min(ms, RETRY_AFTER_MAX_MS);
+}
+
+/** Parses the final text as JSON and validates it with the schema. A code fence around the JSON is allowed. */
+function parseOutput(schema: z.ZodTypeAny, text: string): { ok: true; value: unknown } | { ok: false; problem: string } {
+  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/.exec(text);
+  const body = (fenced?.[1] ?? text).trim();
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return { ok: false, problem: 'the reply is not valid JSON.' };
+  }
+  const result = schema.safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return { ok: false, problem: z.prettifyError(result.error) };
+}

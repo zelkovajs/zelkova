@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import { ModelAdapterKind } from '@zelkovajs/llm';
+import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { ModelAdapterKind } from '@zelkovajs/core/contracts';
 import type {
   AdapterCallContext,
   ConfigurableModel,
@@ -10,7 +10,7 @@ import type {
   ModelConfig,
   ModelRequest,
   ModelResponse,
-} from '@zelkovajs/llm';
+} from '@zelkovajs/core/contracts';
 
 // SPECS.md, section "Shipped adapters", part "Model adapters", states the rules of this
 // adapter. Milestone 1 builds text and structured output. Tool calls arrive in milestone 3.

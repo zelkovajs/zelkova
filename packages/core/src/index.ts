@@ -37,13 +37,13 @@ export type {
 } from './bootstrap.js';
 
 // What application code imports, from the module that owns it.
-export { ZelkovaError } from '@zelkovajs/contracts';
-export type { Duration, Permission, RunId } from '@zelkovajs/contracts';
-export { NonRetryableError, Workflow } from '@zelkovajs/runtime';
-export type { StepOptions, WorkflowContext, WorkflowOptions } from '@zelkovajs/runtime';
-export { defineRoles } from '@zelkovajs/access';
-export type { RoleDefinition } from '@zelkovajs/access';
-export { DataContext, DataSource, DatabaseAdapter, Operation, configureAdapter } from '@zelkovajs/data';
+export { ZelkovaError } from './contracts/index.js';
+export type { Duration, Permission, RunId } from './contracts/index.js';
+export { NonRetryableError, Workflow } from './runtime/index.js';
+export type { StepOptions, WorkflowContext, WorkflowOptions } from './runtime/index.js';
+export { defineRoles } from './access/index.js';
+export type { RoleDefinition } from './access/index.js';
+export { DataContext, DataSource, DatabaseAdapter, Operation, configureAdapter } from './data/index.js';
 export type {
   AdapterCallContext,
   AdapterLifecycle,
@@ -54,10 +54,10 @@ export type {
   OperationContext,
   OperationOptions,
   PartialResult,
-} from '@zelkovajs/data';
-export { fromOperation } from '@zelkovajs/tools';
-export type { ToolDefinition } from '@zelkovajs/tools';
-export { LlmClient, ModelAdapterKind } from '@zelkovajs/llm';
+} from './data/index.js';
+export { fromOperation } from './tools/index.js';
+export type { OperationTool, Registry, ToolDefinition } from './tools/index.js';
+export { LlmClient, ModelAdapterKind } from './llm/index.js';
 export type {
   ConfigurableModel,
   ConfiguredModel,
@@ -68,4 +68,4 @@ export type {
   ModelRequest,
   ModelResponse,
   Usage,
-} from '@zelkovajs/llm';
+} from './llm/index.js';

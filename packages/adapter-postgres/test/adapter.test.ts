@@ -2,11 +2,11 @@ import type { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import { defineAdapters } from '@zelkovajs/data';
-import { databaseAdapterConformance } from '@zelkovajs/testing/database';
+import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { defineAdapters } from '@zelkovajs/core/contracts';
+import { databaseAdapterConformance } from '@zelkovajs/core/testing/database';
 
-import { newPglite } from '../../testing/src/pglite.js';
+import { newPglite } from '../../core/src/testing/pglite.js';
 import { PostgresAdapter, compileSql, toPostgresError } from '../src/index.js';
 import type { PostgresConfig, PostgresOperations } from '../src/index.js';
 import { pgliteDriver } from './support/pglite-driver.js';

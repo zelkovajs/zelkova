@@ -29,12 +29,13 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.14.0",
-    "@zelkovajs/contracts": "workspace:*",
-    "@zelkovajs/llm": "workspace:*"
+    "@anthropic-ai/sdk": "1.14.0"
+  },
+  "peerDependencies": {
+    "@zelkovajs/core": "workspace:^"
   },
   "devDependencies": {
-    "@zelkovajs/testing": "workspace:*"
+    "@zelkovajs/core": "workspace:*"
   },
   "engines": {
     "node": ">=24"

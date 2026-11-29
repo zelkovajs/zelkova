@@ -1,4 +1,4 @@
-import { toZelkovaError } from '@zelkovajs/contracts';
+import { toZelkovaError } from './contracts/index.js';
 
 /** The exit code of a `zelkova` command: 0 for success, 1 for a failure while it runs, 2 for an invalid configuration or application. */
 export type ExitCode = 0 | 1 | 2;

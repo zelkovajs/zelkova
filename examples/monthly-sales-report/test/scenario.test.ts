@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PostgresAdapter } from '@zelkovajs/adapter-postgres';
 import type { PostgresConfig } from '@zelkovajs/adapter-postgres';
 import { DatabaseAdapter } from '@zelkovajs/core';
-import { createTestingModule, scriptedLlm } from '@zelkovajs/testing';
-import type { TestingModule } from '@zelkovajs/testing';
+import { createTestingModule, scriptedLlm } from '@zelkovajs/core/testing';
+import type { TestingModule } from '@zelkovajs/core/testing';
 
 import { CrmContext } from '../src/contexts/crm.context.js';
 import { crmQueries } from '../src/queries/crm.js';

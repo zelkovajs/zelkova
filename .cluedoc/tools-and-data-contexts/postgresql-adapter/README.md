@@ -3,7 +3,7 @@ title: PostgreSQL adapter
 sources:
   - packages/adapter-postgres/src/
   - packages/adapter-postgres/test/
-  - packages/testing/src/database.ts  # the database conformance suite
+  - packages/core/src/testing/database.ts  # the database conformance suite
   - SPECS.md  # sections "Shipped adapters" and "Testing module"
 ---
 

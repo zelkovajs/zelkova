@@ -1,8 +1,8 @@
 ---
 title: Tools and data contexts
 sources:
-  - packages/tools/src/
-  - packages/data/src/
+  - packages/core/src/tools/
+  - packages/core/src/data/
   - packages/adapter-postgres/src/
   - SPECS.md  # section "Tools, data contexts, and adapters"
 ---

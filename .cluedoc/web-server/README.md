@@ -1,7 +1,7 @@
 ---
 title: Web server
 sources:
-  - packages/server/src/
+  - packages/core/src/server/
   - SPECS.md  # section "Entry points", section "Console"
 ---
 

@@ -1,8 +1,8 @@
-import type { RoleDefinition } from '@zelkovajs/access';
-import type { ConfiguredAdapter, ContextClass } from '@zelkovajs/data';
-import type { ConfiguredModel } from '@zelkovajs/llm';
-import type { WorkflowClass } from '@zelkovajs/runtime';
-import type { ToolDefinition } from '@zelkovajs/tools';
+import type { RoleDefinition } from './access/index.js';
+import type { ConfiguredAdapter, ContextClass } from './data/index.js';
+import type { ConfiguredModel } from './llm/index.js';
+import type { WorkflowClass } from './runtime/index.js';
+import type { ToolDefinition } from './tools/index.js';
 
 // `ZelkovaModuleOptions` follows SPECS.md, section "Application, configuration, and
 // command line", part "2. Public interface". Milestone 1 narrows three fields: `tools`

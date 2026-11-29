@@ -1,9 +1,9 @@
 ---
 title: Workflow runs
 sources:
-  - packages/runtime/src/
+  - packages/core/src/runtime/
   - packages/core/src/application.ts  # the lock on the instance ID
-  - packages/contracts/src/errors.ts
+  - packages/core/src/contracts/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
   - trials/0001-dbos-on-pglite/
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"

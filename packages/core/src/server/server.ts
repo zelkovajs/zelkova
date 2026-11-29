@@ -1,0 +1,232 @@
+import fastifyStatic from '@fastify/static';
+import Fastify from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
+import type { Caller, RequestId } from '../contracts/index.js';
+import { findPendingMigrations } from '../store/index.js';
+
+import { registerApi } from './api.js';
+import { webHeaders } from './authenticate.js';
+import { classify, errorBody, retryAfterSeconds } from './errors.js';
+import { resolveServerSettings } from './settings.js';
+import type { RunningServer, ServerOptions } from './types.js';
+
+/** The response header that carries the request ID. */
+export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
+
+/** The security headers of SPECS.md, section "Console". The server sends them on each response. */
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'content-security-policy': "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+};
+
+/** Headers that belong to one connection. The server does not copy them into the request for identity. */
+const HOP_HEADERS: ReadonlySet<string> = new Set([
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-length',
+  'upgrade',
+  'host',
+]);
+
+function isApiPath(path: string): boolean {
+  return path === '/v1' || path.startsWith('/v1/');
+}
+
+function pathOf(request: FastifyRequest): string {
+  const at = request.url.indexOf('?');
+  return at < 0 ? request.url : request.url.slice(0, at);
+}
+
+/**
+ * Makes the web server of SPECS.md, section "Entry points". Milestone 1 serves the run
+ * endpoints, `GET /v1/me`, the secrets endpoints, identity's `/auth/*`, the health
+ * checks and the console's static files.
+ * @throws {ZelkovaError} `invalid_input` if a setting is not valid.
+ */
+export function createServer(options: ServerOptions): RunningServer {
+  const settings = resolveServerSettings(options.settings);
+  const clock = options.clock ?? systemClock;
+  const ids = options.ids ?? createIdGenerator(clock);
+  const out = options.out ?? standardOutput;
+  const metrics = options.metrics ?? noMetrics;
+  const { identity, store } = options;
+
+  const started = new WeakMap<FastifyRequest, number>();
+  const callers = new WeakMap<FastifyRequest, Caller>();
+  const drain = new AbortController();
+
+  const fastify = Fastify({
+    logger: false,
+    bodyLimit: settings.maxBodyBytes,
+    trustProxy: settings.trustProxy,
+    requestTimeout: settings.requestTimeoutMs,
+    // The server makes each request ID. It does not trust an ID that a client sends.
+    requestIdHeader: false,
+    genReqId: () => ids('req'),
+    // During a shutdown, `/readyz` answers 503 and each other request completes.
+    return503OnClosing: false,
+    forceCloseConnections: 'idle',
+  });
+  const requestIdOf = (request: FastifyRequest): RequestId => request.id as RequestId;
+
+  // Step 1 of "Handling a web request": the request ID, the timer and the headers of each response.
+  fastify.addHook('onRequest', async (request, reply) => {
+    started.set(request, clock.now().getTime());
+    reply.header(REQUEST_ID_HEADER, request.id);
+    reply.headers(SECURITY_HEADERS);
+    const path = pathOf(request);
+    if (isApiPath(path) || path === '/healthz' || path === '/readyz') reply.header('cache-control', 'no-store');
+  });
+
+  // During a shutdown, each response closes its connection, so that `close` need not wait for idle keep-alive connections.
+  fastify.addHook('onSend', async (_request, reply) => {
+    if (drain.signal.aborted) reply.header('connection', 'close');
+  });
+
+  // One access log line for each request. It holds the route pattern, never the raw
+  // path, a query value, a header value or the body.
+  fastify.addHook('onResponse', async (request, reply) => {
+    const start = started.get(request) ?? clock.now().getTime();
+    const accountId = callers.get(request)?.accountId;
+    const route = request.routeOptions.url ?? '*';
+    const durationMs = Math.max(0, clock.now().getTime() - start);
+    // The metric takes the same safe labels as the access log, without the request ID and the account ID.
+    metrics.httpRequest({ method: request.method, route, status: reply.statusCode, durationMs });
+    out(
+      JSON.stringify({
+        level: 'info',
+        module: 'server',
+        msg: 'request',
+        method: request.method,
+        route,
+        status: reply.statusCode,
+        durationMs,
+        requestId: request.id,
+        ...(accountId !== undefined ? { accountId } : {}),
+      }),
+    );
+  });
+
+  fastify.setErrorHandler((thrown, request, reply) => {
+    const { error, status } = classify(thrown);
+    const requestId = requestIdOf(request);
+    if (error.code === 'internal') {
+      // The caller gets a generic message. The real message goes to the log with the request ID.
+      const cause = error.cause instanceof Error ? error.cause : error;
+      writeLine(out, 'server', 'error', 'A request failed with an internal error.', {
+        requestId,
+        error: cause.message,
+        stack: cause.stack,
+      });
+    }
+    if (status === 401 && isApiPath(pathOf(request))) reply.header('www-authenticate', 'Bearer');
+    if (error.code === 'rate_limited') {
+      const seconds = retryAfterSeconds(error);
+      if (seconds !== undefined) reply.header('retry-after', String(seconds));
+    }
+    return reply.code(status).type('application/json; charset=utf-8').send(errorBody(error, requestId));
+  });
+
+  fastify.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
+    const path = pathOf(request);
+    const page = request.method === 'GET' || request.method === 'HEAD';
+    if (options.consoleRoot !== undefined && page && !isApiPath(path) && !path.startsWith('/auth/')) {
+      // The console routes its pages in the browser, so an unknown path gets index.html.
+      return reply.code(200).sendFile('index.html');
+    }
+    throw new ZelkovaError('not_found', 'The path does not exist.');
+  });
+
+  fastify.register(
+    async (api) => {
+      registerApi(api, {
+        modules: options,
+        origins: settings.origins,
+        clock,
+        requestIdOf,
+        setCaller: (request, caller) => callers.set(request, caller),
+        callerOf: (request) => callers.get(request),
+        draining: drain.signal,
+      });
+    },
+    { prefix: '/v1' },
+  );
+
+  // Identity serves /auth/*. It reads the raw body, so this scope parses no body.
+  fastify.register(async (auth) => {
+    auth.removeAllContentTypeParsers();
+    auth.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
+    auth.all('/auth/*', async (request, reply) => {
+      const headers = webHeaders(request);
+      for (const name of HOP_HEADERS) headers.delete(name);
+      const body = Buffer.isBuffer(request.body) && request.body.length > 0 ? request.body : undefined;
+      const response = await identity.httpHandler(
+        new Request(new URL(request.url, `${settings.publicUrl}/`), {
+          method: request.method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+        }),
+      );
+      reply.code(response.status);
+      response.headers.forEach((value, name) => {
+        if (name !== 'set-cookie' && name !== 'content-length') reply.header(name, value);
+      });
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length > 0) reply.header('set-cookie', cookies);
+      return reply.send(Buffer.from(await response.arrayBuffer()));
+    });
+  });
+
+  fastify.get('/healthz', async () => ({ status: 'ok' }));
+
+  fastify.get('/readyz', async (_request, reply) => {
+    const checks: Record<string, string> = {};
+    if (drain.signal.aborted) checks['shutdown'] = 'shutting down';
+    else {
+      const health = await store.health().catch(() => ({ ok: false, checks: {} }));
+      checks['store'] = health.ok ? 'ok' : 'unhealthy';
+      if (health.ok && options.contributions !== undefined) {
+        const pending = await findPendingMigrations(store.db, options.contributions).catch(() => null);
+        checks['migrations'] = pending === null ? 'unknown' : pending.length === 0 ? 'ok' : 'pending';
+      }
+    }
+    const ready = Object.values(checks).every((value) => value === 'ok');
+    reply.code(ready ? 200 : 503);
+    return { status: ready ? 'ready' : 'not ready', checks };
+  });
+
+  if (options.consoleRoot !== undefined) {
+    // An unknown file goes to the not-found handler above, which serves index.html.
+    fastify.register(fastifyStatic, { root: options.consoleRoot, wildcard: true });
+  }
+
+  let closing: Promise<void> | null = null;
+
+  return {
+    fastify,
+
+    async listen() {
+      await fastify.listen({ port: settings.port, host: options.host ?? '0.0.0.0' });
+    },
+
+    close() {
+      if (closing !== null) return closing;
+      // `/readyz` answers 503 from now, and each long poll ends with the current state.
+      drain.abort();
+      closing = (async () => {
+        // After the grace time, the server closes each connection that is still open.
+        const timer = clock.setTimeout(() => fastify.server.closeAllConnections(), settings.shutdownGraceMs);
+        try {
+          await fastify.close();
+        } finally {
+          timer.cancel();
+        }
+      })();
+      return closing;
+    },
+  };
+}

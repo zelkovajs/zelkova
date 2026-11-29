@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { isSecretName, parseDuration } from '@zelkovajs/contracts';
-import { resolveIdentitySettings } from '@zelkovajs/identity';
-import { resolveLlmSettings } from '@zelkovajs/llm';
-import { resolveLogSettings } from '@zelkovajs/logger';
-import { resolveRuntimeSettings } from '@zelkovajs/runtime';
-import { resolveServerSettings } from '@zelkovajs/server';
-import { resolveStoreSettings } from '@zelkovajs/store';
-import { resolveToolSettings } from '@zelkovajs/tools';
+import { isSecretName, parseDuration } from './contracts/index.js';
+import { resolveIdentitySettings } from './identity/index.js';
+import { resolveLlmSettings } from './llm/index.js';
+import { resolveLogSettings } from './logger/index.js';
+import { resolveRuntimeSettings } from './runtime/index.js';
+import { resolveServerSettings } from './server/index.js';
+import { resolveStoreSettings } from './store/index.js';
+import { resolveToolSettings } from './tools/index.js';
 
 import { SETTING_KINDS, moduleDefaults, validateConfig } from './config-schema.js';
 import type { LeafKind, ZelkovaConfig, ZelkovaConfigInput } from './config-schema.js';

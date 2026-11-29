@@ -1,21 +1,21 @@
 import { z } from 'zod';
 
-import { IDENTITY_SETTING_DEFAULTS } from '@zelkovajs/identity';
-import type { IdentitySettingsInput } from '@zelkovajs/identity';
-import { LLM_SETTING_DEFAULTS } from '@zelkovajs/llm';
-import type { LlmSettingsInput } from '@zelkovajs/llm';
-import { LOG_SETTING_DEFAULTS } from '@zelkovajs/logger';
-import type { LogSettingsInput } from '@zelkovajs/logger';
-import { RUNTIME_SETTING_DEFAULTS } from '@zelkovajs/runtime';
-import type { RuntimeSettingsInput } from '@zelkovajs/runtime';
-import { SERVER_SETTING_DEFAULTS } from '@zelkovajs/server';
-import type { ServerSettingsInput } from '@zelkovajs/server';
-import { STORE_SETTING_DEFAULTS } from '@zelkovajs/store';
-import type { StoreSettingsInput } from '@zelkovajs/store';
-import { TOOL_SETTING_DEFAULTS } from '@zelkovajs/tools';
-import type { ToolSettingsInput } from '@zelkovajs/tools';
-import { DURATION_PATTERN, positiveDuration } from '@zelkovajs/contracts';
-import type { Duration } from '@zelkovajs/contracts';
+import { IDENTITY_SETTING_DEFAULTS } from './identity/index.js';
+import type { IdentitySettingsInput } from './identity/index.js';
+import { LLM_SETTING_DEFAULTS } from './llm/index.js';
+import type { LlmSettingsInput } from './llm/index.js';
+import { LOG_SETTING_DEFAULTS } from './logger/index.js';
+import type { LogSettingsInput } from './logger/index.js';
+import { RUNTIME_SETTING_DEFAULTS } from './runtime/index.js';
+import type { RuntimeSettingsInput } from './runtime/index.js';
+import { SERVER_SETTING_DEFAULTS } from './server/index.js';
+import type { ServerSettingsInput } from './server/index.js';
+import { STORE_SETTING_DEFAULTS } from './store/index.js';
+import type { StoreSettingsInput } from './store/index.js';
+import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
+import type { ToolSettingsInput } from './tools/index.js';
+import { DURATION_PATTERN, positiveDuration } from './contracts/index.js';
+import type { Duration } from './contracts/index.js';
 
 import { TELEMETRY_SETTING_DEFAULTS } from './telemetry.js';
 import type { TelemetrySettingsInput } from './telemetry.js';
