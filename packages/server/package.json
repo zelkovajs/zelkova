@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The web server of Zelkova: the /v1 API, the sign-in endpoints, the console files and the health checks.",
   "license": "Apache-2.0",
   "repository": {
