@@ -31,7 +31,11 @@ const sidebar: DefaultTheme.Sidebar = [
   {
     text: 'Guides',
     link: '/guides/',
-    items: [],
+    items: [
+      { text: 'Configuration', link: '/guides/configuration' },
+      { text: 'Deploy an instance', link: '/guides/deploy' },
+      { text: 'The master key', link: '/guides/master-key' },
+    ],
   },
   {
     text: 'Reference',

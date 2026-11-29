@@ -3,4 +3,8 @@
 This section gives the steps for each operation task, such as a deployment, a
 migration or a key rotation.
 
-The pages of this section do not exist yet.
+| Guide | What it covers |
+| --- | --- |
+| [Configuration](./configuration.md) | The configuration file, the environment overrides, `zelkova check` and `zelkova config` |
+| [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown and the metrics |
+| [The master key](./master-key.md) | The `env` provider, the rules for production and `zelkova keys rewrap` |
