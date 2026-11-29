@@ -1,0 +1,185 @@
+import type { ExitCode } from '@zelkovajs/core';
+
+/** One option of a command. */
+export interface CommandOption {
+  /** The option, such as `--entry`. */
+  name: string;
+  /** The placeholder of the value, such as `<file>`. An option without it is a flag. */
+  value?: string;
+  /** True if the command needs the option. */
+  required?: boolean;
+  /** True if the option can occur more than one time. */
+  repeat?: boolean;
+  description: string;
+}
+
+/** One command of `zelkova`. `USAGE` and the CLI reference of the website come from this table. */
+export interface CommandInfo {
+  /** The words of the command after `zelkova`, such as `keys rewrap`. */
+  name: string;
+  /** The lines of the command in `USAGE`, at the right of the synopsis. */
+  usage: readonly string[];
+  /** What the command does, for the reference page. */
+  description: string;
+  options: readonly CommandOption[];
+  /** The environment variables that the command reads. `ZELKOVA__*` stands for each setting variable. */
+  variables: readonly string[];
+  /** What an exit code means for this command, where it differs from `EXIT_CODES`. */
+  exitCodes?: Partial<Record<ExitCode, string>>;
+}
+
+/** The variables of `loadConfig`. Each command reads them. */
+const CONFIG_VARIABLES = ['ZELKOVA_CONFIG', 'ZELKOVA__*'];
+/** The variables of `storeAccess`. A command that opens the store reads them. */
+const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'];
+/** The variables that the application reads at startup. */
+const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
+
+/** The variables that a command reads, other than the variables of `ENVIRONMENT_VARIABLES`. */
+export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
+  'ZELKOVA__*': 'A variable that sets one setting of the configuration, such as `ZELKOVA__RUNTIME__MAX_RUNNING`.',
+  NODE_ENV: 'If it is `production`, the `env` master key provider does not start, and `zelkova dev` does not run.',
+  ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'The provider of the new master key. The default is `env`.',
+  ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
+  ZELKOVA_NEW_MASTER_KEY_REF: 'The key ID, ARN or path of the new master key for a different provider. This version does not read it.',
+};
+
+export const COMMANDS: readonly CommandInfo[] = [
+  {
+    name: 'start',
+    usage: ['Run the built application'],
+    description: 'Imports the built entry file. The entry file creates the application and starts it. The process runs until a signal stops it.',
+    options: [
+      {
+        name: '--entry',
+        value: '<file>',
+        description: 'The built entry file. The default is the `main` field of `package.json`, else `dist/main.js`.',
+      },
+    ],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES, ...APP_VARIABLES],
+    exitCodes: {
+      0: 'The application stopped after SIGTERM or SIGINT.',
+      1: 'Startup failed after step 3, the shutdown failed or took longer than `app.shutdownTimeout`, or a second signal arrived.',
+      2: 'The command line, the configuration or the application is not valid, or the entry file does not exist.',
+    },
+  },
+  {
+    name: 'dev',
+    usage: ['Run from source, and restart on changes'],
+    description:
+      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change.',
+    options: [
+      { name: '--src', value: '<dir>', description: 'The source directory. The default is `src`.' },
+      { name: '--entry', value: '<file>', description: 'The entry file in the source directory. The default is `src/main.ts`.' },
+    ],
+    // `zelkova dev` sets the master key variables itself, from `.zelkova/dev.key`.
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', ...APP_VARIABLES],
+    exitCodes: {
+      0: 'zelkova dev stopped after SIGTERM or SIGINT.',
+      2: 'The command line or the configuration is not valid, or `NODE_ENV` is `production`.',
+    },
+  },
+  {
+    name: 'check',
+    usage: ['Run the startup checks that need no database'],
+    description:
+      'Runs startup steps 1 to 3: the configuration, the application module and the roles. If a bootstrap variable is set, the command checks it too. The command connects to no database.',
+    options: [
+      {
+        name: '--entry',
+        value: '<file>',
+        description: 'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`.',
+      },
+    ],
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'],
+    exitCodes: { 0: 'The checks found no problem.' },
+  },
+  {
+    name: 'config',
+    usage: ['Print each configuration value and its source'],
+    description:
+      'Loads the configuration, and prints each value and its source. Then it prints each variable that only the environment sets. It prints a placeholder for each secret value.',
+    options: [],
+    variables: CONFIG_VARIABLES,
+  },
+  {
+    name: 'migrate',
+    usage: ['Apply the migrations, or list them'],
+    description: 'Applies each pending migration of the application and its modules.',
+    options: [{ name: '--status', description: 'List the applied and the pending migrations. Apply no migration.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+  },
+  {
+    name: 'keys rewrap',
+    usage: ['Wrap each data key with a new master key', '(zelkova keys rewrap --help states how to give the keys)'],
+    description:
+      'Wraps each data key with a new master key in one transaction. No encrypted row changes. After a success, put the new key in the `ZELKOVA_MASTER_KEY` variables of each instance, and restart each instance.',
+    options: [],
+    variables: [
+      ...CONFIG_VARIABLES,
+      ...STORE_VARIABLES,
+      'ZELKOVA_NEW_MASTER_KEY_PROVIDER',
+      'ZELKOVA_NEW_MASTER_KEY',
+      'ZELKOVA_NEW_MASTER_KEY_REF',
+    ],
+    exitCodes: { 2: 'The command line, the configuration or a master key variable is not valid.' },
+  },
+  {
+    name: 'accounts create-owner',
+    usage: [
+      'Create the first owner, or a recovery owner',
+      'Give the owner application roles from the roles file',
+      '(without a built entry, it compiles src/main.ts)',
+    ],
+    description: 'Creates an owner account, and prints its invitation URL. The URL is valid for 24 hours.',
+    options: [
+      { name: '--email', value: '<e>', required: true, description: 'The email of the owner.' },
+      { name: '--name', value: '<n>', required: true, description: 'The display name of the owner.' },
+      {
+        name: '--role',
+        value: '<name>',
+        repeat: true,
+        description: 'An application role from the roles file. Give the option one time for each role.',
+      },
+      {
+        name: '--entry',
+        value: '<file>',
+        description: 'The built entry file that holds the roles file. The command reads it only with `--role`.',
+      },
+    ],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, or the roles file does not declare a role of `--role`.' },
+  },
+];
+
+/** The synopsis of an option, such as `[--entry <file>]`. */
+export function optionSynopsis(option: CommandOption): string {
+  const text = option.value === undefined ? option.name : `${option.name} ${option.value}`;
+  return option.required === true ? text : `[${text}]${option.repeat === true ? '...' : ''}`;
+}
+
+/** The width of the synopsis column in `USAGE`. */
+const SYNOPSIS_WIDTH = 45;
+
+/** The lines of a command in `USAGE`. A long synopsis goes on to the next line. */
+function usageLines(command: CommandInfo): string[] {
+  const synopsis: string[] = [];
+  let line = command.name;
+  for (const part of command.options.map(optionSynopsis)) {
+    if (`${line} ${part}`.length > SYNOPSIS_WIDTH) {
+      synopsis.push(line);
+      line = `    ${part}`;
+    } else {
+      line = `${line} ${part}`;
+    }
+  }
+  synopsis.push(line);
+  const lines: string[] = [];
+  for (let i = 0; i < Math.max(synopsis.length, command.usage.length); i++) {
+    lines.push(`  ${(synopsis[i] ?? '').padEnd(SYNOPSIS_WIDTH)}  ${command.usage[i] ?? ''}`.trimEnd());
+  }
+  return lines;
+}
+
+/** The text of `zelkova help`. */
+export const USAGE = ['Usage: zelkova <command>', '', 'Commands:', ...COMMANDS.flatMap(usageLines)].join('\n');

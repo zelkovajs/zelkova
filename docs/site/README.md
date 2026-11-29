@@ -16,16 +16,34 @@ Run these commands at the root of the repository:
 
 The pre-push hook runs `pnpm docs:build`.
 
+## Generated pages
+
+The build generates two pages of `reference/` from the code. Git does not hold them,
+and `.gitignore` lists them.
+
+| Page | Source |
+| --- | --- |
+| `reference/configuration.md` | `CONFIG_SCHEMA` in `packages/core/src/config-schema.ts`, and `ENVIRONMENT_VARIABLES` in `packages/cli/src/config.ts` |
+| `reference/cli.md` | `COMMANDS` in `packages/cli/src/commands.ts`, and `EXIT_CODES` in `packages/core/src/errors.ts` |
+
+`scripts/generate-reference.ts` writes both pages. `pnpm docs:build` and
+`pnpm docs:dev` run it first. To run it alone, run `pnpm --filter zelkova-docs run reference`.
+
+The script reads the TypeScript sources through Vite with `vitest.config.ts`, so the
+site needs no `pnpm build`. To change a reference page, change its source in the code.
+A test in `packages/core` fails if a setting has no description.
+
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `.vitepress/config.ts` | The site settings: `base`, the top navigation and the sidebar |
+| `scripts/` | The script that generates the reference pages |
 | `index.md` | The home page |
 | `getting-started/` | How to create a project and run its first workflow |
 | `concepts/` | The parts of Zelkova, and how they work together |
 | `guides/` | The steps for each operation task |
-| `reference/` | The configuration values and the options of the `zelkova` command |
+| `reference/` | The configuration values and the options of the `zelkova` command. The build generates two of its pages |
 
 Each section starts with its `index.md`. VitePress makes one page from each Markdown
 file. This `README.md` is not a page, because `srcExclude` in the config excludes it.
