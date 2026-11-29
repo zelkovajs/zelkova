@@ -199,10 +199,12 @@ steps:
 3. If a trusted publisher is wrong or expired, delete it.
 4. Add it again with `npm trust github`. Step 1 of "Set up the trusted publishers"
    states the command.
-5. Run the failed job again with the same tag: `gh run rerun <run-id> --failed`.
+5. Run `npm stage list`. If it shows a staged version of the release, reject it
+   with `npm stage reject <stage-id>`.
+6. Run the failed job again with the same tag: `gh run rerun <run-id> --failed`.
 
-The loop of the job stops at the first error. So after an `E401`, npm has no staged
-version of the release, and you have nothing to reject.
+The loop of the job stops at the first error. The packages before that error are
+already staged. Step 5 removes them, so the new run stages all the packages again.
 
 The `E401` of `v0.2.1` had this cause. The trusted publishers came after `v0.1.0`. The
 `Pack` job of `v0.2.0` failed, so no publish came before the deadline. Attempt 3 of the
