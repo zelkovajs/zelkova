@@ -4,7 +4,7 @@ The `zelkova` command for Zelkova, a framework for AI agent workflows. It runs a
 instance, checks the application, shows the configuration, applies the migrations, and
 creates the first owner.
 
-> Zelkova is at version 0.1. The API can change in each minor version until 1.0.
+> Zelkova is before version 1.0. The API can change in each minor version until 1.0.
 
 ## Install
 
