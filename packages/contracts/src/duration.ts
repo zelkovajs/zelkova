@@ -9,7 +9,8 @@ const UNIT_MS = {
   d: 86_400_000,
 } as const;
 
-const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)$/;
+/** The form of a duration: a whole number and a unit. */
+export const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)$/;
 
 /**
  * Turns a duration such as `500ms`, `30s`, `10m`, `2h` or `3d` into milliseconds.

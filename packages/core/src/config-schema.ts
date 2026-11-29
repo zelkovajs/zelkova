@@ -14,7 +14,7 @@ import { STORE_SETTING_DEFAULTS } from '@zelkovajs/store';
 import type { StoreSettingsInput } from '@zelkovajs/store';
 import { TOOL_SETTING_DEFAULTS } from '@zelkovajs/tools';
 import type { ToolSettingsInput } from '@zelkovajs/tools';
-import { positiveDuration } from '@zelkovajs/contracts';
+import { DURATION_PATTERN, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 import { TELEMETRY_SETTING_DEFAULTS } from './telemetry.js';
@@ -56,9 +56,6 @@ export interface ZelkovaConfig extends Required<Omit<ZelkovaConfigInput, 'server
 }
 
 export const APP_SETTING_DEFAULTS = { shutdownTimeout: '45s' } as const;
-
-/** The form of a duration value: a whole number and a unit. */
-export const DURATION_PATTERN = /^\d+(ms|s|m|h|d)$/;
 
 const duration = z.string().regex(DURATION_PATTERN, 'Use a whole number and a unit: ms, s, m, h or d.');
 const count = z.number();

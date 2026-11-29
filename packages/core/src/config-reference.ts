@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
+import { DURATION_PATTERN } from '@zelkovajs/contracts';
+
 import { variableOf } from './config.js';
-import { CONFIG_SCHEMA, DURATION_PATTERN, moduleDefaults, valueAt } from './config-schema.js';
+import { CONFIG_SCHEMA, moduleDefaults, valueAt } from './config-schema.js';
 
 /** One setting of `zelkova.config.ts`, as the configuration reference of the website shows it. */
 export interface SettingReference {
