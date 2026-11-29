@@ -124,6 +124,18 @@ package only.
    "Require two-factor authentication and disallow tokens". Trusted publishing
    continues to work after this change.
 
+## Before the release pull request
+
+The root `README.md` and the documentation website must describe the code of the
+release. A note about a version or about `staging` can become wrong at the release.
+
+1. Search the user documentation for such a note:
+
+       grep -rnE 'staging|[0-9]+\.[0-9]+\.[0-9]+' README.md docs/site --include='*.md'
+
+2. If a note becomes wrong at the release, change it on a task branch. Merge that
+   branch into `staging` before the release pull request.
+
 ## A later release
 
 1. Do the GitHub steps of the release, with the tag push.

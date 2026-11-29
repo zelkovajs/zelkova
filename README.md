@@ -10,8 +10,8 @@ database or a model vendor, connects through an adapter.
 
 ## Status
 
-Zelkova is at version 0.1. Version 0.1.0 completes milestone 1, "First run". The API
-can change in each minor version until 1.0.
+Zelkova is before version 1.0. Version 0.1.0 completed milestone 1, "First run". The
+API can change in each minor version until 1.0.
 
 `WHITEPAPER.md`, section Milestones, states the plan for the next milestones.
 
@@ -54,9 +54,6 @@ secrets. The `README.md` of the new project states these steps.
 | `zelkova migrate` | Applies the migrations, or lists them with `--status` |
 | `zelkova keys rewrap` | Wraps each data key with a new master key |
 | `zelkova accounts create-owner` | Creates the first owner, or a recovery owner |
-
-Version 0.1.0 on npm has `dev`, `start`, `migrate` and `accounts create-owner`. The
-`check`, `config` and `keys rewrap` commands are on `staging`, for the next release.
 
 The command exits with the code 0 for success, and with 1 for a failure while it
 runs. It exits with 2 for an invalid command line, configuration or application.
