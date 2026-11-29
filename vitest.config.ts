@@ -21,9 +21,12 @@ export default defineConfig({
   resolve: {
     // A package exports its `dist` files, and the tests run before the build.
     // So the tests read each workspace package from its `src` files.
+    // Vite uses the first alias that matches, so each subpath of `core` comes first.
     alias: [
+      { find: /^@zelkovajs\/core\/(contracts|internal)$/, replacement: `${packagesDir}core/src/exports/$1.ts` },
+      { find: /^@zelkovajs\/core\/testing$/, replacement: `${packagesDir}core/src/testing/index.ts` },
+      { find: /^@zelkovajs\/core\/testing\/([a-z-]+)$/, replacement: `${packagesDir}core/src/testing/$1.ts` },
       { find: /^@zelkovajs\/([a-z-]+)$/, replacement: `${packagesDir}$1/src/index.ts` },
-      { find: /^@zelkovajs\/([a-z-]+)\/([a-z-]+)$/, replacement: `${packagesDir}$1/src/$2.ts` },
     ],
   },
   test: {

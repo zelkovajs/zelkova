@@ -1,6 +1,6 @@
 import { StartupError, rewrapApplication } from '@zelkovajs/core';
-import { readNewMasterKeyProvider } from '@zelkovajs/store';
-import type { MasterKeyProvider } from '@zelkovajs/store';
+import { readNewMasterKeyProvider } from '@zelkovajs/core/internal';
+import type { MasterKeyProvider } from '@zelkovajs/core/internal';
 
 import type { CliContext } from './context.js';
 import { bootstrap } from './store.js';

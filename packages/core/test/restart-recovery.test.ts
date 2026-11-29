@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Clock, RequestId } from '@zelkovajs/contracts';
-import { dbosExecutor } from '@zelkovajs/runtime';
-import type { DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
-import { advisoryLockKey } from '@zelkovajs/store';
+import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import type { Clock, RequestId } from '../src/contracts/index.js';
+import { dbosExecutor } from '../src/runtime/index.js';
+import type { DbosRunInput, ExecutorFactory } from '../src/runtime/index.js';
+import { advisoryLockKey } from '../src/store/index.js';
 
 // `@zelkovajs/testing` owns the PGlite connection, as in `./support/app.js`.
-import { manualClock } from '../../logger/test/support/clock.js';
-import { FakeDbos, FakeSystemDatabase } from '../../runtime/test/support/fake-dbos.js';
-import { endAdvisoryLockSession } from '../../testing/src/pglite.js';
+import { manualClock } from './logger/support/clock.js';
+import { FakeDbos, FakeSystemDatabase } from './runtime/support/fake-dbos.js';
+import { endAdvisoryLockSession } from '../src/testing/pglite.js';
 import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { ExecutorDeps, StartedApplication, WorkflowContext } from '../src/index.js';

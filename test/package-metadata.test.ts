@@ -18,6 +18,8 @@ interface PackageJson {
   files?: string[];
   engines?: { node?: string };
   publishConfig?: { access?: string };
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
 }
 
 const rootPackage = JSON.parse(read('package.json')) as PackageJson;
@@ -26,10 +28,21 @@ const packages = readdirSync(`${root}packages`).sort();
 // `npm create zelkova` runs the package `create-zelkova`, so that one package has no scope.
 const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : `@zelkovajs/${dir}`);
 
+// Each integration brings its own third-party dependency. The core holds all the other code.
+const integrations = ['adapter-postgres', 'model-anthropic'];
+const zelkovaNames = (deps: Record<string, string> | undefined): string[] =>
+  Object.keys(deps ?? {}).filter((name) => name.startsWith('@zelkovajs/'));
+
 describe('the published packages', () => {
   it('finds the packages', () => {
     expect(packages.length).toBeGreaterThan(0);
     expect(packages).toContain('create-zelkova');
+  });
+
+  // A new internal module goes into packages/core, not into a new package. Issue #216
+  // states the rule.
+  it('publishes the core, the two commands and one package for each integration', () => {
+    expect(packages).toEqual(['cli', 'core', 'create-zelkova', ...integrations].sort());
   });
 
   describe.each(packages)('packages/%s', (dir) => {
@@ -48,6 +61,20 @@ describe('the published packages', () => {
       });
       expect(pkg.engines?.node).toBe(rootPackage.engines?.node);
       expect(pkg.publishConfig?.access).toBe('public');
+    });
+
+    // A peer dependency makes the project install one copy of the core. Two copies would
+    // break the registries of the core, such as the kinds of the model adapters.
+    it('depends on no @zelkovajs package other than the core', () => {
+      if (dir === 'core' || dir === 'create-zelkova') {
+        expect(zelkovaNames(pkg.dependencies)).toEqual([]);
+      } else if (integrations.includes(dir)) {
+        expect(zelkovaNames(pkg.dependencies)).toEqual([]);
+        expect(pkg.peerDependencies?.['@zelkovajs/core']).toBe('workspace:^');
+      } else {
+        expect(zelkovaNames(pkg.dependencies)).toEqual(['@zelkovajs/core']);
+      }
+      expect(zelkovaNames(pkg.peerDependencies).filter((name) => name !== '@zelkovajs/core')).toEqual([]);
     });
 
     it('puts dist, LICENSE and NOTICE in the tarball', () => {

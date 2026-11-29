@@ -69,43 +69,12 @@ importers:
       '@zelkovajs/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@zelkovajs/testing':
-        specifier: workspace:*
-        version: link:../../packages/testing
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
-  packages/access:
-    dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-
   packages/adapter-postgres:
     dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/data':
-        specifier: workspace:*
-        version: link:../data
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -119,30 +88,18 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
-      '@zelkovajs/testing':
+      '@zelkovajs/core':
         specifier: workspace:*
-        version: link:../testing
+        version: link:../core
 
   packages/cli:
     dependencies:
       '@swc/core':
         specifier: 1.16.22
         version: 1.16.22
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
       kysely:
         specifier: 0.29.9
         version: 0.29.9
@@ -150,14 +107,51 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.0
         version: 0.6.0
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
       zod:
         specifier: 4.6.7
         version: 4.6.7
 
-  packages/console:
+  packages/core:
+    dependencies:
+      '@dbos-inc/dbos-sdk':
+        specifier: 5.7.0
+        version: 5.7.0
+      '@fastify/static':
+        specifier: 10.1.12
+        version: 10.1.12
+      '@opentelemetry/api':
+        specifier: 1.10.0
+        version: 1.10.0
+      '@opentelemetry/exporter-metrics-otlp-http':
+        specifier: 0.301.2
+        version: 0.301.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources':
+        specifier: 3.1.1
+        version: 3.1.1(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-metrics':
+        specifier: 3.1.1
+        version: 3.1.1(@opentelemetry/api@1.10.0)
+      better-auth:
+        specifier: 1.7.28
+        version: 1.7.28(@opentelemetry/api@1.10.0)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vue@3.5.46(typescript@6.0.3))
+      fastify:
+        specifier: 5.12.8
+        version: 5.12.8
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
+      ulid:
+        specifier: 3.0.2
+        version: 3.0.2
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@cfworker/json-schema':
         specifier: 4.1.6
@@ -180,6 +174,9 @@ importers:
       '@tanstack/react-router':
         specifier: 1.170.46
         version: 1.170.46(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       '@types/react':
         specifier: 19.3.0
         version: 19.3.0
@@ -189,36 +186,15 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.3.0
         version: 6.3.0(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      '@zelkovajs/server':
-        specifier: workspace:*
-        version: link:../server
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
       clsx:
         specifier: 2.1.1
         version: 2.1.1
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
+      light-my-request:
+        specifier: 6.8.1
+        version: 6.8.1
       lucide-react:
         specifier: 1.77.0
         version: 1.77.0(@types/react@19.3.0)(react@19.3.1)
@@ -243,76 +219,9 @@ importers:
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-
-  packages/contracts:
-    dependencies:
-      ulid:
-        specifier: 3.0.2
-        version: 3.0.2
-
-  packages/core:
-    dependencies:
-      '@opentelemetry/api':
-        specifier: 1.10.0
-        version: 1.10.0
-      '@opentelemetry/exporter-metrics-otlp-http':
-        specifier: 0.301.2
-        version: 0.301.2(@opentelemetry/api@1.10.0)
-      '@opentelemetry/resources':
-        specifier: 3.1.1
-        version: 3.1.1(@opentelemetry/api@1.10.0)
-      '@opentelemetry/sdk-metrics':
-        specifier: 3.1.1
-        version: 3.1.1(@opentelemetry/api@1.10.0)
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/console':
-        specifier: workspace:*
-        version: link:../console
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/data':
-        specifier: workspace:*
-        version: link:../data
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/llm':
-        specifier: workspace:*
-        version: link:../llm
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      '@zelkovajs/server':
-        specifier: workspace:*
-        version: link:../server
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      '@zelkovajs/tools':
-        specifier: workspace:*
-        version: link:../tools
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-      reflect-metadata:
-        specifier: 0.2.2
-        version: 0.2.2
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/create-zelkova:
     devDependencies:
@@ -320,281 +229,15 @@ importers:
         specifier: workspace:*
         version: link:../cli
 
-  packages/data:
-    dependencies:
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-
-  packages/identity:
-    dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      better-auth:
-        specifier: 1.7.28
-        version: 1.7.28(@opentelemetry/api@1.10.0)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vue@3.5.46(typescript@6.0.3))
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-      ulid:
-        specifier: 3.0.2
-        version: 3.0.2
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-
-  packages/llm:
-    dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/data':
-        specifier: workspace:*
-        version: link:../data
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      '@zelkovajs/tools':
-        specifier: workspace:*
-        version: link:../tools
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-
-  packages/logger:
-    dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-
   packages/model-anthropic:
     dependencies:
       '@anthropic-ai/sdk':
         specifier: 1.14.0
         version: 1.14.0(zod@4.6.7)
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/llm':
-        specifier: workspace:*
-        version: link:../llm
     devDependencies:
-      '@zelkovajs/testing':
-        specifier: workspace:*
-        version: link:../testing
-
-  packages/runtime:
-    dependencies:
-      '@dbos-inc/dbos-sdk':
-        specifier: 5.7.0
-        version: 5.7.0
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-
-  packages/server:
-    dependencies:
-      '@fastify/static':
-        specifier: 10.1.12
-        version: 10.1.12
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      fastify:
-        specifier: 5.12.8
-        version: 5.12.8
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-      light-my-request:
-        specifier: 6.8.1
-        version: 6.8.1
-
-  packages/store:
-    dependencies:
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-      pg:
-        specifier: 8.23.1
-        version: 8.23.1
-      ulid:
-        specifier: 3.0.2
-        version: 3.0.2
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@types/pg':
-        specifier: 8.23.1
-        version: 8.23.1
-
-  packages/testing:
-    dependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core
-      '@zelkovajs/data':
-        specifier: workspace:*
-        version: link:../data
-      '@zelkovajs/llm':
-        specifier: workspace:*
-        version: link:../llm
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      '@zelkovajs/tools':
-        specifier: workspace:*
-        version: link:../tools
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
-    devDependencies:
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-
-  packages/tools:
-    dependencies:
-      '@zelkovajs/access':
-        specifier: workspace:*
-        version: link:../access
-      '@zelkovajs/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@zelkovajs/data':
-        specifier: workspace:*
-        version: link:../data
-      '@zelkovajs/logger':
-        specifier: workspace:*
-        version: link:../logger
-      '@zelkovajs/runtime':
-        specifier: workspace:*
-        version: link:../runtime
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.0
-        version: 0.6.0
-      '@zelkovajs/identity':
-        specifier: workspace:*
-        version: link:../identity
-      '@zelkovajs/store':
-        specifier: workspace:*
-        version: link:../store
-      kysely:
-        specifier: 0.29.9
-        version: 0.29.9
 
 packages:
 

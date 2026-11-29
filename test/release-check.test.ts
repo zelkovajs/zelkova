@@ -39,8 +39,8 @@ describe('releaseProblems', () => {
   });
 
   it('refuses a package with a different version, without a tag', () => {
-    const mixed = [...packages, { name: '@zelkovajs/llm', version: '0.0.9' }];
-    expect(check(undefined, { version: '0.1.0' }, mixed)).toEqual(['@zelkovajs/llm has the version 0.0.9, not 0.1.0.']);
+    const mixed = [...packages, { name: '@zelkovajs/model-anthropic', version: '0.0.9' }];
+    expect(check(undefined, { version: '0.1.0' }, mixed)).toEqual(['@zelkovajs/model-anthropic has the version 0.0.9, not 0.1.0.']);
   });
 
   it('refuses a private package under packages/', () => {

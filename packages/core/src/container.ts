@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import { LlmClient } from '@zelkovajs/llm';
-import { workflowOptionsOf } from '@zelkovajs/runtime';
+import { ZelkovaError } from './contracts/index.js';
+import { LlmClient } from './llm/index.js';
+import { workflowOptionsOf } from './runtime/index.js';
 
 import type { Constructor } from './module.js';
 

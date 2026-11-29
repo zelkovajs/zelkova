@@ -121,7 +121,6 @@ describe('create-zelkova', () => {
       '@zelkovajs/cli',
       '@zelkovajs/core',
       '@zelkovajs/model-anthropic',
-      '@zelkovajs/testing',
     ]);
     for (const [, version] of zelkova) expect(version).toBe(VERSION);
     // npm and pnpm allow the @swc/core postinstall, at the version that the project installs.
@@ -152,7 +151,8 @@ describe('create-zelkova', () => {
         extends: './tsconfig.json',
         compilerOptions: {
           paths: {
-            '@zelkovajs/contracts/ids': [join(packagesDir, 'contracts/src/ids.ts')],
+            '@zelkovajs/core/contracts': [join(packagesDir, 'core/src/exports/contracts.ts')],
+            '@zelkovajs/core/testing': [join(packagesDir, 'core/src/testing/index.ts')],
             '@zelkovajs/*': [join(packagesDir, '*/src/index.ts')],
           },
         },
@@ -171,8 +171,10 @@ import config from './vitest.config.ts';
 export default mergeConfig(config, {
   resolve: {
     alias: [
+      { find: /^@zelkovajs\\/core\\/(contracts|internal)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/exports/$1.ts' },
+      { find: /^@zelkovajs\\/core\\/testing$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/index.ts' },
+      { find: /^@zelkovajs\\/core\\/testing\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/$1.ts' },
       { find: /^@zelkovajs\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/index.ts' },
-      { find: /^@zelkovajs\\/([a-z-]+)\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/$2.ts' },
     ],
   },
 });

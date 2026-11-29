@@ -65,23 +65,22 @@ All the packages share one version.
 
 | Package | Role |
 | --- | --- |
-| [`@zelkovajs/access`](packages/access) | Access management: the roles file, permission checks and the data adapters |
-| [`@zelkovajs/adapter-postgres`](packages/adapter-postgres) | The PostgreSQL database adapter: named, reviewed SQL statements |
+| [`@zelkovajs/core`](packages/core) | The framework: the application module, the runtime, the system store, the web server, the console and the testing module |
 | [`@zelkovajs/cli`](packages/cli) | The `zelkova` command |
-| [`@zelkovajs/console`](packages/console) | The console: the single-page web client that the web server serves |
-| [`@zelkovajs/contracts`](packages/contracts) | The types and rules that each Zelkova module shares |
-| [`@zelkovajs/core`](packages/core) | The application module: configuration, dependency injection, startup and shutdown |
 | [`create-zelkova`](packages/create-zelkova) | Starts a new project: `npm create zelkova@latest <dir>` |
-| [`@zelkovajs/data`](packages/data) | The data contexts and the database adapters |
-| [`@zelkovajs/identity`](packages/identity) | Identity: accounts, invitations, sign-in, sessions and roles |
-| [`@zelkovajs/llm`](packages/llm) | The LLM provider: the only path from a workflow to a model |
-| [`@zelkovajs/logger`](packages/logger) | The logger: the record of what happens |
+| [`@zelkovajs/adapter-postgres`](packages/adapter-postgres) | The PostgreSQL database adapter: named, reviewed SQL statements |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
-| [`@zelkovajs/runtime`](packages/runtime) | The runtime: the workflow decorator, the router and the run service |
-| [`@zelkovajs/server`](packages/server) | The web server: the `/v1` API, sign-in, the console files and the health checks |
-| [`@zelkovajs/store`](packages/store) | The system store: the PostgreSQL connection, migrations, encryption and stored secrets |
-| [`@zelkovajs/testing`](packages/testing) | Test support: the testing module and the conformance suites for adapters |
-| [`@zelkovajs/tools`](packages/tools) | The tools module: the tool registry, `fromOperation` tools and `ctx.tools` |
+
+`@zelkovajs/core` has these entry points:
+
+| Entry point | Holds |
+| --- | --- |
+| `@zelkovajs/core` | What application code imports |
+| `@zelkovajs/core/testing` | The testing module and the conformance suites for adapters |
+| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter or a model adapter |
+
+Each module of the core is a directory under `packages/core/src/`. For example, the
+system store is in `packages/core/src/store/`.
 
 Most projects import only from `@zelkovajs/core`. `packages/core/README.md` shows an
 application module.

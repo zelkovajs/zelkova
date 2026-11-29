@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/cli",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "The zelkova command: start, dev, check, config, migrate, keys rewrap and accounts create-owner.",
   "license": "Apache-2.0",
   "repository": {
@@ -19,7 +19,7 @@
     "NOTICE"
   ],
   "bin": {
-    "zelkova": "./dist/bin.js"
+    "zelkova": "dist/bin.js"
   },
   "exports": {
     ".": {
@@ -33,16 +33,11 @@
   },
   "dependencies": {
     "@swc/core": "1.16.22",
-    "@zelkovajs/contracts": "workspace:*",
     "@zelkovajs/core": "workspace:*",
-    "@zelkovajs/identity": "workspace:*",
-    "@zelkovajs/logger": "workspace:*",
-    "@zelkovajs/store": "workspace:*",
     "kysely": "0.29.9"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
-    "@zelkovajs/access": "workspace:*",
     "zod": "4.6.7"
   },
   "engines": {

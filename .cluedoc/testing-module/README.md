@@ -1,9 +1,9 @@
 ---
 title: Testing module
 sources:
-  - packages/testing/src/
-  - packages/testing/test/
-  - packages/runtime/src/memory-executor.ts  # the list of executions and their watchers
+  - packages/core/src/testing/
+  - packages/core/test/testing/
+  - packages/core/src/runtime/memory-executor.ts  # the list of executions and their watchers
   - packages/core/src/config.ts               # configuration values in place of the file
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
@@ -58,7 +58,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
 - [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
-- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in this package.
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module.
 
 ## Description
 

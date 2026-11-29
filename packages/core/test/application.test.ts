@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { RequestId } from '@zelkovajs/contracts';
+import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import type { RequestId } from '../src/contracts/index.js';
 
 import { LlmClient, StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { StartedApplication } from '../src/index.js';

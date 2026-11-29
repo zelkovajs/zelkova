@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-postgres",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "The PostgreSQL database adapter of Zelkova: named, reviewed SQL statements.",
   "license": "Apache-2.0",
   "repository": {
@@ -29,15 +29,16 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@zelkovajs/contracts": "workspace:*",
-    "@zelkovajs/data": "workspace:*",
     "pg": "8.23.1",
     "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@zelkovajs/core": "workspace:^"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
     "@types/pg": "8.23.1",
-    "@zelkovajs/testing": "workspace:*"
+    "@zelkovajs/core": "workspace:*"
   },
   "engines": {
     "node": ">=24"

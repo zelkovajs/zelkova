@@ -1,7 +1,7 @@
 ---
 title: LLM provider
 sources:
-  - packages/llm/src/
+  - packages/core/src/llm/
   - SPECS.md  # section "LLM provider"
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Core contracts
 sources:
-  - packages/contracts/src/
+  - packages/core/src/contracts/
   - SPECS.md  # section "Core contracts"
 ---
 
@@ -126,11 +126,11 @@ A log entry has a kind, an outcome and optional IDs of the request, the run and 
 
 ### The operational output line
 
-A package writes an operational message to standard output as one JSON line. Examples are a warning about a lost connection and the message "Zelkova started.". Each package calls the same `writeLine` helper, and gives its own module name.
+A module writes an operational message to standard output as one JSON line. Examples are a warning about a lost connection and the message "Zelkova started.". Each module calls the same `writeLine` helper, and gives its own module name.
 
 ```
 {"level":"warn","module":"store","msg":"The secret listener cannot connect. The store tries again."}
- └─ info, warn or error  └─ package     └─ message, then the safe fields
+ └─ info, warn or error  └─ module      └─ message, then the safe fields
 ```
 
 The line has the level, the module name and the message, in this order. The safe fields follow. A field of the same name replaces the module name: the application names the module that failed to stop this way. A test gives its own `OutputLine` function and reads the lines.

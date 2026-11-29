@@ -2,11 +2,11 @@ import { randomBytes } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Clock, RequestId } from '@zelkovajs/contracts';
-import { RUNS_RETENTION, runtimeContribution } from '@zelkovajs/runtime';
-import { envMasterKeyProvider } from '@zelkovajs/store';
-import type { StoreContribution } from '@zelkovajs/store';
+import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import type { Clock, RequestId } from '../src/contracts/index.js';
+import { RUNS_RETENTION, runtimeContribution } from '../src/runtime/index.js';
+import { envMasterKeyProvider } from '../src/store/index.js';
+import type { StoreContribution } from '../src/store/index.js';
 
 import { Zelkova, loadConfig, migrateApplication, moduleContributions } from '../src/index.js';
 import type { CreateOptions, StartedApplication } from '../src/index.js';

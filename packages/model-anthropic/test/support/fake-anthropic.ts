@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import type { FakeModelReply, FakeReceivedRequest, ModelAdapterFake } from '@zelkovajs/testing';
+import type { FakeModelReply, FakeReceivedRequest, ModelAdapterFake } from '@zelkovajs/core/testing';
 
 /** The model info of the fake Models API. */
 export interface FakeModelInfo {

@@ -1,7 +1,7 @@
 ---
 title: Identity
 sources:
-  - packages/identity/src/
+  - packages/core/src/identity/
   - SPECS.md  # section "Identity"
 ---
 

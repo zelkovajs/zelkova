@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { DURATION_PATTERN } from '@zelkovajs/contracts';
+import { DURATION_PATTERN } from './contracts/index.js';
 
 import { variableOf } from './config.js';
 import { CONFIG_SCHEMA, moduleDefaults, valueAt } from './config-schema.js';

@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 17 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 5 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -103,6 +103,19 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 Do these steps once, after the first publish. For each new package, do step 1 for that
 package only.
 
+`npm trust` needs your npm login and 2FA. npm asks for 2FA in the browser and waits
+for your approval. So run `npm trust` in an interactive terminal. A tool that runs the
+command with no terminal gets the error `EOTP`.
+
+npm marks a new trusted publisher "Pending validation". The first publish from the
+workflow validates it. If no such publish comes within about 48 hours, npm expires the
+trusted publisher. The npm page states the deadline:
+
+    Publish once before <date> to validate this configuration.
+
+So add the trusted publishers only when a release is ready. Before the deadline, push
+the tag of a release, or run the failed `Stage on npm` job again.
+
 1. Add a trusted publisher to each package. The loop reads the name of each package
    from its tarball, so it includes `create-zelkova`. Each call can stage only, not
    publish:
@@ -116,6 +129,12 @@ package only.
    npm asks for 2FA at the first call. The next calls in the same 5 minutes need no
    2FA.
 2. Check one package: `npm trust list @zelkovajs/core`.
+
+   You can also check the status on npmjs.com. Open
+   `https://www.npmjs.com/package/<name>/access`, and read the "Trusted Publisher"
+   section. It shows `KontextMachine/zelkova`, `release.yml`, the permission
+   `npm stage publish` and the status. After the first stage from the workflow, the
+   status is no longer "Pending validation".
 3. Set the repository variable:
 
        gh variable set NPM_TRUSTED_PUBLISHING --repo KontextMachine/zelkova --body true
@@ -123,6 +142,23 @@ package only.
 4. On npmjs.com, open each package. Then select Settings, Publishing access, and
    "Require two-factor authentication and disallow tokens". Trusted publishing
    continues to work after this change.
+
+## The packages that `0.3.0` removed
+
+Up to `0.2.1`, Zelkova published 17 packages. From `0.3.0`, `@zelkovajs/core` holds
+the code of 12 of them. Issue #216 states the reason.
+
+The 12 packages stay on npm at their last version: `@zelkovajs/access`, `console`,
+`contracts`, `data`, `identity`, `llm`, `logger`, `runtime`, `server`, `store`,
+`testing` and `tools`. After the `0.3.0` release, a maintainer marks each one as
+deprecated. Run the loop in a terminal, because npm asks for 2FA:
+
+    for p in access console contracts data identity llm logger runtime server store testing tools; do
+      npm deprecate "@zelkovajs/$p" "Use @zelkovajs/core 0.3.0 or later. Issue #216 folded this package into it."
+    done
+
+A release does not stage these packages, so their trusted publishers have no use.
+Delete each one on npmjs.com, in the "Trusted Publisher" section of the package.
 
 ## Before the release pull request
 
@@ -158,3 +194,35 @@ tarballs. The `Stage on npm` job never runs without a tag.
 
 Do not move or delete a pushed tag. Tell the user. A tag is a public record of a
 release, and `AGENTS.md` forbids a change to a pushed tag without the user's approval.
+
+### `E401` from `Stage on npm`
+
+The job can fail with this error:
+
+    npm error code E401
+    npm error Unable to authenticate, your authentication token seems to be invalid.
+
+Look at the log of the step `Stage each package`. If it shows
+`NODE_AUTH_TOKEN: XXXXX-XXXXX-XXXXX-XXXXX`, the OIDC exchange failed. npm then sent
+the placeholder token of `setup-node`, and the registry refused it.
+
+The usual cause is a trusted publisher that is missing, wrong or expired. Do these
+steps:
+
+1. Read the "Trusted Publisher" section of the package on npmjs.com. Start with the
+   package that the error names.
+2. Check the settings: `KontextMachine/zelkova`, `release.yml`, no environment and the
+   permission `npm stage publish`.
+3. If a trusted publisher is wrong or expired, delete it.
+4. Add it again with `npm trust github`. Step 1 of "Set up the trusted publishers"
+   states the command.
+5. Run `npm stage list`. If it shows a staged version of the release, reject it
+   with `npm stage reject <stage-id>`.
+6. Run the failed job again with the same tag: `gh run rerun <run-id> --failed`.
+
+The loop of the job stops at the first error. The packages before that error are
+already staged. Step 5 removes them, so the new run stages all the packages again.
+
+The `E401` of `v0.2.1` had this cause. The trusted publishers came after `v0.1.0`. The
+`Pack` job of `v0.2.0` failed, so no publish came before the deadline. Attempt 3 of the
+run staged all 17 packages, after the maintainer added the trusted publishers again.

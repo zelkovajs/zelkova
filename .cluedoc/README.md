@@ -98,6 +98,23 @@ Each part of the core depends only on the parts below it in this table. The core
 | 9 | Console | the web server, through the API only |
 | 10 | Application and command line | every part above |
 
+### The npm packages
+
+One npm package holds every part of the core in the table above. It also holds the console and the testing module. Each part of the core is a folder in that package, so a new part adds no package.
+
+```
+@zelkovajs/core                  every part of the core, the console, the testing module
+ ├─ entry: application code      what an application imports
+ ├─ entry: testing               the testing module and the conformance suites
+ └─ entry: contracts             the interfaces for an adapter author
+@zelkovajs/cli                   the command line
+create-zelkova                   the starter of a new project
+@zelkovajs/adapter-postgres  ─┐  one package for each integration;
+@zelkovajs/model-anthropic   ─┘  each one has the core as a peer dependency
+```
+
+An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
+
 ### The path of one request
 
 The sequence below shows how a person starts a workflow and reads its result.

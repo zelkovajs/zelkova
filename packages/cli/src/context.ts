@@ -1,5 +1,5 @@
 import type { Environment } from '@zelkovajs/core';
-import type { MasterKeyProvider, StoreConnection } from '@zelkovajs/store';
+import type { MasterKeyProvider, StoreConnection } from '@zelkovajs/core/internal';
 
 /** What a command reads and where it writes. A test gives each part. */
 export interface CliContext {
