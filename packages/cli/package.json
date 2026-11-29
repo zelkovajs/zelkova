@@ -19,7 +19,7 @@
     "NOTICE"
   ],
   "bin": {
-    "zelkova": "./dist/bin.js"
+    "zelkova": "dist/bin.js"
   },
   "exports": {
     ".": {
