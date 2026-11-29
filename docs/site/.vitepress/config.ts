@@ -13,12 +13,20 @@ const sidebar: DefaultTheme.Sidebar = [
   {
     text: 'Getting started',
     link: '/getting-started/',
-    items: [],
+    items: [
+      { text: 'Create a project', link: '/getting-started/create-a-project' },
+      { text: 'The first run', link: '/getting-started/first-run' },
+    ],
   },
   {
     text: 'Concepts',
     link: '/concepts/',
-    items: [],
+    items: [
+      { text: 'Workflows and runs', link: '/concepts/workflows-and-runs' },
+      { text: 'Identity and roles', link: '/concepts/identity-and-roles' },
+      { text: 'Secrets and connections', link: '/concepts/secrets-and-connections' },
+      { text: 'The console', link: '/concepts/console' },
+    ],
   },
   {
     text: 'Guides',
