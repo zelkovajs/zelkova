@@ -472,6 +472,26 @@ To update `cluedoc`, open an issue first. Then copy the file from the new tag:
 
 Change the version in the table above in the same commit.
 
+## User documentation
+
+The documentation website holds the documentation for the users of Zelkova. Its
+Markdown source is in `docs/site/`, and `docs/site/README.md` states how to add a
+page. The `docs` workflow publishes the site from `main` to
+<https://kontextmachine.github.io/zelkova/>.
+
+- If a pull request changes user-visible behaviour, update the site in that pull
+  request. User-visible behaviour includes the API, the configuration, the
+  `zelkova` command and the console.
+- Write each page in the style of the Writing style section above.
+- Import code samples from files that a test or a build checks. Do not copy code
+  into a page.
+
+The pre-push hook builds the site. A dead internal link or a missing code file fails
+that build.
+
+`SPECS.md`, `WHITEPAPER.md`, `docs/decisions/` and `.cluedoc/` are for the
+contributors. They are not user documentation.
+
 ## Setup for a new repository
 
 A repository made from this template needs these steps once. Until they are complete,

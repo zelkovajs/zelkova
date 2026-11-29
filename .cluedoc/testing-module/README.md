@@ -73,7 +73,7 @@ The testing module does these steps for each new module:
 
 The configuration of the test takes the place of the configuration file. The testing module sets the instance limit to 100 runs, and the logger writes each entry at once.
 
-The embedded PostgreSQL has one session, so an advisory lock does not block a second client. The PGlite connection gives each pool client its own session for `pg_try_advisory_lock` only. So the lock on the instance ID works in a test, and two applications on one database can show the refusal.
+The embedded PostgreSQL has one session, so an advisory lock does not block a second client. The PGlite connection gives each pool client its own session for `pg_try_advisory_lock` only. So the lock on the instance ID works in a test, and two applications on one database can show the refusal. A test can also end the session of a lock, as the database does after a network cut. The test then shows how the instance finds the loss. The check of the lock uses the system clock, not the test clock, because the drive of the runs must not wait for it.
 
 ### The drive of the runs
 
@@ -82,6 +82,7 @@ Nothing runs in the background. Each action of the test drives the affected runs
 ```mermaid
 flowchart TD
     a["Action of the test"] --> s["Settle: wait until each executing run sleeps or ends"]
+    s -- "no progress for the limit" --> x["Fail, and name each run and step"]
     s --> q{"A timer is due, or a run sleeps?"}
     q -- "yes" --> f["Fire the first timer, in time order"]
     f --> s
@@ -89,6 +90,12 @@ flowchart TD
 ```
 
 In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout or a run timeout fires only when the test advances the clock. The jitter of each backoff is zero, so a test knows each delay.
+
+A step can wait on a promise outside Zelkova, for example a real network call. Such a step never sleeps and never ends, so the drive has a limit of real time with no progress. The default limit is two seconds, and the test can change it. Each start, attempt and end of a step is progress, and so is each change of an execution. When the limit passes, the action of the test fails. The error names each run that made no progress and its current step.
+
+The limit does not change the result of a run that Zelkova controls, because such a run makes progress in milliseconds. A later drive does not wait for a stalled run. A step that waits for its own timeout makes no progress either, so the test advances the clock within the limit.
+
+The engine abandons a run only at its next step. Workflow code that waits outside a step never reaches one, so its run never ends. So the close of the testing module waits for the runs for the same limit at most. Then it writes a warning that names each such run, and the close returns.
 
 ### Test callers
 

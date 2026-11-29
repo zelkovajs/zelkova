@@ -3,6 +3,13 @@ import { toZelkovaError } from '@zelkovajs/contracts';
 /** The exit code of a `zelkova` command: 0 for success, 1 for a failure while it runs, 2 for an invalid configuration or application. */
 export type ExitCode = 0 | 1 | 2;
 
+/** The meaning of each exit code. The CLI reference of the website shows this table. */
+export const EXIT_CODES: Readonly<Record<ExitCode, string>> = {
+  0: 'The command succeeded.',
+  1: 'The command failed while it ran.',
+  2: 'The command line, the configuration or the application is not valid.',
+};
+
 /**
  * The error that stops startup. `step` is the startup step of SPECS.md, section
  * "Application, configuration, and command line", part "4. Behavior". Steps 1 to 3

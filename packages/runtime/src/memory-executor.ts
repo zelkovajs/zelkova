@@ -1,12 +1,10 @@
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { RunId } from '@zelkovajs/contracts';
+import { ZelkovaError, standardOutput, writeLine } from '@zelkovajs/contracts';
+import type { OutputLine, RunId } from '@zelkovajs/contracts';
 
 import { createRunExecution, queueName } from './execution.js';
 import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory, ExecutorHost } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 
 /**
  * Decision 0001 states that DBOS 5.7 does not run on PGlite. So the tests, and later
@@ -20,7 +18,16 @@ export interface MemoryExecutorOptions {
   /** A number in [0, 1) for the jitter of a retry backoff. The default is `Math.random`. */
   random?: () => number;
   out?: OutputLine;
+  /**
+   * The real time in milliseconds that `close` waits for the abandoned executions. The
+   * engine abandons a run only at a step, so a run that waits outside a step never ends.
+   * After this time, `close` reports each such run and returns. The default is 2000.
+   */
+  closeTimeoutMs?: number;
 }
+
+/** The default of `closeTimeoutMs`. */
+export const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
 
 /** What the engine saved for one engine workflow, in the form that DBOS saves it: JSON. */
 export interface SavedWorkflow {
@@ -139,7 +146,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         (error: unknown) => {
           if (wf.generation !== generation) return;
           wf.status = 'ERROR';
-          writeLine(options.out ?? standardOutput, 'error', 'A run ended with an error of the engine.', {
+          writeLine(options.out ?? standardOutput, 'runtime', 'error', 'A run ended with an error of the engine.', {
             runId: id,
             error: error instanceof ZelkovaError ? error.code : 'internal',
           });
@@ -224,7 +231,21 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       async close() {
         closed = true;
         for (const wf of workflows.values()) wf.abandon.abort();
-        await Promise.allSettled([...workflows.values()].map((wf) => wf.done));
+        const ended = new Set<RunId>();
+        const waits = [...workflows].map(([id, wf]) => wf.done.finally(() => ended.add(id)));
+        // A real timer, not the clock of the host: a test clock does not move during close.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        const result = await Promise.race([Promise.allSettled(waits), limit]);
+        clearTimeout(timer);
+        if (result !== 'timeout') return;
+        const left = [...executing].filter((id) => !ended.has(id));
+        writeLine(out, 'runtime', 'warn', 'The engine closed without the end of some runs. Each one waits outside a step.', {
+          runIds: left,
+        });
       },
     };
     return executor;

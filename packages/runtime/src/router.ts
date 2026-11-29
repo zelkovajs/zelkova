@@ -1,16 +1,17 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 import { sql } from 'kysely';
 
-import { ZelkovaError, toZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId, Clock, IdGenerator, InternalRequest, RunId } from '@zelkovajs/contracts';
+import { ZelkovaError, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { AccountId, Clock, IdGenerator, InternalRequest, OutputLine, RunId } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { Logger } from '@zelkovajs/logger';
 import type { SystemStore } from '@zelkovajs/store';
 
 import type { Executor } from './executor.js';
-import { writeLine } from './output.js';
-import type { OutputLine } from './output.js';
+import { IDEMPOTENCY_SECRET } from './migrations.js';
 import { RUNS_CHANNEL, encContext, storedCaller } from './records.js';
-import type { RunRecords } from './records.js';
+import type { RunRecords, RunRow } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import { viewOf } from './runs.js';
 import type { RuntimeSettings } from './settings.js';
@@ -20,7 +21,7 @@ import type { Router } from './types.js';
 export const START_RATE_WINDOW_MS = 60_000;
 
 export interface RouterOptions {
-  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
+  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto' | 'secrets'>;
   records: RunRecords;
   workflows: WorkflowRegistry;
   access: Pick<AccessManagement, 'require' | 'effectivePermissions'>;
@@ -34,8 +35,23 @@ export interface RouterOptions {
 }
 
 /**
- * The router of SPECS.md, section "Router and runs". `submit` runs the checks 1 to 4
- * of "Admitting a request". Idempotency keys, check 5, arrive in milestone 3.
+ * Writes the value as JSON with the keys of each object in sorted order. Two inputs
+ * with the same keys and values then give the same text.
+ */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item ?? null)).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * The router of SPECS.md, section "Router and runs". `submit` runs the checks 1 to 5
+ * of "Admitting a request".
  */
 export function createRouter(options: RouterOptions): Router {
   const { store, records, workflows, access, logger, settings, clock, ids, out } = options;
@@ -77,13 +93,6 @@ export function createRouter(options: RouterOptions): Router {
     if (workflow === undefined) {
       throw new ZelkovaError('not_found', 'The workflow does not exist.', { workflow: request.workflow });
     }
-    if (request.idempotencyKey !== undefined) {
-      throw new ZelkovaError('invalid_input', 'This version of Zelkova does not accept idempotency keys.', {
-        field: 'idempotencyKey',
-        reason: 'unsupported',
-      });
-    }
-
     // Check 2: the caller holds the permissions of the workflow.
     await access.require(caller, workflow.permissions, { attempt: `workflow:${workflow.name}` });
 
@@ -115,10 +124,13 @@ export function createRouter(options: RouterOptions): Router {
 
     const id = ids('run') as RunId;
     const createdAt = clock.now();
+    const key = request.idempotencyKey;
     try {
       // The record keeps the parsed input. The schema drops each key that it does not know.
       const inputEnc = await store.crypto.encrypt(parsed.data, encContext('input_enc', id));
-      const row = await store.transaction(async (tx) => {
+      // Check 5: the HMAC of the workflow and the parsed input shows a reused key with different input.
+      const hash = key === undefined ? null : await idempotencyHash(workflow.name, parsed.data);
+      const result = await store.transaction(async (tx): Promise<{ row: RunRow; created: boolean }> => {
         const inserted = await tx
           .insertInto('runs')
           .values({
@@ -129,21 +141,64 @@ export function createRouter(options: RouterOptions): Router {
             trigger: request.trigger,
             caller_account_id: caller.accountId,
             caller: storedCaller(caller),
+            idempotency_key: key ?? null,
+            idempotency_hash: hash,
             thread: request.thread === undefined ? null : JSON.stringify(request.thread),
             input_enc: inputEnc,
             created_at: createdAt,
           })
+          .onConflict((conflict) =>
+            conflict
+              .columns(['caller_account_id', 'idempotency_key'])
+              .where('idempotency_key', 'is not', null)
+              .doNothing(),
+          )
           .returningAll()
+          .executeTakeFirst();
+        if (inserted !== undefined) {
+          await sql`select pg_notify(${RUNS_CHANNEL}, ${`${id}:queued`})`.execute(tx);
+          return { row: inserted, created: true };
+        }
+        // Only a request with a key can meet the conflict, because the index skips a null key.
+        if (key === undefined || hash === null) throw new ZelkovaError('internal', 'A run without a key met a conflict.');
+        const existing = await tx
+          .selectFrom('runs')
+          .selectAll()
+          .where('caller_account_id', '=', caller.accountId)
+          .where('idempotency_key', '=', key)
           .executeTakeFirstOrThrow();
-        await sql`select pg_notify(${RUNS_CHANNEL}, ${`${id}:queued`})`.execute(tx);
-        return inserted;
+        const stored = existing.idempotency_hash;
+        if (stored === null || stored.length !== hash.length || !timingSafeEqual(stored, hash)) {
+          throw new ZelkovaError('conflict', 'A run already holds this idempotency key, with a different workflow or input.', {
+            field: 'idempotencyKey',
+          });
+        }
+        return { row: existing, created: false };
       });
-      return { workflow, row };
+      // A repeated key starts no run, so it gives back its place in the start rate.
+      if (!result.created) giveBack();
+      return { workflow, ...result };
     } catch (error) {
       giveBack();
       // Each error that leaves a module is a ZelkovaError. A database error here is a bug, so it becomes internal.
       throw toZelkovaError(error);
     }
+  };
+
+  /** The HMAC-SHA256 of the workflow name and the input, with the key `runtime.idempotency-key`. */
+  const idempotencyHash = async (workflow: string, input: unknown): Promise<Buffer> => {
+    let value: string;
+    try {
+      value = await store.secrets.use(IDEMPOTENCY_SECRET);
+    } catch (error) {
+      // The upgrade hook of `zelkova migrate` creates the secret. Without it, the deployment is not migrated.
+      if (error instanceof ZelkovaError && error.code === 'not_found') {
+        throw new ZelkovaError('internal', `The stored secret ${IDEMPOTENCY_SECRET} does not exist. Run zelkova migrate.`);
+      }
+      throw error;
+    }
+    const text = canonicalJson(input) ?? 'null';
+    return createHmac('sha256', Buffer.from(value, 'base64')).update(workflow).update('\0').update(text).digest();
   };
 
   return {
@@ -162,9 +217,11 @@ export function createRouter(options: RouterOptions): Router {
         logger.write({ kind: 'request', ...base, outcome: 'error', errorCode: code });
         throw error;
       }
-      const { workflow, row } = admitted;
+      const { workflow, row, created } = admitted;
       const runId = row.id as RunId;
       logger.write({ kind: 'request', ...base, runId, outcome: 'ok' });
+      // A repeated key returns the run that holds the key. That run has its own state and its own place in the engine.
+      if (!created) return { run: await viewOf(records, row, true), created: false };
       logger.write({
         kind: 'run.state',
         requestId: request.requestId,
@@ -179,7 +236,7 @@ export function createRouter(options: RouterOptions): Router {
         await options.executor().enqueue({ runId, workflow: workflow.name, version: workflow.version });
       } catch (error) {
         // The run stays queued. The sweeper (milestone 6) gives it to the executor again.
-        writeLine(out, 'error', 'The executor did not take a queued run.', {
+        writeLine(out, 'runtime', 'error', 'The executor did not take a queued run.', {
           runId,
           errorCode: toZelkovaError(error).code,
         });

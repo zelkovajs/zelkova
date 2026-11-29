@@ -6,8 +6,16 @@ import { sql } from 'kysely';
 import type { LogEntry } from '@zelkovajs/contracts';
 
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../src/index.js';
-import type { AdminLogWriter, OpenSystemStore, StoreContribution, StoreOptions, Transaction } from '../../src/index.js';
-import { newPglite, pgliteConnection } from './pglite.js';
+import type { AdminLogWriter, Crypto, OpenSystemStore, StoreContribution, StoreOptions, Transaction } from '../../src/index.js';
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// the store, so the tests import its source file by a relative path.
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+
+/** A `Crypto` for a logger that only migrates, so that it never encrypts. */
+export const noCrypto: Crypto = {
+  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
+  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
+};
 
 /** A table for the fake logger, so that its entries commit or roll back with the change. */
 export const fakeLoggerContribution: StoreContribution = {

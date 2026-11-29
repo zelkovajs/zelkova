@@ -26,7 +26,8 @@ export interface AccountsTable {
 export interface RoleAssignmentsTable {
   account_id: string;
   role: string;
-  assigned_by: string;
+  /** Null when the system assigned the role. */
+  assigned_by: string | null;
   assigned_at: CreatedAt;
 }
 
@@ -38,6 +39,8 @@ export interface InvitationsTable {
   used_at: OptionalTime;
   created_by: string | null;
   created_at: CreatedAt;
+  /** A generated column. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date | null, never, never>;
 }
 
 export interface SignInFailuresTable {

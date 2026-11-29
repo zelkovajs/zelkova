@@ -44,13 +44,34 @@ function parse<S extends z.ZodType>(schema: S, value: unknown, part: 'path' | 'q
   });
 }
 
+/** An `Idempotency-Key` holds 1 to 255 printable ASCII characters. */
+const IDEMPOTENCY_KEY_PATTERN = /^[\x20-\x7e]{1,255}$/;
+
+/**
+ * Reads the optional `Idempotency-Key` header.
+ * @throws {ZelkovaError} `invalid_input` if the header is not 1 to 255 printable ASCII characters, or occurs two times.
+ */
+function idempotencyKeyOf(request: FastifyRequest): string | undefined {
+  const key = request.headers['idempotency-key'];
+  if (key === undefined) return undefined;
+  if (typeof key !== 'string' || !IDEMPOTENCY_KEY_PATTERN.test(key)) {
+    throw new ZelkovaError('invalid_input', 'The Idempotency-Key header must hold 1 to 255 printable ASCII characters.', {
+      part: 'header',
+      field: 'Idempotency-Key',
+    });
+  }
+  return key;
+}
+
 const runParams = z.object({ id: z.string().min(1).max(128) });
 const workflowParams = z.object({ name: z.string().regex(NAME_PATTERN) });
 const startBody = z.object({ input: z.unknown() }).strict();
-const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional() });
+const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
+/** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
+const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
 const listRunsQuery = z.object({
   workflow: z.string().regex(NAME_PATTERN).optional(),
-  status: z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]).optional(),
+  status: runStatus.optional(),
   waiting: z.literal('mine').optional(),
   all: z.enum(['true', 'false']).optional(),
   account: z.string().min(1).max(128).optional(),
@@ -89,7 +110,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('POST', '/workflows/:name/runs', async ({ request, reply, caller }) => {
     const { name } = parse(workflowParams, request.params, 'path');
     const body = parse(startBody, request.body, 'body');
-    const key = request.headers['idempotency-key'];
+    const key = idempotencyKeyOf(request);
     const internal: InternalRequest = {
       requestId: options.requestIdOf(request),
       receivedAt: clock.now().toISOString(),
@@ -97,8 +118,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       caller,
       workflow: name,
       input: body.input,
-      // The router refuses a key until milestone 3 builds idempotency.
-      ...(typeof key === 'string' ? { idempotencyKey: key } : {}),
+      ...(key !== undefined ? { idempotencyKey: key } : {}),
     };
     const { run, created } = await router.submit(internal);
     reply.code(created ? 202 : 200).header('location', `/v1/runs/${encodeURIComponent(run.id)}`);
@@ -120,7 +140,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   route('GET', '/runs/:id', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
-    const { wait } = parse(getRunQuery, request.query, 'query');
+    const { wait, status } = parse(getRunQuery, request.query, 'query');
     const runId = id as RunId;
     if (wait === undefined || wait === 0 || draining.aborted) return runs.get(caller, runId);
     const ms = Math.min(wait, MAX_WAIT_SECONDS) * 1_000;
@@ -131,7 +151,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
     draining.addEventListener('abort', stop, { once: true });
     try {
-      const result = await Promise.race([runs.settle(caller, runId, ms), stopped]);
+      const result = await Promise.race([runs.settle(caller, runId, ms, status), stopped]);
       return result === 'drained' ? runs.get(caller, runId) : result;
     } finally {
       draining.removeEventListener('abort', stop);

@@ -63,7 +63,7 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30` |
+| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30&status=<status>` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
@@ -93,6 +93,20 @@ sequenceDiagram
 
 The workflow page builds a form from the JSON Schema of the workflow input. The form checks the input in the browser, and the server checks it again. The start button stops at the first click, so a double click starts one run. The answer of the server gives the run ID, and the console opens the page of the run.
 
+```mermaid
+sequenceDiagram
+    participant C as Console
+    participant S as Web server
+    C->>S: POST /v1/workflows/<name>/runs, Idempotency-Key k1
+    S->>S: start the run
+    S--xC: no answer arrives
+    C->>S: the same request, Idempotency-Key k1
+    S-->>C: 200 and the same run
+    C->>C: open the page of the run
+```
+
+Each submission sends an `Idempotency-Key` of 32 random hexadecimal characters. If no answer arrives, the console sends the same request again, up to two times, with the same key. The server then gives the run that already holds the key, so one run starts. The console opens the run for a `202` and for a `200`. A submission of the same input after an error also uses the same key. Changed input, a different workflow, or a submission after a success gets a new key.
+
 The usual validator of the form library compiles code at run time. The content security policy of the console refuses that code. So the console checks the input with a JSON Schema library that reads the schema without code generation.
 
 ### Follow a run
@@ -101,7 +115,7 @@ The usual validator of the form library compiles code at run time. The content s
 stateDiagram-v2
     [*] --> Poll: run unfinished
     Poll --> Poll: answer, status unfinished
-    note right of Poll: wait=1 while queued, wait=30 after
+    note right of Poll: wait=30 and the status that the page knows
     Poll --> Pause: quick answer without a change
     Pause --> Poll: after 2 seconds
     Poll --> Wait: request failed
@@ -110,7 +124,7 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30` again and again while the run is unfinished. The server answers when the run waits or finishes, or after 30 seconds. So a change shows within a moment, without a reload. The server does not answer when a queued run starts, so the page sends `?wait=1` while the run is `queued`. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. The lists refresh every 15 seconds while the tab is visible.
 
 ### Errors and safe text
 
@@ -139,13 +153,15 @@ The console uses shadcn/ui as its design system. The repository holds a copy of 
 
 The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
 
+A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
+
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
 ### Build and tests
 
-Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy.
+Vite builds the console into `dist/app`. The package exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
 
 ## Conclusion
 

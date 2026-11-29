@@ -18,6 +18,7 @@ import type { StoreConnection } from '@zelkovajs/store';
  * `pg_try_advisory_lock` and its `pg_advisory_unlock` are the one exception. The
  * connection gives each pool client its own session for them, on all connections to
  * one PGlite. So a test can start two instances with one instance ID on one database.
+ * `endAdvisoryLockSession` ends such a session, as `pg_terminate_backend` does.
  */
 export function pgliteConnection(db: PGlite): StoreConnection {
   const tryLocks = tryLocksOf(db);
@@ -62,6 +63,7 @@ export function pgliteConnection(db: PGlite): StoreConnection {
           }
         },
         async query(text: string, parameters: readonly unknown[]) {
+          if (endedSessions.has(owner)) throw terminated();
           const tried = tryLock(tryLocks, owner, text, parameters);
           if (tried !== null) return tried;
           const command = commandOf(text);
@@ -119,6 +121,28 @@ function tryLocksOf(db: PGlite): Map<string, object> {
     tryLocksByDatabase.set(db, locks);
   }
   return locks;
+}
+
+/** The pool clients whose session `endAdvisoryLockSession` ended. */
+const endedSessions = new WeakSet<object>();
+
+/**
+ * Ends the session of the pool client that holds the `pg_try_advisory_lock` key, as
+ * `pg_terminate_backend` does. The session loses each of its locks, and each later
+ * query of the client fails with the SQLSTATE `57P01`.
+ * @returns `false` if no client holds the key.
+ */
+export function endAdvisoryLockSession(db: PGlite, key: string): boolean {
+  const locks = tryLocksOf(db);
+  const owner = locks.get(key);
+  if (owner === undefined) return false;
+  endedSessions.add(owner);
+  for (const [held, holder] of [...locks]) if (holder === owner) locks.delete(held);
+  return true;
+}
+
+function terminated(): Error {
+  return Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
 }
 
 const TRY_LOCK = /^\s*select\s+pg_try_advisory_lock\(\$1::bigint\)(?:\s+as\s+(\w+))?\s*$/i;

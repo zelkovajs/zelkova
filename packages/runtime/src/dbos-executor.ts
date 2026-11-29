@@ -1,13 +1,12 @@
-import type { RunId } from '@zelkovajs/contracts';
-import type { StoreContribution } from '@zelkovajs/store';
+import { standardOutput } from '@zelkovajs/contracts';
+import type { OutputLine, RunId } from '@zelkovajs/contracts';
+import type { RetentionTarget, StoreContribution } from '@zelkovajs/store';
 
 import { createRunExecution, queueName } from './execution.js';
 import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
-import { runtimeContribution } from './migrations.js';
-import { standardOutput } from './output.js';
-import type { OutputLine } from './output.js';
+import { RUNS_RETENTION, createIdempotencySecret, runtimeContribution } from './migrations.js';
 
 /** The DBOS application name of Zelkova. */
 export const DBOS_APPLICATION_NAME = 'zelkova';
@@ -49,6 +48,8 @@ export interface DbosApi {
   runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
   sleep(ms: number): Promise<void>;
   migrate(systemDatabaseUrl: string): Promise<void>;
+  /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
+  deleteWorkflows(workflowIDs: string[]): Promise<void>;
 }
 
 /** Loads the real DBOS class. The import waits until the first call, so code that never uses DBOS never loads it. */
@@ -64,6 +65,7 @@ export async function loadDbos(): Promise<DbosApi> {
     runStep: (fn, config) => DBOS.runStep(fn, config),
     sleep: (ms) => DBOS.sleep(ms),
     migrate: (url) => DBOS.migrate(url),
+    deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
   };
 }
 
@@ -161,7 +163,32 @@ export function dbosUpgrade(options: { databaseUrl: string; dbos?: DbosApi }): N
   };
 }
 
-/** The contribution of the runtime to the system store, with the DBOS upgrade hook. */
+/**
+ * The before-delete hook of the `runs` target for the DBOS executor. The run ID is the
+ * DBOS workflow ID, so the hook deletes the saved state and the steps of each run in the
+ * batch. `DBOS.deleteWorkflows` is the form of `DBOS.deleteWorkflow` for a list of IDs.
+ * If the hook throws, the retention job keeps the runs for its next run.
+ */
+export function dbosDeleteRuns(options: { dbos?: DbosApi }): NonNullable<RetentionTarget['beforeDelete']> {
+  return async (ids) => {
+    const dbos = options.dbos ?? (await loadDbos());
+    await dbos.deleteWorkflows(ids);
+  };
+}
+
+/**
+ * The contribution of the runtime to the system store, for the DBOS executor. The upgrade
+ * hook creates the idempotency secret first, and then it migrates the DBOS tables. The
+ * `runs` target deletes the DBOS workflow of each run before it deletes the run.
+ */
 export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: DbosApi }): StoreContribution {
-  return { ...runtimeContribution, upgrade: dbosUpgrade(options) };
+  const migrateDbos = dbosUpgrade(options);
+  return {
+    ...runtimeContribution,
+    retention: [{ ...RUNS_RETENTION, beforeDelete: dbosDeleteRuns(options) }],
+    async upgrade(store) {
+      await createIdempotencySecret(store);
+      await migrateDbos(store);
+    },
+  };
 }

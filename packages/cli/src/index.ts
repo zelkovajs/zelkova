@@ -4,28 +4,26 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, exitCodeOf, readApplicationModule } from '@zelkovajs/core';
+import { StartupError, checkApplication, exitCodeOf, loadConfig, readApplicationModule } from '@zelkovajs/core';
 import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 
+import { USAGE } from './commands.js';
+import { describeConfig } from './config.js';
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
 import { DEV_DIR, compileProject, runDev } from './dev.js';
+import { keysCommand } from './keys.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
+export { COMMANDS, COMMAND_VARIABLES, USAGE } from './commands.js';
+export type { CommandInfo, CommandOption } from './commands.js';
+export { ENVIRONMENT_VARIABLES, SECRET_PLACEHOLDER, describeConfig } from './config.js';
+export type { EnvironmentVariable } from './config.js';
 export { defaultContext } from './context.js';
 export type { CliContext } from './context.js';
 export { DEV_BUILD_DIR, DEV_DIR, DEV_KEY_FILE, DEV_OWNER, compileProject, devSetup, runDev } from './dev.js';
 export type { DevOptions, DevSetup } from './dev.js';
-
-export const USAGE = `Usage: zelkova <command>
-
-Commands:
-  start [--entry <file>]                         Run the built application
-  dev [--src <dir>] [--entry <file>]             Run from source, and restart on changes
-  migrate [--status]                             Apply the migrations, or list them
-  accounts create-owner --email <e> --name <n>   Create the first owner, or a recovery owner
-      [--role <name>]... [--entry <file>]        Give the owner application roles from the roles file
-                                                 (without a built entry, it compiles src/main.ts)`;
+export { KEYS_REWRAP_USAGE } from './keys.js';
 
 /**
  * Runs one `zelkova` command. Returns the exit code: 0 for success, 1 for a failure
@@ -40,8 +38,14 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await start(rest, context);
       case 'dev':
         return await dev(rest, context);
+      case 'check':
+        return await check(rest, context);
+      case 'config':
+        return await configCommand(rest, context);
       case 'migrate':
         return await migrateCommand(rest, context);
+      case 'keys':
+        return await keysCommand(rest, context);
       case 'accounts':
         return await accounts(rest, context);
       case undefined:
@@ -110,6 +114,38 @@ async function dev(args: readonly string[], context: CliContext): Promise<number
     ...(values.src !== undefined ? { src: values.src } : {}),
     ...(values.entry !== undefined ? { entry: values.entry } : {}),
   });
+}
+
+/**
+ * `zelkova check`: reads the application module as `readApplication` states, and runs
+ * startup steps 1 to 3. The application does not start, and the command connects to
+ * no database.
+ * @throws {StartupError} with the exit code 2 and every problem of the checks.
+ */
+async function check(args: readonly string[], context: CliContext): Promise<number> {
+  const { values } = parse(args, { entry: { type: 'string' } });
+  const appModule = await readApplication(context, values.entry);
+  const { counts } = await checkApplication(appModule, {
+    cwd: context.cwd,
+    env: context.env,
+    ...(context.out !== undefined ? { out: context.out } : {}),
+  });
+  context.print(`The check found no problem: ${counts.workflows} workflow(s), ${counts.tools} tool(s), ${counts.models} model(s).`);
+  return 0;
+}
+
+/**
+ * `zelkova config`: loads the configuration as startup step 1 does, and prints each
+ * value and its source. It prints a placeholder for each secret value. The command
+ * reads no application module, and it connects to no database.
+ * @throws {StartupError} with the exit code 2 and every problem of the configuration.
+ */
+async function configCommand(args: readonly string[], context: CliContext): Promise<number> {
+  const { positionals } = parse(args, {});
+  if (positionals.length > 0) throw usageError(`zelkova config takes no arguments: ${positionals.join(' ')}.`);
+  const config = await loadConfig({ cwd: context.cwd, env: context.env });
+  for (const line of describeConfig(config, context.env)) context.print(line);
+  return 0;
 }
 
 async function migrateCommand(args: readonly string[], context: CliContext): Promise<number> {

@@ -1,4 +1,4 @@
-import { ZelkovaError, parseDuration } from '@zelkovajs/contracts';
+import { ZelkovaError, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 /**
@@ -91,17 +91,4 @@ export function positiveInteger(setting: string, value: number): number {
     throw new ZelkovaError('invalid_input', `The setting ${setting} must be a whole number of 1 or more.`, { setting });
   }
   return value;
-}
-
-export function positiveDuration(setting: string, value: string): number {
-  let ms: number;
-  try {
-    ms = parseDuration(value);
-  } catch (error) {
-    throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${(error as Error).message}`, { setting });
-  }
-  if (ms < 1) {
-    throw new ZelkovaError('invalid_input', `The setting ${setting} must be longer than 0ms.`, { setting });
-  }
-  return ms;
 }

@@ -17,13 +17,16 @@ import type { RunningLogger } from '@zelkovajs/logger';
 import { Workflow, createRuntime, defineWorkflows, runtimeContribution } from '@zelkovajs/runtime';
 import type { RunningRuntime } from '@zelkovajs/runtime';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
-import type { Crypto, Database, OpenSystemStore, StoreContribution, StoreOptions } from '@zelkovajs/store';
+import type { Database, OpenSystemStore, StoreContribution, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection and these helpers.
-// Until then, the server tests read them from the store and runtime tests.
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+// The testing module starts no web server, so this harness keeps its own setup.
+// The other helpers come from the store and runtime tests.
 import { testExecutor } from '../../../runtime/test/support/harness.js';
 import type { TestExecutor } from '../../../runtime/test/support/harness.js';
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+import { noCrypto } from '../../../store/test/support/harness.js';
 import { createServer } from '../../src/index.js';
 import type { RunningServer, ServerOptions } from '../../src/index.js';
 
@@ -32,11 +35,6 @@ export const PASSWORD = 'correct horse battery';
 
 /** The HTML of the console's `index.html` in the tests. */
 export const INDEX_HTML = '<!doctype html><title>Zelkova</title>';
-
-const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-};
 
 // Five workflows. The role `reporter` grants `reports:run`, so it allows two of them.
 const input = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) });

@@ -18,6 +18,7 @@ import { MonthlySalesReport } from './workflows/monthly-sales-report.workflow.js
   tools,
   roles,
   contexts: [CrmContext],
+  // #region connections
   adapters: {
     'crm-db': PostgresAdapter.configure({
       host: setting('app.crm.host'),
@@ -28,8 +29,11 @@ import { MonthlySalesReport } from './workflows/monthly-sales-report.workflow.js
       operations: crmQueries,
     }),
   },
+  // #endregion connections
+  // #region models
   models: {
     default: AnthropicModel.configure({ model: setting('app.model'), credentials: 'anthropic' }),
   },
+  // #endregion models
 })
 export class AppModule {}

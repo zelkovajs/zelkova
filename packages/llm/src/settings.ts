@@ -1,4 +1,4 @@
-import { ZelkovaError, isValidName, parseDuration } from '@zelkovajs/contracts';
+import { ZelkovaError, isValidName, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
 /** The settings of SPECS.md, section "LLM provider", part "6. Configuration", that milestone 1 reads. */
@@ -13,6 +13,8 @@ export interface LlmSettingsInput {
   callTimeout?: Duration;
   /** `llm.retry.attempts`: the most adapter calls for one turn, the first call included. */
   retry?: { attempts?: number };
+  /** `llm.credentialDrainTimeout`: the longest time an old adapter stays open for its calls after a key changes. */
+  credentialDrainTimeout?: Duration;
 }
 
 /** The settings after `resolveLlmSettings` parsed them. */
@@ -22,6 +24,7 @@ export interface LlmSettings {
   defaultMaxTurns: number;
   callTimeoutMs: number;
   retry: { attempts: number };
+  credentialDrainTimeoutMs: number;
 }
 
 export const LLM_SETTING_DEFAULTS = {
@@ -30,6 +33,7 @@ export const LLM_SETTING_DEFAULTS = {
   defaultMaxTurns: 10,
   callTimeout: '120s',
   retry: { attempts: 3 },
+  credentialDrainTimeout: '30s',
 } as const satisfies Required<LlmSettingsInput>;
 
 /**
@@ -41,18 +45,11 @@ export function resolveLlmSettings(input: LlmSettingsInput = {}): LlmSettings {
   if (typeof defaultModel !== 'string' || !isValidName(defaultModel)) {
     throw new ZelkovaError('invalid_input', 'The setting llm.defaultModel is not a valid model name.', { setting: 'llm.defaultModel' });
   }
-  const callTimeout = input.callTimeout ?? LLM_SETTING_DEFAULTS.callTimeout;
-  let callTimeoutMs: number;
-  try {
-    callTimeoutMs = parseDuration(callTimeout);
-  } catch (error) {
-    throw new ZelkovaError('invalid_input', `The setting llm.callTimeout is not valid: ${(error as Error).message}`, {
-      setting: 'llm.callTimeout',
-    });
-  }
-  if (callTimeoutMs < 1) {
-    throw new ZelkovaError('invalid_input', 'The setting llm.callTimeout must be longer than 0ms.', { setting: 'llm.callTimeout' });
-  }
+  const callTimeoutMs = positiveDuration('llm.callTimeout', input.callTimeout ?? LLM_SETTING_DEFAULTS.callTimeout);
+  const credentialDrainTimeoutMs = positiveDuration(
+    'llm.credentialDrainTimeout',
+    input.credentialDrainTimeout ?? LLM_SETTING_DEFAULTS.credentialDrainTimeout,
+  );
   return {
     defaultModel,
     defaultMaxOutputTokens: positiveInteger(
@@ -62,6 +59,7 @@ export function resolveLlmSettings(input: LlmSettingsInput = {}): LlmSettings {
     defaultMaxTurns: positiveInteger('llm.defaultMaxTurns', input.defaultMaxTurns ?? LLM_SETTING_DEFAULTS.defaultMaxTurns),
     callTimeoutMs,
     retry: { attempts: positiveInteger('llm.retry.attempts', input.retry?.attempts ?? LLM_SETTING_DEFAULTS.retry.attempts) },
+    credentialDrainTimeoutMs,
   };
 }
 

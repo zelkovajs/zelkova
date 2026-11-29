@@ -1,0 +1,139 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+import type { DbosApi, DbosConfigUsed, DbosRunInput } from '../../src/index.js';
+
+type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
+
+/** One DBOS workflow in the fake system database. */
+export interface SavedWorkflow {
+  workflowID: string;
+  /** The name that `registerWorkflow` got for the workflow function. */
+  name: string;
+  executorID: string;
+  status: 'PENDING' | 'SUCCESS' | 'ERROR';
+  input: DbosRunInput;
+}
+
+/**
+ * The DBOS tables of the fake. The tables stay when a process stops. So a test that
+ * starts a second process gives each `FakeDbos` the same `FakeSystemDatabase`.
+ */
+export class FakeSystemDatabase {
+  workflows = new Map<string, SavedWorkflow>();
+  /** Each step output, by `<workflow ID>/<step name>`. */
+  outputs = new Map<string, unknown>();
+}
+
+/**
+ * A fake of the static DBOS class in one process. DBOS does not run on PGlite
+ * (decision 0001), so this fake shows only that the executor calls DBOS as SPECS.md
+ * states. It records each call, and it runs each started workflow at once.
+ *
+ * The fake keeps its workflows and step outputs in a `FakeSystemDatabase`. As DBOS
+ * 5.7 does, `launch` recovers each `PENDING` workflow of its own executor ID. A
+ * recovered workflow gets each saved step output back.
+ */
+export class FakeDbos implements DbosApi {
+  config: DbosConfigUsed | undefined;
+  launched = false;
+  shutdowns = 0;
+  workflows = new Map<string, DbosWorkflow>();
+  queues: Array<{ name: string; options: { workerConcurrency: number; globalConcurrency?: number } }> = [];
+  started: Array<{ workflowID: string; queueName: string; input: DbosRunInput }> = [];
+  /** Each step that ran and saved its output. A step that returns a saved output does not appear again. */
+  steps: Array<{ workflowID: string; name: string; retriesAllowed: boolean; output: unknown }> = [];
+  sleeps: number[] = [];
+  migrated: string[] = [];
+  deleted: string[][] = [];
+  /** The ID of each workflow that `launch` recovered. */
+  recovered: string[] = [];
+  runs: Promise<void>[] = [];
+  /** The ID of the workflow that the current async context runs. Each run has its own value. */
+  private readonly current = new AsyncLocalStorage<string>();
+
+  constructor(readonly system: FakeSystemDatabase = new FakeSystemDatabase()) {}
+
+  setConfig(config: DbosConfigUsed): void {
+    this.config = config;
+  }
+  async launch(): Promise<void> {
+    this.launched = true;
+    for (const saved of this.system.workflows.values()) {
+      if (saved.status !== 'PENDING' || saved.executorID !== this.config!.executorID) continue;
+      this.recovered.push(saved.workflowID);
+      this.execute(saved);
+    }
+  }
+  async shutdown(): Promise<void> {
+    this.shutdowns += 1;
+  }
+  registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
+    if (this.launched) throw new Error('DBOS registers a workflow only before the launch.');
+    this.workflows.set(config.name, fn);
+    return fn;
+  }
+  async registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown> {
+    if (!this.launched) throw new Error('The executor registers each queue after the launch.');
+    this.queues.push({ name, options });
+    return undefined;
+  }
+  startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }) {
+    const name = [...this.workflows].find(([, registered]) => registered === fn)?.[0];
+    if (name === undefined) throw new Error('DBOS starts only a registered workflow.');
+    return async (input: DbosRunInput): Promise<unknown> => {
+      if (this.system.workflows.has(params.workflowID)) return undefined;
+      this.started.push({ ...params, input });
+      const saved: SavedWorkflow = {
+        workflowID: params.workflowID,
+        name,
+        executorID: this.config!.executorID,
+        status: 'PENDING',
+        input,
+      };
+      this.system.workflows.set(saved.workflowID, saved);
+      this.execute(saved);
+      return undefined;
+    };
+  }
+  async runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T> {
+    const workflowID = this.current.getStore();
+    if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
+    const key = `${workflowID}/${config.name}`;
+    if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
+    const output = await fn();
+    this.system.outputs.set(key, output);
+    this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
+    return output;
+  }
+  async sleep(ms: number): Promise<void> {
+    this.sleeps.push(ms);
+  }
+  async migrate(url: string): Promise<void> {
+    this.migrated.push(url);
+  }
+  async deleteWorkflows(ids: string[]): Promise<void> {
+    this.deleted.push([...ids]);
+    for (const id of ids) this.system.workflows.delete(id);
+    for (const key of [...this.system.outputs.keys()]) {
+      if (ids.some((id) => key.startsWith(`${id}/`))) this.system.outputs.delete(key);
+    }
+    this.started = this.started.filter((s) => !ids.includes(s.workflowID));
+    this.steps = this.steps.filter((s) => !ids.includes(s.workflowID));
+  }
+
+  /** Runs a saved workflow after the current call returns, as a DBOS queue does. */
+  private execute(saved: SavedWorkflow): void {
+    const fn = this.workflows.get(saved.name)!;
+    this.runs.push(
+      this.current.run(saved.workflowID, async () => {
+        await Promise.resolve();
+        try {
+          await fn(saved.input);
+          saved.status = 'SUCCESS';
+        } catch {
+          saved.status = 'ERROR';
+        }
+      }),
+    );
+  }
+}

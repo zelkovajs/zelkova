@@ -1,14 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { ZelkovaError, systemClock, toZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId, Caller, Clock, ErrorCode, Permission, Timestamp } from '@zelkovajs/contracts';
+import { ZelkovaError, standardOutput, systemClock, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { AccountId, Caller, Clock, ErrorCode, OutputLine, Permission, Timestamp } from '@zelkovajs/contracts';
 import type { RoleReader, SystemRole } from '@zelkovajs/identity';
 import type { Logger } from '@zelkovajs/logger';
 import type { SecretStore, StoreContribution } from '@zelkovajs/store';
 
 import { withAdapterSet } from './current.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { SYSTEM_PERMISSIONS, checkRoles, grantsOf, namespaceOf } from './roles.js';
 import type {
   AdapterSet,
@@ -114,7 +112,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   if (problems.length > 0) {
     throw new ZelkovaError('invalid_input', `The roles file has problems:\n- ${problems.join('\n- ')}`, { problems });
   }
-  for (const warning of warnings) writeLine(out, 'warn', warning);
+  for (const warning of warnings) writeLine(out, 'access', 'warn', warning);
 
   const roles = new Map<string, RoleDefinition>(Object.entries(options.roles));
 
@@ -122,7 +120,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   const assigned = await identity.assignedAppRoles();
   for (const [role, accounts] of assigned) {
     if (roles.has(role)) continue;
-    writeLine(out, 'warn', 'The roles file does not define an assigned role. Access management ignores the role.', {
+    writeLine(out, 'access', 'warn', 'The roles file does not define an assigned role. Access management ignores the role.', {
       role,
       accounts,
     });
@@ -147,6 +145,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         state.lastErrorAt = clock.now().toISOString();
         writeLine(
           out,
+          'access',
           'error',
           stage === 'secret'
             ? 'Access management cannot read the credential of an adapter. The adapter is unavailable.'
@@ -293,6 +292,19 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
       return withAdapterSet(set, fn);
     },
 
+    async mayAnswer(caller, rule, starter) {
+      // An approval comes from a person: a session or a user adapter. A client grant
+      // can be a model, so it cannot approve the call that it made.
+      if (rule.humanOnly === true && !isHuman(caller)) return false;
+      if ('starter' in rule) {
+        if (caller.accountId !== starter) return false;
+        return (await snapshotOf(caller.accountId)).active;
+      }
+      if (rule.excludeStarter === true && caller.accountId === starter) return false;
+      // `zelkova:runs-all` does not let an administrator answer, so only the permission of the rule counts.
+      return (await resolve(caller)).effective.has(rule.permission);
+    },
+
     async explain(caller): Promise<Explanation> {
       const resolution = await resolve(caller);
       return {
@@ -327,7 +339,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
       const results = await Promise.allSettled(open.map((state) => state.binding.close(state.instance)));
       results.forEach((result, i) => {
         if (result.status === 'rejected') {
-          writeLine(out, 'error', 'An adapter did not close.', {
+          writeLine(out, 'access', 'error', 'An adapter did not close.', {
             adapter: open[i]?.binding.adapter,
             errorCode: toZelkovaError(result.reason).code,
           });
@@ -335,6 +347,11 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
       });
     },
   };
+}
+
+/** Tells if a person sent the request: a person account through a session or a user adapter. */
+function isHuman(caller: Caller): boolean {
+  return caller.accountKind === 'person' && (caller.via.kind === 'session' || caller.via.kind === 'adapter');
 }
 
 /**

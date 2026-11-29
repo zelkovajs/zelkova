@@ -21,24 +21,22 @@ import type { QueuedRun, RunningRuntime } from '@zelkovajs/runtime';
 import { createServer } from '@zelkovajs/server';
 import type { RunningServer } from '@zelkovajs/server';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
-import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
+import type { Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will start an instance on its embedded PostgreSQL.
-// Until then, this file starts the modules on PGlite with the helpers of the store
-// and runtime tests, and the web server on a real local port.
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+// The testing module starts no web server. So this file starts the modules on PGlite
+// with the helpers of the store and runtime tests, and the web server on a real local port.
 import { testExecutor } from '../../../runtime/test/support/harness.js';
 import type { TestExecutor } from '../../../runtime/test/support/harness.js';
 import { MonthlySalesReport, Payroll, WeeklyDigest } from '../../../server/test/support/harness.js';
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+import { noCrypto } from '../../../store/test/support/harness.js';
+import { TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
 
 const packageDir = fileURLToPath(new URL('../../', import.meta.url));
-
-const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-};
 
 export interface Person {
   id: AccountId;
@@ -132,7 +130,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const logger: RunningLogger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   const identity = await createIdentity({ store, logger, settings: { publicUrl: url } });
-  const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll], { out: () => {} });
+  const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
   const access: RunningAccess = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'] }),
     declared: workflows.declared(),

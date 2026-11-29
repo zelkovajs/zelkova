@@ -1,16 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 
-import { ERROR_RULES, ZelkovaError, isErrorCode, parseDuration, toZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId, Caller, ErrorCode, RunId } from '@zelkovajs/contracts';
+import { ERROR_RULES, ZelkovaError, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '@zelkovajs/contracts';
+import type { AccountId, Caller, ErrorCode, OutputLine, RunId } from '@zelkovajs/contracts';
 import { withLogScope } from '@zelkovajs/logger';
 import type { EncContext } from '@zelkovajs/store';
 
 import type { ExecutorHost } from './executor.js';
 import type { RunHooks, ToolCaller } from './hooks.js';
 import type { InstanceLimiter } from './limiter.js';
-import { writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { WorkflowDefinition } from './registry.js';
 import { fromNonRetryable } from './workflow.js';
@@ -191,6 +189,7 @@ function retryAfterMs(details: Record<string, unknown> | undefined): number | un
 export function createRunExecution(options: RunExecutionOptions): RunExecution {
   const { host, limiter, out } = options;
   const { records, workflows, access, logger, store, clock, settings } = host;
+  const metrics = host.metrics ?? noMetrics;
   const random = options.random ?? Math.random;
   const instantiate =
     options.instantiate ??
@@ -203,7 +202,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const workflow = workflows.get(row.workflow);
     if (workflow === undefined || workflow.version !== row.workflow_version) {
       // The queue names the version, so only a bug sends a run to the wrong code.
-      writeLine(out, 'error', 'The executor got a run whose workflow version this instance does not have.', { runId });
+      writeLine(out, 'runtime', 'error', 'The executor got a run whose workflow version this instance does not have.', { runId });
       return;
     }
 
@@ -413,6 +412,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         failure.scope !== 'run' &&
         n < attempts &&
         (rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step'));
+      // The attempt runs inside the engine step, so a replay does not count the retry again.
+      if (willRetry) metrics.stepRetried(workflow.name);
       logger.write({
         kind: 'step',
         name,

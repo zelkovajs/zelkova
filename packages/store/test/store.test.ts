@@ -11,6 +11,7 @@ import {
   isConnectionError,
   migrate,
   openSystemStore,
+  checkStoreEnvironment,
   readStoreEnvironment,
   resolveStoreSettings,
   toStoreError,
@@ -18,7 +19,7 @@ import {
 } from '../src/index.js';
 import type { Database, StoreConnection } from '../src/index.js';
 import { newHarness, openMigrated } from './support/harness.js';
-import { newPglite, pgliteConnection } from './support/pglite.js';
+import { endAdvisoryLockSession, newPglite, pgliteConnection } from '../../testing/src/pglite.js';
 
 /** A connection that records each use and reaches no database. */
 function unreachableConnection(): { connection: StoreConnection; uses: string[] } {
@@ -151,13 +152,52 @@ describe('configuration', () => {
     );
   });
 
+  it('refuses a database URL that is not a PostgreSQL URL, and the message does not hold the value', () => {
+    for (const url of ['not a url', 'http://db/zelkova', 'host=db password=pw-in-dsn']) {
+      expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key })).toThrow(/ZELKOVA_DATABASE_URL/);
+    }
+    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn', ZELKOVA_MASTER_KEY: key })).not.toThrow(
+      /pw-in-dsn/,
+    );
+    expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgresql://u:p@db:5432/z', ZELKOVA_MASTER_KEY: key }).databaseUrl).toBe(
+      'postgresql://u:p@db:5432/z',
+    );
+  });
+
+  it('checks only the bootstrap variables that are set, and gives each problem', () => {
+    expect(checkStoreEnvironment({})).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: '', ZELKOVA_MASTER_KEY_PROVIDER: '' })).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova' })).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual([]);
+    const problems = checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'not a url', ZELKOVA_MASTER_KEY_PROVIDER: 'other' });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain('ZELKOVA_DATABASE_URL');
+    expect(problems[1]).toContain('not known');
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual(['The environment variable ZELKOVA_MASTER_KEY is not set.']);
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })[0]).toContain('32 bytes');
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    ]);
+  });
+
   it('applies the defaults of the store settings', () => {
-    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000 });
+    const retentionDefaults = { retentionIntervalMs: 600_000, retentionBatchSize: 1000, retentionMaxRuntimeMs: 300_000 };
+    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000, ...retentionDefaults });
     expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
       poolMax: 5,
       statementTimeoutMs: 5_000,
       secretCacheTtlMs: 60_000,
+      ...retentionDefaults,
     });
+    expect(resolveStoreSettings({ retention: { interval: '1m', batchSize: 10, maxRuntime: '30s' } })).toMatchObject({
+      retentionIntervalMs: 60_000,
+      retentionBatchSize: 10,
+      retentionMaxRuntimeMs: 30_000,
+    });
+    expect(() => resolveStoreSettings({ retention: { batchSize: 0 } })).toThrow(/store.retention.batchSize/);
+    expect(() => resolveStoreSettings({ retention: { batchSize: 1.5 } })).toThrow(/store.retention.batchSize/);
+    expect(() => resolveStoreSettings({ retention: { interval: '0s' } })).toThrow(/store.retention.interval/);
+    expect(() => resolveStoreSettings({ retention: { maxRuntime: 'soon' as never } })).toThrow(/store.retention.maxRuntime/);
     expect(() => resolveStoreSettings({ pool: { max: 1 } })).toThrow(/store.pool.max/);
     expect(() => resolveStoreSettings({ statementTimeout: '5x' as never })).toThrow(/store.statementTimeout/);
   });
@@ -190,6 +230,34 @@ describe('a held advisory lock', () => {
       expect(next).not.toBeNull();
       await next!.release();
       await other!.release();
+    } finally {
+      await first.destroy();
+      await second.destroy();
+      await pg.close();
+    }
+  });
+});
+
+describe('a lost advisory lock', () => {
+  it('reports the loss after the server ends the session of the lock', async () => {
+    const pg = await newPglite();
+    const first = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    const second = new Kysely<Database>({ dialect: pgliteConnection(pg).createDialect() });
+    try {
+      const held = await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1');
+      expect(await held!.check()).toBe(true);
+      expect(endAdvisoryLockSession(pg, advisoryLockKey('zelkova.instance.worker-1'))).toBe(true);
+      expect(await held!.check()).toBe(false);
+      expect(await held!.check()).toBe(false);
+
+      // PostgreSQL released the lock, so a different session can take it.
+      const next = await tryHoldAdvisoryLock(second, 'zelkova.instance.worker-1');
+      expect(next).not.toBeNull();
+      // The release of the lost lock does not touch the lock of the other session.
+      await held!.release();
+      expect(await tryHoldAdvisoryLock(first, 'zelkova.instance.worker-1')).toBeNull();
+      expect(await next!.check()).toBe(true);
+      await next!.release();
     } finally {
       await first.destroy();
       await second.destroy();

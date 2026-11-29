@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { isValidName, parseDuration } from '@zelkovajs/contracts';
+import { isSecretName, parseDuration } from '@zelkovajs/contracts';
 import { resolveIdentitySettings } from '@zelkovajs/identity';
 import { resolveLlmSettings } from '@zelkovajs/llm';
 import { resolveLogSettings } from '@zelkovajs/logger';
@@ -193,7 +193,7 @@ function secretProblems(value: unknown, path: string): string[] {
     }
     const words = key.split(/(?=[A-Z])|[_-]/).filter((w) => w !== '');
     const last = words[words.length - 1]?.toLowerCase() ?? '';
-    if (SECRET_WORDS.has(last) && !(typeof item === 'string' && isValidName(item))) {
+    if (SECRET_WORDS.has(last) && !(typeof item === 'string' && isSecretName(item))) {
       problems.push(
         `The setting ${full} holds a value that is not a secret name. Configuration never holds a secret. ` +
           'Put the secret in the secret store, and give its name here.',
@@ -203,8 +203,8 @@ function secretProblems(value: unknown, path: string): string[] {
   return problems;
 }
 
-/** Each dotted path to a value that is not a plain object. */
-function leafPaths(value: Record<string, unknown>, prefix = ''): string[] {
+/** Each dotted path to a value that is not a plain object. An array is one value. */
+export function leafPaths(value: Record<string, unknown>, prefix = ''): string[] {
   const paths: string[] = [];
   for (const [key, item] of Object.entries(value)) {
     const path = prefix === '' ? key : `${prefix}.${key}`;
@@ -258,6 +258,11 @@ export function envName(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 }
 
+/** The `ZELKOVA__` variable of a setting: `runtime.maxRunning` becomes `ZELKOVA__RUNTIME__MAX_RUNNING`. */
+export function variableOf(path: string): string {
+  return ENV_PREFIX + path.split('.').map(envName).join('__');
+}
+
 /** `MAX_RUNNING` becomes `maxRunning`. */
 function camelName(segment: string): string {
   return segment.toLowerCase().replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
@@ -271,9 +276,8 @@ function camelName(segment: string): string {
 function envPath(variable: string, fileValues: Record<string, unknown>): string | null {
   const segments = variable.slice(ENV_PREFIX.length).split('__');
   if (segments.some((s) => s === '')) return null;
-  const variableName = segments.join('__');
   for (const path of SETTING_KINDS.keys()) {
-    if (path.split('.').map(envName).join('__') === variableName) return path;
+    if (variableOf(path) === variable) return path;
   }
   if (segments[0] !== 'APP' || segments.length < 2) return null;
   const parts = ['app'];

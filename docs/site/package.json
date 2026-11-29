@@ -1,0 +1,18 @@
+{
+  "name": "zelkova-docs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The documentation website of Zelkova, built with VitePress.",
+  "type": "module",
+  "scripts": {
+    "reference": "node scripts/generate-reference.ts",
+    "docs:dev": "pnpm run reference && vitepress dev",
+    "docs:build": "pnpm run reference && vitepress build",
+    "docs:preview": "vitepress preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4",
+    "vite": "8.3.8"
+  }
+}

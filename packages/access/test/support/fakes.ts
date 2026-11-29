@@ -9,6 +9,8 @@ import type { AccessOptions, ConnectionBinding, DeclaredPermissions, RunningAcce
 const ids = createIdGenerator(systemClock);
 export const BOB: AccountId = ids('acc');
 export const ALICE: AccountId = ids('acc');
+export const CAROL: AccountId = ids('acc');
+export const DAVE: AccountId = ids('acc');
 const GRANT = ids('grant');
 
 interface FakeAccount {

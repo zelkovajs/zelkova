@@ -6,11 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError, hasIdPrefix } from '@zelkovajs/contracts';
 import type { AccountId } from '@zelkovajs/contracts';
-import { migrate } from '@zelkovajs/store';
+import { migrate, runRetention } from '@zelkovajs/store';
+import type { RetentionResult } from '@zelkovajs/store';
 
 import { betterAuthOptions } from '../src/engine/better-auth.js';
 import { createSignInLimit } from '../src/sign-in-limit.js';
-import { AUTH_SECRET, OWNER_INVITATION_TTL_MS, SIGN_IN_LOCK_MS } from '../src/index.js';
+import { AUTH_SECRET, OWNER_INVITATION_TTL_MS, SIGN_IN_LOCK_MS, identityContribution } from '../src/index.js';
 import { PUBLIC_URL, cookiesOf, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness } from './support/harness.js';
 
@@ -219,8 +220,8 @@ describe('createOwner', () => {
     const second = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice', appRoles: ['approver', 'sales-analyst'] });
     expect(second.account.appRoles).toEqual(['approver', 'sales-analyst']);
     expect(await rows(h, 'select role, assigned_by from role_assignments order by role')).toEqual([
-      { role: 'approver', assigned_by: first.account.id },
-      { role: 'sales-analyst', assigned_by: first.account.id },
+      { role: 'approver', assigned_by: null },
+      { role: 'sales-analyst', assigned_by: null },
     ]);
     const entries = await rows(h, "select meta from logs where kind = 'admin' and meta->>'action' = 'account.create-owner'");
     expect(entries.map((e) => e.meta['roles']).sort()).toEqual(['approver,sales-analyst', 'sales-analyst']);
@@ -667,5 +668,87 @@ describe('httpHandler', () => {
     const session = await send(h.identity, 'GET', '/auth/get-session', { cookie });
     expect(session.status).toBe(200);
     expect(await sql`select name from auth_users`.execute(h.store.db)).toMatchObject({ rows: [{ name: 'Alice' }] });
+  });
+});
+
+describe('retention', () => {
+  /** Runs the retention job once with identity as its only contribution, at the time `now`. */
+  async function retain(h: IdentityHarness, now: Date): Promise<RetentionResult> {
+    return runRetention({
+      db: h.store.db,
+      contributions: [identityContribution],
+      batchSize: 1_000,
+      maxRuntimeMs: 60_000,
+      clock: { ...stepClock(now), now: () => now },
+      out: () => {},
+    });
+  }
+
+  it('deletes an unused invitation 30 days after its expiry, and keeps it 29 days after', async () => {
+    const h = await open();
+    await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+    const [invitation] = await rows(h, 'select id, expires_at, purge_after from invitations');
+    const expiresAt: Date = invitation.expires_at;
+    expect(invitation.purge_after.getTime()).toBe(expiresAt.getTime() + 30 * DAY_MS);
+
+    const kept = await retain(h, new Date(expiresAt.getTime() + 29 * DAY_MS));
+    expect(kept.targets.find((t) => t.table === 'invitations')).toMatchObject({ deleted: 0, end: 'done' });
+    expect(await rows(h, 'select id from invitations')).toHaveLength(1);
+
+    const deleted = await retain(h, new Date(expiresAt.getTime() + 30 * DAY_MS + 60_000));
+    expect(deleted.targets.find((t) => t.table === 'invitations')).toMatchObject({ deleted: 1, end: 'done' });
+    expect(await rows(h, 'select id from invitations')).toHaveLength(0);
+    // The job never deletes an account.
+    expect(await rows(h, 'select id from accounts')).toHaveLength(1);
+  });
+
+  it('keeps a used invitation', async () => {
+    const h = await open();
+    await activeAlice(h);
+    const [invitation] = await rows(h, 'select used_at, purge_after from invitations');
+    expect(invitation.used_at).not.toBeNull();
+    expect(invitation.purge_after).toBeNull();
+
+    await retain(h, new Date(Date.now() + 365 * DAY_MS));
+    expect(await rows(h, 'select id from invitations')).toHaveLength(1);
+  });
+
+  it('deletes an expired session and an expired verification, and keeps a session that has not expired', async () => {
+    const h = await open();
+    const { cookie } = await activeAlice(h);
+    const [live] = await rows(h, 'select id, user_id, expires_at, purge_after from auth_sessions');
+    expect(live.purge_after.getTime()).toBe(live.expires_at.getTime());
+    const past = new Date(Date.now() - DAY_MS);
+    const future = new Date(Date.now() + DAY_MS);
+    await h.pg.query(
+      `insert into auth_sessions (id, expires_at, token, updated_at, user_id) values ('ses_old', $1, 'old-token', $1, $2)`,
+      [past, live.user_id],
+    );
+    await h.pg.query(
+      `insert into auth_verifications (id, identifier, value, expires_at) values ('ver_old', 'a', 'x', $1), ('ver_new', 'b', 'y', $2)`,
+      [past, future],
+    );
+
+    const result = await retain(h, new Date());
+    expect(result.ran).toBe(true);
+    expect(result.targets).toEqual([
+      { module: 'identity', table: 'invitations', batches: 0, deleted: 0, end: 'done' },
+      { module: 'identity', table: 'auth_sessions', batches: 1, deleted: 1, end: 'done' },
+      { module: 'identity', table: 'auth_verifications', batches: 1, deleted: 1, end: 'done' },
+    ]);
+    expect((await rows(h, 'select id from auth_sessions')).map((r) => r.id)).toEqual([live.id]);
+    expect((await rows(h, 'select id from auth_verifications')).map((r) => r.id)).toEqual(['ver_new']);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+  });
+
+  it('moves purge_after with expires_at when Better Auth extends a session', async () => {
+    const clock = stepClock(new Date(Date.now() - 30 * DAY_MS));
+    const h = await open({ clock });
+    const { cookie } = await activeAlice(h);
+    clock.advance(DAY_MS + 60_000);
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
+    const [row] = await rows(h, 'select expires_at, purge_after from auth_sessions');
+    expect(row.expires_at.getTime()).toBe(clock.now().getTime() + 7 * DAY_MS);
+    expect(row.purge_after.getTime()).toBe(row.expires_at.getTime());
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/contracts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The types and rules that every Zelkova module shares.",
   "license": "Apache-2.0",
   "repository": {
@@ -54,6 +54,10 @@
     "./log": {
       "types": "./dist/log.d.ts",
       "default": "./dist/log.js"
+    },
+    "./output": {
+      "types": "./dist/output.d.ts",
+      "default": "./dist/output.js"
     }
   },
   "scripts": {

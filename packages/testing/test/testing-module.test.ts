@@ -229,6 +229,63 @@ describe('the parts of the testing module', () => {
     expect(done.error?.code).toBe('timeout');
   });
 
+  it('fails start within a few seconds when a step waits on a promise outside Zelkova', async () => {
+    let runId: RunId | undefined;
+    @Workflow({ name: 'outside', description: 'Waits on a promise that never resolves.', input: z.object({}), version: 1, permissions: [] })
+    class Outside {
+      async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+        runId = ctx.runId;
+        await ctx.step('first', async () => 1);
+        return ctx.step('call-the-network', () => new Promise(() => {}));
+      }
+    }
+    const t = await testing({ workflows: [Outside] });
+    const began = performance.now();
+    const error = await t.start('outside', {}).catch((e: unknown) => e);
+    const waited = performance.now() - began;
+    expect(error).toBeInstanceOf(ZelkovaError);
+    expect((error as ZelkovaError).message).toContain('"call-the-network"');
+    expect((error as ZelkovaError).message).not.toContain('"first"');
+    expect((error as ZelkovaError).message).toContain(runId!);
+    expect((error as ZelkovaError).details).toEqual({ runs: [{ runId, steps: ['call-the-network'] }] });
+    // The default limit is 2 seconds, shorter than the default test timeout of Vitest.
+    expect(waited).toBeGreaterThanOrEqual(1900);
+    expect(waited).toBeLessThan(4500);
+  });
+
+  it('names no step when the workflow code waits outside a step, drives other runs after a stall, and closes', async () => {
+    @Workflow({ name: 'outside-step', description: 'Waits outside a step.', input: z.object({}), version: 1, permissions: [] })
+    class OutsideStep {
+      async run(): Promise<unknown> {
+        await new Promise<never>(() => {});
+        return null;
+      }
+    }
+    @Workflow({ name: 'quick', description: 'Ends at once.', input: z.object({}), version: 1, permissions: [] })
+    class Quick {
+      async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+        return ctx.step('done', async () => 'ok');
+      }
+    }
+    const t = await testing({ workflows: [OutsideStep, Quick], stallTimeout: '200ms' });
+    await expect(t.start('outside-step', {})).rejects.toThrow(/outside a step made no progress for 200 ms/);
+    // The stalled run does not block the drive of a new run.
+    const quick = await t.start('quick', {});
+    expect(quick.status).toBe('succeeded');
+    expect(quick.result).toBe('ok');
+
+    // Issue 129: the run never ends, and close still returns after stallTimeout.
+    const before = Date.now();
+    await t.close();
+    expect(Date.now() - before).toBeLessThan(2000);
+  });
+
+  it('refuses a stallTimeout that is not a duration', async () => {
+    await expect(createTestingModule({ workflows: [MonthlySalesReport], tools: [], stallTimeout: 'soon' as never })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+  });
+
   it('gives a test caller exactly its permissions, through any via', async () => {
     const t = await testing({
       workflows: [MonthlySalesReport],

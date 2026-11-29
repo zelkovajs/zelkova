@@ -1,0 +1,200 @@
+# Deploy an instance
+
+This guide puts a Zelkova project on a server. An instance is one process of the
+project. Two or more instances can use the same database. Run each command in the
+directory of the project.
+
+::: warning
+This version has one master key provider, `env`. That provider does not start when
+`NODE_ENV` is `production`. So this version supports a trial deployment, not a
+production deployment. [The master key](./master-key.md) explains the rule.
+:::
+
+## What you need
+
+- Node.js 24 or later.
+- A PostgreSQL 16 server or later, with a database for the instance.
+- A master key: 32 random bytes in Base64. [The master key](./master-key.md) shows
+  how to make one.
+
+Give the instance a direct connection to PostgreSQL. A transaction-mode pooler, such
+as the pooled endpoint of a hosted service, does not work. The instance needs the
+notifications and the session advisory locks of PostgreSQL.
+
+## 1. Build the application
+
+`zelkova start` runs the built entry file. It does not compile TypeScript. The
+project has no build script, so compile it with `tsc`:
+
+```sh
+npx tsc -p tsconfig.json --noEmit false --outDir dist
+```
+
+The `tsconfig.json` of the project includes `src/`, `test/` and the configuration
+files. So `tsc` writes the entry file to `dist/src/main.js`.
+
+`tsc` keeps the decorator metadata, because `tsconfig.json` turns on
+`experimentalDecorators` and `emitDecoratorMetadata`. Do not build with a tool on
+esbuild, such as tsx. esbuild drops the decorator metadata, and the instance then
+cannot start.
+
+Check the build. The command reads the built entry file, and it needs no database:
+
+```sh
+npx zelkova check --entry dist/src/main.js
+```
+
+The `zelkova` command comes from `@zelkovajs/cli`, a dev dependency of the project.
+So keep the dev dependencies on the server.
+
+## 2. Set the environment
+
+Each instance needs these variables:
+
+```sh
+export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
+export ZELKOVA_MASTER_KEY=<the master key>
+export ZELKOVA_CONFIG=zelkova.deploy.config.ts
+```
+
+`ZELKOVA_CONFIG` is optional. It names the configuration file of the server. This is
+the file of the example project:
+
+<<< ../../../examples/monthly-sales-report/zelkova.deploy.config.ts
+
+Each instance has an instance ID. The default ID is the host name and 8 hex
+characters from the project root. If two instances run on one host from one
+directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the
+exit code 2 when a different instance holds its ID.
+
+[Environment variables](../reference/configuration.md#environment-variables) in the
+reference lists each variable.
+
+## 3. Apply the migrations
+
+Apply the migrations before you start a new version:
+
+```sh
+npx zelkova migrate
+```
+
+The command prints each migration that it applied. If no migration is pending, it
+prints `The database has no pending migrations.` The command needs
+`ZELKOVA_DATABASE_URL` and the master key settings.
+
+- `npx zelkova migrate --status` lists the applied and the pending migrations. It
+  changes nothing.
+- The command holds a lock while it runs. So a second `zelkova migrate` waits for
+  the first one.
+- If a migration is pending, an instance does not start. It stops at step 4 of the
+  startup.
+
+[`zelkova migrate`](../reference/cli.md#zelkova-migrate) in the reference lists its
+options.
+
+## 4. Start the instance
+
+```sh
+npx zelkova start --entry dist/src/main.js
+```
+
+Without `--entry`, the command reads the `main` field of `package.json`. If that field
+does not exist, it reads `dist/main.js`. So you can set `"main": "dist/src/main.js"`
+in `package.json`, and then run `npx zelkova start`.
+
+The instance writes its log lines to standard output as JSON. If the startup fails,
+the process exits:
+
+| Exit code | Cause |
+| --- | --- |
+| `2` | The configuration, the application or a bootstrap variable is not valid. A different instance holds the instance ID. |
+| `1` | A later step of the startup failed, for example the connection to PostgreSQL. |
+
+[Exit codes](../reference/cli.md#exit-codes) in the reference lists the codes of each
+command.
+
+## 5. The health endpoints
+
+The instance answers two endpoints. Neither endpoint needs a sign-in:
+
+| Endpoint | Answers `200` when | Use |
+| --- | --- | --- |
+| `GET /healthz` | the process runs | the liveness check of your platform |
+| `GET /readyz` | the database is healthy, no migration is pending, and the instance does not stop | the readiness check of your load balancer |
+
+The server starts at the last step of the startup. So `/readyz` answers `200` only
+after the startup completes. If a check fails, it answers `503`. The body names each
+check:
+
+```json
+{ "status": "ready", "checks": { "store": "ok", "migrations": "ok" } }
+```
+
+## 6. Stop the instance
+
+Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
+
+1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
+2. The server waits for the open requests. After `server.shutdownGrace` (default
+   `30s`), it closes each connection that is still open.
+3. The other modules of the instance stop, in the reverse order of the startup.
+
+`app.shutdownTimeout` (default `45s`) limits the whole shutdown. The process exits
+with the code 0. If the shutdown fails or takes longer than the limit, the code is 1.
+A second signal ends the process at once, with the code 1.
+
+Give the process more time than `app.shutdownTimeout` before your platform sends
+`SIGKILL`.
+
+## 7. Export the metrics
+
+The instance exports OpenTelemetry metrics through OTLP over HTTP. Set
+`telemetry.otlpEndpoint` to the base URL of your collector, as the file above does.
+The instance then sends the metrics to `<otlpEndpoint>/v1/metrics` each
+`telemetry.interval` (default `30s`). Without `telemetry.otlpEndpoint`, the instance
+exports nothing.
+
+| Metric | What it counts |
+| --- | --- |
+| `zelkova.runs` | the runs that are queued, running and waiting |
+| `zelkova.runs.finished` | the finished runs, by outcome |
+| `zelkova.queue.oldest_seconds` | the age of the oldest queued run |
+| `zelkova.steps.retries` | the step retries, by workflow |
+| `zelkova.model.cost_usd` and `zelkova.model.tokens` | the model spend and the tokens, by model |
+| `zelkova.adapters.available` | 1 or 0 for each data, storage and model adapter |
+| `zelkova.logs.dropped` | the log entries that the logger dropped from a full buffer |
+| `zelkova.http.requests` | the requests and their durations, by method, route pattern and status |
+
+The labels of a metric never hold an account ID, a run ID or the data of your
+organization. This version exports no traces.
+
+### Collector headers
+
+A collector can need a header, such as an auth token. A header can hold a secret, so
+no setting holds it. Give the headers in the environment:
+
+```sh
+export OTEL_EXPORTER_OTLP_HEADERS='authorization=Bearer%20<token>'
+```
+
+- Write each header as `name=value`. Put a comma between two headers.
+- The exporter decodes each value as a URL component. So write a space as `%20`.
+- `OTEL_EXPORTER_OTLP_METRICS_HEADERS` gives the headers of the metrics only. If
+  both variables set one header, this variable wins.
+
+The exporter reads the two variables once, at startup. `zelkova config` prints
+`<secret>` in place of their values.
+
+## Upgrade to a new version
+
+The migrations of a version stay compatible with the version before it. So the old
+instances can run on the new schema for a short time. Upgrade in this order:
+
+1. Build the new version.
+2. Run `npx zelkova migrate` once.
+3. Restart the instances one at a time with the new build.
+
+## Next steps
+
+- [Configuration](./configuration.md) explains each layer of the configuration.
+- [The master key](./master-key.md) explains the master key and its rotation.

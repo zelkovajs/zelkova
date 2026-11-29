@@ -78,7 +78,7 @@ The create-owner logic makes an invited account with the system role "owner". It
 - It works only while no active owner exists.
 - An advisory lock lets only one of two parallel commands create the owner.
 - If an invited account already has the email, the logic makes that account the owner and replaces its open invitations. So a second attempt after an expired invitation works.
-- It can also give the owner application roles. It writes them in the same transaction as the account, and the owner's own ID goes in as the assigner, because no account acts.
+- It can also give the owner application roles. It writes them in the same transaction as the account, and the assigner is null, because the system assigns them and no account acts. A null assigner always means the system.
 
 The `accounts create-owner` command of the [application](../application/README.md) calls this logic. The command checks each role name against the roles file first.
 
@@ -119,6 +119,26 @@ If an email has 10 failed sign-ins within 15 minutes, identity refuses each sign
 ### The sign-in secret
 
 The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.
+
+### Retention
+
+Identity gives three retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+
+| Table | Purge time | Deleted |
+| --- | --- | --- |
+| Invitations | 30 days after the expiry, only if nobody used the invitation | An unused invitation, 30 days after it expires |
+| Library sessions | The expiry | An expired session, at once |
+| Library verifications | The expiry | An expired verification, at once |
+
+```mermaid
+flowchart LR
+    write["identity or the library writes a row"] --> pg["the database computes the purge time"]
+    pg --> job["the retention job deletes the row after its purge time"]
+```
+
+The library writes its own tables, so neither identity nor the library sets the purge time. When the library extends a session, the purge time moves with the expiry. A used invitation has no purge time, so it stays. The job never deletes an account, because runs and logs refer to accounts.
+
+SPECS.md also names link challenges, revoked grants, revoked service credentials and revoked adapter registrations. These have no tables yet, so they have no target.
 
 ## Conclusion
 

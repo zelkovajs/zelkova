@@ -1,0 +1,97 @@
+import { z } from 'zod';
+
+import {
+  DataContext,
+  DataSource,
+  DatabaseAdapter,
+  Injectable,
+  Operation,
+  Workflow,
+  ZelkovaModule,
+  configureAdapter,
+  defineRoles,
+  fromOperation,
+} from '@zelkovajs/core';
+import type { AdapterOperation, DataAdapter, DataAdapterClient } from '@zelkovajs/core';
+
+// The application modules of the `zelkova check` tests. An entry file in a temporary
+// project imports this file, as the entry file of a real application imports its module.
+
+@DatabaseAdapter({ kind: 'check-fake' })
+class FakeDatabase implements DataAdapter {
+  operations(): Record<string, AdapterOperation> {
+    return { salesByMonth: { input: z.object({ month: z.string() }), effect: 'read' } };
+  }
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async execute(): Promise<unknown> {
+    return null;
+  }
+}
+
+@DataContext('crm')
+class CrmContext {
+  constructor(@DataSource('crm-db') private readonly db: DataAdapterClient) {}
+
+  @Operation({ input: z.object({ month: z.string() }), permissions: ['crm:read'] })
+  salesByMonth(input: { month: string }) {
+    return this.db.execute('salesByMonth', input);
+  }
+}
+
+const tools = [fromOperation('crm.salesByMonth', { name: 'sales_by_month', description: 'Sales for one month' })];
+const adapters = { 'crm-db': configureAdapter(FakeDatabase, {}) };
+
+@Injectable()
+class Labels {
+  label(): string {
+    return 'report';
+  }
+}
+
+@Workflow({ name: 'report', description: 'Drafts a report.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class Report {
+  constructor(readonly labels: Labels) {}
+  async run(): Promise<unknown> {
+    return this.labels.label();
+  }
+}
+
+/** An application with no problem. */
+@ZelkovaModule({
+  workflows: [Report],
+  tools,
+  roles: defineRoles({ analyst: ['reports:run', 'crm:read'] }),
+  contexts: [CrmContext],
+  adapters,
+  providers: [Labels],
+})
+export class GoodModule {}
+
+/** Acceptance test 3: a misspelt permission in a role, and a tool listed twice. */
+@ZelkovaModule({
+  workflows: [Report],
+  tools: [...tools, ...tools],
+  roles: { analyst: ['reports:run', 'crm:raed'] },
+  contexts: [CrmContext],
+  adapters,
+  providers: [Labels],
+})
+export class BrokenModule {}
+
+/**
+ * Acceptance test 11. A bundler built on esbuild calls each decorator as a function and
+ * records no constructor parameter types. This class does the same, so SWC adds no metadata.
+ */
+class BundledReport {
+  constructor(readonly labels: Labels) {}
+  async run(): Promise<unknown> {
+    return this.labels.label();
+  }
+}
+Workflow({ name: 'bundled-report', description: 'Drafts a report.', input: z.object({}), version: 1, permissions: ['reports:run'] })(
+  BundledReport,
+);
+
+@ZelkovaModule({ workflows: [BundledReport], roles: defineRoles({ analyst: ['reports:run'] }), providers: [Labels] })
+export class BundledModule {}

@@ -18,6 +18,7 @@ flowchart LR
         perms["Permissions"]
         errors["Error codes and rules"]
         log["Log entry"]
+        output["Operational output line"]
     end
     store["System store"] --> contracts
     logger["Logger"] --> contracts
@@ -35,7 +36,7 @@ The core contracts are the shared vocabulary of Zelkova. They define the IDs, th
 
 Many parts of the core must agree on the same facts. The router, the executor and the web server must give the same HTTP status and the same retry rule to one error. The logger and the runtime must agree on the shape of a log entry. The contracts hold each of these facts in one place.
 
-The contracts hold almost no behavior. They hold types, patterns and small helper functions. So a change to a contract is a change to every part of the core.
+The contracts hold almost no behavior. They hold types, patterns and small helper functions, such as the writer of an operational output line. So a change to a contract is a change to every part of the core.
 
 ## Related Work
 
@@ -59,10 +60,13 @@ Each ID has a short prefix, an underscore and a ULID. The prefix shows the kind 
 
 IDs are opaque. Only one check reads an ID: the check of its prefix and of its ULID form. The ID generator takes its time from the clock.
 
+One account ID is fixed: `MIGRATE_ACTOR`. `zelkova migrate` records it as the actor of its changes, because no account exists at the first migrate. Identity and the runtime both use it.
+
 ### Names, durations and the clock
 
 - **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
-- **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value.
+- **Secret names.** A stored secret has a name of one or more such parts, with a dot between them, for example `connection.crm-db`. The configuration check uses `isSecretName` for these names.
+- **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value. The logger, the runtime, the LLM provider and the web server share one check, `positiveDuration`. It refuses a duration of 0ms, and its error names the setting.
 - **Clock.** No part of the core reads the system time directly. Each part takes a clock, so a test can control the time.
 
 ### The caller and the internal request
@@ -119,6 +123,17 @@ An error has a message and optional details. The message can hold organization d
 ### The log entry
 
 A log entry has a kind, an outcome and optional IDs of the request, the run and the account. The kinds cover requests, run status changes, steps, tool calls, model calls, waits, access denials, administrative changes and conflicts. Safe metadata goes into a plain field. Organization data goes into a separate data field, and the logger encrypts it.
+
+### The operational output line
+
+A package writes an operational message to standard output as one JSON line. Examples are a warning about a lost connection and the message "Zelkova started.". Each package calls the same `writeLine` helper, and gives its own module name.
+
+```
+{"level":"warn","module":"store","msg":"The secret listener cannot connect. The store tries again."}
+ └─ info, warn or error  └─ package     └─ message, then the safe fields
+```
+
+The line has the level, the module name and the message, in this order. The safe fields follow. A field of the same name replaces the module name: the application names the module that failed to stop this way. A test gives its own `OutputLine` function and reads the lines.
 
 ## Conclusion
 

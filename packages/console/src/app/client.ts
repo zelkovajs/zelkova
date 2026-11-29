@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { Me, RunPage, RunView, StartableWorkflow } from './api.js';
+import type { Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -65,9 +65,13 @@ export function recentRunsQuery(limit: number) {
   });
 }
 
-export function runPath(id: string, waitSeconds?: number): string {
+/** With `waitSeconds`, the path long-polls. With `status` as well, the poll ends when the status differs from it. */
+export function runPath(id: string, waitSeconds?: number, status?: RunStatus): string {
   const base = `/v1/runs/${encodeURIComponent(id)}`;
-  return waitSeconds === undefined ? base : `${base}?wait=${waitSeconds}`;
+  if (waitSeconds === undefined) return base;
+  const query = new URLSearchParams({ wait: String(waitSeconds) });
+  if (status !== undefined) query.set('status', status);
+  return `${base}?${query.toString()}`;
 }
 
 export function runQuery(id: string) {

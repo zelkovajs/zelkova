@@ -531,6 +531,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 
 - *Data keys.* Every 30 days, the first instance to notice creates a new data key, wraps it with the master key, and retires the old one in the same transaction. Other instances load the new key when a write first needs it.
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
+  The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
 
 **Secrets.**
 
@@ -913,7 +914,7 @@ create unique index accounts_service_name on accounts (service_name) where servi
 create table role_assignments (                    -- application roles only; the system role is a column
   account_id   text not null references accounts(id),
   role         text not null,
-  assigned_by  text not null references accounts(id),
+  assigned_by  text references accounts(id),      -- null when the system assigns the role
   assigned_at  timestamptz not null default now(),
   primary key (account_id, role)
 );
@@ -1014,7 +1015,7 @@ Better Auth protects its own sensitive columns: passwords are hashed, and two-fa
 
 **First owner.** `zelkova accounts create-owner --email <email> --name <name>` creates an invited account with the system role `owner` and prints an invitation URL valid for 24 hours. It works only while no active owner exists, so it doubles as the recovery path; it needs database access, which already means full trust.
 
-Each `--role <name>` also gives the owner an application role; the option can occur more than once. The command reads the roles file through the application's built entry file, as `zelkova start` does (`--entry`, else `main` in package.json, else `dist/main.js`), and the application does not start. If `--entry` is not given and the built entry file does not exist, the command compiles `src` as `zelkova dev` does, into a temporary directory in `.zelkova`, and reads `src/main.ts` from there. If the roles file does not declare a name, the command stops with exit code 2, names the role, and creates no account. Otherwise the command assigns the roles in the same transaction as the account. No account acts, so `assigned_by` holds the owner's own ID, and the `account.create-owner` admin entry lists the roles.
+Each `--role <name>` also gives the owner an application role; the option can occur more than once. The command reads the roles file through the application's built entry file, as `zelkova start` does (`--entry`, else `main` in package.json, else `dist/main.js`), and the application does not start. If `--entry` is not given and the built entry file does not exist, the command compiles `src` as `zelkova dev` does, into a temporary directory in `.zelkova`, and reads `src/main.ts` from there. If the roles file does not declare a name, the command stops with exit code 2, names the role, and creates no account. Otherwise the command assigns the roles in the same transaction as the account. No account acts, so `assigned_by` is null, which means the system, and the `account.create-owner` admin entry lists the roles.
 
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
@@ -1435,8 +1436,10 @@ export interface Runs {
   /** For the console's System page; needs zelkova:runs-all. */
   stats(caller: Caller): Promise<{ byStatus: Record<RunStatus, number>; oldestQueuedSeconds: number | null;
                                    instances: Array<{ id: string; host: string; version: string; startedAt: Timestamp; lastSeenAt: Timestamp; running: number }> }>;
-  /** Resolves when the run is waiting or finished, or after `ms`; for MCP quick runs. */
-  settle(caller: Caller, id: RunId, ms: number): Promise<RunView>;
+  /** Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP quick runs.
+   *  With `known`, the status that the client knows, resolves when the status differs from it,
+   *  when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`. */
+  settle(caller: Caller, id: RunId, ms: number, known?: RunStatus): Promise<RunView>;
   /** Called after every committed status change, on every instance; for chat relays and MCP. */
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }
@@ -1573,6 +1576,8 @@ When identity emits `account.suspended`, the runtime cancels that account's unfi
 
 Two instances must not run with the same ID at the same moment. Otherwise the second instance recovers the runs of the first at launch, and those runs execute on both. So at startup step 4, each instance takes the session advisory lock `zelkova.instance.<instance id>` with `pg_try_advisory_lock`. The lock holds one connection of the pool while the instance runs, and the instance releases it at shutdown, before the store closes. If a different session holds the lock, startup stops with exit code 2 and names the ID and `ZELKOVA_INSTANCE_ID`. Two processes of one project on one host, for example `zelkova dev` and `zelkova start`, get the same default ID, so the second one stops. To run both, give each instance its own `ZELKOVA_INSTANCE_ID`, for example a Kubernetes StatefulSet pod name. A container gets a new host name when it is made again, so a container deployment also sets `ZELKOVA_INSTANCE_ID`. Without it, a new container recovers the runs of the old one only through the sweeper.
 
+PostgreSQL releases a session lock when its connection ends, for example after a network cut or a server restart. So every 10 seconds, the default of `runtime.heartbeat`, the instance runs a query on the connection of the lock. Only the end of the session or an unlock releases the lock, so a live connection still holds it. If the query fails, the instance logs a warning and takes the lock again with `pg_try_advisory_lock` on a new connection. If the store is not reachable, it tries again at the next check. If a different session holds the lock, the instance logs an error that names the ID and `ZELKOVA_INSTANCE_ID`, stops, and exits with code 1. Between the loss and the next check, a second instance with the same ID can start; the check then stops the first one.
+
 A slow instance can be judged lost while it is still working, and its run then executes on two instances for a time. Saved step results keep the two from doing finished work twice, guarded status updates let only one of them move the run forward, and `run_unsafe_calls` stops a never-repeat tool from running twice. A repeat-safe step may run twice, which at-least-once already allows.
 
 **Sweeper.** Every `runtime.sweepInterval`, every instance does the following. Each action is idempotent, so several instances doing it at once is harmless:
@@ -1592,6 +1597,8 @@ A slow instance can be judged lost while it is still working, and its run then e
 **Steps of a run.** `runs.steps` asks DBOS for the workflow's steps, groups the attempts `<name>#<n>` under each step name, and decrypts results. Bookkeeping steps the wrapper adds, such as status changes, are left out.
 
 **Settling.** `runs.settle` returns once the run is `waiting` or finished, or after `ms`, whichever comes first. It listens on `zelkova_runs_changed` and also re-reads the run every second, in case a notification is missed. The MCP server uses it for quick runs.
+
+With `known`, `runs.settle` returns once the status of the run differs from `known`, or the run is finished, or after `ms`. So it also returns when a queued run starts. The client sends the status that it read last. If the status changed before `settle` reads the run, `settle` returns at once, and the client does not miss the change. A `known` that is not a run status is `invalid_input`. The web server uses `known` for `GET /v1/runs/{id}?status=`.
 
 ### 5. Errors and edge cases
 
@@ -1679,6 +1686,10 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 33 | A `running` run whose DBOS workflow has ended in `ERROR` | The sweeper runs | The run is `failed` with `internal` |
 | 34 | An expired run | The retention job deletes it | Its DBOS workflow and saved steps are gone too |
 | 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
+| 36 | An instance with `ZELKOVA_INSTANCE_ID=worker-1` whose lock connection the server ended | The next check of the lock runs | The instance holds the lock again, and a second instance with the ID stops at step 4 |
+| 37 | Test 36, but a second instance with the ID started before the check | The next check of the lock runs | The first instance logs an error that names `worker-1` and stops; the second keeps its lock |
+| 38 | A queued run | `settle(caller, id, 10_000, 'queued')` is called, and the run starts after 300 ms | It resolves soon after the start with status `running` |
+| 39 | A queued run | `settle(caller, id, 10_000, 'running')` is called | It resolves at once with status `queued` |
 
 ## Tools, data contexts, and adapters
 
@@ -2278,7 +2289,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/workflows` | Any caller | `router.startable` |
 | `POST /v1/workflows/{name}/runs` | Any caller | `router.submit`; body `{ "input": ... }`; optional `Idempotency-Key` header. `202` with `Location`, or `200` when the key matched an existing run |
 | `GET /v1/runs` | Any caller | `runs.list`; query `workflow`, `status`, `waiting=mine`, `all=true`, `account`, `cursor`, `limit` |
-| `GET /v1/runs/{id}` | Any caller | `runs.get`; with `?wait=<seconds>` (at most 30), `runs.settle` first |
+| `GET /v1/runs/{id}` | Any caller | `runs.get`; with `?wait=<seconds>` (at most 30), `runs.settle` first; `?status=<status>` gives `settle` the status that the client knows |
 | `POST /v1/runs/{id}/answer` | Any caller | `runs.answer`; body `{ "waitId", "value" }` |
 | `POST /v1/runs/{id}/cancel` | Any caller | `runs.cancel`; body `{ "reason"? }` |
 | `GET /v1/runs/{id}/logs` | Starter, or administrator in a session | The logger's query for one run |
@@ -2340,7 +2351,7 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
-**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. `settle` does not answer when a queued run starts, so a client that shows the start polls a `queued` run with a shorter wait. User adapters use this to relay questions and results.
+**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last, and the server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run. User adapters use this to relay questions and results.
 
 **Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
@@ -2390,6 +2401,7 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | A body over `server.maxBodyBytes`, or not JSON | `invalid_input` (HTTP `413` for size) |
 | An invalid `Idempotency-Key` | `invalid_input` |
 | `?wait` over 30 | Treated as 30 |
+| `?status` that is not a run status | `invalid_input` |
 | An OAuth client or service credential on the chat endpoint | `permission_denied` |
 | An unlinked platform user on the chat endpoint | Passed to the chat session manager, never an error |
 | An unlinked platform user on any other endpoint | `401 unauthenticated`, `details.reason = 'not_linked'` |
@@ -2440,6 +2452,8 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 16 | A caller allowed two of five workflows | They call `tools/list`, `GET /v1/workflows`, and `GET /v1/openapi.json` | Each lists the same two workflows |
 | 17 | An instance receiving `SIGTERM` | A request is in flight | `/readyz` answers `503` at once, and the request completes |
 | 18 | Any request | It is handled | The access log line has the route pattern and IDs but no body, query value, or header value |
+| 19 | A queued run | A client calls `GET /v1/runs/{id}?wait=30&status=queued` and the run starts after 1 second | The response arrives after about 1 second with status `running` |
+| 20 | A queued run that starts after half a second | A client calls `GET /v1/runs/{id}?wait=3` without `status` | The response arrives after about 3 seconds with status `running` |
 
 ## Chat session manager
 
@@ -2824,7 +2838,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
-| Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
+| Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor |
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment |
@@ -2867,7 +2881,7 @@ The console has no tables and stores nothing in the browser except what the brow
 
 **Starting a run.** The workflow page renders a form from the workflow's input schema, validates it in the browser for quick feedback, and posts it with a fresh `Idempotency-Key` per form submission, so a double click starts one run. The response's run ID opens the run detail page.
 
-**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30` while the run is unfinished, and refreshes steps and logs when the status changes. `runs.settle` does not answer when a queued run starts. So while the run is `queued`, the page uses `?wait=1`, and the start shows within a second. It shows:
+**Following a run.** The run detail page loops on `GET /v1/runs/<id>?wait=30&status=<status>` while the run is unfinished, and refreshes steps and logs when the status changes. `status` is the status that the page read last, so the server answers as soon as the status changes, also when a queued run starts. It shows:
 
 - the status, timings, and cancel reason;
 - each step with its attempts and, for the starter and administrators, its saved result;
@@ -3000,7 +3014,7 @@ export interface ZelkovaApplication {
 | `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It refuses to run when `NODE_ENV` is `production` |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
-| `zelkova keys rewrap` | Rewraps data keys under a new master key |
+| `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
 | `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
 | `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret |
 
@@ -3045,15 +3059,23 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 
 **Metrics.** When `telemetry.otlpEndpoint` is set, each instance exports this fixed set of OpenTelemetry metrics every `telemetry.interval` (default `30s`); when it is not set, nothing is exported. v0 has no tracing: the logs already record each run step by step.
 
+**Collector headers.** The exporter reads the HTTP headers for the collector, such as an auth token, only from the environment. No `telemetry` setting holds them, because a header can hold a secret. Give each header as `name=value`, with a comma between two headers, for example `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>`. The exporter decodes each value as a URL component, so write a space as `%20`.
+
+- `OTEL_EXPORTER_OTLP_HEADERS` gives the headers of each OTLP export.
+- `OTEL_EXPORTER_OTLP_METRICS_HEADERS` gives the headers of the metrics export only. If both variables set one header, this variable wins.
+
+The exporter reads the two variables once, at startup. `zelkova config` prints `<secret>` in place of their values.
+
 | Metric | Meaning |
 | --- | --- |
-| `zelkova.runs` by status | Runs currently queued, running, and waiting, and counts of finished runs by outcome |
+| `zelkova.runs` by status | Runs currently queued, running, and waiting |
+| `zelkova.runs.finished` by outcome | Counts of finished runs |
 | `zelkova.queue.oldest_seconds` | Age of the oldest queued run |
 | `zelkova.steps.retries` by workflow | Step retries |
 | `zelkova.model.cost_usd` and `zelkova.model.tokens` by model | Model spend and tokens |
 | `zelkova.adapters.available` by adapter | 1 or 0 for each data, storage, and model adapter |
 | `zelkova.logs.dropped` | Log entries dropped from a full buffer |
-| `zelkova.http.requests` by route pattern and status | Request counts and durations |
+| `zelkova.http.requests` by method, route pattern and status | Request counts and durations |
 
 Metric labels never hold account IDs, run IDs, or organization data.
 
@@ -3071,6 +3093,7 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | The application module lists nothing to run | Startup succeeds; the console and API work with no workflows |
 | `zelkova dev` with `NODE_ENV=production` | It refuses to run |
 | Shutdown takes longer than `app.shutdownTimeout` | The process exits with code 1; its heartbeat goes stale and other instances recover its runs |
+| The connection that holds the lock of the instance ID ends, and a different instance takes the lock | At the next check, the instance logs an error, stops, and exits with code 1 (see Router and runs, "The instance ID") |
 
 ### 6. Configuration
 
@@ -3083,6 +3106,8 @@ Metric labels never hold account IDs, run IDs, or organization data.
 | `app.*` | anything the application defines | none |
 | `telemetry.otlpEndpoint` | URL of an OpenTelemetry collector; metrics are exported only when it is set | none |
 | `telemetry.interval` | duration | `30s` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret | none |
+| `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | `name=value` pairs, separated by commas; environment only; a secret; wins over `OTEL_EXPORTER_OTLP_HEADERS` for each header | none |
 
 In the other specs' Configuration tables, every setting written with dots, such as `runtime.maxRunning`, comes from this configuration, and "Config file" means `zelkova.config.ts` with its environment overrides.
 
@@ -3129,6 +3154,7 @@ export interface TestingOptions {
   roles?: Record<string, RoleDefinition>;            // when given, the real startup role checks run
   caller?: TestCaller;                               // the default caller for start()
   config?: object;                                   // settings, as in zelkova.config.ts
+  stallTimeout?: Duration;                           // real time with no progress before a drive fails; default '2s'
 }
 export function createTestingModule(options: TestingOptions): Promise<TestingModule>;
 
@@ -3187,6 +3213,10 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Driving runs.** Nothing runs in the background. `start`, `answer`, `approve`, `decline`, `restart`, and `clock.advance` each drive the affected runs forward until every one is waiting, finished, or needs time to pass, and then return. This makes tests deterministic. When a step is waiting out a retry backoff, the module advances the clock past it automatically; wait, step, and run timeouts pass only when the test calls `clock.advance`.
 
+**Stalled drives.** A step that waits on a promise outside Zelkova, for example a real network call or a timer of the system, never reaches one of those states. So each drive has a limit of real time, `stallTimeout`, with a default of 2 seconds. The start of a step, each call of its function, the end of a step, and each start, end, or sleep of an execution count as progress. If no run makes progress for the limit, the action of the test fails with `internal`. The message names each run that made no progress and the step that it is in, or says that the run is outside a step. The default is shorter than the default test timeout of Vitest, so the test fails with this message and not with a timeout of the test runner. The limit does not change the result of a run that Zelkova controls: such a run makes progress in milliseconds, and the limit applies only to the time between two steps of progress. A step that waits for its own timeout also makes no progress, so a test that starts such a step calls `clock.advance` within the limit. A later drive does not wait for a run that stalled, until that run makes progress again.
+
+**Close after a stall.** The in-memory engine abandons a run at its next step. Workflow code that waits outside a step reaches no step, so its run never ends. So `close()` waits for the runs for `stallTimeout` of real time at most. Then it logs a warning that names each run that did not end, and it returns.
+
 **Test runner.** Tests run under Vitest with its SWC transform, `unplugin-swc`. Vitest's default transform is esbuild, which drops the decorator metadata that injection reads, so a workflow under test would get none of its dependencies. `createTestingModule` runs the same check as startup and fails at once, naming the setting, when the metadata is missing.
 
 **Callers.** A `TestCaller` becomes a real account with a role that grants exactly its permissions, and a `Caller` of the given `via`. Without `roles`, the startup checks on the roles file are skipped; every other check is real, so a test with `via: 'grant'` can show that an OAuth client cannot answer an approval.
@@ -3206,11 +3236,13 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 | Situation | Result |
 | --- | --- |
 | A test leaves a run unfinished | `close()` cancels it; nothing leaks into the next test |
+| A run waits outside a step on a promise that never resolves | `close()` returns after `stallTimeout`, and logs a warning that names the run |
 | A scripted model runs out of turns | The call throws `internal`, naming the step |
 | A replayed request has no recording | The test fails and prints the request's hash and the step |
 | A fake omits an operation the workflow reaches | `internal`, naming the operation |
 | Two testing modules in one process | Each has its own database and clock; they share nothing |
 | `clock.advance` crosses several timeouts | They fire in time order, and runs are driven after each |
+| A step waits on a promise outside Zelkova | The action of the test fails with `internal` after `stallTimeout`, naming the run and the step |
 
 ### 6. Configuration
 
@@ -3233,6 +3265,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 | 7 | A scripted model with two turns | The workflow makes a third call | The step fails with `internal` |
 | 8 | `ZELKOVA_TEST_LLM=replay` and a changed prompt | The test runs | It fails, naming the step, without calling a model |
 | 9 | Two testing modules in one test file, used in parallel | It runs | Each has its own database and clock, and neither sees the other's runs |
+| 10 | A step that waits on a promise that never resolves, and the default `stallTimeout` | `start` | `start` fails with `internal` after about 2 seconds, and the message names the run and the step |
 
 ## Adapter kit
 

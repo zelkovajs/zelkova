@@ -1,0 +1,72 @@
+# A Zelkova project
+
+`create-zelkova` made this project. It has one workflow, `summarize-notes`. The
+workflow reads notes from a PostgreSQL table, and an Anthropic model writes a summary.
+
+## What you need
+
+- Node.js 24 or later.
+- A PostgreSQL 16 server or later.
+- An Anthropic API key.
+
+## Files
+
+| File | What it holds |
+| --- | --- |
+| `zelkova.config.ts` | The settings that change between environments, with the model ID |
+| `src/app.module.ts` | The application module: the workflows, the tools, the roles, the data contexts, the adapters and the models |
+| `src/roles.ts` | The application roles |
+| `src/workflows/summarize-notes.workflow.ts` | The workflow |
+| `src/contexts/notes.context.ts` | The `notes` data context |
+| `src/queries/notes.ts` | The SQL statements of the `app-db` adapter |
+| `sql/notes.sql` | The notes table, with two sample rows |
+| `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
+| `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
+
+## Install scripts
+
+The project allows one install script, the postinstall of `@swc/core`.
+`package.json` allows it for npm in `allowScripts`. `pnpm-workspace.yaml` allows it
+for pnpm in `allowBuilds`.
+
+The script checks the native SWC binary for your platform. If the binary does not
+load, the script installs `@swc/wasm` in its place. On a platform with a native
+binary, the script changes nothing. `npm run dev` and the test use SWC to compile
+TypeScript.
+
+Without the setting, npm prints an `allow-scripts` warning. pnpm 11 skips the script
+and stops the install with `ERR_PNPM_IGNORED_BUILDS`. If you upgrade `@swc/core`,
+change the version in both settings.
+
+## Run the test
+
+The test needs no database and no API key:
+
+    npm test
+
+## Run the instance
+
+1. Create the database of the instance and the database of the notes:
+
+       createdb zelkova_dev
+       createdb app
+
+2. Create the database user of the `app-db` adapter, and the notes table:
+
+       psql -d app -c "create role app_reader login password 'choose-a-password'"
+       psql -d app -f sql/notes.sql
+       psql -d app -c "grant select on notes to app_reader"
+
+3. Start the instance:
+
+       export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
+       npm run dev
+
+4. Open the URL that the command prints, and set the password of the first owner.
+
+The instance needs two stored secrets: `connection.app-db` holds the password of
+`app_reader`, and `model.anthropic` holds the API key. Until you store them, the
+instance starts without the adapter and the model.
+
+`docs/milestones/1-first-run.md` in the Zelkova repository states how to store the
+secrets and how to give the owner the `analyst` role.

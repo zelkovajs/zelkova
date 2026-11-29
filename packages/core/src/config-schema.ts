@@ -14,13 +14,17 @@ import { STORE_SETTING_DEFAULTS } from '@zelkovajs/store';
 import type { StoreSettingsInput } from '@zelkovajs/store';
 import { TOOL_SETTING_DEFAULTS } from '@zelkovajs/tools';
 import type { ToolSettingsInput } from '@zelkovajs/tools';
+import { DURATION_PATTERN, positiveDuration } from '@zelkovajs/contracts';
 import type { Duration } from '@zelkovajs/contracts';
 
-// One zod schema for each section of `zelkova.config.ts` that milestone 1 reads. The
+import { TELEMETRY_SETTING_DEFAULTS } from './telemetry.js';
+import type { TelemetrySettingsInput } from './telemetry.js';
+
+// One zod schema for each section of `zelkova.config.ts` that the code reads. The
 // modules export their settings types and defaults, but no zod schemas. So this file
 // holds the schema of each section, and the startup checks of each module run after
-// the zod validation. A section of a later milestone, such as `telemetry`, is not
-// here, so a value in it stops startup as an unknown key.
+// the zod validation. A section of a later milestone is not here, so a value in it
+// stops startup as an unknown key.
 
 /** The settings of the application module itself. */
 export interface AppSettingsInput {
@@ -40,75 +44,147 @@ export interface ZelkovaConfigInput {
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
   server?: Partial<ServerSettingsInput>;
+  telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
 
 /** The configuration after the merge and the validation. `server.publicUrl` is then set. */
-export interface ZelkovaConfig extends Required<Omit<ZelkovaConfigInput, 'server' | 'app'>> {
+export interface ZelkovaConfig extends Required<Omit<ZelkovaConfigInput, 'server' | 'telemetry' | 'app'>> {
   server: ServerSettingsInput;
+  telemetry: TelemetrySettingsInput & { interval: Duration };
   app: AppSettingsInput & { shutdownTimeout: Duration };
 }
 
 export const APP_SETTING_DEFAULTS = { shutdownTimeout: '45s' } as const;
 
-const duration = z.string().regex(/^\d+(ms|s|m|h|d)$/, 'Use a whole number and a unit: ms, s, m, h or d.');
+const duration = z.string().regex(DURATION_PATTERN, 'Use a whole number and a unit: ms, s, m, h or d.');
 const count = z.number();
+/** A duration longer than 0ms. The check uses `positiveDuration`, as each module does for its own durations. */
+const positive = duration.refine((value) => {
+  try {
+    positiveDuration('', value);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'Use a duration longer than 0ms.');
 
-const schema = z.strictObject({
+/** An optional setting and its description. The reference page of the website shows the description. */
+function optional<T extends z.ZodType>(type: T, description: string): z.ZodOptional<T> {
+  return type.optional().describe(description);
+}
+
+// Each setting has a description. The configuration reference of the website shows
+// it, and a test fails if a setting has none.
+export const CONFIG_SCHEMA = z.strictObject({
   store: z.strictObject({
-    pool: z.strictObject({ max: count.optional() }).optional(),
-    statementTimeout: duration.optional(),
-    secretCacheTtl: duration.optional(),
+    pool: z
+      .strictObject({ max: optional(count, 'The most connections in the database pool of one instance. Use 2 or more.') })
+      .optional(),
+    statementTimeout: optional(duration, 'The longest time of one SQL statement of the store.'),
+    secretCacheTtl: optional(duration, 'How long an instance keeps a secret value in its cache.'),
+    retention: z
+      .strictObject({
+        interval: optional(duration, 'The time between two runs of the retention job.'),
+        batchSize: optional(count, 'The number of rows that the retention job deletes in one batch.'),
+        maxRuntime: optional(duration, 'The limit of one run of the retention job.'),
+      })
+      .optional(),
   }),
   logs: z.strictObject({
-    flushInterval: duration.optional(),
-    batchSize: count.optional(),
-    bufferMax: count.optional(),
-    shutdownFlush: duration.optional(),
-    retention: duration.optional(),
-    maxDataBytes: count.optional(),
-    stdout: z.boolean().optional(),
+    flushInterval: optional(duration, 'The time between two writes of the log buffer to the database.'),
+    batchSize: optional(count, 'The most log entries in one write to the database.'),
+    bufferMax: optional(count, 'The most log entries in the buffer. When the buffer is full, the logger drops the oldest entries.'),
+    shutdownFlush: optional(duration, 'The longest time that the shutdown waits for the logger to write its buffer.'),
+    retention: optional(duration, 'How long a log entry without a run stays. An `admin` entry does not use this setting.'),
+    maxDataBytes: optional(count, 'The largest `data` of a log entry, in bytes. The logger cuts a larger `data`.'),
+    stdout: optional(z.boolean(), 'If true, the logger also writes each log entry to standard output.'),
   }),
   identity: z.strictObject({
-    session: z.strictObject({ lifetime: duration.optional(), extendAfter: duration.optional() }).optional(),
-    password: z.strictObject({ minLength: count.optional() }).optional(),
-    signIn: z.strictObject({ maxFailures: count.optional() }).optional(),
+    session: z
+      .strictObject({
+        lifetime: optional(duration, 'How long a session stays valid after it starts or extends. Use 1 second or more.'),
+        extendAfter: optional(
+          duration,
+          'The time after the last extension of a session, after which a request extends the session. Use a value shorter than `identity.session.lifetime`.',
+        ),
+      })
+      .optional(),
+    password: z.strictObject({ minLength: optional(count, 'The fewest characters in a password.') }).optional(),
+    signIn: z
+      .strictObject({
+        maxFailures: optional(
+          count,
+          'The most failed sign-ins for one email in 15 minutes. After that, identity refuses each sign-in for that email for 15 minutes.',
+        ),
+      })
+      .optional(),
   }),
   runtime: z.strictObject({
-    maxRunning: count.optional(),
-    defaultRunTimeout: duration.optional(),
-    defaultStepTimeout: duration.optional(),
+    maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
+    defaultRunTimeout: optional(duration, 'The time limit of a run whose workflow gives no timeout.'),
+    defaultStepTimeout: optional(duration, 'The time limit of a step that gives no timeout.'),
     defaultRetry: z
-      .strictObject({ attempts: count.optional(), initial: duration.optional(), max: duration.optional() })
+      .strictObject({
+        attempts: optional(count, 'The number of attempts of a step that gives no `retry` option. The first attempt counts.'),
+        initial: optional(duration, 'The wait before the first retry of a step that gives no `retry` option.'),
+        max: optional(duration, 'The longest wait between two attempts of a step that gives no `retry` option.'),
+      })
       .optional(),
-    maxStepResultBytes: count.optional(),
-    defaultRetention: duration.optional(),
-    maxInputBytes: count.optional(),
+    maxStepResultBytes: optional(count, 'The largest result of a step, as JSON, in bytes.'),
+    defaultRetention: optional(duration, 'How long a finished run stays when its workflow gives no retention.'),
+    maxInputBytes: optional(count, 'The largest input of a run, in bytes.'),
   }),
-  router: z.strictObject({ startRate: count.optional() }),
+  router: z.strictObject({
+    startRate: optional(count, 'The most runs that one account can start in one minute on one instance.'),
+  }),
   llm: z.strictObject({
-    defaultModel: z.string().optional(),
-    defaultMaxOutputTokens: count.optional(),
-    defaultMaxTurns: count.optional(),
-    callTimeout: duration.optional(),
-    retry: z.strictObject({ attempts: count.optional() }).optional(),
+    defaultModel: optional(z.string(), 'The registered model that a call uses when it names no model.'),
+    defaultMaxOutputTokens: optional(count, 'The most output tokens of one model turn when the call gives no limit.'),
+    defaultMaxTurns: optional(count, 'The most model turns in the tool loop when the call gives no limit.'),
+    callTimeout: optional(duration, 'The time limit of one adapter call.'),
+    retry: z
+      .strictObject({ attempts: optional(count, 'The most adapter calls for one turn. The first call counts.') })
+      .optional(),
+    credentialDrainTimeout: optional(
+      duration,
+      'The longest time that an old adapter stays open for its calls after a key changes.',
+    ),
   }),
-  tools: z.strictObject({ maxResultBytes: count.optional() }),
+  tools: z.strictObject({
+    maxResultBytes: optional(count, 'The most bytes of the JSON text of a tool result.'),
+  }),
   server: z.strictObject({
-    publicUrl: z.string(),
-    port: count.optional(),
-    allowedOrigins: z.array(z.string()).optional(),
-    trustProxy: z.union([z.boolean(), z.array(z.string())]).optional(),
-    maxBodyBytes: count.optional(),
-    requestTimeout: duration.optional(),
-    shutdownGrace: duration.optional(),
+    publicUrl: z.string().describe('The public URL of the application. Use `https`, except for `localhost`.'),
+    port: optional(count, 'The TCP port of the web server.'),
+    allowedOrigins: optional(
+      z.array(z.string()),
+      'More origins that can use cookie sessions. The origin of `server.publicUrl` can always use them.',
+    ),
+    trustProxy: optional(
+      z.union([z.boolean(), z.array(z.string())]),
+      '`true`, or the addresses of the proxies to trust for the IP address of the client.',
+    ),
+    maxBodyBytes: optional(count, 'The largest request body, in bytes.'),
+    requestTimeout: optional(duration, 'The time limit of one request.'),
+    shutdownGrace: optional(duration, 'The time that open connections get at shutdown before the server closes them.'),
   }),
-  app: z.looseObject({ shutdownTimeout: duration }),
+  telemetry: z.strictObject({
+    otlpEndpoint: optional(
+      z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
+      'The base URL of an OpenTelemetry collector, for example `http://collector:4318`. Without it, the instance exports no metrics.',
+    ),
+    interval: positive.describe('The time between two exports of the metrics.'),
+  }),
+  // Each other key under `app` belongs to the application.
+  app: z.looseObject({
+    shutdownTimeout: duration.describe('The limit of the whole shutdown. A longer shutdown ends the process with the exit code 1.'),
+  }),
 });
 
 /** Validates the merged configuration once. Returns the problems, or the configuration. */
 export function validateConfig(merged: unknown): { config: ZelkovaConfig } | { problems: string[] } {
-  const result = schema.safeParse(merged);
+  const result = CONFIG_SCHEMA.safeParse(merged);
   if (result.success) return { config: result.data as ZelkovaConfig };
   const problems: string[] = [];
   for (const issue of result.error.issues) {
@@ -127,7 +203,8 @@ export function validateConfig(merged: unknown): { config: ZelkovaConfig } | { p
   return { problems };
 }
 
-function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
+/** The value at a path of keys, or `undefined` if the path does not exist. */
+export function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
   let current = value;
   for (const part of path) {
     if (typeof current !== 'object' || current === null) return undefined;
@@ -144,6 +221,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['store.pool.max', 'number'],
   ['store.statementTimeout', 'string'],
   ['store.secretCacheTtl', 'string'],
+  ['store.retention.interval', 'string'],
+  ['store.retention.batchSize', 'number'],
+  ['store.retention.maxRuntime', 'string'],
   ['logs.flushInterval', 'string'],
   ['logs.batchSize', 'number'],
   ['logs.bufferMax', 'number'],
@@ -170,6 +250,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.defaultMaxTurns', 'number'],
   ['llm.callTimeout', 'string'],
   ['llm.retry.attempts', 'number'],
+  ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
   ['server.publicUrl', 'string'],
   ['server.port', 'number'],
@@ -178,6 +259,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.maxBodyBytes', 'number'],
   ['server.requestTimeout', 'string'],
   ['server.shutdownGrace', 'string'],
+  ['telemetry.otlpEndpoint', 'string'],
+  ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
@@ -193,6 +276,7 @@ export function moduleDefaults(): Record<string, unknown> {
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
+    telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;
 }

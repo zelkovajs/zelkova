@@ -171,6 +171,10 @@ describe('console in the browser', () => {
     await page.goto(`/runs/${encodeURIComponent(id)}`);
     const status = page.locator('[data-run-status]');
     await expect.poll(() => status.getAttribute('data-run-status')).toBe('running');
+    // Issue 78: the text colour and the background change at the same moment.
+    expect(await page.evaluate("getComputedStyle(document.querySelector('[data-run-status]')).transitionProperty")).toBe(
+      'box-shadow',
+    );
     // A reload would remove this mark.
     await page.evaluate("window.mark = 'same page'");
     // The long poll is open now. The change comes from the server, not from a poll timer.
@@ -209,6 +213,51 @@ describe('console in the browser', () => {
     await page.waitForURL(/\/runs\/run_/);
     await page.waitForTimeout(300);
     expect(instance.executor.enqueued.length).toBe(before + 1);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a retry after a network error sends the same Idempotency-Key, and one run starts', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    const sent: { key: string | null; status: number }[] = [];
+    // The first start reaches the server, and the server starts the run. Then the
+    // browser gets a network error in place of the answer, and the console sends the
+    // start again. The server answers 200 with the same run.
+    await page.route('**/v1/workflows/monthly-sales-report/runs', async (route) => {
+      const response = await route.fetch();
+      sent.push({ key: await route.request().headerValue('idempotency-key'), status: response.status() });
+      if (sent.length === 1) await route.abort('failed');
+      else await route.fulfill({ response });
+    });
+    await page.goto('/workflows/monthly-sales-report');
+    await page.getByLabel(/month/i).fill('2026-09');
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+    await page.getByRole('heading', { name: /^Run / }).waitFor();
+
+    expect(sent.map((item) => item.status)).toEqual([202, 200]);
+    expect(sent[0]?.key).toMatch(/^[0-9a-f]{32}$/);
+    expect(sent[1]?.key).toBe(sent[0]?.key);
+    expect(instance.executor.enqueued.length).toBe(before + 1);
+    const id = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
+    expect(instance.executor.enqueued.at(-1)?.runId).toBe(id);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a new submission after a success sends a new Idempotency-Key, and a second run starts', async () => {
+    const { page } = await signedIn(instance.bob);
+    const before = instance.executor.enqueued.length;
+    const keys: (string | null)[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/v1/workflows/monthly-sales-report/runs')) {
+        keys.push(request.headers()['idempotency-key'] ?? null);
+      }
+    });
+    const first = await startFromForm(page);
+    const second = await startFromForm(page);
+    expect(second).not.toBe(first);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(instance.executor.enqueued.length).toBe(before + 2);
   }, BROWSER_TIMEOUT_MS);
 
   it('the form checks the input in the browser before it sends it', async () => {
@@ -334,6 +383,63 @@ describe('console in the browser', () => {
     expect(visited).toHaveLength(8);
     // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('an array field and a multi-select enum use the shadcn/ui components, and break no content security policy', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    const bodies: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/v1/workflows/team-digest/runs')) bodies.push(request.postDataJSON());
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await page.goto('/workflows/team-digest');
+
+    // The array field is a fieldset with the title as its legend.
+    const recipients = page.getByRole('group', { name: 'Recipients' });
+    await recipients.waitFor();
+    expect(await recipients.getAttribute('data-slot')).toBe('array-field');
+    const add = recipients.getByRole('button', { name: 'Add' });
+    expect(await add.getAttribute('data-slot')).toBe('button');
+    // The schema asks for one item at least, so the form shows one row at first.
+    await recipients.getByRole('textbox', { name: 'Recipients-1' }).fill('ana@example.com');
+    await add.click();
+    const second = recipients.getByRole('textbox', { name: 'Recipients-2' });
+    expect(await second.getAttribute('data-slot')).toBe('input');
+    await second.fill('bo@example.com');
+    expect(await recipients.locator('[data-slot="array-item"]').count()).toBe(2);
+    const moveUp = recipients.getByRole('button', { name: 'Move up' }).nth(1);
+    expect(await moveUp.getAttribute('data-slot')).toBe('button');
+    await moveUp.click();
+    expect(await recipients.getByRole('textbox', { name: 'Recipients-1' }).inputValue()).toBe('bo@example.com');
+    await recipients.getByRole('button', { name: 'Add' }).click();
+    await recipients.getByRole('button', { name: 'Remove' }).nth(2).click();
+    expect(await recipients.locator('[data-slot="array-item"]').count()).toBe(2);
+
+    // The multi-select enum is a group of shadcn/ui checkboxes. The label of the field names the group.
+    const sections = page.getByRole('group', { name: 'Sections' });
+    expect(await sections.getByRole('checkbox').count()).toBe(3);
+    const sales = sections.getByRole('checkbox', { name: 'sales' });
+    expect(await sales.getAttribute('data-slot')).toBe('checkbox');
+    // A person can use the keyboard: the space key toggles the checkbox in focus.
+    await sales.focus();
+    await page.keyboard.press('Space');
+    expect(await sales.getAttribute('aria-checked')).toBe('true');
+    // A click on the label of a checkbox toggles it too.
+    await sections.getByText('hiring', { exact: true }).click();
+    expect(await sections.getByRole('checkbox', { name: 'hiring' }).getAttribute('aria-checked')).toBe('true');
+    expect(await sections.getByRole('checkbox', { name: 'support' }).getAttribute('aria-checked')).toBe('false');
+
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+    expect(bodies).toEqual([{ input: { recipients: ['bo@example.com', 'ana@example.com'], sections: ['sales', 'hiring'] } }]);
+    expect(await page.evaluate('window.violations')).toEqual([]);
+    expect(tab.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('a wrong password shows a message and keeps the person on sign-in', async () => {

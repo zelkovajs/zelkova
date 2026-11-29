@@ -1,0 +1,57 @@
+# The console
+
+The console is the web client of an instance. A person signs in to the console,
+starts workflows and follows the runs. The web server of the instance serves the
+console at the address in `server.publicUrl`, for example `http://localhost:8080`.
+
+## Pages
+
+| Page | Path | What it shows |
+| --- | --- | --- |
+| Sign in | `/sign-in` | The form for the email and the password |
+| Accept an invitation | `/invite/<token>` | The form for the password of a new account |
+| Home | `/` | The workflows and the recent runs |
+| Workflows | `/workflows` | Each workflow with its description and its version |
+| A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
+| Runs | `/runs` | The runs of the person, page by page |
+| A run | `/runs/<id>` | The status, the times, and the result or the error |
+
+The Workflows page shows only the workflows that the person may start. The console has
+no page for accounts, roles or secrets. The `zelkova` command and the API do these
+tasks.
+
+## Start a run
+
+The page of a workflow builds a form from the JSON Schema of the workflow input. The
+form checks the input in the browser, and the server checks it again. The start
+button stops after the first click, so a double click starts one run.
+
+Each submission sends an idempotency key. If no answer arrives, the console sends the
+same request again with the same key. The server then returns the run that holds the
+key, so only one run starts.
+
+## Follow a run
+
+While a run is unfinished, the page of the run asks the server for changes. The server
+answers when the status changes, or after 30 seconds. So the page shows each change
+of the status without a reload. The lists refresh every 15 seconds while the browser
+tab is visible.
+
+## Safe text
+
+The console shows a run result and an error message as text. It does not render HTML
+from the API. A run result can hold text from a model or from the data of an
+organization, so the console treats it as text.
+
+## The console and the API
+
+The console reaches the instance only through the `/v1` API and the `/auth` paths of
+sign-in. It uses the same session cookie as each other web client. So the console can
+do nothing that a script with the same session cannot do. The API checks each
+permission, and the console makes no decision about access.
+
+## Related pages
+
+- [Workflows and runs](./workflows-and-runs.md) explains the statuses on the page of
+  a run.
+- [The first run](../getting-started/first-run.md) starts a run from the console.

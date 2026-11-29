@@ -1,17 +1,16 @@
 import { Kysely, sql } from 'kysely';
 
-import { ZelkovaError, systemClock } from '@zelkovajs/contracts';
-import type { Clock } from '@zelkovajs/contracts';
+import { ZelkovaError, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, OutputLine } from '@zelkovajs/contracts';
 
 import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
 import { createCrypto } from './crypto.js';
 import type { Database } from './database.js';
-import { loadDataKeys } from './data-keys.js';
+import { loadDataKeys, rewrapDataKeys } from './data-keys.js';
+import type { RewrapResult } from './data-keys.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
 import type { AdminLogWriter, SecretStoreInternals } from './secrets.js';
 import { assertMasterKeyProviderAllowed, resolveStoreSettings } from './settings.js';
@@ -41,9 +40,22 @@ export interface StoreOptions {
 export interface OpenSystemStore extends SystemStore {
   /** Gives the store the logger for the admin entries of `secrets.put` and `secrets.delete`. */
   attachLogger(logger: AdminLogWriter): void;
+  /**
+   * Calls the listener with the name of each secret that changed on any instance. The
+   * `zelkova_secrets` notification carries the name. Returns a function that removes
+   * the listener. This method is an addition to the spec.
+   *
+   * The secret listener can lose its connection, and PostgreSQL then drops each
+   * notification. So when the listener connects again, this method calls the listener
+   * once with the name of each stored secret. Such a name possibly did not change.
+   */
+  onSecretChange(listener: SecretChangeListener): () => void;
   /** Stops the listener and ends the connection pool. */
   close(): Promise<void>;
 }
+
+/** Receives the name of a secret that changed. It must not throw. */
+export type SecretChangeListener = (name: string) => void;
 
 const CONNECT_RETRY_MS = 1_000;
 const LISTEN_RETRY_MS = 5_000;
@@ -111,6 +123,49 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
   }
 }
 
+export interface RewrapOptions {
+  connection: StoreConnection;
+  /** The master key that wraps the data keys now. */
+  oldMasterKeyProvider: MasterKeyProvider;
+  /** The master key that wraps the data keys after the command. */
+  newMasterKeyProvider: MasterKeyProvider;
+  /** The logger for the `keys.rewrap` admin entry. The entry commits with the new wraps. */
+  logger: AdminLogWriter;
+  /**
+   * The contributions whose migrations the command needs: the contribution of the
+   * logger, for the table of the admin entry. The store adds its own contribution first.
+   */
+  contributions?: readonly StoreContribution[];
+  clock?: Clock;
+  /** The value of `NODE_ENV`. The default is `process.env.NODE_ENV`. */
+  nodeEnv?: string | undefined;
+  /** How long the command waits for PostgreSQL. The default is 30 seconds. */
+  connectTimeoutMs?: number;
+}
+
+/**
+ * The logic of `zelkova keys rewrap`. Unwraps each data key with the old master key,
+ * and wraps it with the new one, in one transaction. No encrypted row changes. The
+ * migrations of the store and of `contributions` must be applied first. Other modules
+ * do not matter, because the command writes only `data_keys` and its admin entry.
+ * @throws {ZelkovaError} if a step fails. Then each data key stays as it was.
+ */
+export async function rewrapMasterKey(options: RewrapOptions): Promise<RewrapResult> {
+  const nodeEnv = 'nodeEnv' in options ? options.nodeEnv : process.env['NODE_ENV'];
+  assertMasterKeyProviderAllowed(options.oldMasterKeyProvider.id, nodeEnv);
+  assertMasterKeyProviderAllowed(options.newMasterKeyProvider.id, nodeEnv, 'ZELKOVA_NEW_MASTER_KEY_PROVIDER');
+  const clock = options.clock ?? systemClock;
+  const db = new Kysely<Database>({ dialect: options.connection.createDialect() });
+  try {
+    await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
+    const pending = await findPendingMigrations(db, withStoreContribution(options.contributions ?? []));
+    if (pending.length > 0) throw pendingMigrationsError(pending);
+    return await rewrapDataKeys(db, options.oldMasterKeyProvider, options.newMasterKeyProvider, options.logger);
+  } finally {
+    await db.destroy();
+  }
+}
+
 async function waitForDatabase(db: Kysely<Database>, clock: Clock, timeoutMs: number): Promise<void> {
   const start = clock.now().getTime();
   for (;;) {
@@ -155,30 +210,69 @@ async function buildStore(
 
   let listener: Listener | null = null;
   let closed = false;
+  const changeListeners = new Set<SecretChangeListener>();
+  const changed = (name: string): void => {
+    // The cache forgets the name first, so a listener that calls `use` reads the new value.
+    secrets.forget(name);
+    for (const each of [...changeListeners]) {
+      try {
+        each(name);
+      } catch {
+        // One listener must not stop the others.
+      }
+    }
+  };
   const stop = new AbortController();
 
-  const startListener = async (): Promise<void> => {
+  /**
+   * Opens the listener, and tries again until it connects or the store closes.
+   *
+   * PostgreSQL keeps no notification for a listener that is not connected. So after a
+   * loss (`again` is true), the cache forgets each value, and each change listener gets
+   * the name of each stored secret. Each listener then reads its secrets again. A
+   * credential swap opens no fresh instance for an unchanged value.
+   */
+  const startListener = async (again: boolean): Promise<void> => {
     while (!closed) {
+      let started: Listener | undefined;
+      // The `onLost` of this attempt starts the next attempt. This attempt then stops.
+      let lost = false;
       try {
-        const started = await options.connection.listen(SECRETS_CHANNEL, {
-          onNotify: (name) => secrets.forget(name),
+        started = await options.connection.listen(SECRETS_CHANNEL, {
+          onNotify: changed,
           onLost: () => {
-            listener = null;
+            lost = true;
+            if (listener === started) listener = null;
             secrets.setCacheEnabled(false);
             if (closed) return;
-            writeLine(out, 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
-            void startListener();
+            writeLine(out, 'store', 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
+            void startListener(true);
           },
         });
         if (closed) {
           await started.close();
           return;
         }
+        let names: string[] = [];
+        if (again) {
+          // The listener reads the names after LISTEN starts. A later change sends a notification.
+          secrets.forgetAll();
+          names = (await db.selectFrom('secrets').select('name').execute()).map((row) => row.name);
+          if (lost) return;
+          if (closed) {
+            await started.close();
+            return;
+          }
+        }
         listener = started;
         secrets.setCacheEnabled(true);
+        for (const name of names) changed(name);
         return;
       } catch {
-        writeLine(out, 'warn', 'The secret listener cannot connect. The store tries again.');
+        if (lost) return;
+        await started?.close().catch(() => {});
+        if (closed) return;
+        writeLine(out, 'store', 'warn', 'The secret listener cannot connect. The store tries again.');
         try {
           await clock.sleep(LISTEN_RETRY_MS, stop.signal);
         } catch {
@@ -187,7 +281,7 @@ async function buildStore(
       }
     }
   };
-  if (listen) await startListener();
+  if (listen) await startListener(false);
 
   return {
     db,
@@ -196,6 +290,12 @@ async function buildStore(
     transaction: (fn) => db.transaction().execute(fn),
     attachLogger(next) {
       logger = next;
+    },
+    onSecretChange(next) {
+      changeListeners.add(next);
+      return () => {
+        changeListeners.delete(next);
+      };
     },
 
     async health() {

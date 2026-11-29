@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
 
-import { ZelkovaError } from '@zelkovajs/contracts';
-import type { AccountId } from '@zelkovajs/contracts';
-import type { Migration, StoreContribution, SystemStore } from '@zelkovajs/store';
+import { MIGRATE_ACTOR, ZelkovaError } from '@zelkovajs/contracts';
+import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '@zelkovajs/store';
 
 /** The module name of identity in `schema_migrations`. */
 export const IDENTITY_MODULE = 'identity';
@@ -11,12 +10,8 @@ export const IDENTITY_MODULE = 'identity';
 /** The stored secret that Better Auth reads as its `secret`. */
 export const AUTH_SECRET = 'identity.auth-secret';
 
-/**
- * The actor of the changes that `zelkova migrate` makes, such as the creation of
- * `identity.auth-secret`. No account exists at the first migrate, so the actor is this
- * fixed ID. No account row has it.
- */
-export const MIGRATE_ACTOR = 'acc_00000000000000000000000000' as AccountId;
+/** `@zelkovajs/contracts` defines the actor of `zelkova migrate`. Identity exports it again. */
+export { MIGRATE_ACTOR };
 
 /**
  * The migrations of identity. The Application spec orders the modules as system
@@ -89,6 +84,47 @@ export const identityMigrations: Migration[] = [
       `create index sign_in_failures_by_email on sign_in_failures (email, failed_at)`,
     ],
   },
+  {
+    // The retention job reads `purge_after`. PostgreSQL computes each column from
+    // the row, so no write of identity or of Better Auth sets it. A generated column
+    // needs an immutable expression, and `timestamptz + interval` is not immutable.
+    // So the invitation column adds the 30 days in UTC.
+    id: '202611270230_identity_purge-after',
+    sql: [
+      `alter table invitations add column purge_after timestamptz generated always as (
+        case when used_at is null
+          then ((expires_at at time zone 'UTC') + interval '30 days') at time zone 'UTC'
+        end
+      ) stored`,
+      `alter table "auth_sessions" add column "purge_after" timestamptz generated always as ("expires_at") stored`,
+      `alter table "auth_verifications" add column "purge_after" timestamptz generated always as ("expires_at") stored`,
+      `create index invitations_by_purge on invitations (purge_after) where purge_after is not null`,
+      `create index "auth_sessions_by_purge" on "auth_sessions" ("purge_after")`,
+      `create index "auth_verifications_by_purge" on "auth_verifications" ("purge_after")`,
+    ],
+  },
+  {
+    // A null assigner means that the system assigned the role, as `created_by` does
+    // for the first owner. No account row holds `MIGRATE_ACTOR`, so the foreign key
+    // refuses it. The migration only relaxes a constraint, so each old row stays valid.
+    id: '202611270240_identity_system-assigner',
+    sql: [`alter table role_assignments alter column assigned_by drop not null`],
+  },
+];
+
+/**
+ * The retention rules of identity, as SPECS.md states. An unused invitation goes 30
+ * days after it expires. A used invitation has no `purge_after`, so it stays. An
+ * expired Better Auth session or verification goes at once.
+ *
+ * SPECS.md also names link challenges, revoked grants, revoked service credentials
+ * and revoked adapter registrations. They have no tables yet, so they have no rule.
+ * The job never deletes an account, because runs and logs refer to accounts.
+ */
+export const identityRetention: RetentionTarget[] = [
+  { table: 'invitations', column: 'purge_after' },
+  { table: 'auth_sessions', column: 'purge_after' },
+  { table: 'auth_verifications', column: 'purge_after' },
 ];
 
 /**
@@ -106,10 +142,11 @@ export async function createAuthSecret(store: SystemStore): Promise<void> {
   await store.secrets.put(AUTH_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
 }
 
-/** The contribution of identity to the system store. Retention rules arrive in a later milestone. */
+/** The contribution of identity to the system store: its migrations, its retention rules and its secret. */
 export const identityContribution: StoreContribution = {
   module: IDENTITY_MODULE,
   migrations: identityMigrations,
+  retention: identityRetention,
   // Identity uses the auth secret for the life of the deployment, so nobody can delete it.
   secretReferences: () => ({ [AUTH_SECRET]: [IDENTITY_MODULE] }),
   upgrade: createAuthSecret,

@@ -1,0 +1,44 @@
+{
+  "name": "create-zelkova",
+  "version": "0.2.0",
+  "description": "Starts a new Zelkova project with one command: npm create zelkova@latest <dir>.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/create-zelkova"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/create-zelkova#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "template",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "bin": {
+    "create-zelkova": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@zelkovajs/cli": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

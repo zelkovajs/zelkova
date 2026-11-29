@@ -16,6 +16,7 @@ flowchart TB
         crypto["Encryption"]
         secrets["Secret store"]
         keyring["Data keys in memory"]
+        ret["Retention job"]
     end
     mk["Master key provider"]
     pg[("PostgreSQL")]
@@ -29,6 +30,8 @@ flowchart TB
     keyring -->|"unwrap at startup"| mk
     db --> pg
     mig --> pg
+    modules -->|"retention targets"| ret
+    ret --> pg
     secrets --> pg
 ```
 
@@ -40,7 +43,7 @@ The system store keeps all the state of one Zelkova deployment in PostgreSQL. It
 
 Zelkova keeps connection credentials, run inputs, run results and log data. A copy of the database or of a backup must not show these values. So the store encrypts each sensitive value with a data key. The master key wraps each data key, and the master key stays in a separate key store.
 
-Each part of the core owns its own tables. The store does not know these tables. Each part gives the store a contribution: its migrations, its secret references and its upgrade hook.
+Each part of the core owns its own tables. The store does not know these tables. Each part gives the store a contribution: its migrations, its retention targets, its secret references and its upgrade hook.
 
 ## Related Work
 
@@ -48,6 +51,7 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret in the secret store.
+- [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys in the secret store.
 - [Access management](../access-management/README.md) — reads the connection credentials from the secret store.
 - [Web server](../web-server/README.md) — serves the secret endpoints and the readiness check.
 
@@ -76,6 +80,8 @@ sequenceDiagram
 
 If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 
+The store also holds a session lock for a long time, on one connection of the pool. A check on that connection tells if the lock still exists. If the database ends such a connection, the process does not crash. The next query on the connection reports the failure.
+
 ### Startup of the store
 
 The store opens in four steps.
@@ -96,7 +102,30 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
              additional data: table | column | row ID
 ```
 
-Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone.
+Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone. The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules, so the check passes only if step 1 accepts the variables that are set.
+
+The command `zelkova keys rewrap` changes the master key. It unwraps each data key with the old master key, and it wraps the same data key with the new one. Each blob names its data key, and the data key does not change. So no encrypted row changes, and the command takes seconds for any size of data.
+
+```
+ data_keys row          before                          after
+ wrapped_key            data key, wrapped by old key    the same data key, wrapped by new key
+ master key columns     old provider and fingerprint    new provider and fingerprint
+ each _enc column       not changed                     not changed
+```
+
+The command does all the data keys in one transaction, and it locks the table against writes first. It unwraps each new wrap again to check it before it writes. If a step fails, the transaction rolls back, and each data key stays as it was. A data key that the new master key wraps already stays as it is, so a second run changes nothing.
+
+The command writes one `keys.rewrap` admin entry in the same transaction. The entry commits with the new wraps, or it rolls back with them. A run that rewraps no data key writes no entry, because it changes nothing.
+
+| `meta` field | Value |
+| --- | --- |
+| `action` | `keys.rewrap` |
+| `dataKeys` | the count of data keys that the run rewrapped |
+| `alreadyRewrapped` | the count of data keys that the new master key wrapped before the run |
+| `oldMasterKeyProvider`, `oldMasterKeyRef` | the provider and the key reference of the old master key |
+| `newMasterKeyProvider`, `newMasterKeyRef` | the provider and the key reference of the new master key |
+
+The entry holds no key material. For the `env` provider, the key reference is a short SHA-256 fingerprint, not the key. No account runs the command, so the actor is `MIGRATE_ACTOR`. The command starts a logger with no encryption, as `zelkova migrate` does, because the entry has no `data`.
 
 ### Secrets
 
@@ -112,11 +141,47 @@ stateDiagram-v2
 - Each change sends a database notification. Each instance then removes the name from its cache.
 - The cache keeps a value for 60 seconds by default.
 - If the listener of the notifications loses its connection, the cache turns off until the listener returns.
+- PostgreSQL keeps no notification for a listener without a connection. So when the listener returns, the cache forgets each value. Each part that listens then gets the name of each stored secret, and reads its secrets again.
+- A part can listen for the name of each changed secret. The LLM provider uses this to open a fresh model adapter with a new key.
 - The list of secrets shows the parts that use each secret, from the secret references of each contribution.
 
 ### Health
 
+### Credential swap
+
+The store also gives a credential swap. A swap holds one instance that a stored secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
+
+If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
+
 The health check reports three facts: the database answers, the master key is ready, and the listener of the secret notifications has its connection.
+
+### Retention
+
+The retention job deletes expired rows. Each part names its tables with expired rows as retention targets in its contribution. Each row of a target has a `purge_after` time.
+
+```mermaid
+sequenceDiagram
+    participant J as Retention job
+    participant PG as PostgreSQL
+    participant H as Before-delete hook
+    J->>PG: try the retention lock (no wait)
+    loop each target, each batch
+        J->>PG: read the IDs of up to 1,000 expired rows
+        J->>H: give the IDs of the batch
+        J->>PG: delete the batch (it commits at once)
+    end
+    J->>PG: release the lock
+```
+
+- Each instance starts the job after the runtime. The job runs once in each interval, 10 minutes by default.
+- Only the instance that gets the lock runs the job. The other instances skip that interval.
+- One run stops after 5 minutes by default. The remaining rows wait for the next run.
+- The job gives the hook the IDs, the database and the time of the batch. A contribution is a constant, so the hook gets the database from the job.
+- If a before-delete hook fails, the job keeps that batch. The next run tries it again.
+- An interrupted run keeps its committed batches. The next run continues.
+- A child row with `on delete cascade` goes with its parent row.
+
+The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets, [identity](../identity/README.md) gives three, and the [runtime](../workflow-runs/README.md) gives the `runs` target.
 
 ## Conclusion
 

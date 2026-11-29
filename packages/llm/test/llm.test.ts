@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { ZelkovaError } from '@zelkovajs/contracts';
-import type { Clock, RunId } from '@zelkovajs/contracts';
+import type { Clock, ModelCallUsage, RunId } from '@zelkovajs/contracts';
 import { Workflow, runHooks } from '@zelkovajs/runtime';
 import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '@zelkovajs/runtime';
 
-// The testing module (issue #23) will own these helpers. Until then, the LLM tests
-// read them from the runtime and logger tests.
+// These tests call `createLlm` with the secrets, the logger and the log lines of a
+// runtime harness. `createTestingModule` calls `createLlm` itself and hides those
+// parts. Its `TestClock` also moves past each sleep of a run, but these tests move
+// the clock step by step. So the tests keep the harness and the clock of the runtime
+// and logger tests. `@zelkovajs/testing` also depends on this package.
 import { manualClock } from '../../logger/test/support/clock.js';
 import type { ManualClock } from '../../logger/test/support/clock.js';
 import { newHarness, request, sessionCaller } from '../../runtime/test/support/harness.js';
@@ -27,6 +30,7 @@ import type {
   AdapterCallContext,
   ConfigurableModel,
   ConfiguredModel,
+  LlmOptions,
   LlmSettingsInput,
   ModelConfig,
   ModelRequest,
@@ -35,14 +39,16 @@ import type {
 } from '../src/index.js';
 
 /** One scripted reply: a response, an error, or a call that never ends. */
-type ScriptedReply = { text: string } | { toolCall: string } | { error: ZelkovaError } | 'hang';
+type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string } | { error: ZelkovaError } | 'hang';
 
 interface ScriptedConfig extends ModelConfig {
   replies: ScriptedReply[];
   structuredOutput?: boolean;
-  calls: Array<{ request: ModelRequest; at: number; key: string }>;
+  calls: Array<{ request: ModelRequest; at: number; key: string; credential?: string | null }>;
   clock?: Clock;
   opened?: Array<string | null>;
+  /** The credential of each adapter that closed, in close order. */
+  closed?: Array<string | null>;
   failOpen?: boolean;
 }
 
@@ -52,6 +58,7 @@ class ScriptedModel {
   declare static configure: ConfigurableModel<ScriptedConfig>['configure'];
 
   readonly capabilities;
+  private credential: string | null = null;
 
   constructor(readonly config: ScriptedConfig) {
     this.capabilities = { tools: false, structuredOutput: config.structuredOutput ?? false, contextTokens: 100_000 };
@@ -59,17 +66,26 @@ class ScriptedModel {
 
   async open(credential: string | null): Promise<void> {
     if (this.config.failOpen === true) throw new Error('The vendor refused the key.');
+    this.credential = credential;
     (this.config.opened ??= []).push(credential);
   }
 
-  async close(): Promise<void> {}
+  async close(): Promise<void> {
+    (this.config.closed ??= []).push(this.credential);
+  }
 
   async complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse> {
-    this.config.calls.push({ request: structuredClone(request), at: this.config.clock?.now().getTime() ?? Date.now(), key: ctx.idempotencyKey });
+    this.config.calls.push({
+      request: structuredClone(request),
+      at: this.config.clock?.now().getTime() ?? Date.now(),
+      key: ctx.idempotencyKey,
+      credential: this.credential,
+    });
     const reply = this.config.replies.shift();
     if (reply === undefined) throw new Error('The script has no more replies.');
     if (reply === 'hang') return new Promise(() => {});
     if ('error' in reply) throw reply.error;
+    if ('after' in reply) await reply.after;
     const usage = { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
     if ('toolCall' in reply) {
       return { content: [{ type: 'tool_call', id: 'call-1', name: reply.toolCall, input: {} }], stopReason: 'tool_calls', usage };
@@ -122,6 +138,7 @@ interface Start {
   clock?: Clock;
   /** Stored secrets to put before the provider starts: name to value. */
   secrets?: Record<string, string>;
+  metrics?: LlmOptions['metrics'];
 }
 
 async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
@@ -142,7 +159,9 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
     hooks: runHooks,
     secrets: h.store.secrets,
+    secretChanges: h.store,
     logger: h.logger,
+    ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
   });
@@ -222,13 +241,17 @@ async function logRows(h: Harness, id: RunId, kind?: string): Promise<LogRow[]> 
 describe('LLM provider', () => {
   it('generates text in one saved turn, and returns the usage and the cost', async () => {
     const config = scripted([{ text: 'The draft.' }], { price: { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 } });
-    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const calls: Array<[string, ModelCallUsage]> = [];
+    const metrics = { modelCalled: (model: string, usage: ModelCallUsage) => calls.push([model, usage]) };
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, metrics });
     script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft the report.', input: { month: '2026-10' } });
 
     const id = await submit(h);
     await finished(h, id);
 
     const cost = (1_000 * 3 + 100 * 0.3 + 500 * 15) / 1_000_000;
+    // The metrics `zelkova.model.tokens` and `zelkova.model.cost_usd` receive the call.
+    expect(calls).toEqual([['default', { inputTokens: 1_000, outputTokens: 500, costUsd: cost }]]);
     expect((await view(h, id)).result).toEqual({
       text: 'The draft.',
       model: 'default',
@@ -503,6 +526,84 @@ describe('LLM provider', () => {
     expect(missing.calls).toHaveLength(0);
   });
 
+  it('acceptance 13: a running call finishes with the old key, a later call uses the new key, and the old adapter then closes', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const config = scripted([{ text: 'Old answer.', after: gate }, { text: 'New answer.' }], { credentials: 'vendor' });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
+    script = async (_input, _ctx, client) => ({
+      first: (await client.generate('first', { instructions: 'x', input: 'x' })).text,
+      second: (await client.generate('second', { instructions: 'x', input: 'x' })).text,
+    });
+
+    const id = await submit(h);
+    await waitUntil(() => config.calls.length === 1);
+    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    // The zelkova_secrets notification makes the provider open a fresh adapter with the new key.
+    await waitUntil(() => config.opened?.length === 2);
+    expect(config.opened).toEqual(['key-1', 'key-2']);
+    expect(config.closed ?? []).toEqual([]);
+    expect(provider.available('default')).toBe(true);
+
+    open();
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({ first: 'Old answer.', second: 'New answer.' });
+    expect(config.calls.map((call) => call.credential)).toEqual(['key-1', 'key-2']);
+    expect(config.closed).toEqual(['key-1']);
+    expect(JSON.stringify(h.lines)).not.toContain('key-');
+  });
+
+  it('closes the old adapter after llm.credentialDrainTimeout, and the retry in place uses the new key', async () => {
+    const config = scripted(['hang', { text: 'New answer.' }], { credentials: 'vendor' });
+    const { h } = await start({
+      models: { default: ScriptedModel.configure(config) },
+      settings: { credentialDrainTimeout: '50ms', callTimeout: '1s', retry: { attempts: 2 } },
+      secrets: { 'model.vendor': 'key-1' },
+    });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'x', input: 'x' }));
+
+    const id = await submit(h);
+    await waitUntil(() => config.calls.length === 1);
+    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    // The call still waits for its timeout, but the drain timeout closes its adapter.
+    await waitUntil(() => config.closed?.length === 1);
+    expect(config.closed).toEqual(['key-1']);
+    expect(config.calls).toHaveLength(1);
+
+    await finished(h, id);
+    expect((await view(h, id)).result).toMatchObject({ ok: { text: 'New answer.' } });
+    expect(config.calls.map((call) => call.credential)).toEqual(['key-1', 'key-2']);
+  });
+
+  it('keeps the current adapter when the adapter does not open with the new key', async () => {
+    const config = scripted([{ text: 'ok' }], { credentials: 'vendor' });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
+    config.failOpen = true;
+    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await provider.secretChanged('model.vendor');
+
+    expect(provider.available('default')).toBe(true);
+    // The provider closes each failed adapter. It does not close the adapter with the current key.
+    expect(config.closed ?? []).not.toContain('key-1');
+    expect(h.lines.filter((line) => line.module === 'llm')).toContainEqual(
+      expect.objectContaining({ level: 'error', model: 'default', error: 'internal' }),
+    );
+    expect(JSON.stringify(h.lines)).not.toContain('refused the key');
+  });
+
+  it('makes a model with a missing key available when the key arrives', async () => {
+    const config = scripted([{ text: 'ok' }], { credentials: 'vendor' });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    expect(provider.available('default')).toBe(false);
+
+    await h.store.secrets.put('model.vendor', 'model', 'key-1', h.carol);
+    await waitUntil(() => provider.available('default'));
+    expect(config.opened).toEqual(['key-1']);
+  });
+
   it('times out an adapter call after llm.callTimeout, retries it in place, and then gives the error to the step', async () => {
     const clock = manualClock();
     const config = scripted(['hang', 'hang'], { clock });
@@ -591,7 +692,10 @@ describe('LLM provider startup', () => {
       defaultMaxTurns: 10,
       callTimeoutMs: 120_000,
       retry: { attempts: 3 },
+      credentialDrainTimeoutMs: 30_000,
     });
+    expect(resolveLlmSettings({ credentialDrainTimeout: '5s' }).credentialDrainTimeoutMs).toBe(5_000);
+    expect(() => resolveLlmSettings({ credentialDrainTimeout: '0s' })).toThrow(ZelkovaError);
     expect(() => resolveLlmSettings({ callTimeout: '2 minutes' as never })).toThrow(ZelkovaError);
     expect(() => resolveLlmSettings({ retry: { attempts: 0 } })).toThrow(ZelkovaError);
     expect(() => resolveLlmSettings({ defaultModel: 'Default' })).toThrow(ZelkovaError);

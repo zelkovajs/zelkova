@@ -83,19 +83,22 @@ sequenceDiagram
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
 - A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
+- The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.
 
 ### The API
 
 | Method and path | Action |
 | --- | --- |
 | GET /v1/workflows | list the workflows that the caller may start |
-| POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view |
+| POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
 | GET /v1/runs | list the runs of the caller, one page at a time |
-| GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds |
+| GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/me | the account with its name and email, how it arrived, and its permissions with their sources |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
+
+The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
 
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
 

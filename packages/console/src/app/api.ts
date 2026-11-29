@@ -86,6 +86,8 @@ export class ApiError extends Error {
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
+  /** More request headers, for example `Idempotency-Key`. A retry after a `429` sends them again. */
+  headers?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
 }
 
@@ -133,7 +135,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const sleep = options.sleep ?? defaultSleep;
 
   const send = async (path: string, request: RequestOptions): Promise<Response> => {
-    const headers: Record<string, string> = { accept: 'application/json' };
+    const headers: Record<string, string> = { ...request.headers, accept: 'application/json' };
     const init: RequestInit = { method: request.method ?? 'GET', headers, credentials: 'same-origin' };
     if (request.body !== undefined) {
       headers['content-type'] = 'application/json';

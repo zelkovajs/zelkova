@@ -1,0 +1,25 @@
+# Getting started
+
+This section takes you from an empty directory to a finished run of a workflow. Do
+the pages in this order:
+
+1. [Create a project](./create-a-project.md): write a new project, and run its test.
+2. [The first run](./first-run.md): start an instance, set up the first owner, and
+   run the workflow from the console.
+
+## What you need
+
+| Item | Needed for |
+| --- | --- |
+| Node.js 24 or later | each step |
+| npm, pnpm, Yarn or Bun | the new project and its dependencies |
+| A PostgreSQL 16 server or later, with `createdb` and `psql` | the instance and the data of the workflow |
+| An Anthropic API key | the model of the workflow |
+| `curl` | the storage of the two secrets |
+
+The test of the new project needs no database and no API key. The test uses an
+embedded PostgreSQL in memory.
+
+`zelkova dev` does not start a database, and it does not use an embedded database.
+It connects to the PostgreSQL server that `ZELKOVA_DATABASE_URL` names. If the
+server does not answer within 30 seconds, the command stops.

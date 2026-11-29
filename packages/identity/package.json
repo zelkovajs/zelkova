@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/identity",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The identity module of Zelkova: accounts, invitations, sign-in, sessions and roles.",
   "license": "Apache-2.0",
   "repository": {

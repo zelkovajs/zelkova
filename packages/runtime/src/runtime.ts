@@ -1,5 +1,5 @@
-import { createIdGenerator, hasIdPrefix, systemClock } from '@zelkovajs/contracts';
-import type { Clock, IdGenerator, RunId, Timer } from '@zelkovajs/contracts';
+import { createIdGenerator, hasIdPrefix, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
+import type { Clock, IdGenerator, Metrics, OutputLine, RunId, Timer } from '@zelkovajs/contracts';
 import type { AccessManagement } from '@zelkovajs/access';
 import type { Logger } from '@zelkovajs/logger';
 import type { Listener, StoreConnection, SystemStore } from '@zelkovajs/store';
@@ -7,8 +7,6 @@ import type { Listener, StoreConnection, SystemStore } from '@zelkovajs/store';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
-import { standardOutput, writeLine } from './output.js';
-import type { OutputLine } from './output.js';
 import { RUNS_CHANNEL, createRunRecords } from './records.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
@@ -38,6 +36,17 @@ export interface RuntimeOptions {
   ids?: IdGenerator;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
+  /** Receives the finished runs and the step retries of this instance. The default records nothing. */
+  metrics?: Pick<Metrics, 'runFinished' | 'stepRetried'>;
+}
+
+/** The numbers of the run gauges: all instances share them, because they come from the `runs` table. */
+export interface RunGauges {
+  queued: number;
+  running: number;
+  waiting: number;
+  /** The age of the oldest queued run in seconds, or 0 if no run waits in the queue. */
+  oldestQueuedSeconds: number;
 }
 
 /** A runtime that `createRuntime` started. */
@@ -46,6 +55,8 @@ export interface RunningRuntime extends RuntimeModule {
   records: RunRecords;
   /** Returns true while the listener on `zelkova_runs_changed` is connected. */
   listening(): boolean;
+  /** Reads the unfinished runs for the metrics `zelkova.runs` and `zelkova.queue.oldest_seconds`. */
+  gauges(): Promise<RunGauges>;
   /** Stops the listener and the executor. */
   close(): Promise<void>;
 }
@@ -61,7 +72,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   const out = options.out ?? standardOutput;
   const { store, logger, access, workflows } = options;
 
-  const records = createRunRecords({ store, logger, clock });
+  const records = createRunRecords({ store, logger, clock, ...(options.metrics !== undefined ? { metrics: options.metrics } : {}) });
 
   // Each committed status change arrives as a notification, on every instance.
   const subscribers = new Set<(id: RunId, status: RunStatus) => void>();
@@ -88,7 +99,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
         onNotify,
         onLost: () => {
           listener = null;
-          writeLine(out, 'warn', 'The run listener lost its connection. The runtime tries again.');
+          writeLine(out, 'runtime', 'warn', 'The run listener lost its connection. The runtime tries again.');
           scheduleListener();
         },
       });
@@ -98,7 +109,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       }
       listener = started;
     } catch {
-      writeLine(out, 'warn', 'The run listener cannot connect. The runtime tries again.');
+      writeLine(out, 'runtime', 'warn', 'The run listener cannot connect. The runtime tries again.');
       scheduleListener();
     }
   };
@@ -127,7 +138,16 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   const runs = createRunService({ store, records, access, clock, subscribe });
 
   try {
-    executor = await options.executor({ workflows, records, access, logger, store, clock, settings });
+    executor = await options.executor({
+      workflows,
+      records,
+      access,
+      logger,
+      store,
+      clock,
+      settings,
+      ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
+    });
   } catch (error) {
     closed = true;
     // The closures above set these variables, so TypeScript cannot narrow them here.
@@ -142,6 +162,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     store: runtimeContribution,
     records,
     listening: () => listener !== null,
+    gauges: () => readRunGauges(store, clock),
     async close() {
       closed = true;
       retry?.cancel();
@@ -151,4 +172,30 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       await executor?.close?.();
     },
   };
+}
+
+/** Counts the unfinished runs by status. The partial index `runs_unfinished` serves both queries. */
+async function readRunGauges(store: Pick<SystemStore, 'db'>, clock: Clock): Promise<RunGauges> {
+  const counts = await store.db
+    .selectFrom('runs')
+    .select(['status', (eb) => eb.fn.countAll<string>().as('n')])
+    .where('status', 'in', ['queued', 'running', 'waiting'])
+    .groupBy('status')
+    .execute();
+  const gauges: RunGauges = { queued: 0, running: 0, waiting: 0, oldestQueuedSeconds: 0 };
+  for (const row of counts) gauges[row.status as 'queued' | 'running' | 'waiting'] = Number(row.n);
+  if (gauges.queued > 0) {
+    // A run ID is a ULID, so the smallest queued ID is the oldest queued run.
+    const oldest = await store.db
+      .selectFrom('runs')
+      .select('created_at')
+      .where('status', '=', 'queued')
+      .orderBy('id')
+      .limit(1)
+      .executeTakeFirst();
+    if (oldest !== undefined) {
+      gauges.oldestQueuedSeconds = Math.max(0, (clock.now().getTime() - new Date(oldest.created_at).getTime()) / 1_000);
+    }
+  }
+  return gauges;
 }

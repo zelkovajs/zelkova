@@ -6,15 +6,17 @@ import 'reflect-metadata';
 export { ZelkovaModule, Injectable, moduleOptionsOf } from './module.js';
 export type { Constructor, ZelkovaModuleOptions } from './module.js';
 export { setting, SettingRef } from './setting.js';
-export { CONFIG_FILE, ENV_PREFIX, GIVEN_VALUES, defineConfig, envName, loadConfig } from './config.js';
+export { CONFIG_FILE, ENV_PREFIX, GIVEN_VALUES, defineConfig, envName, leafPaths, loadConfig } from './config.js';
 export type { ConfigSource, Configuration, Environment, LoadConfigOptions } from './config.js';
 export { APP_SETTING_DEFAULTS } from './config-schema.js';
 export type { AppSettingsInput, ZelkovaConfig, ZelkovaConfigInput } from './config-schema.js';
 export { Container, METADATA_SETTINGS } from './container.js';
-export { ShutdownError, StartupError, exitCodeOf } from './errors.js';
+export { EXIT_CODES, ShutdownError, StartupError, exitCodeOf } from './errors.js';
 export type { ExitCode } from './errors.js';
-export { Zelkova } from './application.js';
+export { Zelkova, checkApplication } from './application.js';
 export type {
+  CheckOptions,
+  CheckResult,
   CreateOptions,
   ExecutorDeps,
   RunningModules,
@@ -22,8 +24,17 @@ export type {
   ZelkovaApplication,
 } from './application.js';
 export { readApplicationModule } from './inspect.js';
-export { migrateApplication, migrationStatus, moduleContributions, storeAccess } from './bootstrap.js';
-export type { MigrationStatus, StoreAccess, StoreAccessOverride } from './bootstrap.js';
+export { METRIC_NAMES, TELEMETRY_SETTING_DEFAULTS, metricsUrl } from './telemetry.js';
+export type { TelemetrySettingsInput } from './telemetry.js';
+export { migrateApplication, migrationStatus, moduleContributions, rewrapApplication, storeAccess } from './bootstrap.js';
+export type {
+  ContributionOptions,
+  CustomExecutorRetention,
+  MigrationStatus,
+  RewrapApplicationOptions,
+  StoreAccess,
+  StoreAccessOverride,
+} from './bootstrap.js';
 
 // What application code imports, from the module that owns it.
 export { ZelkovaError } from '@zelkovajs/contracts';

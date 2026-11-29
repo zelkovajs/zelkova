@@ -6,7 +6,7 @@ import { ZelkovaError } from '@zelkovajs/contracts';
 import { defineAdapters } from '@zelkovajs/data';
 import { databaseAdapterConformance } from '@zelkovajs/testing/database';
 
-import { newPglite } from '../../store/test/support/pglite.js';
+import { newPglite } from '../../testing/src/pglite.js';
 import { PostgresAdapter, compileSql, toPostgresError } from '../src/index.js';
 import type { PostgresConfig, PostgresOperations } from '../src/index.js';
 import { pgliteDriver } from './support/pglite-driver.js';

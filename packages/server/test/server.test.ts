@@ -6,7 +6,7 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { Caller, Clock, RunId } from '@zelkovajs/contracts';
+import type { Caller, Clock, HttpRequestRecord, RunId } from '@zelkovajs/contracts';
 import { createIdentity } from '@zelkovajs/identity';
 import type { Router } from '@zelkovajs/runtime';
 
@@ -95,6 +95,57 @@ describe('entry points acceptance tests', () => {
     expect(h.executor.enqueued.map((queued) => queued.runId)).toContain(run.id);
   });
 
+  it('acceptance 2: the same request with Idempotency-Key k1 answers 202, then 200 with the same run ID', async () => {
+    const h = await open();
+    const key = `k1-${ids('req')}`;
+    const post = (input: unknown) =>
+      send(h, '/v1/workflows/monthly-sales-report/runs', {
+        method: 'POST',
+        cookie: h.alice.cookie,
+        headers: { 'idempotency-key': key },
+        body: { input },
+      });
+    const first = await post({ month: '2026-10' });
+    expect(first.statusCode).toBe(202);
+    const id = first.json<{ id: RunId }>().id;
+    const enqueued = h.executor.enqueued.filter((run) => run.runId === id).length;
+
+    const second = await post({ month: '2026-10' });
+    expect(second.statusCode).toBe(200);
+    expect(second.headers['location']).toBe(`/v1/runs/${id}`);
+    expect(second.json()).toMatchObject({ id, status: 'queued' });
+    expect(h.executor.enqueued.filter((run) => run.runId === id).length).toBe(enqueued);
+    const { rows } = await h.pg.query<{ n: number }>('select count(*)::int as n from runs where idempotency_key = $1', [key]);
+    expect(rows[0]?.n).toBe(1);
+
+    const other = await post({ month: '2026-11' });
+    expect(other.statusCode).toBe(409);
+    expect(other.json()).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('answers 400 invalid_input for an Idempotency-Key that is empty, too long or not printable ASCII', async () => {
+    const h = await open();
+    const runsBefore = await count(h, 'runs');
+    for (const key of ['', 'x'.repeat(256), 'tab\tkey', 'caf\u00e9']) {
+      const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+        method: 'POST',
+        cookie: h.alice.cookie,
+        headers: { 'idempotency-key': key },
+        body: { input: { month: '2026-10' } },
+      });
+      expect(response.statusCode, JSON.stringify(key)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'Idempotency-Key' } } });
+    }
+    expect(await count(h, 'runs')).toBe(runsBefore);
+    const longest = await send(h, '/v1/workflows/monthly-sales-report/runs', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      headers: { 'idempotency-key': `${ids('req')}${'~'.repeat(255)}`.slice(0, 255) },
+      body: { input: { month: '2026-10' } },
+    });
+    expect(longest.statusCode).toBe(202);
+  });
+
   it('acceptance 3: a page on another origin with the cookie gets 403 origin, and no run exists', async () => {
     const h = await open();
     const url = '/v1/workflows/monthly-sales-report/runs';
@@ -128,6 +179,46 @@ describe('entry points acceptance tests', () => {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  it('acceptance 19: GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = Date.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id, from: 'queued', to: 'running' }), 1_000);
+    try {
+      const response = await send(h, `/v1/runs/${id}?wait=30&status=queued`, { cookie: h.alice.cookie });
+      const elapsed = Date.now() - before;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id, status: 'running' });
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(4_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('acceptance 20: GET /v1/runs/{id}?wait without status still waits past the start of a run', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = Date.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id, from: 'queued', to: 'running' }), 500);
+    try {
+      const response = await send(h, `/v1/runs/${id}?wait=3`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id, status: 'running' });
+      expect(Date.now() - before).toBeGreaterThanOrEqual(2_900);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('refuses a ?status that is not a run status', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const response = await send(h, `/v1/runs/${id}?wait=30&status=done`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
   });
 
   it('acceptance 6: Bob reads Alice run and gets 404, the same as for a run that does not exist', async () => {
@@ -254,6 +345,23 @@ describe('entry points acceptance tests', () => {
     expect(text).not.toContain(id);
     expect(text).not.toContain(h.alice.cookie.split('=')[1] ?? h.alice.cookie);
     expect(text).not.toContain('2026-10');
+  });
+});
+
+describe('metrics', () => {
+  it('records each answered request with the route pattern and no ID', async () => {
+    const h = await open();
+    const records: HttpRequestRecord[] = [];
+    const server = h.serverWith({ metrics: { httpRequest: (record) => records.push(record) } });
+    const id = await startRun(h);
+    await send(h, `/v1/runs/${id}?wait=0`, { cookie: h.alice.cookie, server });
+    await send(h, '/v1/workflows', { server });
+
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ method: 'GET', route: '/v1/runs/:id', status: 200 });
+    expect(records[1]).toMatchObject({ method: 'GET', route: '/v1/workflows', status: 401 });
+    expect(typeof records[0]?.durationMs).toBe('number');
+    expect(JSON.stringify(records)).not.toContain(id);
   });
 });
 

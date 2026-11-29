@@ -2,10 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
-import type { RequestId } from '@zelkovajs/contracts';
+import type { Clock, RequestId } from '@zelkovajs/contracts';
 import { dbosExecutor } from '@zelkovajs/runtime';
-import type { DbosApi, DbosConfigUsed, DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
+import type { DbosRunInput, ExecutorFactory } from '@zelkovajs/runtime';
+import { advisoryLockKey } from '@zelkovajs/store';
 
+// `@zelkovajs/testing` owns the PGlite connection, as in `./support/app.js`.
+import { manualClock } from '../../logger/test/support/clock.js';
+import { FakeDbos, FakeSystemDatabase } from '../../runtime/test/support/fake-dbos.js';
+import { endAdvisoryLockSession } from '../../testing/src/pglite.js';
+import { INSTANCE_LOCK_CHECK_MS } from '../src/application.js';
 import { StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { ExecutorDeps, StartedApplication, WorkflowContext } from '../src/index.js';
 import { instanceIdOf } from '../src/instance-id.js';
@@ -13,101 +19,6 @@ import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions
 import type { Database, Project } from './support/app.js';
 
 const ids = createIdGenerator(systemClock);
-
-type DbosWorkflow = (input: DbosRunInput) => Promise<void>;
-
-/** One DBOS workflow in the fake system database. */
-interface SavedWorkflow {
-  workflowID: string;
-  name: string;
-  executorID: string;
-  status: 'PENDING' | 'SUCCESS' | 'ERROR';
-  input: DbosRunInput;
-}
-
-/**
- * The DBOS tables of the fake. The tables stay when a process stops, so each
- * `FakeDbos` that a test makes for one restart shares one `FakeSystemDatabase`.
- */
-class FakeSystemDatabase {
-  workflows = new Map<string, SavedWorkflow>();
-  /** Each step output, by `<workflow ID>/<step name>`. */
-  outputs = new Map<string, unknown>();
-}
-
-/**
- * A fake of the static DBOS class in one process. As DBOS 5.7 does, `launch`
- * recovers each `PENDING` workflow of its own executor ID, and a recovered workflow
- * gets each saved step output back. DBOS does not run on PGlite (decision 0001).
- */
-class FakeDbos implements DbosApi {
-  config: DbosConfigUsed | undefined;
-  recovered: string[] = [];
-  runs: Promise<void>[] = [];
-  private readonly registered = new Map<string, DbosWorkflow>();
-  private current: string | undefined;
-
-  constructor(private readonly system: FakeSystemDatabase) {}
-
-  setConfig(config: DbosConfigUsed): void {
-    this.config = config;
-  }
-  async launch(): Promise<void> {
-    for (const saved of this.system.workflows.values()) {
-      if (saved.status !== 'PENDING' || saved.executorID !== this.config!.executorID) continue;
-      this.recovered.push(saved.workflowID);
-      this.execute(saved);
-    }
-  }
-  async shutdown(): Promise<void> {}
-  registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
-    this.registered.set(config.name, fn);
-    return fn;
-  }
-  async registerQueue(): Promise<unknown> {
-    return undefined;
-  }
-  startWorkflow(_fn: DbosWorkflow, params: { workflowID: string; queueName: string }) {
-    return async (input: DbosRunInput): Promise<unknown> => {
-      if (this.system.workflows.has(params.workflowID)) return undefined;
-      const saved: SavedWorkflow = {
-        workflowID: params.workflowID,
-        name: params.queueName,
-        executorID: this.config!.executorID,
-        status: 'PENDING',
-        input,
-      };
-      this.system.workflows.set(saved.workflowID, saved);
-      this.execute(saved);
-      return undefined;
-    };
-  }
-  async runStep<T>(fn: () => Promise<T>, config: { name: string }): Promise<T> {
-    const key = `${this.current!}/${config.name}`;
-    if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
-    const output = await fn();
-    this.system.outputs.set(key, output);
-    return output;
-  }
-  async sleep(): Promise<void> {}
-  async migrate(): Promise<void> {}
-
-  private execute(saved: SavedWorkflow): void {
-    const fn = this.registered.get(saved.name)!;
-    this.runs.push(
-      (async () => {
-        await Promise.resolve();
-        this.current = saved.workflowID;
-        try {
-          await fn(saved.input);
-          saved.status = 'SUCCESS';
-        } catch {
-          saved.status = 'ERROR';
-        }
-      })(),
-    );
-  }
-}
 
 /** Each call of the step `slow`. The first call never returns, as if the process stopped in the step. */
 const calls: string[] = [];
@@ -313,5 +224,71 @@ describe('two instances with one instance ID', () => {
     const next = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
     apps.push(next);
     await expect(next.start()).resolves.toBeUndefined();
+  });
+});
+
+describe('a lost lock of the instance ID', () => {
+  const key = advisoryLockKey('zelkova.instance.worker-1');
+  const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
+
+  /** The options of an instance with the ID `worker-1`. Each output line goes into `lines`. */
+  const lockOptions = (clock: Clock, lines: string[]) => ({ ...testOptions(db, made.dir, env), instanceLockClock: clock, out: (line: string) => lines.push(line) });
+
+  /** A second instance with the ID `worker-1` that fails at startup, or the error of the start. */
+  const startError = async (): Promise<unknown> => {
+    const other = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));
+    return other.start().then(
+      () => {
+        apps.push(other);
+        return undefined;
+      },
+      (e: unknown) => e,
+    );
+  };
+
+  it('takes the lock again at the next check after the server ends the connection of the lock', async () => {
+    await migrated(db, made.dir);
+    const clock = manualClock(new Date());
+    const lines: string[] = [];
+    const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
+    apps.push(first);
+    await first.start();
+
+    expect(endAdvisoryLockSession(db.pg, key)).toBe(true);
+
+    clock.advance(INSTANCE_LOCK_CHECK_MS);
+    await expect.poll(() => lines.some((line) => line.includes('took the lock of its instance ID again'))).toBe(true);
+    expect(lines.filter((line) => line.includes('lost the lock'))).toHaveLength(1);
+    expect(first.modules()).not.toBeNull();
+
+    // The instance holds the lock again, so a second instance with the ID stops at step 4.
+    const error = await startError();
+    expect(error).toBeInstanceOf(StartupError);
+    expect((error as StartupError).exitCode).toBe(2);
+  });
+
+  it('stops the instance and logs an error when a different instance took the lock after the loss', async () => {
+    await migrated(db, made.dir);
+    const clock = manualClock(new Date());
+    const lines: string[] = [];
+    const first = await Zelkova.create(SlowModule, lockOptions(clock, lines));
+    apps.push(first);
+    await first.start();
+    expect(endAdvisoryLockSession(db.pg, key)).toBe(true);
+
+    // Before the next check, a second instance with the ID starts and takes the free lock.
+    expect(await startError()).toBeUndefined();
+
+    clock.advance(INSTANCE_LOCK_CHECK_MS);
+    await expect.poll(() => first.modules()).toBeNull();
+    const stopped = lines.map((line) => JSON.parse(line) as { level: string; msg: string; instance?: string }).find((line) => line.level === 'error');
+    expect(stopped?.msg).toContain('A different instance took the lock of the instance ID "worker-1"');
+    expect(stopped?.msg).toContain('ZELKOVA_INSTANCE_ID');
+    expect(stopped?.instance).toBe('worker-1');
+
+    // The stop of the first instance did not release the lock of the second.
+    const error = await startError();
+    expect(error).toBeInstanceOf(StartupError);
+    expect((error as StartupError).exitCode).toBe(2);
   });
 });

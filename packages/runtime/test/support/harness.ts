@@ -11,15 +11,20 @@ import { identityContribution } from '@zelkovajs/identity';
 import { createLogger, loggerContribution } from '@zelkovajs/logger';
 import type { RunningLogger } from '@zelkovajs/logger';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
-import type { Crypto, Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
+import type { Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection and these helpers.
-// Until then, the runtime tests read them from the store and access tests.
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+// The testing package builds `createTestingModule` on this package, and the module
+// hides the store, the executor and the roles. So this harness keeps its own setup.
+// The other helpers come from the store and access tests.
 import { FakeRoles, grantCaller, sessionCaller } from '../../../access/test/support/fakes.js';
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
+import { noCrypto } from '../../../store/test/support/harness.js';
 import { Workflow, createRuntime, defineWorkflows, memoryExecutor, runtimeContribution } from '../../src/index.js';
 import type {
   Executor,
+  RuntimeOptions,
   ExecutorFactory,
   ExecutorHost,
   MemoryExecutor,
@@ -33,11 +38,6 @@ import type {
 } from '../../src/index.js';
 
 export { grantCaller, sessionCaller };
-
-const noCrypto: Crypto = {
-  encrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-  decrypt: () => Promise.reject(new Error('The migrate logger has no encryption.')),
-};
 
 export const salesInput = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), note: z.string().optional() });
 
@@ -154,6 +154,7 @@ export interface HarnessOptions {
   executor?: ExecutorFactory;
   /** More workflow classes, beside the two of this file. */
   workflows?: readonly WorkflowClass[];
+  metrics?: RuntimeOptions['metrics'];
 }
 
 /**
@@ -218,6 +219,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
     executor: options.executor ?? memory?.factory ?? test.factory,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     out,
   });
 

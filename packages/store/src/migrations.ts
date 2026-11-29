@@ -99,13 +99,21 @@ export function withStoreContribution(contributions: readonly StoreContribution[
 /**
  * Checks each migration ID of each contribution and the store's own, and sorts all
  * migrations by ID.
- * @throws {ZelkovaError} with the code `invalid_input` for a bad or repeated ID.
+ * @throws {ZelkovaError} with the code `invalid_input` for an empty entry, or for a bad or repeated ID.
  */
 export function planMigrations(contributions: readonly StoreContribution[]): PlannedMigration[] {
   const seen = new Set<string>();
   const planned: PlannedMigration[] = [];
   for (const contribution of withStoreContribution(contributions)) {
-    for (const migration of contribution.migrations) {
+    for (const [index, migration] of contribution.migrations.entries()) {
+      // JavaScript callers skip the types, so an entry can be `null` or `undefined`.
+      if (typeof migration !== 'object' || migration === null) {
+        throw new ZelkovaError(
+          'invalid_input',
+          `The contribution "${contribution.module}" has an empty migration entry at position ${index}.`,
+          { module: contribution.module, index },
+        );
+      }
       if (!MIGRATION_ID.test(migration.id)) {
         throw new ZelkovaError('invalid_input', `The migration ID "${migration.id}" does not match <yyyymmddhhmm>_<module>_<what>.`, {
           migration: migration.id,

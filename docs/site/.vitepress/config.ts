@@ -1,0 +1,77 @@
+import { defineConfig, type DefaultTheme } from 'vitepress';
+
+// The path of the site on its host. GitHub Pages serves the site at
+// kontextmachine.github.io/zelkova, so each URL starts with /zelkova/.
+// Issue #192 moves the site to a custom domain. That change sets `base` to '/'
+// here, and nowhere else.
+const base = '/zelkova/';
+
+// The sidebar has one group for each section. Add a page to a section here, in
+// the order that a reader reads the pages. Each link is the path of the Markdown
+// file under docs/site/, without the `.md` extension.
+const sidebar: DefaultTheme.Sidebar = [
+  {
+    text: 'Getting started',
+    link: '/getting-started/',
+    items: [
+      { text: 'Create a project', link: '/getting-started/create-a-project' },
+      { text: 'The first run', link: '/getting-started/first-run' },
+    ],
+  },
+  {
+    text: 'Concepts',
+    link: '/concepts/',
+    items: [
+      { text: 'Workflows and runs', link: '/concepts/workflows-and-runs' },
+      { text: 'Identity and roles', link: '/concepts/identity-and-roles' },
+      { text: 'Secrets and connections', link: '/concepts/secrets-and-connections' },
+      { text: 'The console', link: '/concepts/console' },
+    ],
+  },
+  {
+    text: 'Guides',
+    link: '/guides/',
+    items: [
+      { text: 'Configuration', link: '/guides/configuration' },
+      { text: 'Deploy an instance', link: '/guides/deploy' },
+      { text: 'The master key', link: '/guides/master-key' },
+    ],
+  },
+  {
+    text: 'Reference',
+    link: '/reference/',
+    // The build generates these pages from the code: docs/site/scripts/generate-reference.ts.
+    items: [
+      { text: 'Configuration', link: '/reference/configuration' },
+      { text: 'The zelkova command', link: '/reference/cli' },
+    ],
+  },
+];
+
+export default defineConfig({
+  base,
+  lang: 'en',
+  title: 'Zelkova',
+  description: 'A framework for AI agent workflows in TypeScript.',
+  // A dead internal link fails the build. This is the default, and the link
+  // check of the site. Do not change it.
+  ignoreDeadLinks: false,
+  lastUpdated: false,
+  // This file is the guide for the authors of the site, not a page.
+  srcExclude: ['README.md'],
+  themeConfig: {
+    nav: [
+      { text: 'Getting started', link: '/getting-started/' },
+      { text: 'Concepts', link: '/concepts/' },
+      { text: 'Guides', link: '/guides/' },
+      { text: 'Reference', link: '/reference/' },
+    ],
+    sidebar,
+    socialLinks: [{ icon: 'github', link: 'https://github.com/KontextMachine/zelkova' }],
+    search: { provider: 'local' },
+    editLink: {
+      pattern: 'https://github.com/KontextMachine/zelkova/edit/staging/docs/site/:path',
+      text: 'Edit this page on GitHub',
+    },
+  },
+});

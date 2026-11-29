@@ -9,11 +9,11 @@ import type { Clock } from '@zelkovajs/contracts';
 import { envMasterKeyProvider, migrate, openSystemStore } from '@zelkovajs/store';
 import type { Database, OpenSystemStore, StoreOptions } from '@zelkovajs/store';
 
-// The testing module (issue #23) will own the PGlite connection. Until then, the
-// logger tests read it from the store tests.
-import { newPglite, pgliteConnection } from '../../../store/test/support/pglite.js';
+// `@zelkovajs/testing` owns the PGlite connection. The testing package depends on
+// this package, so the tests import its source file by a relative path.
+import { newPglite, pgliteConnection } from '../../../testing/src/pglite.js';
 import { createLogger, loggerContribution } from '../../src/index.js';
-import type { LogSettingsInput, RunningLogger } from '../../src/index.js';
+import type { LogSettingsInput, LoggerOptions, RunningLogger } from '../../src/index.js';
 
 export interface LoggerHarness {
   pg: PGlite;
@@ -54,7 +54,9 @@ function flakyDialect(inner: Dialect, isDown: () => boolean): Dialect {
 }
 
 /** A migrated embedded database, the store, and a logger that the store uses for its admin entries. */
-export async function newLoggerHarness(options: { settings?: LogSettingsInput; clock?: Clock } = {}): Promise<LoggerHarness> {
+export async function newLoggerHarness(
+  options: { settings?: LogSettingsInput; clock?: Clock; metrics?: LoggerOptions['metrics'] } = {},
+): Promise<LoggerHarness> {
   const pg = await newPglite();
   const lines: string[] = [];
   const connection = pgliteConnection(pg);
@@ -74,6 +76,7 @@ export async function newLoggerHarness(options: { settings?: LogSettingsInput; c
     settings: options.settings,
     clock: options.clock ?? systemClock,
     out: (line) => lines.push(line),
+    ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
   });
   store.attachLogger(logger);
   return {

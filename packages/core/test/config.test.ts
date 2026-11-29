@@ -74,7 +74,7 @@ describe('configuration', () => {
     const dir = await dirWith({
       ...BASE_CONFIG,
       runtime: { maxRuning: 20, defaultRunTimeout: 'soon' },
-      telemetry: { otlpEndpoint: 'http://otel' },
+      telemetry: { otlpEndpoint: 'http://otel', tracing: true },
       server: { publicUrl: 'http://localhost:8080', port: 'eighty' },
     });
     expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__LOGS__BATCH_SIZE: 'many' } }))).toEqual([
@@ -82,7 +82,7 @@ describe('configuration', () => {
       'The setting runtime.defaultRunTimeout is not valid: Use a whole number and a unit: ms, s, m, h or d.',
       'The setting runtime.maxRuning is not known. Check the name for a typo.',
       'The setting server.port is not valid: Invalid input: expected number, received string',
-      'The setting telemetry is not known. Check the name for a typo.',
+      'The setting telemetry.tracing is not known. Check the name for a typo.',
     ]);
   });
 
@@ -111,6 +111,16 @@ describe('configuration', () => {
     expect(await problems(loadConfig({ cwd: bad, env: { ZELKOVA__APP__SECRET: 'sk_live/abc' } }))).toEqual([
       'The setting app.crm.apiKey holds a value that is not a secret name. Configuration never holds a secret. Put the secret in the secret store, and give its name here.',
       'The setting app.secret holds a value that is not a secret name. Configuration never holds a secret. Put the secret in the secret store, and give its name here.',
+    ]);
+  });
+
+  it('accepts a stored secret name with a dot, and refuses a literal password', async () => {
+    const good = await dirWith({ ...BASE_CONFIG, app: { crm: { password: 'connection.crm-db' } } });
+    const config = await loadConfig({ cwd: good, env: {} });
+    expect(config.get('app.crm.password')).toBe('connection.crm-db');
+    const bad = await dirWith({ ...BASE_CONFIG, app: { crm: { password: 'Hunter2!' } } });
+    expect(await problems(loadConfig({ cwd: bad, env: {} }))).toEqual([
+      'The setting app.crm.password holds a value that is not a secret name. Configuration never holds a secret. Put the secret in the secret store, and give its name here.',
     ]);
   });
 

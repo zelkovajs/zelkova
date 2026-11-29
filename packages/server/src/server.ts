@@ -2,14 +2,13 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { ZelkovaError, createIdGenerator, systemClock } from '@zelkovajs/contracts';
+import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '@zelkovajs/contracts';
 import type { Caller, RequestId } from '@zelkovajs/contracts';
 import { findPendingMigrations } from '@zelkovajs/store';
 
 import { registerApi } from './api.js';
 import { webHeaders } from './authenticate.js';
 import { classify, errorBody, retryAfterSeconds } from './errors.js';
-import { standardOutput, writeLine } from './output.js';
 import { resolveServerSettings } from './settings.js';
 import type { RunningServer, ServerOptions } from './types.js';
 
@@ -53,6 +52,7 @@ export function createServer(options: ServerOptions): RunningServer {
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? createIdGenerator(clock);
   const out = options.out ?? standardOutput;
+  const metrics = options.metrics ?? noMetrics;
   const { identity, store } = options;
 
   const started = new WeakMap<FastifyRequest, number>();
@@ -92,15 +92,19 @@ export function createServer(options: ServerOptions): RunningServer {
   fastify.addHook('onResponse', async (request, reply) => {
     const start = started.get(request) ?? clock.now().getTime();
     const accountId = callers.get(request)?.accountId;
+    const route = request.routeOptions.url ?? '*';
+    const durationMs = Math.max(0, clock.now().getTime() - start);
+    // The metric takes the same safe labels as the access log, without the request ID and the account ID.
+    metrics.httpRequest({ method: request.method, route, status: reply.statusCode, durationMs });
     out(
       JSON.stringify({
         level: 'info',
         module: 'server',
         msg: 'request',
         method: request.method,
-        route: request.routeOptions.url ?? '*',
+        route,
         status: reply.statusCode,
-        durationMs: Math.max(0, clock.now().getTime() - start),
+        durationMs,
         requestId: request.id,
         ...(accountId !== undefined ? { accountId } : {}),
       }),
@@ -113,7 +117,7 @@ export function createServer(options: ServerOptions): RunningServer {
     if (error.code === 'internal') {
       // The caller gets a generic message. The real message goes to the log with the request ID.
       const cause = error.cause instanceof Error ? error.cause : error;
-      writeLine(out, 'error', 'A request failed with an internal error.', {
+      writeLine(out, 'server', 'error', 'A request failed with an internal error.', {
         requestId,
         error: cause.message,
         stack: cause.stack,

@@ -147,6 +147,33 @@ describe('SecretStore', () => {
     }
   });
 
+  it('calls each onSecretChange listener with the name, after the cache forgets the old value', async () => {
+    const other = await openSystemStore(harness.options);
+    other.attachLogger(fakeLogger);
+    try {
+      await store.secrets.put('model.openai', 'model', 'old', admin);
+      expect(await other.secrets.use('model.openai')).toBe('old');
+      const seen: Array<[string, string]> = [];
+      other.onSecretChange(() => {
+        throw new Error('A bad listener.');
+      });
+      const remove = other.onSecretChange((name) => {
+        void other.secrets.use(name).then((value) => seen.push([name, value]));
+      });
+
+      await store.secrets.put('model.openai', 'model', 'new', admin);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(seen).toEqual([['model.openai', 'new']]);
+
+      remove();
+      await store.secrets.put('model.openai', 'model', 'newer', admin);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(seen).toHaveLength(1);
+    } finally {
+      await other.close();
+    }
+  });
+
   it('keeps a value in the cache for the cache time', async () => {
     let now = Date.parse('2026-11-26T00:00:00Z');
     const clock = { now: () => new Date(now), setTimeout: () => ({ cancel() {} }), sleep: async () => {} };

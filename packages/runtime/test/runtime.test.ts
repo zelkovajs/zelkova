@@ -5,7 +5,7 @@ import { createIdGenerator, systemClock } from '@zelkovajs/contracts';
 import type { RunId } from '@zelkovajs/contracts';
 
 import { rejection } from '../../access/test/support/fakes.js';
-import { LIST_LIMIT_MAX, Workflow } from '../src/index.js';
+import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, RUNTIME_MODULE, Workflow, createIdempotencySecret } from '../src/index.js';
 import type { RunStatus, WorkflowContext } from '../src/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
@@ -161,12 +161,98 @@ describe('router.submit', () => {
     }
   });
 
-  it('refuses an idempotency key until milestone 3', async () => {
+  it('acceptance 2: a repeated key k1 returns the same run with created false; different input fails with conflict', async () => {
     const h = await start();
-    const req = request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k1' });
-    const error = await scoped(h, () => rejection(h.runtime.router.submit(req)));
-    expect(error.code).toBe('invalid_input');
-    expect(error.details).toMatchObject({ field: 'idempotencyKey' });
+    const alice = sessionCaller(h.alice);
+    const submit = (input: unknown) =>
+      scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', input, { idempotencyKey: 'k1' })));
+
+    const first = await submit({ month: '2026-10' });
+    expect(first.created).toBe(true);
+    const again = await submit({ month: '2026-10' });
+    expect(again.created).toBe(false);
+    expect(again.run.id).toBe(first.run.id);
+    expect(await count(h, 'runs')).toBe(1);
+    // The repeat starts no run, so the executor gets the run one time only.
+    expect(h.executor.enqueued.map((run) => run.runId)).toEqual([first.run.id]);
+
+    const error = await rejection(submit({ month: '2026-11' }));
+    expect(error.code).toBe('conflict');
+    expect(await count(h, 'runs')).toBe(1);
+  });
+
+  it('acceptance 6 of the core contracts: the same account sends key k again, then with different input', async () => {
+    const h = await start();
+    const caller = sessionCaller(h.alice);
+    const first = await scoped(h, () =>
+      h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10', note: 'a' }, { idempotencyKey: 'k' })),
+    );
+    // The keys of the input in a different order are the same input.
+    const repeat = await scoped(h, () =>
+      h.runtime.router.submit(request(caller, 'monthly-sales-report', { note: 'a', month: '2026-10' }, { idempotencyKey: 'k' })),
+    );
+    expect(repeat).toMatchObject({ created: false, run: { id: first.run.id } });
+    const error = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10', note: 'b' }, { idempotencyKey: 'k' }))),
+    );
+    expect(error.code).toBe('conflict');
+  });
+
+  it('keeps the key of each account apart, and stores the HMAC of the keyed run', async () => {
+    const h = await start();
+    h.roles.set(h.bob, { appRoles: ['reporter'] });
+    const input = { month: '2026-10' };
+    const alice = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', input, { idempotencyKey: 'shared' })),
+    );
+    const bob = await scoped(h, () =>
+      h.runtime.router.submit(request(sessionCaller(h.bob), 'monthly-sales-report', input, { idempotencyKey: 'shared' })),
+    );
+    expect(bob.created).toBe(true);
+    expect(bob.run.id).not.toBe(alice.run.id);
+    const plain = await scoped(h, () => h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', input)));
+    const { rows } = await h.pg.query<{ id: string; idempotency_key: string | null; idempotency_hash: Uint8Array | null }>(
+      'select id, idempotency_key, idempotency_hash from runs',
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(alice.run.id)?.idempotency_hash?.length).toBe(32);
+    expect(byId.get(plain.run.id)).toMatchObject({ idempotency_key: null, idempotency_hash: null });
+  });
+
+  it('fails a repeated key with conflict when the workflow is different', async () => {
+    const h = await start();
+    h.roles.set(h.alice, { appRoles: ['reporter', 'analyst'] });
+    const caller = sessionCaller(h.alice);
+    await scoped(h, () => h.runtime.router.submit(request(caller, 'crm-export', {}, { idempotencyKey: 'k2' })));
+    const error = await scoped(h, () =>
+      rejection(h.runtime.router.submit(request(caller, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k2' }))),
+    );
+    expect(error.code).toBe('conflict');
+  });
+
+  it('gives back the start place of a repeated key', async () => {
+    const h = await start({ settings: { startRate: 2 } });
+    const alice = sessionCaller(h.alice);
+    const req = () => request(alice, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k3' });
+    await scoped(h, () => h.runtime.router.submit(req()));
+    // Check 4 comes before check 5, so each repeat takes the second place. It then gives the place back.
+    for (let repeat = 0; repeat < 3; repeat += 1) {
+      expect((await scoped(h, () => h.runtime.router.submit(req()))).created).toBe(false);
+    }
+    const next = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-11' })));
+    expect(next.created).toBe(true);
+  });
+
+  it('creates runtime.idempotency-key on the first migrate, and keeps it at the next migrate', async () => {
+    const h = await start();
+    const secrets = await h.store.secrets.list();
+    expect(secrets).toContainEqual(
+      expect.objectContaining({ name: IDEMPOTENCY_SECRET, kind: 'internal', usedBy: [RUNTIME_MODULE] }),
+    );
+    const value = await h.store.secrets.use(IDEMPOTENCY_SECRET);
+    expect(Buffer.from(value, 'base64').length).toBe(32);
+    await createIdempotencySecret(h.store);
+    expect(await h.store.secrets.use(IDEMPOTENCY_SECRET)).toBe(value);
   });
 
   it('keeps the run queued and returns it if the executor does not take it', async () => {
@@ -379,6 +465,51 @@ describe('runs.settle and runs.onChange', () => {
     expect(error.code).toBe('not_found');
   });
 
+  it('acceptance 38 and 39: with a known status, resolves when a queued run starts, and at once if the status already differs', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+
+    const already = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'running'));
+    expect(already.status).toBe('queued');
+
+    const startedAt = performance.now();
+    const timer = setTimeout(() => void h.executor.host.records.transition({ id: run.id, from: 'queued', to: 'running' }), 300);
+    try {
+      const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'queued'));
+      expect(view.status).toBe('running');
+      expect(performance.now() - startedAt).toBeLessThan(2_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('without a known status, does not resolve when a queued run starts', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    await h.executor.host.records.transition({ id: run.id, from: 'queued', to: 'running' });
+
+    const startedAt = performance.now();
+    const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 1_200));
+    expect(view.status).toBe('running');
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(1_100);
+  });
+
+  it('with a known status, resolves at once for a finished run, and refuses a status that does not exist', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    await h.executor.succeed(h.executor.enqueued[0]!, { month: '2026-10' });
+
+    const startedAt = performance.now();
+    const view = await scoped(h, () => h.runtime.runs.settle(alice, run.id, 10_000, 'succeeded'));
+    expect(view.status).toBe('succeeded');
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    const error = await scoped(h, () => rejection(h.runtime.runs.settle(alice, run.id, 50, 'done' as RunStatus)));
+    expect(error.code).toBe('invalid_input');
+  });
+
   it('calls each onChange listener after each committed status change', async () => {
     const h = await start();
     expect(h.runtime.listening()).toBe(true);
@@ -408,3 +539,53 @@ async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void>
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+@Workflow({ name: 'outside-step', description: 'Waits outside a step forever.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class OutsideStep {
+  async run(): Promise<unknown> {
+    await new Promise<never>(() => {});
+    return null;
+  }
+}
+
+describe('the in-memory engine at close', () => {
+  it('issue 129: returns after closeTimeoutMs for a run that waits outside a step, and names the run', async () => {
+    const h = await start({ memory: { closeTimeoutMs: 100 }, workflows: [OutsideStep] });
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'outside-step', {})));
+    // The first step moves the run to running. After it, the workflow code waits outside a step.
+    await expect.poll(() => h.memory!.saved(run.id)?.steps.length ?? 0).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const before = performance.now();
+    await h.runtime.close();
+    expect(performance.now() - before).toBeLessThan(1_000);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        msg: 'The engine closed without the end of some runs. Each one waits outside a step.',
+        runIds: [run.id],
+      }),
+    );
+  });
+});
+
+describe('runtime.gauges', () => {
+  it('counts the unfinished runs by status, and gives the age of the oldest queued run', async () => {
+    const h = await start();
+    expect(await h.runtime.gauges()).toEqual({ queued: 0, running: 0, waiting: 0, oldestQueuedSeconds: 0 });
+
+    const alice = sessionCaller(h.alice);
+    const submit = (month: string) => scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month })));
+    const first = await submit('2026-09');
+    const second = await submit('2026-10');
+    await submit('2026-11');
+    await h.pg.query(`update runs set created_at = now() - interval '90 seconds' where id = $1`, [first.run.id]);
+    await h.pg.query(`update runs set status = 'running' where id = $1`, [second.run.id]);
+
+    const gauges = await h.runtime.gauges();
+    expect(gauges).toMatchObject({ queued: 2, running: 1, waiting: 0 });
+    expect(gauges.oldestQueuedSeconds).toBeGreaterThanOrEqual(89);
+    expect(gauges.oldestQueuedSeconds).toBeLessThan(120);
+  });
+});

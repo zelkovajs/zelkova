@@ -108,12 +108,12 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
     }
 
     const accountId = row.id as AccountId;
-    // The system assigns the roles, and no account acts. `assigned_by` cannot be null,
-    // so it holds the owner's own ID. The admin entry below records the roles.
+    // The system assigns the roles, and no account acts. So `assigned_by` is null.
+    // The admin entry below records the roles.
     if (roles.length > 0) {
       await tx
         .insertInto('role_assignments')
-        .values(roles.map((role) => ({ account_id: accountId, role, assigned_by: accountId, assigned_at: now })))
+        .values(roles.map((role) => ({ account_id: accountId, role, assigned_by: null, assigned_at: now })))
         .onConflict((oc) => oc.columns(['account_id', 'role']).doNothing())
         .execute();
     }
