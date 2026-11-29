@@ -24,6 +24,11 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    # configure-pages reads the Pages site through the API. That call needs the
+    # pages permission. The build job only reads, so it gets read access.
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v6
 
