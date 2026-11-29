@@ -1,0 +1,179 @@
+# The master key
+
+The instance encrypts its secrets and its other encrypted data with data keys. The
+master key encrypts each data key. This guide explains the master key settings and the change to a new master key.
+
+## How the keys work
+
+- A data key is an AES-256 key. The store encrypts each secret and each other
+  encrypted value with a data key.
+- The master key wraps each data key. The database holds only the wrapped data keys.
+- At startup, the instance unwraps each data key with the master key, and it keeps
+  the data keys in memory.
+
+If the master key does not match the data keys, the instance does not start:
+
+```text
+The data key dk_... uses the master key env sha256:..., but this instance has env sha256:.... Use the same master key.
+```
+
+If you lose the master key, nobody can unwrap the data keys. The encrypted secrets
+are then lost. Keep a copy of the master key in a safe place outside the database.
+
+## The `env` provider
+
+The master key provider gives the master key to the instance. This version has one
+provider, `env`. It reads the master key from the environment:
+
+| Variable | Value |
+| --- | --- |
+| `ZELKOVA_MASTER_KEY_PROVIDER` | `env`. This is the default. |
+| `ZELKOVA_MASTER_KEY` | the master key: 32 bytes in Base64 |
+
+Make a master key with one of these commands:
+
+```sh
+openssl rand -base64 32
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+The provider identifies a master key by a fingerprint, for example
+`env sha256:3f2a9c4b1d0e8f76`. The fingerprint is the start of the SHA-256 hash of the
+key. The messages and the admin log show the fingerprint, never the key.
+
+`zelkova dev` makes its own master key in `.zelkova/dev.key`. Use that key for
+development only.
+
+## The rules for production
+
+The `env` provider keeps the master key beside the database. So it does not start
+when `NODE_ENV` is `production`. The instance, `zelkova check`, `zelkova migrate` and
+`zelkova keys rewrap` all stop with this message:
+
+```text
+ZELKOVA_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production". The env provider keeps the master key beside the database. Use a key service in production.
+```
+
+A production deployment needs a key service. The providers `aws-kms`, `gcp-kms` and
+`vault-transit` will use a key service. They are not available in this version:
+
+```text
+ZELKOVA_MASTER_KEY_PROVIDER "aws-kms" is not available in this version of Zelkova.
+```
+
+These providers will read the key from `ZELKOVA_MASTER_KEY_REF`. This version does
+not read that variable. So this version supports a trial deployment only.
+
+## Check the master key settings
+
+`zelkova check` checks the master key settings, and it needs no database. If a
+master key variable is set, the provider must be known, and the key must be valid:
+
+```sh
+ZELKOVA_MASTER_KEY=abc npx zelkova check
+```
+
+```text
+Startup stopped at step 2: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
+```
+
+The check does not open the database. So it cannot find a key that does not match
+the data keys.
+
+## Change the master key
+
+`zelkova keys rewrap` unwraps each data key with the old master key. Then it wraps
+the data key with the new master key. No encrypted row changes. So the time of the
+command does not depend on the size of the data.
+
+The command does all the changes in one transaction. If a step fails, each data key
+stays as it was.
+
+### The steps
+
+1. Make the new master key:
+
+   ```sh
+   openssl rand -base64 32
+   ```
+
+2. Set the database URL, the old key and the new key:
+
+   ```sh
+   export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
+   export ZELKOVA_MASTER_KEY=<the old master key>
+   export ZELKOVA_NEW_MASTER_KEY=<the new master key>
+   ```
+
+3. Run the command:
+
+   ```sh
+   npx zelkova keys rewrap
+   ```
+
+4. Put the new key in `ZELKOVA_MASTER_KEY` of each instance.
+5. Restart each instance.
+
+The new key uses the same variables as the old key, with `NEW_` after `ZELKOVA_`:
+`ZELKOVA_NEW_MASTER_KEY_PROVIDER`, `ZELKOVA_NEW_MASTER_KEY` and
+`ZELKOVA_NEW_MASTER_KEY_REF`. The default provider of the new key is also `env`.
+
+The command prints each data key that it changed:
+
+```text
+Rewrapped 1 data key(s) with the master key env sha256:3f2a9c4b1d0e8f76:
+  dk_01JD8Q5X0Z6V3N8K2M4P7R9T1W
+Put the new key in the ZELKOVA_MASTER_KEY variables of each instance, and restart each instance.
+```
+
+### The running instances
+
+A running instance keeps the data keys in memory. It needs the master key again only
+when it starts. This version does not rotate the data keys. So the instances can run
+while the command runs.
+
+::: warning
+After the command, an instance with the old key cannot start. Before the command, an
+instance with the new key cannot start. So do not start or restart an instance
+between step 3 and step 4.
+:::
+
+### When the command stops
+
+| Cause | Result |
+| --- | --- |
+| `ZELKOVA_NEW_MASTER_KEY` is not set | The command stops with the exit code 2 before it connects. |
+| The new key is the same as the old key | The command stops, and it changes nothing. |
+| The old key did not wrap a data key | The command stops with the exit code 1. It names the data key, and it changes nothing. |
+| A migration of the store or the logger is pending | The command stops. Run `npx zelkova migrate` first. |
+| The new key wraps each data key already | The command prints `No data key changed.` and exits with the code 0. |
+
+So you can run the command again after a success. The second run changes nothing.
+
+## The admin log entry
+
+Each run that changes a data key writes one `keys.rewrap` entry to the admin log. The
+entry commits in the same transaction as the new wraps. So if the transaction rolls
+back, no entry remains. A run that changes no data key writes no entry.
+
+The entry holds no key material. It holds these values:
+
+| Field | Value |
+| --- | --- |
+| `kind` | `admin` |
+| `account_id` | `acc_00000000000000000000000000`. No account runs the command, so the entry uses the actor of `zelkova migrate`. |
+| `meta.action` | `keys.rewrap` |
+| `meta.dataKeys` | the count of data keys that the run changed |
+| `meta.alreadyRewrapped` | the count of data keys that the new key wrapped before the run |
+| `meta.oldMasterKeyProvider` and `meta.oldMasterKeyRef` | the provider and the fingerprint of the old key |
+| `meta.newMasterKeyProvider` and `meta.newMasterKeyRef` | the provider and the fingerprint of the new key |
+
+The console of this version does not show the admin log. Read the entries in the
+database of the instance:
+
+```sh
+psql "$ZELKOVA_DATABASE_URL" -c "select at, account_id, meta from logs where meta->>'action' = 'keys.rewrap' order by at"
+```
+
+[`zelkova keys rewrap`](../reference/cli.md#zelkova-keys-rewrap) in the reference
+lists the variables of the command.
