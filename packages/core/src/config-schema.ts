@@ -73,7 +73,7 @@ const positive = duration.refine((value) => {
 }, 'Use a duration longer than 0ms.');
 
 /** An optional setting and its description. The reference page of the website shows the description. */
-function optional(type: z.ZodType, description: string): z.ZodType {
+function optional<T extends z.ZodType>(type: T, description: string): z.ZodOptional<T> {
   return type.optional().describe(description);
 }
 
@@ -206,7 +206,8 @@ export function validateConfig(merged: unknown): { config: ZelkovaConfig } | { p
   return { problems };
 }
 
-function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
+/** The value at a path of keys, or `undefined` if the path does not exist. */
+export function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
   let current = value;
   for (const part of path) {
     if (typeof current !== 'object' || current === null) return undefined;

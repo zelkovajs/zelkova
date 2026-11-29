@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { variableOf } from './config.js';
-import { CONFIG_SCHEMA, DURATION_PATTERN, moduleDefaults } from './config-schema.js';
+import { CONFIG_SCHEMA, DURATION_PATTERN, moduleDefaults, valueAt } from './config-schema.js';
 
 /** One setting of `zelkova.config.ts`, as the configuration reference of the website shows it. */
 export interface SettingReference {
@@ -79,13 +79,4 @@ function typeText(node: JsonSchema): string {
     default:
       return node.type ?? 'any value';
   }
-}
-
-function valueAt(value: unknown, path: readonly string[]): unknown {
-  let current = value;
-  for (const part of path) {
-    if (typeof current !== 'object' || current === null) return undefined;
-    current = (current as Record<string, unknown>)[part];
-  }
-  return current;
 }
