@@ -4,22 +4,58 @@ import type { ConfigSource, Configuration, Environment } from '@zelkovajs/core';
 /** The text that `zelkova config` prints in place of a secret value. */
 export const SECRET_PLACEHOLDER = '<secret>';
 
+/** A variable that only the environment sets. */
+export interface EnvironmentVariable {
+  variable: string;
+  /** `always` hides the whole value. `url` hides the password of a URL. */
+  secret?: 'always' | 'url';
+  /** What the variable sets. The configuration reference of the website shows it. */
+  description: string;
+}
+
 /**
- * The variables that only the environment sets. `loadConfig` does not read them, so
- * the command reads them from the environment. `secret: 'always'` hides the whole
- * value. `secret: 'url'` hides the password of a URL.
+ * The variables that only the environment sets: the bootstrap variables and the
+ * other variables outside the configuration file. `loadConfig` does not read them,
+ * so `zelkova config` reads them from the environment. The configuration reference
+ * of the website shows this list.
  */
-const ENVIRONMENT_ONLY: ReadonlyArray<{ variable: string; secret?: 'always' | 'url' }> = [
-  { variable: 'ZELKOVA_CONFIG' },
-  { variable: 'ZELKOVA_APP_VERSION' },
-  { variable: 'ZELKOVA_INSTANCE_ID' },
-  { variable: 'ZELKOVA_DATABASE_URL', secret: 'url' },
-  { variable: 'ZELKOVA_MASTER_KEY_PROVIDER' },
-  { variable: 'ZELKOVA_MASTER_KEY', secret: 'always' },
-  { variable: 'ZELKOVA_MASTER_KEY_REF' },
+export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
+  { variable: 'ZELKOVA_CONFIG', description: 'The path of the configuration file. The default is `zelkova.config.ts` in the project root.' },
+  {
+    variable: 'ZELKOVA_APP_VERSION',
+    description: 'The version of the application. The default is the version in the `package.json` of the project, else `0.0.0`.',
+  },
+  {
+    variable: 'ZELKOVA_INSTANCE_ID',
+    description:
+      'The ID of the instance: 1 to 128 letters, digits, `.`, `_` and `-`. The default is the host name and 8 hex characters from the project root.',
+  },
+  {
+    variable: 'ZELKOVA_DATABASE_URL',
+    secret: 'url',
+    description:
+      'The URL of the PostgreSQL database, in the form `postgres://<user>:<password>@<host>:<port>/<database>`. Use a direct connection, not a transaction-mode pooler.',
+  },
+  {
+    variable: 'ZELKOVA_MASTER_KEY_PROVIDER',
+    description: 'The provider of the master key. The default is `env`, the one provider of this version. The `env` provider does not start when `NODE_ENV` is `production`.',
+  },
+  { variable: 'ZELKOVA_MASTER_KEY', secret: 'always', description: 'The master key for the `env` provider: 32 bytes in Base64.' },
+  {
+    variable: 'ZELKOVA_MASTER_KEY_REF',
+    description: 'The key ID, ARN or path of the master key for a different provider. This version does not read it.',
+  },
   // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
-  { variable: 'OTEL_EXPORTER_OTLP_HEADERS', secret: 'always' },
-  { variable: 'OTEL_EXPORTER_OTLP_METRICS_HEADERS', secret: 'always' },
+  {
+    variable: 'OTEL_EXPORTER_OTLP_HEADERS',
+    secret: 'always',
+    description: 'The headers that the metric exporter sends to the collector, such as an auth token, in the form `key=value,key=value`.',
+  },
+  {
+    variable: 'OTEL_EXPORTER_OTLP_METRICS_HEADERS',
+    secret: 'always',
+    description: 'The headers that the exporter sends only with the metrics, in the same form.',
+  },
 ];
 
 /**
@@ -41,7 +77,7 @@ export function describeConfig(config: Configuration, env: Environment): string[
   lines.push(...table(['Setting', 'Value', 'Source'], rows));
 
   const envRows: Array<[string, string, string]> = [];
-  for (const { variable, secret } of ENVIRONMENT_ONLY) {
+  for (const { variable, secret } of ENVIRONMENT_VARIABLES) {
     const raw = env[variable];
     if (raw === undefined || raw === '') {
       envRows.push([variable, '(not set)', '']);

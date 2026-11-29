@@ -11,7 +11,7 @@ export type { ConfigSource, Configuration, Environment, LoadConfigOptions } from
 export { APP_SETTING_DEFAULTS } from './config-schema.js';
 export type { AppSettingsInput, ZelkovaConfig, ZelkovaConfigInput } from './config-schema.js';
 export { Container, METADATA_SETTINGS } from './container.js';
-export { ShutdownError, StartupError, exitCodeOf } from './errors.js';
+export { EXIT_CODES, ShutdownError, StartupError, exitCodeOf } from './errors.js';
 export type { ExitCode } from './errors.js';
 export { Zelkova, checkApplication } from './application.js';
 export type {

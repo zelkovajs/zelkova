@@ -12,3 +12,7 @@ coverage/
 
 # The cache of the documentation website. dist/ above holds its build output.
 docs/site/.vitepress/cache/
+
+# The reference pages that the build of the site generates from the code.
+docs/site/reference/configuration.md
+docs/site/reference/cli.md

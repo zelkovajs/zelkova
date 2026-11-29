@@ -258,6 +258,11 @@ export function envName(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 }
 
+/** The `ZELKOVA__` variable of a setting: `runtime.maxRunning` becomes `ZELKOVA__RUNTIME__MAX_RUNNING`. */
+export function variableOf(path: string): string {
+  return ENV_PREFIX + path.split('.').map(envName).join('__');
+}
+
 /** `MAX_RUNNING` becomes `maxRunning`. */
 function camelName(segment: string): string {
   return segment.toLowerCase().replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
@@ -271,9 +276,8 @@ function camelName(segment: string): string {
 function envPath(variable: string, fileValues: Record<string, unknown>): string | null {
   const segments = variable.slice(ENV_PREFIX.length).split('__');
   if (segments.some((s) => s === '')) return null;
-  const variableName = segments.join('__');
   for (const path of SETTING_KINDS.keys()) {
-    if (path.split('.').map(envName).join('__') === variableName) return path;
+    if (variableOf(path) === variable) return path;
   }
   if (segments[0] !== 'APP' || segments.length < 2) return null;
   const parts = ['app'];
