@@ -79,8 +79,15 @@ async function linkWorkspaceModules(project: string, pkg: ProjectPackage): Promi
   }
 }
 
+/**
+ * Runs a command in the new project. The child prints no colour codes, so a match on
+ * its output works on GitHub Actions too, where vitest prints colours by default.
+ */
 function run(command: string, args: string[], cwd: string): { status: number | null; output: string } {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST') && key !== 'NODE_OPTIONS'));
+  const inherited = Object.entries(process.env).filter(
+    ([key]) => !key.startsWith('VITEST') && key !== 'NODE_OPTIONS' && key !== 'FORCE_COLOR',
+  );
+  const env = { ...Object.fromEntries(inherited), NO_COLOR: '1' };
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 240_000 });
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
 }
