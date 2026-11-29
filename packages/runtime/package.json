@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/runtime",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The runtime of Zelkova: the workflow decorator, the router and the run service.",
   "license": "Apache-2.0",
   "repository": {
