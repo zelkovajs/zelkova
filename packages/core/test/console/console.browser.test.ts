@@ -314,6 +314,9 @@ describe('console in the browser', () => {
     const { page } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     await page.getByRole('heading', { name: /^Run / }).waitFor();
+    // The run page reads its logs after the run. Without this wait, that read gets the 401 first.
+    const logs = page.getByRole('region', { name: 'Logs' });
+    await logs.getByRole('table').or(logs.getByText('The run has no log entries yet.')).waitFor();
     await instance.pg.query('delete from auth_sessions');
 
     await navLinks(page).getByText('Runs').click();
@@ -505,5 +508,27 @@ describe('console in the browser', () => {
     await member.page.goto('/admin/logs');
     await member.page.getByText('This needs a permission that you do not have: zelkova:logs.').waitFor();
     expect(member.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('run logs: the starter sees the logs of the run on the run page, and they refresh when the status changes', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    const logs = page.getByRole('region', { name: 'Logs' });
+    await logs.waitFor();
+    expect(await logs.getByRole('columnheader').allTextContents()).not.toContain('Run');
+
+    // The page read the logs already. The entry shows after the next change of the status.
+    const entry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZC';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, run_id, account_id, name, outcome, meta) values ($1, now(), 'step', $2, $3, 'gather', 'ok', $4)`,
+      [entry, id, instance.bob.id, JSON.stringify({ rows: 3 })],
+    );
+    await instance.start(id);
+    const row = logs.locator(`[data-log-id="${entry}"]`);
+    await row.waitFor({ timeout: 5_000 });
+    expect(await row.getByText('gather').count()).toBe(1);
+    await row.getByText('Show').click();
+    expect(await row.getByLabel(`Details of ${entry}`).textContent()).toContain('"rows": 3');
+    expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

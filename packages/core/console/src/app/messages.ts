@@ -69,6 +69,8 @@ export const en = {
   'run.following': 'This page shows each change of the run when it occurs.',
   'run.followFailed': 'The page cannot get the changes of the run now. It tries again in a few seconds.',
   'run.notSet': '—',
+  'run.logs': 'Logs',
+  'run.noLogs': 'The run has no log entries yet.',
 
   'logs.title': 'Logs',
   'logs.filters': 'Filters',

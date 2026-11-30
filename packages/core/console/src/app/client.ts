@@ -101,3 +101,10 @@ export function logsPath(filters: LogFilters, limit: number, cursor?: string): s
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/admin/logs?${query.toString()}`;
 }
+
+/** The path of `GET /v1/runs/<id>/logs` with the page size and the cursor. */
+export function runLogsPath(id: string, limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `${runPath(id)}/logs?${query.toString()}`;
+}

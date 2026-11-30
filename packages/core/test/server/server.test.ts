@@ -747,6 +747,87 @@ describe('GET /v1/admin/logs', () => {
   );
 });
 
+describe('GET /v1/runs/{id}/logs', () => {
+  async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<void> {
+    for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
+  }
+
+  it('returns the entries of the run to its starter, newest first, and pages with next', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const other = await startRun(h);
+    await entries(h, [
+      { kind: 'step', runId: run, accountId: h.bob.id, name: 'gather', outcome: 'ok', data: { rows: 3 } },
+      { kind: 'step', runId: run, accountId: h.bob.id, name: 'draft', outcome: 'ok' },
+      { kind: 'step', runId: other, accountId: h.alice.id, name: 'other', outcome: 'ok' },
+    ]);
+
+    const all = await send(h, `/v1/runs/${run}/logs`, { cookie: h.bob.cookie });
+    expect(all.statusCode).toBe(200);
+    const page = all.json<LogPage>();
+    expect(page.items.every((item) => item.runId === run)).toBe(true);
+    const steps = page.items.filter((item) => item.kind === 'step');
+    expect(steps.map((item) => item.name)).toEqual(['draft', 'gather']);
+    expect(steps[1]).toMatchObject({ data: { rows: 3 } });
+
+    const first = await send(h, `/v1/runs/${run}/logs?limit=1`, { cookie: h.bob.cookie });
+    const firstPage = first.json<LogPage>();
+    expect(firstPage.items).toHaveLength(1);
+    expect(firstPage.next).toEqual(expect.any(String));
+    const second = await send(h, `/v1/runs/${run}/logs?limit=1&cursor=${firstPage.next!}`, { cookie: h.bob.cookie });
+    expect(second.statusCode).toBe(200);
+    expect(second.json<LogPage>().items[0]?.id).not.toBe(firstPage.items[0]?.id);
+  });
+
+  it('returns the entries of a run of a different account to an administrator in a session, with data', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await entries(h, [{ kind: 'step', runId: run, accountId: h.bob.id, name: 'draft', outcome: 'ok', data: { draft: 'text' } }]);
+
+    const response = await send(h, `/v1/runs/${run}/logs`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<LogPage>().items).toContainEqual(expect.objectContaining({ runId: run, name: 'draft', data: { draft: 'text' } }));
+  });
+
+  it('answers 404 to a different member, the same as for a run that does not exist', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    const missing = ids('run');
+
+    const theirs = await send(h, `/v1/runs/${run}/logs`, { cookie: h.bob.cookie });
+    const nothing = await send(h, `/v1/runs/${missing}/logs`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(nothing.statusCode).toBe(404);
+    expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: run } });
+    expect(nothing.json()).toEqual({ error: { code: 'not_found', requestId: nothing.headers['zelkova-request-id'], runId: missing } });
+  });
+
+  it('without a session, answers 200 to the starter and 404 to an administrator of a different account', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const grantOf = (accountId: typeof h.alice.id): Caller => ({
+      accountId,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+
+    const starter = await send(h, `/v1/runs/${run}/logs`, { server: serverOf(grantOf(h.bob.id)) });
+    expect(starter.statusCode).toBe(200);
+    const admin = await send(h, `/v1/runs/${run}/logs`, { server: serverOf(grantOf(h.alice.id)) });
+    expect(admin.statusCode).toBe(404);
+    expect(admin.json()).toMatchObject({ error: { code: 'not_found', runId: run } });
+  });
+
+  it.each(['limit=0', 'limit=201', 'cursor=abc'])('answers 400 invalid_input for %s', async (query) => {
+    const h = await open();
+    const run = await startRun(h);
+    const response = await send(h, `/v1/runs/${run}/logs?${query}`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+});
+
 describe('the /auth mount', () => {
   it('signs in with a password through identity and returns a session cookie that /v1 accepts', async () => {
     const h = await open();

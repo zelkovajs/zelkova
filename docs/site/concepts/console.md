@@ -14,7 +14,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, and the result or the error |
+| A run | `/runs/<id>` | The status, the times, the result or the error, and the logs of the run |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Workflows and Runs. The application can add more links after
@@ -102,6 +102,15 @@ The page reads `GET /v1/admin/logs`. A script with the same session can send the
 request with the query values `kind`, `account`, `run`, `since`, `until`, `cursor` and
 `limit`. `kind` takes one or more kinds, with commas between them.
 
+### The logs of a run
+
+The page of a run shows the log entries of that run, newest first. The person who
+started the run sees them. An administrator with `zelkova:runs-all` sees them too.
+Each other person gets "Not found or not yours", as for the run itself.
+
+The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
+and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
+
 ## Start a run
 
 The page of a workflow builds a form from the JSON Schema of the workflow input. The
@@ -116,8 +125,8 @@ key, so only one run starts.
 
 While a run is unfinished, the page of the run asks the server for changes. The server
 answers when the status changes, or after 30 seconds. So the page shows each change
-of the status without a reload. The lists refresh every 15 seconds while the browser
-tab is visible.
+of the status without a reload. The page also reads the logs of the run again when the
+status changes. The lists refresh every 15 seconds while the browser tab is visible.
 
 ## Safe text
 
