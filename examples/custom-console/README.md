@@ -22,10 +22,11 @@ the default Content-Security-Policy applies without a change.
 | File | What it holds |
 | --- | --- |
 | `console/index.html`, `console/src/` | The console. `console/src/api.ts` holds the API client, and it uses the types from `@zelkovajs/core/contracts` |
-| `console/vite.config.ts` | The build. `pnpm build` writes the files to `console/dist` |
+| `console/vite.config.ts` | The build and the dev server. `pnpm build` writes the files to `console/dist` |
 | `zelkova.config.ts` | The setting `console.root: 'console/dist'`, which tells the web server to serve the files |
 | `src/` | The application: the `greeting` workflow and the role `greeter` |
 | `test/console.browser.test.ts` | The test. It builds the console, starts the application on an embedded PostgreSQL and drives the console in Chromium |
+| `test/dev-proxy.browser.test.ts` | The test of the dev server. It drives the console through the proxy of `console/vite.config.ts` |
 
 ## Run the example
 
@@ -52,6 +53,22 @@ owner. The owner needs the role `greeter` to start the `greeting` workflow. So k
 2. Choose a password. The console then shows the workflows.
 3. In the input field of `greeting`, give `{ "name": "Ada" }`.
 4. Click `Start greeting`. The run page shows `{ "message": "Hello, Ada." }`.
+
+## Develop with the Vite dev server
+
+The Vite dev server reloads the console after each change. Its proxy sends `/v1` and
+`/auth` to the instance at `http://localhost:8080`. The variable
+`ZELKOVA_INSTANCE_URL` sets a different address.
+
+The instance refuses a write from an origin that it does not know. So add the origin
+of the dev server when you start the instance:
+
+    export ZELKOVA__SERVER__ALLOWED_ORIGINS=http://localhost:5173
+    pnpm exec zelkova dev
+
+Then run `pnpm dev:console` in a second terminal. Open the console at
+`http://localhost:5173`. For an invitation URL, change the port in the URL from
+`8080` to `5173`.
 
 ## Run the test
 

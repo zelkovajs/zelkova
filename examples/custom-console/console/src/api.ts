@@ -1,3 +1,4 @@
+// #region types
 import type { AccountId, ErrorCode, Permission, RunId, Timestamp, Trigger } from '@zelkovajs/core/contracts';
 
 // The client of the example console. It calls only `/auth` and `/v1` on its own
@@ -35,6 +36,7 @@ export interface RunView {
   result?: unknown;
   error?: { code: ErrorCode; message: string };
 }
+// #endregion types
 
 /** The body of `GET /auth/invite/<token>`. */
 export interface Invitation {
@@ -54,6 +56,7 @@ export class ApiError extends Error {
   }
 }
 
+// #region request
 /**
  * Sends one request with a JSON body and returns the JSON body of the response.
  * @throws {ApiError} for each status that is not 2xx.
@@ -74,7 +77,9 @@ export async function request<T>(path: string, options: { method?: 'GET' | 'POST
   const inner = outer.error ?? outer;
   throw new ApiError(response.status, inner.code, inner.message ?? `The request failed with the status ${response.status}.`);
 }
+// #endregion request
 
+// #region return-path
 /** The paths that the web server keeps, and the pages before sign-in. A `return` path cannot point at them. */
 const NOT_RETURN = ['/v1', '/auth', '/oauth2', '/jwks', '/.well-known', '/mcp', '/healthz', '/readyz', '/sign-in', '/invite'];
 
@@ -94,3 +99,4 @@ export function safeReturnPath(value: string | null): string {
   if (NOT_RETURN.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return '/';
   return `${path}${url.search}${url.hash}`;
 }
+// #endregion return-path

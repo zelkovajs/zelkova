@@ -7,6 +7,7 @@
   "scripts": {
     "build": "vite build -c console/vite.config.ts",
     "dev": "zelkova dev",
+    "dev:console": "vite -c console/vite.config.ts",
     "migrate": "zelkova migrate",
     "typecheck": "tsc -p tsconfig.json && tsc -p console/tsconfig.json"
   },
