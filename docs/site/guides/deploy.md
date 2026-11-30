@@ -66,10 +66,11 @@ socket path. To connect through a Unix socket, put the socket directory in the
 export ZELKOVA_DATABASE_URL='postgresql://<user>@localhost/<database>?host=/var/run/postgresql'
 ```
 
-The `host` parameter replaces `localhost`. Keep the user name and `localhost` in the
-URL, because DBOS refuses a URL without them. The short form
-`postgresql:///<database>?host=/var/run/postgresql` passes `zelkova check`, but the
-instance then stops when DBOS starts.
+The `host` parameter replaces `localhost`. The URL must hold a user name, a host
+name and a database name of 1 to 63 characters, because DBOS refuses a URL without
+them. So keep the user name and `localhost` in the URL. `zelkova check` and the
+instance refuse the short form `postgresql:///<database>?host=/var/run/postgresql`.
+The message gives the form above.
 
 `ZELKOVA_CONFIG` is optional. It names the configuration file of the server. This is
 the file of the example project:

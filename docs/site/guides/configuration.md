@@ -109,7 +109,8 @@ database URL and no master key. If one bootstrap variable is set, the command ch
 each bootstrap variable, as step 1 of the startup does:
 
 - `ZELKOVA_DATABASE_URL` must be set, and it must be a `postgres:` or a
-  `postgresql:` URL.
+  `postgresql:` URL. The URL must hold a user name, a host name and a database
+  name. The [deploy guide](./deploy.md#_2-set-the-environment) states the rule.
 - The master key provider must be known, and its key must be set and valid.
 
 A problem with a bootstrap variable stops the check at step 1, as it stops the

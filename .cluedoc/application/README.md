@@ -73,7 +73,7 @@ The instance ID also comes from the environment. If no variable sets it, the app
 
 The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
 
-The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. A Unix socket goes in the `host` parameter of that URL. DBOS also needs a user name and a host name in the URL. The error names the variable, but it does not show the value, because the URL can hold a password.
+The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. A Unix socket goes in the `host` parameter of that URL. The URL must also hold a user name, a host name and a database name of 1 to 63 characters, because DBOS refuses a URL without them. Step 1 refuses such a URL, so the instance does not stop later when DBOS starts. The error names the variable, but it does not show the value, because the URL can hold a password.
 
 ### Settings in the application module
 
