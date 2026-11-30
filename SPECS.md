@@ -60,21 +60,24 @@ Zelkova publishes five npm packages:
 
 ### Compatibility of the public interfaces
 
-A client that Zelkova does not build, such as a custom console, depends on two
-interfaces: the HTTP API under `/v1`, and the entry point `@zelkovajs/core/contracts`.
-This rule controls a breaking change to them. The rule starts at version 1.0.
+A client that Zelkova does not build, such as a custom console, depends on three
+interfaces. They are the HTTP API under `/v1`, the entry point
+`@zelkovajs/core/contracts` and the identity contract of a console. Section Console,
+part 2, states the identity contract: the page paths, such as `/sign-in` and
+`/invite/<token>`, their query values and the `/auth` calls of each page. This rule
+controls a breaking change to the three interfaces. The rule starts at version 1.0.
 
-- Before 1.0, a minor version can hold a breaking change to `/v1` or to
-  `@zelkovajs/core/contracts`. The release notes name each such change.
+- Before 1.0, a minor version can hold a breaking change to one of the three
+  interfaces. The release notes name each such change.
 - A patch version holds no breaking change.
 - From 1.0, no breaking change comes inside one major version.
 
-A breaking change removes or renames an endpoint, a field, a query value, an error
-code or an exported name. It also changes the type or the meaning of one of them, or
-adds a required input. An added endpoint, an added optional input, an added response
-field and an added export are not breaking changes. So a client ignores each response
-field that it does not know. `docs/releasing.md` states how the release notes name a
-breaking change.
+A breaking change removes or renames an endpoint, a page path, a field, a query value,
+an error code or an exported name. It also changes the type or the meaning of one of
+them, or adds a required input. An added endpoint, an added optional input, an added
+response field and an added export are not breaking changes. So a client ignores each
+response field that it does not know. `docs/releasing.md` states how the release notes
+name a breaking change.
 
 Application code imports from these entry points of `@zelkovajs/core`:
 
