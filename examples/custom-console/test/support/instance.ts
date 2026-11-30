@@ -40,7 +40,8 @@ export async function buildConsole(): Promise<string> {
   return outDir;
 }
 
-async function freePort(): Promise<number> {
+/** A free TCP port on the loopback address. */
+export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once('error', reject);
@@ -65,15 +66,17 @@ export interface Instance {
 /**
  * Starts the application of the example on an embedded PostgreSQL, with the runs on
  * the in-memory engine. The setting `console.root` names the directory of the built
- * console, as `zelkova.config.ts` does in a real project.
+ * console, as `zelkova.config.ts` does in a real project. `extraEnv` adds more
+ * `ZELKOVA__` variables, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`.
  */
-export async function startInstance(consoleDir: string): Promise<Instance> {
+export async function startInstance(consoleDir: string, extraEnv: Record<string, string> = {}): Promise<Instance> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const env = {
     ZELKOVA__SERVER__PUBLIC_URL: url,
     ZELKOVA__SERVER__PORT: String(port),
     ZELKOVA__CONSOLE__ROOT: consoleDir,
+    ...extraEnv,
   };
   const pg = await PGlite.create();
   const connection = pgliteConnection(pg);

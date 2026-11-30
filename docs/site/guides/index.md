@@ -8,3 +8,4 @@ migration or a key rotation.
 | [Configuration](./configuration.md) | The configuration file, the environment overrides, `zelkova check` and `zelkova config` |
 | [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown and the metrics |
 | [The master key](./master-key.md) | The `env` provider, the rules for production and `zelkova keys rewrap` |
+| [Build a custom console](./custom-console.md) | The sign-in flow, the Origin check, a Vite dev proxy, the errors, run polling, the CSP and the deployment |

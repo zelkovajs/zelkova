@@ -111,3 +111,5 @@ permission, and the console makes no decision about access.
 - [Workflows and runs](./workflows-and-runs.md) explains the statuses on the page of
   a run.
 - [The first run](../getting-started/first-run.md) starts a run from the console.
+- [Build a custom console](../guides/custom-console.md) shows how to build and deploy
+  a console of your own.

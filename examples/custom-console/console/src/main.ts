@@ -51,6 +51,7 @@ function toSignIn(): void {
   go(`/sign-in?return=${encodeURIComponent(here)}`);
 }
 
+// #region guarded
 /** Runs a page. A `401` from `/v1` opens `/sign-in`. Each other error shows as text. */
 async function guarded(page: () => Promise<void>): Promise<void> {
   try {
@@ -60,6 +61,7 @@ async function guarded(page: () => Promise<void>): Promise<void> {
     else show(alertBox(error instanceof Error ? error.message : String(error)));
   }
 }
+// #endregion guarded
 
 function signInPage(): void {
   const email = input('email');
@@ -69,6 +71,7 @@ function signInPage(): void {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void (async () => {
+      // #region sign-in
       try {
         await request('/auth/sign-in/email', { method: 'POST', body: { email: email.value, password: password.value } });
         go(safeReturnPath(new URLSearchParams(location.search).get('return')));
@@ -76,6 +79,7 @@ function signInPage(): void {
         const text = error instanceof ApiError && error.status === 401 ? 'The email or the password is not correct.' : String(error);
         message.replaceChildren(alertBox(text));
       }
+      // #endregion sign-in
     })();
   });
   show(h('h1', {}, 'Sign in'), form);
@@ -139,6 +143,7 @@ function workflowForm(workflow: StartableWorkflow): HTMLElement {
       return;
     }
     void guarded(async () => {
+      // #region start-run
       // One key for each submission. The server then starts one run, also after a retry.
       const run = await request<RunView>(`/v1/workflows/${encodeURIComponent(workflow.name)}/runs`, {
         method: 'POST',
@@ -146,11 +151,13 @@ function workflowForm(workflow: StartableWorkflow): HTMLElement {
         headers: { 'Idempotency-Key': crypto.randomUUID() },
       });
       go(`/runs/${encodeURIComponent(run.id)}`);
+      // #endregion start-run
     });
   });
   return form;
 }
 
+// #region follow-run
 /** The run page. It waits on the server until the status changes, and stops when the run finishes. */
 async function runPage(id: string): Promise<void> {
   const path = `/v1/runs/${encodeURIComponent(id)}`;
@@ -168,6 +175,7 @@ async function runPage(id: string): Promise<void> {
     run = await request<RunView>(`${path}?wait=30&status=${run.status}`);
   }
 }
+// #endregion follow-run
 
 async function route(): Promise<void> {
   const path = location.pathname;

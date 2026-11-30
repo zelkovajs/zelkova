@@ -212,6 +212,8 @@ The repository holds an example of a custom console. It has four pages and no fr
 
 The browser test of the example builds it, starts the example application on the embedded PostgreSQL, and drives Chromium. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
 
+The Vite config of the example also sets a dev server. Its proxy sends `/v1` and `/auth` to the instance. The instance accepts a write from the dev server only if `server.allowedOrigins` holds its origin. A second browser test starts the dev server and runs the same steps through the proxy. The user guide "Build a custom console" in `docs/site/guides/` imports its code samples from the example.
+
 ### Build and tests
 
 Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
