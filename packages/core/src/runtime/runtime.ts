@@ -210,10 +210,13 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       const open = listener;
       listener = null;
       await open?.close();
-      await executor?.close?.({ graceMs: settings.shutdownGraceMs });
-      // After the engine stopped, no run of this instance moves. So another instance
-      // recovers the remaining runs at its next sweep, not after runtime.instanceTimeout.
-      await row?.markStopped();
+      try {
+        await executor?.close?.({ graceMs: settings.shutdownGraceMs });
+      } finally {
+        // After the engine stopped, or failed to stop, the process ends. So another instance
+        // recovers the remaining runs at its next sweep, not after runtime.instanceTimeout.
+        await row?.markStopped();
+      }
     },
   };
 }

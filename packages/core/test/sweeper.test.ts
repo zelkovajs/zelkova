@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 import type { RequestId, RunId } from '../src/contracts/index.js';
 import { dbosExecutor } from '../src/runtime/index.js';
-import type { ExecutorFactory } from '../src/runtime/index.js';
+import type { ExecutorFactory, InstancesTable } from '../src/runtime/index.js';
 import { ENDED_RUN_MESSAGE, recoverLockName } from '../src/runtime/sweeper.js';
 import { tryHoldAdvisoryLock } from '../src/store/index.js';
 import { Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
@@ -126,13 +126,7 @@ async function startRun(instance: Instance): Promise<RunId> {
   return run.id;
 }
 
-interface InstanceRow {
-  id: string;
-  host: string;
-  stopped_at: Date | null;
-  recovered_at: Date | null;
-  last_seen_at: Date;
-}
+type InstanceRow = Pick<InstancesTable, 'id' | 'host' | 'stopped_at' | 'recovered_at' | 'last_seen_at'>;
 
 async function instanceRow(id: string): Promise<InstanceRow | undefined> {
   const { rows } = await db.pg.query<InstanceRow>('select * from instances where id = $1', [id]);
@@ -161,6 +155,15 @@ describe('the row of an instance', () => {
     expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
     // The engine got runtime.shutdownGrace for the runs that execute.
     expect(a.dbos.shutdownOptions).toEqual([{ workflowCompletionTimeoutMS: 30_000 }]);
+  });
+
+  it('sets stopped_at also when the engine fails to stop', async () => {
+    const a = await startInstance('worker-a');
+    a.dbos.shutdown = async () => {
+      throw new Error('The engine cannot stop.');
+    };
+    await a.app.stop();
+    expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
   });
 
   it('gives the engine the runtime.shutdownGrace of the configuration', async () => {
