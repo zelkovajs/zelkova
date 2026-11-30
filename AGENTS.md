@@ -398,7 +398,8 @@ Follow these steps for each release.
 3. If the project stores the version in a file, change it on a task branch. Merge
    that branch into `staging` with the normal pull-request steps.
 4. Open a pull request from `staging` to `main`. Use the title `Release vX.Y.Z`.
-5. In the body, list the changes in three groups: added, changed and fixed.
+5. In the body, list the changes in four groups: breaking changes, added, changed and
+   fixed. `docs/releasing.md` states the group of breaking changes.
 6. Wait for the required checks.
 7. When the user asks for the merge, merge with a merge commit. Do not squash.
 8. Fetch `origin`. Fast-forward the local `main` with `git pull --ff-only`.
