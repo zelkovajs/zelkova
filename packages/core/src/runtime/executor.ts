@@ -44,6 +44,12 @@ export interface Executor {
    * the engine does not have did not end. Sweeper task 5 calls it.
    */
   ended?(runIds: RunId[]): Promise<RunId[]>;
+  /**
+   * Returns the number of runs that this instance executes now: the places in use of the
+   * instance limit. The heartbeat writes it to the column `running` of the instance row.
+   * An engine without this method gives 0.
+   */
+  running?(): number;
 }
 
 /** What the runtime gives to the factory of the executor. */

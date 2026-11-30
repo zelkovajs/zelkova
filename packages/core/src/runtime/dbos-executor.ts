@@ -109,9 +109,10 @@ export interface DbosExecutorOptions {
 export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
   return async (host) => {
     const dbos = options.dbos ?? (await loadDbos());
+    const limiter = createInstanceLimiter(host.settings.maxRunning);
     const execution = createRunExecution({
       host,
-      limiter: createInstanceLimiter(host.settings.maxRunning),
+      limiter,
       out: options.out ?? standardOutput,
       ...(options.instantiate !== undefined ? { instantiate: options.instantiate } : {}),
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
@@ -174,6 +175,7 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         const ended = new Set(statuses.filter((s) => DBOS_ENDED_STATUSES.has(s.status)).map((s) => s.workflowID));
         return runIds.filter((id) => ended.has(id));
       },
+      running: () => limiter.running(),
     };
     return executor;
   };
