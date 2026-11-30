@@ -594,6 +594,8 @@ Advisory locks take numeric keys: each lock name is hashed to a 64-bit integer w
 
 Only the two bootstrap secrets come from the environment, because they are needed before the store can open. Everything else is a stored secret or plain configuration. The `env` provider is for development, tests, and trials only: it keeps the master key next to the database, so an instance refuses to start with it when `NODE_ENV` is `production`. A production deployment uses a key service, and every instance must reach that service whenever it starts. `ZELKOVA_DATABASE_URL` must be a direct connection; through a transaction-mode pooler, such as a hosted service's pooled endpoint, the notifications and session advisory locks that secrets, runs, migrations, and recovery rely on do not work.
 
+`ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`. Startup refuses each other form, for example a key-value string or a bare socket path. A Unix socket goes in the `host` parameter of the URL: `postgresql:///db?host=/var/run/postgresql`. `pg` connects with that form. The DBOS executor also needs a user name and a host name in the URL, so a deployment with DBOS uses `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`. The `host` parameter replaces the host name of the URL.
+
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
 | `ZELKOVA_DATABASE_URL` | PostgreSQL URL | required | Environment |
@@ -3083,7 +3085,7 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.
 8. Start the entry points. `/readyz` answers `200` only now.
 
-`zelkova check` runs steps 1 to 3 and exits.
+`zelkova check` runs steps 1 to 3 and exits. It connects to no database and to no key service. If no bootstrap variable is set, it does not read the bootstrap variables, so CI needs none. If one bootstrap variable is set, it reads all of them with the rules of step 1. Then each problem stops the check at step 1, as it stops startup. A missing variable is a problem.
 
 **Shutdown.** On `SIGTERM` or `SIGINT`, in order: the entry points stop accepting requests; the scheduler stops ticking; the runtime hands back its runs; the logger flushes; adapters close; the store closes. The whole sequence is limited to `app.shutdownTimeout`, after which the process exits with code 1. A second signal exits at once.
 

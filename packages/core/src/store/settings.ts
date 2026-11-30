@@ -125,16 +125,18 @@ export function readStoreEnvironment(env: Env = process.env): StoreEnvironment {
   return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
 }
 
-const MASTER_KEY_VARIABLES = ['ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
+const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
 
 /**
  * The checks of `zelkova check` on the bootstrap variables. They use the rules of
- * `readStoreEnvironment`, and they connect to nothing. If `ZELKOVA_DATABASE_URL` is
- * set, the URL must be valid. If a master key variable is set, the provider must be
- * known and its variables must be valid. A variable that is not set gives no problem.
+ * `readStoreEnvironment`, and they connect to nothing. If no bootstrap variable is set,
+ * the checks give no problem. So CI needs no database URL and no master key. If one
+ * bootstrap variable is set, the checks read the database URL and the master key
+ * settings as startup reads them. A missing variable then gives a problem.
  * @returns each problem, or an empty list.
  */
 export function checkStoreEnvironment(env: Env = process.env): string[] {
+  if (!BOOTSTRAP_VARIABLES.some((name) => isSet(env, name))) return [];
   const problems: string[] = [];
   const attempt = (read: (env: Env) => unknown): void => {
     try {
@@ -143,8 +145,8 @@ export function checkStoreEnvironment(env: Env = process.env): string[] {
       problems.push((error as Error).message);
     }
   };
-  if (isSet(env, 'ZELKOVA_DATABASE_URL')) attempt(readDatabaseUrl);
-  if (MASTER_KEY_VARIABLES.some((name) => isSet(env, name))) attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
+  attempt(readDatabaseUrl);
+  attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
   return problems;
 }
 
@@ -153,7 +155,10 @@ function isSet(env: Env, name: string): boolean {
   return value !== undefined && value !== '';
 }
 
-/** `ZELKOVA_DATABASE_URL`. It must be a `postgres:` or a `postgresql:` URL. */
+/**
+ * `ZELKOVA_DATABASE_URL`. It must be a `postgres:` or a `postgresql:` URL. A Unix socket
+ * goes in the `host` parameter: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`.
+ */
 function readDatabaseUrl(env: Env): string {
   const databaseUrl = env['ZELKOVA_DATABASE_URL'];
   if (databaseUrl === undefined || databaseUrl === '') {

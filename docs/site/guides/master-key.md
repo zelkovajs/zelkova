@@ -67,14 +67,15 @@ not read that variable. So this version supports a trial deployment only.
 ## Check the master key settings
 
 `zelkova check` checks the master key settings, and it needs no database. If a
-master key variable is set, the provider must be known, and the key must be valid:
+bootstrap variable is set, the provider must be known, and the key must be set and
+valid:
 
 ```sh
-ZELKOVA_MASTER_KEY=abc npx zelkova check
+ZELKOVA_DATABASE_URL=postgres://db/zelkova ZELKOVA_MASTER_KEY=abc npx zelkova check
 ```
 
 ```text
-Startup stopped at step 2: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
+Startup stopped at step 1: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
 ```
 
 The check does not open the database. So it cannot find a key that does not match
