@@ -57,6 +57,20 @@ export ZELKOVA_MASTER_KEY=<the master key>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
 
+`ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
+The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
+socket path. To connect through a Unix socket, put the socket directory in the
+`host` parameter:
+
+```sh
+export ZELKOVA_DATABASE_URL='postgresql://<user>@localhost/<database>?host=/var/run/postgresql'
+```
+
+The `host` parameter replaces `localhost`. Keep the user name and `localhost` in the
+URL, because DBOS refuses a URL without them. The short form
+`postgresql:///<database>?host=/var/run/postgresql` passes `zelkova check`, but the
+instance then stops when DBOS starts.
+
 `ZELKOVA_CONFIG` is optional. It names the configuration file of the server. This is
 the file of the example project:
 

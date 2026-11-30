@@ -174,20 +174,23 @@ export interface CheckResult {
 
 /**
  * The logic of `zelkova check`: startup steps 1 to 3, as `Zelkova.create` runs them.
- * It connects to no database and to no key service. If a bootstrap variable is set,
- * the check reads it with the rules of startup step 1, and it reports each problem
- * with the problems of steps 2 and 3. A bootstrap variable that is not set gives no
- * problem. The application module comes from `readApplicationModule`.
- * @throws {StartupError} with the exit code 2 and every problem that it found.
+ * It connects to no database and to no key service. If no bootstrap variable is set,
+ * the check reads none. So CI needs no database URL and no master key. If one is set,
+ * the check reads all of them with the rules of startup step 1. Then a problem stops
+ * the check at step 1, as it stops startup. The application module comes from
+ * `readApplicationModule`.
+ * @throws {StartupError} with the exit code 2 and every problem of the first step that failed.
  */
 export async function checkApplication(moduleOptions: ZelkovaModuleOptions, options: CheckOptions = {}): Promise<CheckResult> {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   // Step 1.
   const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
+  const bootstrapProblems = checkStoreEnvironment(env);
+  if (bootstrapProblems.length > 0) throw new StartupError(1, bootstrapProblems);
   instanceIdOf(cwd, env);
-  // Steps 2 and 3, with the bootstrap variables of step 1 that are set.
-  const registries = buildRegistries(moduleOptions, config, options.out ?? standardOutput, checkStoreEnvironment(env));
+  // Steps 2 and 3.
+  const registries = buildRegistries(moduleOptions, config, options.out ?? standardOutput);
   return {
     config,
     counts: {
@@ -208,12 +211,9 @@ function optionsOfModule(appModule: Constructor | object): ZelkovaModuleOptions 
   return options;
 }
 
-/**
- * Step 2 and step 3 of startup. All problems of both steps go out together, after the
- * problems that the caller found before.
- */
-function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, out: OutputLine, earlier: readonly string[] = []): Registries {
-  const problems: string[] = [...earlier];
+/** Step 2 and step 3 of startup. All problems of both steps go out together. */
+function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, out: OutputLine): Registries {
+  const problems: string[] = [];
   const workflowClasses = options.workflows ?? [];
   const providers = options.providers ?? [];
   const contextClasses = options.contexts ?? [];

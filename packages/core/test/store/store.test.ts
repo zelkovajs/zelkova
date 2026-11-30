@@ -164,20 +164,42 @@ describe('configuration', () => {
     );
   });
 
-  it('checks only the bootstrap variables that are set, and gives each problem', () => {
+  it('checks no bootstrap variable if none is set', () => {
     expect(checkStoreEnvironment({})).toEqual([]);
     expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: '', ZELKOVA_MASTER_KEY_PROVIDER: '' })).toEqual([]);
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova' })).toEqual([]);
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual([]);
+  });
+
+  it('checks each bootstrap variable if one is set, as startup does, and gives each problem', () => {
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY: key })).toEqual([]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova' })).toEqual([
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    ]);
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual(['The environment variable ZELKOVA_DATABASE_URL is not set.']);
     const problems = checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'not a url', ZELKOVA_MASTER_KEY_PROVIDER: 'other' });
     expect(problems).toHaveLength(2);
     expect(problems[0]).toContain('ZELKOVA_DATABASE_URL');
     expect(problems[1]).toContain('not known');
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual(['The environment variable ZELKOVA_MASTER_KEY is not set.']);
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })[0]).toContain('32 bytes');
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
+    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual([
+      'The environment variable ZELKOVA_DATABASE_URL is not set.',
       'The environment variable ZELKOVA_MASTER_KEY is not set.',
     ]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).toEqual([
+      'ZELKOVA_MASTER_KEY must be 32 bytes in Base64.',
+    ]);
+    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    ]);
+  });
+
+  it('accepts a Unix socket in the host parameter of the database URL', () => {
+    // A manual check on 2026-11-30 connected through pg with both forms, to PostgreSQL 16
+    // on a socket only. DBOS refuses the first form, because the URL holds no user name
+    // and no host name. So the deploy guide gives the second form.
+    for (const url of ['postgresql:///db?host=/var/run/postgresql', 'postgresql://zelkova@localhost/db?host=/var/run/postgresql']) {
+      const env = { ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key };
+      expect(checkStoreEnvironment(env)).toEqual([]);
+      expect(readStoreEnvironment(env).databaseUrl).toBe(url);
+    }
   });
 
   it('applies the defaults of the store settings', () => {
