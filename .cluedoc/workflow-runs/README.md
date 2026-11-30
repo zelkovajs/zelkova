@@ -92,6 +92,7 @@ flowchart TD
 stateDiagram-v2
     [*] --> queued
     queued --> running
+    queued --> failed
     queued --> cancelled
     running --> waiting
     running --> succeeded
@@ -152,7 +153,45 @@ The production executor uses DBOS Transact. Its tables live in a separate schema
 
 DBOS uses the instance ID as its executor ID. When DBOS starts, it recovers the unfinished runs of its own executor ID. The instance ID comes from a variable of the environment, or else from the host name and the project path. So a restart of one project on one host gets the same ID and recovers its own runs at once.
 
-Two instances must not use one ID at the same moment, because the second one then also executes the runs of the first. So the application takes the advisory lock `zelkova.instance.<id>` at startup, and a second instance with the ID stops. The application also checks the lock while it runs. If the database ended its connection, the application takes the lock again, or stops when a different instance holds it. Each instance of a deployment with more than one instance, or in containers, sets its own ID. The sweeper of a later milestone recovers the runs of a lost instance with a different ID.
+Two instances must not use one ID at the same moment, because the second one then also executes the runs of the first. So the application takes the advisory lock `zelkova.instance.<id>` at startup, and a second instance with the ID stops. The application also checks the lock while it runs. If the database ended its connection, the application takes the lock again, or stops when a different instance holds it. Each instance of a deployment with more than one instance, or in containers, sets its own ID.
+
+### Recovery of a different instance
+
+A platform such as Cloud Run starts the new container before it stops the old one. So the new instance needs a new ID, and DBOS does not recover the runs of the old ID at its launch. The sweeper does that work.
+
+```mermaid
+sequenceDiagram
+    participant A as Instance A
+    participant T as instances table
+    participant B as Sweeper of instance B
+    participant D as DBOS
+    loop every runtime.heartbeat
+        A->>T: last_seen_at = now()
+    end
+    A->>T: stopped_at at shutdown, after runtime.shutdownGrace
+    Note over A: or A stops without a shutdown, and last_seen_at gets old
+    B->>T: find stopped or lost instances without recovered_at
+    B->>B: try the lock zelkova.recover.A, else skip A
+    B->>T: read the row of A again
+    B->>D: recoverWorkflows([A])
+    B->>T: recovered_at = now()
+    D->>B: a live instance runs each run from its saved steps
+```
+
+- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database.
+- **Lost.** An instance without `stopped_at` is lost when its last heartbeat is older than `runtime.instanceTimeout` (60 seconds by default). This value must be at least three heartbeats.
+- **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then DBOS gets `runtime.shutdownGrace` (30 seconds by default) for its runs. After that, the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
+- **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
+- **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
+
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has two tasks:
+
+| Task | Work |
+| --- | --- |
+| 1 | Recover the stopped and the lost instances, as above |
+| 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
+
+A task that fails writes a warning, and the next task still runs. A later task, such as the resume of an answered wait, joins the same list. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
 
 ### Reads of a run
 

@@ -41,7 +41,8 @@ export interface DbosConfigUsed {
 export interface DbosApi {
   setConfig(config: DbosConfigUsed): void;
   launch(): Promise<void>;
-  shutdown(): Promise<void>;
+  /** Stops the queues at once. Then it waits up to `workflowCompletionTimeoutMS` for the workflows of this process. */
+  shutdown(options?: { workflowCompletionTimeoutMS?: number }): Promise<void>;
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow;
   registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown>;
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
@@ -50,7 +51,18 @@ export interface DbosApi {
   migrate(systemDatabaseUrl: string): Promise<void>;
   /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
   deleteWorkflows(workflowIDs: string[]): Promise<void>;
+  /**
+   * Puts each `PENDING` workflow of each executor ID back in its queue. A live
+   * instance that listens to the queue then runs it from its saved steps.
+   * @returns one handle for each recovered workflow.
+   */
+  recoverWorkflows(executorIDs: string[]): Promise<unknown[]>;
+  /** The status of each workflow of `workflowIDs` that exists. */
+  listWorkflows(input: { workflowIDs: string[]; loadInput: false; loadOutput: false }): Promise<Array<{ workflowID: string; status: string }>>;
 }
+
+/** The DBOS statuses of a workflow that ended. Sweeper task 5 fails a run whose workflow has one of them. */
+export const DBOS_ENDED_STATUSES: ReadonlySet<string> = new Set(['ERROR', 'SUCCESS', 'CANCELLED', 'MAX_RECOVERY_ATTEMPTS_EXCEEDED']);
 
 /** Loads the real DBOS class. The import waits until the first call, so code that never uses DBOS never loads it. */
 export async function loadDbos(): Promise<DbosApi> {
@@ -58,7 +70,7 @@ export async function loadDbos(): Promise<DbosApi> {
   return {
     setConfig: (config) => DBOS.setConfig(config),
     launch: () => DBOS.launch(),
-    shutdown: () => DBOS.shutdown(),
+    shutdown: (options) => DBOS.shutdown(options),
     registerWorkflow: (fn, config) => DBOS.registerWorkflow(fn, config),
     registerQueue: (name, options) => DBOS.registerQueue(name, options),
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
@@ -66,6 +78,8 @@ export async function loadDbos(): Promise<DbosApi> {
     sleep: (ms) => DBOS.sleep(ms),
     migrate: (url) => DBOS.migrate(url),
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
+    recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
+    listWorkflows: (input) => DBOS.listWorkflows(input),
   };
 }
 
@@ -149,7 +163,17 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         // The run ID is the DBOS workflow ID, so a second start returns the first workflow.
         await dbos.startWorkflow(fn, { workflowID: run.runId, queueName: name })({ runId: run.runId });
       },
-      close: () => dbos.shutdown(),
+      close: (closeOptions) =>
+        dbos.shutdown(closeOptions === undefined ? undefined : { workflowCompletionTimeoutMS: closeOptions.graceMs }),
+      async recover(instanceIds) {
+        return (await dbos.recoverWorkflows(instanceIds)).length;
+      },
+      async ended(runIds) {
+        if (runIds.length === 0) return [];
+        const statuses = await dbos.listWorkflows({ workflowIDs: runIds, loadInput: false, loadOutput: false });
+        const ended = new Set(statuses.filter((s) => DBOS_ENDED_STATUSES.has(s.status)).map((s) => s.workflowID));
+        return runIds.filter((id) => ended.has(id));
+      },
     };
     return executor;
   };

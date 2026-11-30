@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
 import { parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
@@ -98,8 +99,9 @@ export interface CreateOptions {
   handleSignals?: boolean;
   clock?: Clock;
   /**
-   * The clock of the checks of the lock on the instance ID. The default is `clock`. A
-   * test that moves `clock` itself can give a different clock here.
+   * The clock of the checks of the lock on the instance ID, of the heartbeat and of the
+   * sweeper. The default is `clock`. A test that moves `clock` itself can give a
+   * different clock here.
    */
   instanceLockClock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -533,6 +535,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           executor,
           settings: { ...values.runtime, ...values.router },
           metrics,
+          instance: { id: parts.instanceId, host: hostname(), version: parts.version },
+          instanceClock: options.instanceLockClock ?? options.clock ?? systemClock,
           ...clockOption,
           ...quiet,
         });

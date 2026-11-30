@@ -82,6 +82,30 @@ characters from the project root. If two instances run on one host from one
 directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the
 exit code 2 when a different instance holds its ID.
 
+### Recovery of the runs of an instance
+
+Each instance writes a heartbeat to the database every `runtime.heartbeat` (default
+`10s`). Each `runtime.sweepInterval` (default `10s`), the sweeper of each instance
+looks for the instances that stopped or that it lost:
+
+- An instance stopped when it set its stop time at shutdown. Step 6 below states the
+  shutdown.
+- An instance is lost when its last heartbeat is older than `runtime.instanceTimeout`
+  (default `60s`). This occurs after a crash or a `SIGKILL`.
+
+The sweeper then gives the unfinished runs of that instance to a live instance. The
+run continues from its last finished step. Only one sweeper recovers each instance.
+
+So an instance with a new ID recovers the runs of an old ID. Some platforms start the
+new container before they stop the old one, for example Cloud Run and a rolling
+Kubernetes deployment. On such a platform, give each container its own ID. The
+default ID or one ID for each revision works. Do not give one fixed ID to all the
+containers: the new container then cannot take the ID, and it stops with the exit
+code 2.
+
+If an instance restarts with the same ID, it recovers its own runs at startup. It does
+not wait for the sweeper.
+
 [Environment variables](../reference/configuration.md#environment-variables) in the
 reference lists each variable.
 
@@ -153,7 +177,17 @@ Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
 1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
 2. The server waits for the open requests. After `server.shutdownGrace` (default
    `30s`), it closes each connection that is still open.
-3. The other modules of the instance stop, in the reverse order of the startup.
+3. The instance stops taking runs. The runs that execute get up to
+   `runtime.shutdownGrace` (default `30s`). Then the instance stops its workflow
+   engine, and it records its stop time.
+4. The other modules of the instance stop, in the reverse order of the startup.
+
+After step 3, the sweeper of a different instance recovers the remaining runs at its
+next pass. A step that did not finish runs again there.
+
+A platform can stop the process before step 3 completes. Cloud Run, for example, gives
+10 seconds after `SIGTERM` by default. Then the instance records no stop time. The
+other instances recover its runs after `runtime.instanceTimeout` instead.
 
 `app.shutdownTimeout` (default `45s`) limits the whole shutdown. The process exits
 with the code 0. If the shutdown fails or takes longer than the limit, the code is 1.

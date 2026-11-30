@@ -126,6 +126,13 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
+    heartbeat: optional(duration, 'The time between two heartbeats of an instance in the `instances` table.'),
+    instanceTimeout: optional(
+      duration,
+      'The time without a heartbeat after which the other instances recover the runs of an instance. Use at least three times `runtime.heartbeat`.',
+    ),
+    sweepInterval: optional(duration, 'The time between two passes of the sweeper, which recovers the runs of stopped and lost instances.'),
+    shutdownGrace: optional(duration, 'The time that the runs get at shutdown before the instance stops its workflow engine.'),
     defaultRunTimeout: optional(duration, 'The time limit of a run whose workflow gives no timeout.'),
     defaultStepTimeout: optional(duration, 'The time limit of a step that gives no timeout.'),
     defaultRetry: z
@@ -266,6 +273,10 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['runtime.maxRunning', 'number'],
+  ['runtime.heartbeat', 'string'],
+  ['runtime.instanceTimeout', 'string'],
+  ['runtime.sweepInterval', 'string'],
+  ['runtime.shutdownGrace', 'string'],
   ['runtime.defaultRunTimeout', 'string'],
   ['runtime.defaultStepTimeout', 'string'],
   ['runtime.defaultRetry.attempts', 'number'],

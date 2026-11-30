@@ -10,7 +10,7 @@ export interface SavedWorkflow {
   /** The name that `registerWorkflow` got for the workflow function. */
   name: string;
   executorID: string;
-  status: 'PENDING' | 'SUCCESS' | 'ERROR';
+  status: 'ENQUEUED' | 'PENDING' | 'SUCCESS' | 'ERROR' | 'CANCELLED' | 'MAX_RECOVERY_ATTEMPTS_EXCEEDED';
   input: DbosRunInput;
 }
 
@@ -45,8 +45,12 @@ export class FakeDbos implements DbosApi {
   sleeps: number[] = [];
   migrated: string[] = [];
   deleted: string[][] = [];
-  /** The ID of each workflow that `launch` recovered. */
+  /** The ID of each workflow that `launch` or `recoverWorkflows` recovered. */
   recovered: string[] = [];
+  /** The executor IDs of each call of `recoverWorkflows`. */
+  recoverCalls: string[][] = [];
+  /** The options of each call of `shutdown`. */
+  shutdownOptions: Array<{ workflowCompletionTimeoutMS?: number } | undefined> = [];
   runs: Promise<void>[] = [];
   /** The ID of the workflow that the current async context runs. Each run has its own value. */
   private readonly current = new AsyncLocalStorage<string>();
@@ -64,8 +68,31 @@ export class FakeDbos implements DbosApi {
       this.execute(saved);
     }
   }
-  async shutdown(): Promise<void> {
+  async shutdown(options?: { workflowCompletionTimeoutMS?: number }): Promise<void> {
     this.shutdowns += 1;
+    this.shutdownOptions.push(options);
+  }
+  /**
+   * As DBOS 5.7 does, puts each `PENDING` workflow of each executor ID back in its
+   * queue. This fake then runs it at once in this process, under its own executor ID.
+   */
+  async recoverWorkflows(executorIDs: string[]): Promise<unknown[]> {
+    this.recoverCalls.push([...executorIDs]);
+    const handles: unknown[] = [];
+    for (const saved of this.system.workflows.values()) {
+      if (saved.status !== 'PENDING' || !executorIDs.includes(saved.executorID)) continue;
+      saved.executorID = this.config!.executorID;
+      this.recovered.push(saved.workflowID);
+      handles.push({ workflowID: saved.workflowID });
+      this.execute(saved);
+    }
+    return handles;
+  }
+  async listWorkflows(input: { workflowIDs: string[] }): Promise<Array<{ workflowID: string; status: string }>> {
+    return input.workflowIDs.flatMap((id) => {
+      const saved = this.system.workflows.get(id);
+      return saved === undefined ? [] : [{ workflowID: id, status: saved.status }];
+    });
   }
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
     if (this.launched) throw new Error('DBOS registers a workflow only before the launch.');

@@ -5,6 +5,8 @@ import type { Logger } from '../logger/index.js';
 import type { Listener, StoreConnection, SystemStore } from '../store/index.js';
 
 import type { Executor, ExecutorFactory } from './executor.js';
+import { startInstanceRow } from './instances.js';
+import type { InstanceInfo, InstanceRow } from './instances.js';
 import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { RUNS_CHANNEL, createRunRecords } from './records.js';
@@ -14,6 +16,8 @@ import { createRouter } from './router.js';
 import { createRunService } from './runs.js';
 import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
+import { failEndedRunsTask, recoverInstancesTask, startSweeper } from './sweeper.js';
+import type { Sweeper, SweeperTask } from './sweeper.js';
 import type { RuntimeModule } from './types.js';
 
 const LISTEN_RETRY_MS = 5_000;
@@ -38,6 +42,17 @@ export interface RuntimeOptions {
   out?: OutputLine;
   /** Receives the finished runs and the step retries of this instance. The default records nothing. */
   metrics?: Pick<Metrics, 'runFinished' | 'stepRetried'>;
+  /**
+   * The instance that this runtime runs as. With it, the runtime writes the row of the
+   * instance in `instances`, starts the heartbeat, and runs sweeper task 1. Without it,
+   * the runtime writes no row, and the sweeper runs only task 5.
+   */
+  instance?: InstanceInfo;
+  /**
+   * The clock of the heartbeat and the sweeper. The default is `clock`. The testing
+   * module gives the system clock, because its test clock moves only for the runs.
+   */
+  instanceClock?: Clock;
 }
 
 /** The numbers of the run gauges: all instances share them, because they come from the `runs` table. */
@@ -57,7 +72,12 @@ export interface RunningRuntime extends RuntimeModule {
   listening(): boolean;
   /** Reads the unfinished runs for the metrics `zelkova.runs` and `zelkova.queue.oldest_seconds`. */
   gauges(): Promise<RunGauges>;
-  /** Stops the listener and the executor. */
+  /** Runs one pass of the sweeper now, for tests. The timer runs a pass every `runtime.sweepInterval`. */
+  sweep(): Promise<void>;
+  /**
+   * Stops the sweeper, the heartbeat and the listener. Then it stops the executor,
+   * which gives the runs up to `runtime.shutdownGrace`. Last, it sets `stopped_at`.
+   */
   close(): Promise<void>;
 }
 
@@ -137,7 +157,13 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   });
   const runs = createRunService({ store, records, access, clock, subscribe });
 
+  // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.
+  const instanceClock = options.instanceClock ?? clock;
+  let row: InstanceRow | null = null;
   try {
+    if (options.instance !== undefined) {
+      row = await startInstanceRow({ store, instance: options.instance, heartbeatMs: settings.heartbeatMs, clock: instanceClock, out });
+    }
     executor = await options.executor({
       workflows,
       records,
@@ -153,8 +179,20 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     // The closures above set these variables, so TypeScript cannot narrow them here.
     (retry as Timer | null)?.cancel();
     await (listener as Listener | null)?.close();
+    // The engine can have launched and recovered runs. Another instance then recovers them.
+    await (row as InstanceRow | null)?.markStopped().catch(() => {});
     throw error;
   }
+
+  const current = (): Executor => executor!;
+  const tasks: SweeperTask[] = [];
+  if (options.instance !== undefined && executor.recover !== undefined) {
+    tasks.push(recoverInstancesTask({ store, executor: current, self: options.instance.id, instanceTimeoutMs: settings.instanceTimeoutMs, out }));
+  }
+  if (executor.ended !== undefined) {
+    tasks.push(failEndedRunsTask({ store, records, workflows, executor: current, settings, clock, out }));
+  }
+  const sweeper: Sweeper = startSweeper({ tasks, intervalMs: settings.sweepIntervalMs, clock: instanceClock, out });
 
   return {
     router,
@@ -163,13 +201,22 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     records,
     listening: () => listener !== null,
     gauges: () => readRunGauges(store, clock),
+    sweep: () => sweeper.sweep(),
     async close() {
       closed = true;
+      await sweeper.stop();
+      await row?.stop();
       retry?.cancel();
-      const current = listener;
+      const open = listener;
       listener = null;
-      await current?.close();
-      await executor?.close?.();
+      await open?.close();
+      try {
+        await executor?.close?.({ graceMs: settings.shutdownGraceMs });
+      } finally {
+        // After the engine stopped, or failed to stop, the process ends. So another instance
+        // recovers the remaining runs at its next sweep, not after runtime.instanceTimeout.
+        await row?.markStopped();
+      }
     },
   };
 }
