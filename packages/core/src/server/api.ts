@@ -97,11 +97,8 @@ const listLogsQuery = z.object({
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
-/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run. */
-const listRunLogsQuery = z.object({
-  cursor: z.string().min(1).max(512).optional(),
-  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
-});
+/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
+const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 const secretParams = z.object({ name: z.string().min(1).max(256) });
 // The API refuses the kind 'internal'. Modules create those secrets for their own use.
 const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
