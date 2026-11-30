@@ -34,7 +34,10 @@ export interface LogEntry {
  */
 export type LogView = Omit<LogEntry, 'data'> & { data?: unknown };
 
-/** One page of the logger's query: the body of `GET /v1/admin/logs`. `next` is absent on the last page. */
+/**
+ * One page of the logger's query: the body of `GET /v1/admin/logs` and of
+ * `GET /v1/runs/{id}/logs`. `next` is absent on the last page.
+ */
 export interface LogPage {
   items: LogView[];
   next?: string;

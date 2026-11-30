@@ -1,21 +1,18 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { LOG_KINDS } from '../api.js';
-import type { LogKind, LogPage, LogView } from '../api.js';
+import type { LogKind, LogPage } from '../api.js';
 import { LIST_REFRESH_MS, api, logsPath } from '../client.js';
 import type { LogFilters } from '../client.js';
-import { ErrorMessage, Loading, PageTitle, ValueText } from '../components.js';
-import { formatTime } from '../format.js';
+import { ErrorMessage, Loading, PageTitle } from '../components.js';
+import { LogTable } from '../log-table.js';
 import { t } from '../messages.js';
-import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
 const PAGE_SIZE = 50;
 
@@ -24,68 +21,6 @@ function isoTime(value: string): string | undefined {
   if (value === '') return undefined;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-/** The safe fields and the data of an entry, for the Details column. Each value shows as text. */
-function detailsOf(entry: LogView): Record<string, unknown> | undefined {
-  const details: Record<string, unknown> = {};
-  if (entry.requestId !== undefined) details['requestId'] = entry.requestId;
-  if (entry.durationMs !== undefined) details['durationMs'] = entry.durationMs;
-  if (entry.usage !== undefined) details['usage'] = entry.usage;
-  if (entry.meta !== undefined) details['meta'] = entry.meta;
-  if (entry.data !== undefined) details['data'] = entry.data;
-  return Object.keys(details).length > 0 ? details : undefined;
-}
-
-function LogTable({ entries }: { entries: readonly LogView[] }) {
-  return (
-    <Table className="mb-4">
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('logs.column.time')}</TableHead>
-          <TableHead scope="col">{t('logs.column.kind')}</TableHead>
-          <TableHead scope="col">{t('logs.column.outcome')}</TableHead>
-          <TableHead scope="col">{t('logs.column.account')}</TableHead>
-          <TableHead scope="col">{t('logs.column.run')}</TableHead>
-          <TableHead scope="col">{t('logs.column.name')}</TableHead>
-          <TableHead scope="col">{t('logs.column.details')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {entries.map((entry) => {
-          const details = detailsOf(entry);
-          return (
-            <TableRow key={entry.id} data-log-id={entry.id}>
-              <TableCell className="whitespace-nowrap">{formatTime(entry.at)}</TableCell>
-              <TableCell className="font-mono">{entry.kind}</TableCell>
-              <TableCell>
-                <Badge variant={entry.outcome === 'error' ? 'destructive' : 'outline'}>
-                  {entry.errorCode !== undefined ? `${entry.outcome}: ${entry.errorCode}` : entry.outcome}
-                </Badge>
-              </TableCell>
-              <TableCell className="font-mono text-xs">{entry.accountId ?? ''}</TableCell>
-              <TableCell className="font-mono text-xs">
-                {entry.runId !== undefined && (
-                  <Link to="/runs/$id" params={{ id: entry.runId }} className="underline-offset-4 hover:underline">
-                    {entry.runId}
-                  </Link>
-                )}
-              </TableCell>
-              <TableCell>{entry.name ?? ''}</TableCell>
-              <TableCell className="max-w-md">
-                {details !== undefined && (
-                  <details>
-                    <summary className="cursor-pointer text-sm">{t('logs.show')}</summary>
-                    <ValueText value={details} label={t('logs.details', { id: entry.id })} />
-                  </details>
-                )}
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
-  );
 }
 
 /**

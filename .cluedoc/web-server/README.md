@@ -55,7 +55,7 @@ The first milestone serves the run endpoints, the account endpoint, the secret e
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
-- [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs`, and applies the read rules.
+- [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 
 ## Description
@@ -96,6 +96,7 @@ sequenceDiagram
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
 | GET /v1/runs | list the runs of the caller, one page at a time |
 | GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
+| GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
@@ -105,6 +106,8 @@ sequenceDiagram
 The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
 
 The log endpoint needs a session. The [logger](../logger/README.md) applies the other read rules: a filter with a run goes to its starter and to administrators, and each other filter needs `zelkova:logs`. `kind` takes one kind, kinds with commas between them, or a repeated parameter.
+
+The log endpoint of a run needs no session. The logger gives the entries to the starter of the run, and to an administrator with `zelkova:runs-all` in a session. Each other caller gets 404 "not found", the same answer as for a run that does not exist.
 
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
 

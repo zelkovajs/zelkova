@@ -1,13 +1,17 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 
 import { defaultSleep, isFinished } from '../api.js';
-import type { RunView } from '../api.js';
-import { api, handleUnauthenticated, runPath, runQuery } from '../client.js';
+import type { LogPage, RunStatus, RunView } from '../api.js';
+import { LIST_REFRESH_MS, api, handleUnauthenticated, runLogsPath, runPath, runQuery } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge, ValueText } from '../components.js';
 import { followRun } from '../follow.js';
 import { formatDuration, formatTime } from '../format.js';
+import { LogTable } from '../log-table.js';
 import { t } from '../messages.js';
+import { Button } from '../ui/button.js';
+
+const LOGS_PAGE_SIZE = 50;
 
 function Field({ label, value }: { label: string; value: string | null }) {
   return (
@@ -19,7 +23,49 @@ function Field({ label, value }: { label: string; value: string | null }) {
 }
 
 /**
- * `/runs/<id>`: the status, the times, and the result or the error of one run. While
+ * The log entries of the run, newest first, from `GET /v1/runs/<id>/logs`. The list
+ * refreshes at the list interval, and at once when the status of the run changes.
+ */
+function RunLogs({ id, status }: { id: string; status: RunStatus }) {
+  const queryClient = useQueryClient();
+  const logs = useInfiniteQuery({
+    queryKey: ['run-logs', id],
+    queryFn: ({ pageParam, signal }) => api.request<LogPage>(runLogsPath(id, LOGS_PAGE_SIZE, pageParam), { signal }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next,
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  const shown = useRef(status);
+  useEffect(() => {
+    if (shown.current === status) return;
+    shown.current = status;
+    void queryClient.invalidateQueries({ queryKey: ['run-logs', id] });
+  }, [id, status, queryClient]);
+  const items = logs.data?.pages.flatMap((page) => page.items) ?? [];
+
+  return (
+    <section aria-labelledby="run-logs">
+      <SectionTitle id="run-logs">{t('run.logs')}</SectionTitle>
+      {logs.isPending ? (
+        <Loading />
+      ) : logs.isError ? (
+        <ErrorMessage error={logs.error} />
+      ) : items.length === 0 ? (
+        <p className="text-muted-foreground">{t('run.noLogs')}</p>
+      ) : (
+        <LogTable entries={items} showRun={false} />
+      )}
+      {logs.hasNextPage && (
+        <Button type="button" variant="outline" onClick={() => void logs.fetchNextPage()} disabled={logs.isFetchingNextPage}>
+          {t('logs.more')}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * `/runs/<id>`: the status, the times, the result or the error, and the logs of one run. While
  * the run is unfinished, the page follows it with `GET /v1/runs/<id>?wait=30&status=<status>`.
  */
 export function RunPage({ id }: { id: string }) {
@@ -101,6 +147,7 @@ export function RunPage({ id }: { id: string }) {
           {view.result === undefined ? <p>{t('run.noResult')}</p> : <ValueText value={view.result} label={t('run.result')} />}
         </section>
       )}
+      <RunLogs id={view.id} status={view.status} />
     </>
   );
 }

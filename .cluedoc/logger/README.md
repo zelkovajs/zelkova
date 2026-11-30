@@ -48,7 +48,7 @@ An operator must see what happened in each request and each run. But a log write
 - [Access management](../access-management/README.md) — writes an entry for each access denial.
 - [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each step attempt.
 - [Identity](../identity/README.md) — writes an administrative entry for each account change.
-- [Web server](../web-server/README.md) — serves the query as `GET /v1/admin/logs`.
+- [Web server](../web-server/README.md) — serves the query as `GET /v1/admin/logs`, and for one run as `GET /v1/runs/{id}/logs`.
 - [Console](../console/README.md) — shows the query on the Logs page.
 
 ## Description

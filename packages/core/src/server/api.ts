@@ -97,6 +97,8 @@ const listLogsQuery = z.object({
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
+/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
+const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 const secretParams = z.object({ name: z.string().min(1).max(256) });
 // The API refuses the kind 'internal'. Modules create those secrets for their own use.
 const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
@@ -175,6 +177,18 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     } finally {
       draining.removeEventListener('abort', stop);
     }
+  });
+
+  route('GET', '/runs/:id/logs', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    const query = parse(listRunLogsQuery, request.query, 'query');
+    // The logger's query applies the read rule of a run: the starter, or an administrator
+    // with zelkova:runs-all in a session. Each other caller gets not_found, as GET /v1/runs/{id} does.
+    return logger.query(caller, {
+      runId: id as RunId,
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
+    });
   });
 
   route('GET', '/me', async ({ caller }) => {
