@@ -1049,7 +1049,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Governance: invitations, application role assignment, and suspension, each with an admin log entry written in the change's transaction.
-- Runtime: waits with answer rules, parking and resuming a waiting run, wait and run timeouts, cancellation, and workflow versions, with `zelkova migrate` cancelling runs of an old version.
+- Runtime: waits with answer rules, a waiting run that continues after an answer, wait and run timeouts, cancellation, and workflow versions, with `zelkova migrate` cancelling runs of an old version.
 - Data: the Google Drive and file system storage adapters, file contexts with routes, action tools with the effect check, and `repeatSafe`.
 - Console: the inbox, answer forms built from JSON Schema, the People page, cancelling, and steps and logs on the run page.
 
