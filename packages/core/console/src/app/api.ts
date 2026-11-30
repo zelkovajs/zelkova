@@ -47,12 +47,12 @@ export interface Me {
     email: string | null;
     status: string;
     systemRole: string;
-    appRoles: string[];
+    appRoles: readonly string[];
   };
   via: string;
   access: { permissions: string[] };
   /** The `console` settings of the instance. */
-  console: { links: ConsoleLink[] };
+  console: { links: readonly ConsoleLink[] };
 }
 
 /** One link of `console.links`, which the header shows after Runs. */

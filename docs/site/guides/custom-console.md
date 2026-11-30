@@ -111,12 +111,21 @@ The variable keeps it in the shell of your computer.
 ## The types
 
 The package `@zelkovajs/core/contracts` exports the shared types, such as `RunId`,
-`AccountId`, `Timestamp`, `Permission`, `Trigger` and `ErrorCode`. Import them with
-`import type`. Then the build of the console takes no server code.
+`AccountId`, `Timestamp`, `Permission`, `Trigger` and `ErrorCode`. It also exports
+the body type of each `/v1` route that a console reads:
 
-This version does not export the types of the API bodies, such as the run view. Issue
-[#252](https://github.com/KontextMachine/zelkova/issues/252) adds them. Until then,
-declare the fields that your console reads, as the example does:
+| Route | Type |
+| --- | --- |
+| `GET /v1/me` | `Me` |
+| `GET /v1/workflows` | `StartableWorkflowList`, a list of `StartableWorkflow` |
+| `POST /v1/workflows/<name>/runs` | `RunView` |
+| `GET /v1/runs` | `RunPage` |
+| `GET /v1/runs/<id>` | `RunView` |
+| `GET /v1/runs/<id>/logs` | `LogPage` |
+| `GET /v1/admin/logs` | `LogPage` |
+
+Import them with `import type`. Then the build of the console takes no server code.
+The example console keeps no copy of these types:
 
 <<< ../../../examples/custom-console/console/src/api.ts#types
 

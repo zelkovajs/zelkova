@@ -1,0 +1,87 @@
+import type { ErrorCode } from './errors.js';
+import type { AccountId, RunId, Timestamp, WaitId } from './ids.js';
+import type { Permission } from './permissions.js';
+import type { Caller, Trigger } from './request.js';
+
+// The response types of the `/v1` routes. A console, the built-in one or a custom one,
+// reads these types. The rule of SPECS.md, section "Compatibility of the public
+// interfaces", covers each of them. The module that owns each type exports it again.
+// `LogView` and `LogPage` are in `log.ts`.
+
+/** The status of a run. The runtime owns it. */
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+
+/**
+ * A run as a caller sees it: the body of `GET /v1/runs/{id}` and of
+ * `POST /v1/workflows/{name}/runs`. SPECS.md, section "Router and runs".
+ */
+export interface RunView {
+  id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
+  trigger: Trigger;
+  createdAt: Timestamp; startedAt: Timestamp | null; finishedAt: Timestamp | null;
+  result?: unknown;                                   // only for the starter and zelkova:runs-all
+  error?: { code: ErrorCode; step: string | null; message: string };
+  cancelReason?: string;
+  wait?: { id: WaitId; name: string; question: string; answerSchema: object;
+           timeoutAt: Timestamp | null; mayAnswer: boolean };
+}
+
+/** One page of runs: the body of `GET /v1/runs`. `next` is absent on the last page. */
+export interface RunPage {
+  items: RunView[];
+  next?: string;
+}
+
+/** A workflow that the caller may start, with its input schema as a JSON Schema. */
+export interface StartableWorkflow {
+  name: string;
+  description: string;
+  version: number;
+  inputSchema: object;
+}
+
+/** The body of `GET /v1/workflows`. The list has no other page, so it has no `next`. */
+export interface StartableWorkflowList {
+  items: StartableWorkflow[];
+}
+
+export type SystemRole = 'owner' | 'admin' | 'member';
+export type AccountStatus = 'invited' | 'active' | 'suspended';
+
+/** An account. Identity owns it. SPECS.md, section "Identity". */
+export interface Account {
+  id: AccountId;
+  kind: 'person' | 'service';
+  displayName: string;
+  email: string | null;          // people only, lowercased
+  serviceName: string | null;    // service accounts only, e.g. 'nightly-reports'
+  status: AccountStatus;
+  systemRole: SystemRole;        // service accounts are always 'member'
+  appRoles: readonly string[];   // as stored; may include roles a deploy removed
+  createdAt: Timestamp;
+}
+
+/** The permissions of a caller and where they come from. Access management owns it. */
+export interface Explanation {
+  permissions: Permission[];
+  fromRoles: Record<string, Permission[]>;
+  narrowedByGrant: boolean;
+  sessionOnlyRemoved: Permission[];  // zelkova: permissions withheld because the caller has no session
+  ignoredRoles: string[];            // assigned roles the roles file no longer defines
+}
+
+/** One link of `console.links`: a link in the header of the console, after Runs. */
+export interface ConsoleLink {
+  /** The text of the link. */
+  label: string;
+  /** A path on the origin of the console, such as `/services/`, or an `https` URL. */
+  href: string;
+}
+
+/** The body of `GET /v1/me`: the account, how the request arrived, its permissions and the console settings. */
+export interface Me {
+  account: Account;
+  via: Caller['via']['kind'];
+  access: Explanation;
+  console: { links: readonly ConsoleLink[] };
+}

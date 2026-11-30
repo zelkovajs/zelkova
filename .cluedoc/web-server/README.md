@@ -103,6 +103,8 @@ sequenceDiagram
 | DELETE /v1/admin/secrets/{name} | delete a secret |
 | GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
 
+The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
+
 The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
 
 The log endpoint needs a session. The [logger](../logger/README.md) applies the other read rules: a filter with a run goes to its starter and to administrators, and each other filter needs `zelkova:logs`. `kind` takes one kind, kinds with commas between them, or a repeated parameter.

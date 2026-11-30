@@ -1,24 +1,12 @@
-import type { AccountId, Caller, Timestamp } from '../contracts/index.js';
+import type { Account, AccountId, AccountStatus, Caller, SystemRole } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Identity", part
 // "2. Public interface". Milestone 1 builds a part of that interface. The comments
 // name each part that a later milestone adds.
 
-export type SystemRole = 'owner' | 'admin' | 'member';
-export type AccountStatus = 'invited' | 'active' | 'suspended';
-
-export interface Account {
-  id: AccountId;
-  kind: 'person' | 'service';
-  displayName: string;
-  email: string | null;          // people only, lowercased
-  serviceName: string | null;    // service accounts only, e.g. 'nightly-reports'
-  status: AccountStatus;
-  systemRole: SystemRole;        // service accounts are always 'member'
-  appRoles: readonly string[];   // as stored; may include roles a deploy removed
-  createdAt: Timestamp;
-}
+// The core contracts own `Account`, because `GET /v1/me` returns it. Identity exports it again.
+export type { Account, AccountStatus, SystemRole };
 
 /**
  * Turns credentials into callers. Used only by entry points. Milestone 1 has

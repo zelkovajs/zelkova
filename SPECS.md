@@ -79,12 +79,28 @@ response field and an added export are not breaking changes. So a client ignores
 response field that it does not know. `docs/releasing.md` states how the release notes
 name a breaking change.
 
+`@zelkovajs/core/contracts` exports the response type of each `/v1` route that a
+console reads. The rule above covers these types as exported names. A change to a
+type is a change to its route, so the rule covers both together.
+
+| Route | Exported type |
+| --- | --- |
+| `GET /v1/me` | `Me`, with `Account`, `Explanation` and `ConsoleLink` |
+| `GET /v1/workflows` | `StartableWorkflowList`, with `StartableWorkflow` |
+| `POST /v1/workflows/{name}/runs`, `GET /v1/runs/{id}` | `RunView`, with `RunStatus` |
+| `GET /v1/runs` | `RunPage` |
+| `GET /v1/runs/{id}/logs`, `GET /v1/admin/logs` | `LogPage`, with `LogView` |
+
+The core contracts own these types. The runtime, identity, access management and the
+web server export them again under the same names. The web server gives each route
+handler its response type, so the typecheck fails if a route returns a different type.
+
 Application code imports from these entry points of `@zelkovajs/core`:
 
 | Entry point | Holds |
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules |
+| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
 | `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database` and `@zelkovajs/core/testing/model` hold the conformance suites. |
 
 `@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
