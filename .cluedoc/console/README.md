@@ -67,6 +67,20 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
+### Links of the application in the header
+
+An application can serve its own pages beside the console. The configuration can add a link to each such page. The header then shows the links after Runs.
+
+```
+ Zelkova | Home  Workflows  Runs  Services  Handbook |  Bob  [Sign out]
+         '------ console routes -----'  '- links of the application -'
+```
+
+- The console reads the links from the answer of `GET /v1/me`, so it needs no request of its own.
+- Each link of the application is a plain link, not a console route. So the browser loads its page in full.
+- The label of a link comes from the configuration, not from the message catalog.
+- The web server checked each link at startup. A link goes to a path on the origin of the console, or to an `https` URL.
+
 ### Sign-in and the return path
 
 ```mermaid

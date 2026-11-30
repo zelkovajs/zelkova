@@ -7,7 +7,7 @@ import { resolveIdentitySettings } from './identity/index.js';
 import { resolveLlmSettings } from './llm/index.js';
 import { resolveLogSettings } from './logger/index.js';
 import { resolveRuntimeSettings } from './runtime/index.js';
-import { resolveServerSettings } from './server/index.js';
+import { resolveConsoleSettings, resolveServerSettings } from './server/index.js';
 import { resolveStoreSettings } from './store/index.js';
 import { resolveToolSettings } from './tools/index.js';
 
@@ -165,6 +165,7 @@ function moduleProblems(config: ZelkovaConfig): string[] {
   check(() => resolveLlmSettings(config.llm));
   check(() => resolveToolSettings(config.tools));
   check(() => resolveServerSettings(config.server));
+  check(() => resolveConsoleSettings(config.console));
   check(() => {
     try {
       parseDuration(config.app.shutdownTimeout);
@@ -309,6 +310,8 @@ function kindName(kind: LeafKind): string {
       return 'list: a JSON array, or values with commas between them';
     case 'boolean-or-list':
       return 'true, false or a list';
+    case 'object-list':
+      return 'JSON array of objects';
     case 'string':
       return 'string';
   }
@@ -330,6 +333,18 @@ function parseEnvValue(raw: string, kind: LeafKind): unknown {
       return parseList(raw);
     case 'boolean-or-list':
       return raw === 'true' ? true : raw === 'false' ? false : parseList(raw);
+    case 'object-list':
+      return parseObjectList(raw);
+  }
+}
+
+/** A JSON array of objects, such as the links of `console.links`. The validation then checks each key. */
+function parseObjectList(raw: string): Record<string, unknown>[] | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) && value.every(isPlainObject) ? value : undefined;
+  } catch {
+    return undefined;
   }
 }
 

@@ -16,9 +16,24 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, and the result or the error |
 
+The header shows Home, Workflows and Runs. The application can add more links after
+Runs with the setting `console.links`. The next section states how.
+
 The Workflows page shows only the workflows that the person may start. The console has
 no page for accounts, roles or secrets. The `zelkova` command and the API do these
 tasks.
+
+## Links in the header
+
+An application can serve its own pages beside the console. To add a link to such a
+page, put the link in the list `console.links` in `zelkova.config.ts`.
+
+Each link holds a `label` and an `href`. The `href` is a path on the origin of the
+console, such as `/services/`, or an `https` URL. Startup refuses each other value.
+The browser loads the page of a link in full, so the page need not be a console page.
+
+The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
+[Configuration](../reference/configuration.md#console) lists the setting.
 
 ## Start a run
 

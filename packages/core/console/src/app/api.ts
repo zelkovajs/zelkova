@@ -51,6 +51,15 @@ export interface Me {
   };
   via: string;
   access: { permissions: string[] };
+  /** The `console` settings of the instance. */
+  console: { links: ConsoleLink[] };
+}
+
+/** One link of `console.links`, which the header shows after Runs. */
+export interface ConsoleLink {
+  label: string;
+  /** A path on the origin of the console, or an `https` URL. The server checked it at startup. */
+  href: string;
 }
 
 /** One page of `GET /v1/runs`. */

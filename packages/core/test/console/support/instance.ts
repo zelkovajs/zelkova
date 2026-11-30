@@ -36,6 +36,12 @@ import { TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
 
+/** The `console.links` of the instance: a path on its origin and an `https` URL. */
+export const CONSOLE_LINKS = [
+  { label: 'Services', href: '/services/' },
+  { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
+] as const;
+
 // The directory of the console app: its `index.html` and its `vite.config.ts`.
 const consoleDir = fileURLToPath(new URL('../../../console/', import.meta.url));
 
@@ -159,6 +165,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     runs: runtime.runs,
     store,
     settings: { publicUrl: url, port },
+    console: { links: CONSOLE_LINKS },
     contributions,
     consoleRoot,
     host: 'localhost',

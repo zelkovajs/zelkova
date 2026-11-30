@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
+import { CONSOLE_LINKS, PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
 import type { Instance, Person } from './support/instance.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
@@ -107,7 +107,8 @@ describe('console in the browser', () => {
     await signIn(page, instance.bob);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
 
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs']);
+    // The instance sets two `console.links`, and the header shows them after Runs.
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', 'Services', 'Handbook']);
     const hrefs = await Promise.all((await page.locator('a').all()).map(async (link) => (await link.getAttribute('href')) ?? ''));
     expect(hrefs.filter((href) => href.startsWith('/admin') || href.startsWith('/owner'))).toEqual([]);
 
@@ -122,6 +123,27 @@ describe('console in the browser', () => {
 
     await navLinks(page).getByText('Runs').click();
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('console.links: the header shows each link after Runs, and a link opens with a full page load', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', ...CONSOLE_LINKS.map((l) => l.label)]);
+    for (const link of CONSOLE_LINKS) {
+      expect(await nav.getByRole('link', { name: link.label, exact: true }).getAttribute('href')).toBe(link.href);
+    }
+
+    // The application serves its own page at /services/. A route of the browser stands in for it.
+    await page.route('**/services/', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Services</title><h1>Services of the application</h1>' }),
+    );
+    // A full page load clears this mark. A move of the console router keeps it.
+    await page.evaluate(() => Object.assign(globalThis, { consoleMark: true }));
+    await nav.getByRole('link', { name: 'Services', exact: true }).click();
+    await page.getByRole('heading', { name: 'Services of the application', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/services/');
+    expect(await page.evaluate(() => (globalThis as { consoleMark?: boolean }).consoleMark)).toBeUndefined();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

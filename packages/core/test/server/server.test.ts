@@ -10,7 +10,7 @@ import type { Caller, Clock, HttpRequestRecord, RunId } from '../../src/contract
 import { createIdentity } from '../../src/identity/index.js';
 import type { Router } from '../../src/runtime/index.js';
 
-import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveServerSettings } from '../../src/server/index.js';
+import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
 import type { ServerHarness } from './support/harness.js';
@@ -567,6 +567,18 @@ describe('GET /v1/me', () => {
     });
   });
 
+  it('returns the links of console.links, and no link without the setting', async () => {
+    const h = await open();
+    expect((await send(h, '/v1/me', { cookie: h.alice.cookie })).json()).toMatchObject({ console: { links: [] } });
+    const links = [
+      { label: 'Services', href: '/services/' },
+      { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
+    ];
+    const server = h.serverWith({ console: { links } });
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie, server });
+    expect(response.json<{ console: unknown }>().console).toEqual({ links });
+  });
+
   it('returns no field that the Account of the spec does not list', async () => {
     const h = await open();
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
@@ -805,5 +817,44 @@ describe('resolveServerSettings', () => {
       server,
     });
     expect(response.statusCode).toBe(202);
+  });
+});
+
+describe('resolveConsoleSettings', () => {
+  it('has no link by default', () => {
+    expect(resolveConsoleSettings()).toEqual({ links: [] });
+    expect(resolveConsoleSettings({})).toEqual({ links: [] });
+  });
+
+  it('accepts a path on the same origin and an https URL', () => {
+    const links = [
+      { label: 'Services', href: '/services/' },
+      { label: 'Report', href: '/reports?month=2026-10#top' },
+      { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
+    ];
+    expect(resolveConsoleSettings({ links }).links).toEqual(links);
+  });
+
+  it.each([
+    'services/',
+    '//evil.example.com/',
+    '/\\evil.example.com/',
+    'http://handbook.example.com/',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'https:',
+    '/a b',
+    '/a\tb',
+    '',
+  ])('refuses the href %j', (href) => {
+    expect(() => resolveConsoleSettings({ links: [{ label: 'Bad', href }] })).toThrow(
+      'The setting console.links.0.href must be a path that starts with one "/", or an https URL.',
+    );
+  });
+
+  it('refuses a link without a label', () => {
+    expect(() => resolveConsoleSettings({ links: [{ label: ' ', href: '/services/' }] })).toThrow(
+      'The setting console.links.0.label must be a text that is not empty.',
+    );
   });
 });

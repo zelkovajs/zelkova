@@ -93,7 +93,7 @@ sequenceDiagram
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
 | GET /v1/runs | list the runs of the caller, one page at a time |
 | GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
-| GET /v1/me | the account with its name and email, how it arrived, and its permissions with their sources |
+| GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
@@ -125,6 +125,8 @@ stateDiagram-v2
 ### The console files and the headers
 
 If the application gives a directory of console files, the server serves them. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
+
+The server also checks the console links of the configuration when it starts. Each link needs a label. Its target must be a path on the origin of the console or an `https` URL. A path that starts with two slashes goes to a different host, so the server refuses it. The server also refuses a target with a space, a control character or a backslash. The links do not change the content security policy, because a link loads no script.
 
 ## Conclusion
 
