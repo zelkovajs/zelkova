@@ -2325,7 +2325,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
-| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain` |
+| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
@@ -2952,6 +2952,9 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | --- | --- | --- |
 | `console.enabled` | boolean | `true` |
 | `console.title` | string shown in the header | `Zelkova` |
+| `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
+
+Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
 
 The console reads everything else from `GET /v1/me` and the API. Turning it off removes the pages, not the API.
 

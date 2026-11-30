@@ -94,6 +94,32 @@ describe('configuration', () => {
     ]);
   });
 
+  it('reads console.links from the file and from ZELKOVA__CONSOLE__LINKS', async () => {
+    const services = [{ label: 'Services', href: '/services/' }];
+    const dir = await dirWith({ ...BASE_CONFIG, console: { links: services } });
+    expect((await loadConfig({ cwd: dir, env: {} })).values.console.links).toEqual(services);
+    const handbook = [{ label: 'Handbook', href: 'https://handbook.example.com/' }];
+    const config = await loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: JSON.stringify(handbook) } });
+    expect(config.values.console.links).toEqual(handbook);
+    expect(config.source('console.links')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__LINKS' });
+  });
+
+  it('refuses at startup a console link that is not a same-origin path or an https URL', async () => {
+    const dir = await dirWith({
+      ...BASE_CONFIG,
+      console: { links: [{ label: 'Services', href: '/services/' }, { label: 'Old', href: 'http://old.example.com/' }] },
+    });
+    expect(await problems(loadConfig({ cwd: dir, env: {} }))).toEqual([
+      'The setting console.links.1.href must be a path that starts with one "/", or an https URL.',
+    ]);
+    expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: 'Services' } }))).toEqual([
+      'The environment variable ZELKOVA__CONSOLE__LINKS must hold a JSON array of objects.',
+    ]);
+    expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: '[{"label":"Services"}]' } }))).toEqual([
+      expect.stringMatching(/^The setting console\.links\.0\.href is /),
+    ]);
+  });
+
   it('reads the file that ZELKOVA_CONFIG names, and refuses a name with no file', async () => {
     const made = await newProject({ 'other.config.ts': configFile({ ...BASE_CONFIG, runtime: { maxRunning: 3 } }) });
     projects.push(made);

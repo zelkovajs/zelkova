@@ -7,6 +7,7 @@ import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
 
 import { authenticate, requireSession } from './authenticate.js';
+import type { ConsoleLink } from './settings.js';
 import type { ServerModules } from './types.js';
 
 /** The longest `?wait=` of `GET /v1/runs/{id}`, in seconds. A larger value counts as this one. */
@@ -19,6 +20,8 @@ export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
 export interface ApiOptions {
   modules: ServerModules;
   origins: ReadonlySet<string>;
+  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them in its header. */
+  consoleLinks: readonly ConsoleLink[];
   clock: Clock;
   /** Returns the request ID that the server gave to the request. */
   requestIdOf(request: FastifyRequest): RequestId;
@@ -163,6 +166,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
       access: await access.explain(caller),
+      console: { links: options.consoleLinks },
     };
   });
 

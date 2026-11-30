@@ -65,6 +65,8 @@ The testing module can give the values of layer 2 directly. The application then
 
 The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
 
+Most settings hold a text, a number, a boolean or a list of texts. The console links are a list of objects. So their environment variable holds a JSON array, and the validation then checks each object.
+
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
 
 The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason.

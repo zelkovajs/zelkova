@@ -545,6 +545,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           runs: runtime.runs,
           store,
           settings: values.server,
+          console: values.console,
           contributions,
           metrics,
           ...(consoleRoot !== null ? { consoleRoot } : {}),

@@ -6,7 +6,7 @@ import type { IdentityModule } from '../identity/index.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
-import type { ServerSettingsInput } from './settings.js';
+import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
 
 // `Server` is copied from SPECS.md, section "Entry points", part "2. Public interface".
 
@@ -43,6 +43,8 @@ export interface ServerOptions extends ServerModules {
    * console, and an unknown path outside `/v1` is `not_found`.
    */
   consoleRoot?: string;
+  /** The `console` settings of the configuration. `GET /v1/me` gives them to the console. */
+  console?: ConsoleSettingsInput;
   /** The address that `listen` binds. The default is `0.0.0.0`. */
   host?: string;
   clock?: Clock;

@@ -88,6 +88,68 @@ export function resolveServerSettings(input: ServerSettingsInput): ServerSetting
   };
 }
 
+/** One link of `console.links`: a link in the header of the console, after Runs. */
+export interface ConsoleLink {
+  /** The text of the link. */
+  label: string;
+  /** A path on the origin of the console, such as `/services/`, or an `https` URL. */
+  href: string;
+}
+
+/** The settings of SPECS.md, section "Console", part "6. Configuration", that the web server reads. */
+export interface ConsoleSettingsInput {
+  /** `console.links`. */
+  links?: readonly ConsoleLink[];
+}
+
+/** The console settings after `resolveConsoleSettings` checked them. */
+export interface ConsoleSettings {
+  links: ConsoleLink[];
+}
+
+export const CONSOLE_SETTING_DEFAULTS = { links: [] } as const satisfies Required<ConsoleSettingsInput>;
+
+/**
+ * Checks the console settings.
+ * @throws {ZelkovaError} with the code `invalid_input` if a link has no label, or if its
+ * `href` is not a same-origin path or an `https` URL. Startup then stops.
+ */
+export function resolveConsoleSettings(input: ConsoleSettingsInput = {}): ConsoleSettings {
+  const links = input.links ?? CONSOLE_SETTING_DEFAULTS.links;
+  if (!Array.isArray(links)) throw invalid('console.links', 'The setting console.links must be a list of links.');
+  return {
+    links: links.map((link: unknown, index) => {
+      const at = `console.links.${index}`;
+      const { label, href } = (typeof link === 'object' && link !== null ? link : {}) as Partial<ConsoleLink>;
+      if (typeof label !== 'string' || label.trim() === '') {
+        throw invalid(at, `The setting ${at}.label must be a text that is not empty.`);
+      }
+      if (typeof href !== 'string' || !isConsoleHref(href)) {
+        throw invalid(at, `The setting ${at}.href must be a path that starts with one "/", or an https URL.`);
+      }
+      return { label, href };
+    }),
+  };
+}
+
+/**
+ * True for a path on the origin of the console, or for an `https` URL. A browser
+ * reads `//host/` as a different host, so a path must not start with `//`. A browser
+ * also reads a backslash as a slash, and it removes a tab or a line break. So the
+ * function refuses a backslash, each control character and each space.
+ */
+function isConsoleHref(href: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (href === '' || /[\s\u0000-\u001f\u007f\\]/.test(href)) return false;
+  if (href.startsWith('/')) return !href.startsWith('//');
+  try {
+    const url = new URL(href);
+    return url.protocol === 'https:' && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
 function parseUrl(setting: string, value: string): URL {
   try {
     return new URL(value);

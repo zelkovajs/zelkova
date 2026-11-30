@@ -9,7 +9,7 @@ import { findPendingMigrations } from '../store/index.js';
 import { registerApi } from './api.js';
 import { webHeaders } from './authenticate.js';
 import { classify, errorBody, retryAfterSeconds } from './errors.js';
-import { resolveServerSettings } from './settings.js';
+import { resolveConsoleSettings, resolveServerSettings } from './settings.js';
 import type { RunningServer, ServerOptions } from './types.js';
 
 /** The response header that carries the request ID. */
@@ -49,6 +49,7 @@ function pathOf(request: FastifyRequest): string {
  */
 export function createServer(options: ServerOptions): RunningServer {
   const settings = resolveServerSettings(options.settings);
+  const consoleSettings = resolveConsoleSettings(options.console);
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? createIdGenerator(clock);
   const out = options.out ?? standardOutput;
@@ -146,6 +147,7 @@ export function createServer(options: ServerOptions): RunningServer {
       registerApi(api, {
         modules: options,
         origins: settings.origins,
+        consoleLinks: consoleSettings.links,
         clock,
         requestIdOf,
         setCaller: (request, caller) => callers.set(request, caller),
