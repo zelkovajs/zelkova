@@ -1,0 +1,24 @@
+{
+  "name": "custom-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An example console that the application builds itself and serves through console.root.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build -c console/vite.config.ts",
+    "dev": "zelkova dev",
+    "migrate": "zelkova migrate",
+    "typecheck": "tsc -p tsconfig.json && tsc -p console/tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/core": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/cli": "workspace:*",
+    "playwright": "1.65.1",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
