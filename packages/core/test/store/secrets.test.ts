@@ -195,6 +195,37 @@ describe('SecretStore', () => {
     }
   });
 
+  it('accepts a secret name with a dot and refuses a name that does not match the name rule', async () => {
+    await store.secrets.put('identity.link.slack', 'adapter', 'client-secret', admin);
+    expect(await store.secrets.use('identity.link.slack')).toBe('client-secret');
+
+    for (const name of ['Model.OpenAI', 'model..openai', 'model.', '.model', 'model openai', `model.${'a'.repeat(64)}`]) {
+      await expect(store.secrets.put(name, 'model', 'v', admin)).rejects.toMatchObject({
+        code: 'invalid_input',
+        message: expect.stringContaining('Each part starts with a lowercase letter'),
+        details: { secret: name },
+      });
+    }
+    expect((await store.secrets.list()).map((secret) => secret.name)).toEqual(['identity.link.slack']);
+    expect(await readFakeLogs(store)).toHaveLength(1);
+  });
+
+  it('still lists, uses and deletes a stored secret whose name does not match the name rule', async () => {
+    // A row from before the name rule. `put` now refuses this name, so the test writes the row directly.
+    const name = 'Legacy Name';
+    const valueEnc = await store.crypto.encrypt('old-value', { table: 'secrets', column: 'value_enc', rowId: name });
+    await store.db
+      .insertInto('secrets')
+      .values({ name, kind: 'model', value_enc: valueEnc, updated_at: new Date(), updated_by: admin })
+      .execute();
+
+    expect((await store.secrets.list()).map((secret) => secret.name)).toEqual([name]);
+    expect(await store.secrets.use(name)).toBe('old-value');
+    await expect(store.secrets.put(name, 'model', 'new-value', admin)).rejects.toMatchObject({ code: 'invalid_input' });
+    await store.secrets.delete(name, admin);
+    expect(await store.secrets.list()).toEqual([]);
+  });
+
   it('refuses an unknown kind', async () => {
     await expect(store.secrets.put('x', 'other' as never, 'v', admin)).rejects.toMatchObject({ code: 'invalid_input' });
   });

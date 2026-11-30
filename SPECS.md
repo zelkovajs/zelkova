@@ -562,6 +562,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 **Secrets.**
 
 - `put` encrypts the value with `EncContext` `{ table: 'secrets', column: 'value_enc', rowId: name }`, writes the row, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name.
+- `put` refuses with `invalid_input` a name that does not match `SECRET_NAME_PATTERN`, the rule that the configuration check uses. A name has one or more parts with a dot between them, and each part matches `NAME_PATTERN`. `use`, `list` and `delete` do not apply the rule. So a row from before the rule stays readable, and an administrator can delete it.
 - `use` decrypts and caches the value in memory for 60 seconds. A `NOTIFY` clears that name from every instance's cache at once, so a replaced credential is used everywhere within moments.
 - `list` returns names, kinds, and who uses each secret, from the modules' `secretReferences`; it never decrypts.
 - `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`.

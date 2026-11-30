@@ -138,6 +138,7 @@ stateDiagram-v2
     Stored --> [*]: delete (refused while a part uses it)
 ```
 
+- A new secret needs a valid secret name, for example `connection.crm-db`. The configuration check uses the same rule. A stored row with an older, invalid name stays readable, and an administrator can delete it.
 - Each change sends a database notification. Each instance then removes the name from its cache.
 - The cache keeps a value for 60 seconds by default.
 - If the listener of the notifications loses its connection, the cache turns off until the listener returns.
