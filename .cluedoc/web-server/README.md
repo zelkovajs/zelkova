@@ -128,6 +128,17 @@ The application gives the server a directory of console files, or no directory. 
 
 The server also checks the console links of the configuration when it starts. Each link needs a label. Its target must be a path on the origin of the console or an `https` URL. A path that starts with two slashes goes to a different host, so the server refuses it. The server also refuses a target with a space, a control character or a backslash. The links do not change the content security policy, because a link loads no script.
 
+The content security policy has a fixed default. A custom console often loads fonts or images from a CDN, so the configuration can add sources to five directives: scripts, styles, images, fonts and connections. The server checks each source at startup. It accepts an `https` source with a host, a hash for scripts and styles, `data:` for images and fonts, and a `wss` source for connections. It refuses each other value, such as `*` or `'unsafe-inline'`. No setting can change the default source, the frame ancestors or the base URI. So no other site can frame the console. The server then sends the same policy on each response.
+
+```mermaid
+flowchart LR
+    setting["console.csp"] --> check{"Each source valid?"}
+    check -->|no| stop["Startup stops at step 1"]
+    check -->|yes| policy["'self' plus the sources, in a fixed order"]
+    policy --> header["Content-Security-Policy of each response"]
+    fixed["frame-ancestors 'none', base-uri 'none'"] --> header
+```
+
 ## Conclusion
 
 The web server is the one HTTP door into the core. It authenticates each call, opens one permission scope, and gives each error a fixed form. Go back to the [root paper](../README.md) for the path of one request across all parts.

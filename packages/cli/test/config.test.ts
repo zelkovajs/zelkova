@@ -65,6 +65,16 @@ describe('zelkova config', () => {
     expect(row('console.enabled')).toMatch(/^console\.enabled\s+true\s+default$/);
   });
 
+  it('prints console.csp.fontSrc from ZELKOVA__CONSOLE__CSP__FONT_SRC, and refuses a source that is not valid', async () => {
+    const env = { ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080', ZELKOVA__CONSOLE__CSP__FONT_SRC: 'https://fonts.gstatic.com' };
+    expect(await main(['config'], context(env)), errors.join('\n')).toBe(0);
+    expect(row('console.csp.fontSrc')).toMatch(/^console\.csp\.fontSrc\s+\["https:\/\/fonts\.gstatic\.com"\]\s+environment ZELKOVA__CONSOLE__CSP__FONT_SRC$/);
+    expect(row('console.csp.scriptSrc')).toMatch(/^console\.csp\.scriptSrc\s+\[\]\s+default$/);
+
+    expect(await main(['config'], context({ ...env, ZELKOVA__CONSOLE__CSP__SCRIPT_SRC: '*' }))).toBe(2);
+    expect(errors.join('\n')).toContain('The setting console.csp.scriptSrc.0 must be an https source with a host');
+  });
+
   it('prints no secret value', async () => {
     const secrets = ['s3cr3t-db-pass', 'k3y-material-base64', 'otherpass', 'q-token-value'];
     await writeFile(

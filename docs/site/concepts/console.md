@@ -58,6 +58,24 @@ stays.
 The `/v1` API can change in a minor version before 1.0. The release notes name each
 such change. From 1.0, no breaking change comes inside one major version.
 
+### Assets from a different origin
+
+The web server sends a Content-Security-Policy with each response. By default, the
+console can load scripts, styles, images and fonts only from its own origin. If a
+custom console loads assets from a CDN, add the sources to the setting `console.csp`
+in `zelkova.config.ts`.
+
+The setting has five lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc` and
+`connectSrc`. Each list accepts an `https` source with a host, such as
+`https://cdn.example.com` or `https://*.example.com`. `scriptSrc` and `styleSrc` also
+accept a hash, such as `'sha256-<base64>'`. `imgSrc` and `fontSrc` also accept
+`data:`, and `connectSrc` also accepts a `wss` source.
+
+Startup refuses each other value, for example `*`, `'unsafe-inline'` and
+`'unsafe-eval'`. The setting can only add sources. The policy always keeps
+`frame-ancestors 'none'` and `base-uri 'none'`, so no other site can frame the console.
+[Configuration](../reference/configuration.md#console) lists each variable.
+
 ## Start a run
 
 The page of a workflow builds a form from the JSON Schema of the workflow input. The
