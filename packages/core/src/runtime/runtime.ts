@@ -16,7 +16,7 @@ import { createRouter } from './router.js';
 import { createRunService } from './runs.js';
 import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
-import { failEndedRunsTask, recoverInstancesTask, startSweeper } from './sweeper.js';
+import { deleteOldInstancesTask, failEndedRunsTask, recoverInstancesTask, startSweeper } from './sweeper.js';
 import type { Sweeper, SweeperTask } from './sweeper.js';
 import type { RuntimeModule } from './types.js';
 
@@ -44,8 +44,9 @@ export interface RuntimeOptions {
   metrics?: Pick<Metrics, 'runFinished' | 'stepRetried'>;
   /**
    * The instance that this runtime runs as. With it, the runtime writes the row of the
-   * instance in `instances`, starts the heartbeat, and runs sweeper task 1. Without it,
-   * the runtime writes no row, and the sweeper runs only task 5.
+   * instance in `instances`, starts the heartbeat, and runs sweeper tasks 1 and 6. Task 6
+   * deletes the rows of old instances. Without it, the runtime writes no row, and the
+   * sweeper runs only task 5.
    */
   instance?: InstanceInfo;
   /**
@@ -162,7 +163,15 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   let row: InstanceRow | null = null;
   try {
     if (options.instance !== undefined) {
-      row = await startInstanceRow({ store, instance: options.instance, heartbeatMs: settings.heartbeatMs, clock: instanceClock, out });
+      row = await startInstanceRow({
+        store,
+        instance: options.instance,
+        heartbeatMs: settings.heartbeatMs,
+        clock: instanceClock,
+        out,
+        // Before the engine starts, the instance executes no run.
+        status: () => ({ running: executor?.running?.() ?? 0, logger: logger.health() }),
+      });
     }
     executor = await options.executor({
       workflows,
@@ -191,6 +200,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   }
   if (executor.ended !== undefined) {
     tasks.push(failEndedRunsTask({ store, records, workflows, executor: current, settings, clock, out }));
+  }
+  if (options.instance !== undefined) {
+    tasks.push(deleteOldInstancesTask({ store, self: options.instance.id, recovers: executor.recover !== undefined, out }));
   }
   const sweeper: Sweeper = startSweeper({ tasks, intervalMs: settings.sweepIntervalMs, clock: instanceClock, out });
 

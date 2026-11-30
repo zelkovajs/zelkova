@@ -126,7 +126,7 @@ async function startRun(instance: Instance): Promise<RunId> {
   return run.id;
 }
 
-type InstanceRow = Pick<InstancesTable, 'id' | 'host' | 'stopped_at' | 'recovered_at' | 'last_seen_at'>;
+type InstanceRow = Pick<InstancesTable, 'id' | 'host' | 'stopped_at' | 'recovered_at' | 'last_seen_at' | 'running' | 'logger'>;
 
 async function instanceRow(id: string): Promise<InstanceRow | undefined> {
   const { rows } = await db.pg.query<InstanceRow>('select * from instances where id = $1', [id]);
@@ -178,6 +178,22 @@ describe('the row of an instance', () => {
     const old = (await instanceRow('worker-a'))!.last_seen_at.getTime();
     a.clock.advance(10_000);
     await expect.poll(async () => (await instanceRow('worker-a'))!.last_seen_at.getTime()).toBeGreaterThan(old + 60_000);
+  });
+
+  it('writes running and the logger health at the start and at each runtime.heartbeat', async () => {
+    const a = await startInstance('worker-a');
+    const first = await instanceRow('worker-a');
+    expect(first?.running).toBe(0);
+    expect(first?.logger).toMatchObject({ status: 'ok', droppedLast5m: 0, lastWriteError: null });
+
+    // The run stops in step `b`, so it holds one place of the instance limit.
+    await startRun(a);
+    a.clock.advance(10_000);
+    await expect.poll(async () => (await instanceRow('worker-a'))?.running).toBe(1);
+    expect((await instanceRow('worker-a'))?.logger).toMatchObject({ status: 'ok' });
+
+    await a.app.stop();
+    expect((await instanceRow('worker-a'))?.running).toBe(0);
   });
 
   it('clears stopped_at and recovered_at when an instance with the same ID starts again', async () => {
@@ -349,5 +365,61 @@ describe('sweeper task 5', () => {
     system.workflows.delete(runId);
     await a.app.modules()!.runtime.sweep();
     expect((await runStatus(runId)).status).toBe('running');
+  });
+});
+
+describe('sweeper task 6', () => {
+  /** Adds the row of an instance that the test does not start. Each age is in hours, or null. */
+  async function oldRow(id: string, stoppedHours: number | null, recoveredHours: number | null): Promise<void> {
+    await db.pg.query(
+      `insert into instances (id, host, version, started_at, last_seen_at, stopped_at, recovered_at)
+       values ($1, 'old-host', '1.0.0', now() - interval '3 days', now() - interval '3 days',
+         now() - $2 * interval '1 hour', now() - $3 * interval '1 hour')`,
+      [id, stoppedHours, recoveredHours],
+    );
+  }
+
+  async function rowIds(): Promise<string[]> {
+    const { rows } = await db.pg.query<{ id: string }>('select id from instances order by id');
+    return rows.map((row) => row.id);
+  }
+
+  it('deletes a row whose recovered_at is older than one day', async () => {
+    const a = await startInstance('worker-a');
+    await oldRow('stopped-recovered', 26, 25);
+    await oldRow('lost-recovered', null, 25);
+    await oldRow('recovered-recently', 26, 23);
+    await oldRow('stopped-recently', 1, null);
+    await a.app.modules()!.runtime.sweep();
+    // Task 1 recovers `stopped-recently` in the same pass, so its row stays for one more day.
+    expect(await rowIds()).toEqual(['recovered-recently', 'stopped-recently', 'worker-a']);
+    expect((await instanceRow('stopped-recently'))?.recovered_at).not.toBeNull();
+  });
+
+  it('keeps a stopped row until task 1 recovers it, if the engine can recover runs', async () => {
+    const a = await startInstance('worker-a');
+    await oldRow('stopped-long-ago', 48, null);
+    // Task 1 cannot take the lock, so the instance stays without recovered_at.
+    const other = await tryHoldAdvisoryLock(a.app.modules()!.store.db, recoverLockName('stopped-long-ago'));
+    await a.app.modules()!.runtime.sweep();
+    expect(await rowIds()).toEqual(['stopped-long-ago', 'worker-a']);
+    await other!.release();
+  });
+
+  it('deletes a row whose stopped_at is older than one day, if the engine cannot recover runs', async () => {
+    const app = await Zelkova.create(SlowModule, testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'memory-a' }));
+    apps.push(app);
+    await app.start();
+    await oldRow('stopped-long-ago', 25, null);
+    await oldRow('stopped-recently', 23, null);
+    await app.modules()!.runtime.sweep();
+    expect(await rowIds()).toEqual(['memory-a', 'stopped-recently']);
+  });
+
+  it('never deletes its own row', async () => {
+    const a = await startInstance('worker-a');
+    await db.pg.query(`update instances set recovered_at = now() - interval '2 days' where id = 'worker-a'`);
+    await a.app.modules()!.runtime.sweep();
+    expect(await rowIds()).toEqual(['worker-a']);
   });
 });

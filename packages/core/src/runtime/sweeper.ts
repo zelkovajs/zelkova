@@ -212,3 +212,47 @@ export function failEndedRunsTask(options: {
     },
   };
 }
+
+/** Sweeper task 6 deletes the row of an instance this time after the instance stopped or another instance recovered it. */
+export const OLD_INSTANCE_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Sweeper task 6: deletes the rows of old instances. SPECS.md, section "Router and runs",
+ * part "3. Data", states that a row goes a day after its instance stops or another
+ * instance recovers it. A platform that gives each deploy a new instance ID adds one
+ * row at each deploy, so without this task the table grows without a limit.
+ *
+ * If the engine can recover runs, a stopped row stays until task 1 sets `recovered_at`.
+ * Without its row, task 1 cannot find the instance, and its runs never resume. If the
+ * engine cannot recover runs, `stopped_at` alone is enough.
+ *
+ * The task never deletes its own row. The heartbeat writes a deleted row again in any case.
+ */
+export function deleteOldInstancesTask(options: {
+  store: Pick<SystemStore, 'db'>;
+  /** The ID of this instance. */
+  self: string;
+  /** True if the engine can recover runs, so that task 1 sets `recovered_at`. */
+  recovers: boolean;
+  out: OutputLine;
+}): SweeperTask {
+  const { store, self, recovers, out } = options;
+  // The condition uses the time of the database, as the heartbeat does.
+  const old = (column: 'stopped_at' | 'recovered_at') =>
+    sql<boolean>`${sql.ref(column)} < now() - ${OLD_INSTANCE_AGE_MS} * interval '1 millisecond'`;
+  return {
+    name: '6 delete-old-instances',
+    async run() {
+      const deleted = await store.db
+        .deleteFrom('instances')
+        .where('id', '<>', self)
+        .where((eb) => (recovers ? old('recovered_at') : eb.or([old('stopped_at'), old('recovered_at')])))
+        .returning('id')
+        .execute();
+      if (deleted.length === 0) return;
+      writeLine(out, 'runtime', 'info', 'The sweeper deleted the rows of old instances.', {
+        instances: deleted.map((row) => row.id).sort(),
+      });
+    },
+  };
+}

@@ -178,18 +178,19 @@ sequenceDiagram
     D->>B: a live instance runs each run from its saved steps
 ```
 
-- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database.
+- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page will read these two columns.
 - **Lost.** An instance without `stopped_at` is lost when its last heartbeat is older than `runtime.instanceTimeout` (60 seconds by default). This value must be at least three heartbeats.
 - **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then DBOS gets `runtime.shutdownGrace` (30 seconds by default) for its runs. After that, the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has two tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has three tasks:
 
 | Task | Work |
 | --- | --- |
 | 1 | Recover the stopped and the lost instances, as above |
 | 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
+| 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
 A task that fails writes a warning, and the next task still runs. A later task, such as the resume of an answered wait, joins the same list. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
 

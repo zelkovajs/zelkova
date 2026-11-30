@@ -106,6 +106,10 @@ code 2.
 If an instance restarts with the same ID, it recovers its own runs at startup. It does
 not wait for the sweeper.
 
+Each instance has one row in the `instances` table. The sweeper deletes the row of an
+old instance one day after a different instance recovered it. So a new ID at each
+deploy does not make the table grow without a limit.
+
 [Environment variables](../reference/configuration.md#environment-variables) in the
 reference lists each variable.
 
