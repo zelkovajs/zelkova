@@ -16,7 +16,7 @@ import { createIdentity, identityContribution } from '../../../src/identity/inde
 import type { IdentityModule } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { createRuntime, defineWorkflows, runtimeContribution } from '../../../src/runtime/index.js';
+import { createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
@@ -156,6 +156,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     executor: test.factory,
     out: () => {},
   });
+  logger.attachReader({ access, runStarters: (ids) => runStarters(store, ids) });
   const executor = test.executor();
 
   const server = createServer({
@@ -163,6 +164,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     access,
     router: runtime.router,
     runs: runtime.runs,
+    logger,
     store,
     settings: { publicUrl: url, port },
     console: { links: CONSOLE_LINKS },

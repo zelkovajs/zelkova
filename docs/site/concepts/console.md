@@ -15,11 +15,13 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, and the result or the error |
+| Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Workflows and Runs. The application can add more links after
 Runs with the setting `console.links`. The next section states how.
 
-The Workflows page shows only the workflows that the person may start. The console has
+The header shows Logs after those links, but only to a person with the permission
+`zelkova:logs`. The Workflows page shows only the workflows that the person may start. The console has
 no page for accounts, roles or secrets. The `zelkova` command and the API do these
 tasks.
 
@@ -75,6 +77,30 @@ Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 `'unsafe-eval'`. The setting can only add sources. The policy always keeps
 `frame-ancestors 'none'` and `base-uri 'none'`, so no other site can frame the console.
 [Configuration](../reference/configuration.md#console) lists each variable.
+
+## Logs
+
+The Logs page shows the log entries of the instance, newest first. An owner and an
+administrator have the permission `zelkova:logs`, so they see the page. If a person
+without the permission opens `/admin/logs`, the page names the missing permission.
+
+The page has these filters. Click **Apply** to use them, and **Clear** to remove them.
+
+| Filter | Shows |
+| --- | --- |
+| Kind | the entries of one kind, for example `admin` or `access.denied` |
+| Account ID | the entries of one account, for example `acc_01JD…` |
+| Run ID | the entries of one run |
+| From | the entries at this time or later |
+| Before | the entries before this time |
+
+Click **Show** on an entry to see its details. The details hold `meta`, and the data of
+the entry when you may see it. The data of a run goes only to the person who started
+the run and to an administrator with `zelkova:runs-all`.
+
+The page reads `GET /v1/admin/logs`. A script with the same session can send the same
+request with the query values `kind`, `account`, `run`, `since`, `until`, `cursor` and
+`limit`. `kind` takes one or more kinds, with commas between them.
 
 ## Start a run
 

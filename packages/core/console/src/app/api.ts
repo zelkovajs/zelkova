@@ -68,6 +68,37 @@ export interface RunPage {
   next?: string;
 }
 
+/** The log kinds of the core contracts. */
+export const LOG_KINDS = ['request', 'run.state', 'step', 'tool.call', 'model.call', 'wait', 'access.denied', 'admin', 'conflict'] as const;
+export type LogKind = (typeof LOG_KINDS)[number];
+
+/** The permission that shows the Logs page. */
+export const LOGS_PERMISSION = 'zelkova:logs';
+
+/** One entry of `GET /v1/admin/logs`. SPECS.md, section "Core contracts", part "Log entries". */
+export interface LogView {
+  id: string;
+  at: string;
+  kind: LogKind;
+  requestId?: string;
+  runId?: string;
+  accountId?: string;
+  name?: string;
+  outcome: 'ok' | 'error';
+  errorCode?: string;
+  durationMs?: number;
+  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
+  meta?: Record<string, string | number | boolean>;
+  /** Present only when the reader may see it. */
+  data?: unknown;
+}
+
+/** One page of `GET /v1/admin/logs`. */
+export interface LogPage {
+  items: LogView[];
+  next?: string;
+}
+
 /** The header that carries the request ID on each response of the web server. */
 export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
 

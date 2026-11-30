@@ -27,3 +27,15 @@ export interface LogEntry {
   meta?: Record<string, string | number | boolean>; // safe metadata, e.g. { from: 'running', to: 'waiting' }
   data?: unknown;                 // inputs and other organization data, stored encrypted as data_enc; never prompts or model responses
 }
+
+/**
+ * A log entry as a reader sees it. `data` is present only when the reader may see it.
+ * SPECS.md, section "Logger", part "2. Public interface".
+ */
+export type LogView = Omit<LogEntry, 'data'> & { data?: unknown };
+
+/** One page of the logger's query: the body of `GET /v1/admin/logs`. `next` is absent on the last page. */
+export interface LogPage {
+  items: LogView[];
+  next?: string;
+}

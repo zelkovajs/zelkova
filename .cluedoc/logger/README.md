@@ -19,16 +19,19 @@ flowchart LR
     end
     pg[("Log table")]
     out["Standard output: one JSON line, no data"]
+    reader["Reader: console or API"]
+    q["Query: read rules, decrypt data"]
 
     caller -->|"best-effort write"| prep --> buf --> loop --> pg
     caller -->|"transactional write"| tx --> pg
     loop --> out
     tx -->|"after the commit"| out
+    reader -->|"query(actor, filter)"| q --> pg
 ```
 
 ## Abstract
 
-The logger records structured log entries for requests, run status changes, steps, access denials and administrative changes. It keeps each entry in the system store, and it prints a copy to standard output. It encrypts the organization data of each entry.
+The logger records structured log entries for requests, run status changes, steps, access denials and administrative changes. It keeps each entry in the system store, and it prints a copy to standard output. It encrypts the organization data of each entry. Its query gives the entries to the starter of a run and to administrators.
 
 ## Introduction
 
@@ -45,6 +48,8 @@ An operator must see what happened in each request and each run. But a log write
 - [Access management](../access-management/README.md) — writes an entry for each access denial.
 - [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each step attempt.
 - [Identity](../identity/README.md) — writes an administrative entry for each account change.
+- [Web server](../web-server/README.md) — serves the query as `GET /v1/admin/logs`.
+- [Console](../console/README.md) — shows the query on the Logs page.
 
 ## Description
 
@@ -127,7 +132,34 @@ When the runtime finishes a run, it calls `expireRun` in the same transaction. T
 
 The hook deletes the entries before the job deletes the row. If the job stops between the two steps, the row stays, and the next run deletes the entries again. The hook checks the time again, so a run that got a later time keeps its entries.
 
-The run record of the runtime calls `expireRun` with the purge time of the run. The log query arrives later.
+The run record of the runtime calls `expireRun` with the purge time of the run.
+
+### The query
+
+`query(actor, filter)` reads the entries for a reader. The filter holds a run ID, an account ID, a list of kinds, a start time, an end time, a cursor and a page size. The start time includes its time, and the end time excludes it. The page size is 50 by default and 200 at most.
+
+The logger starts before access management and the runtime. So the application gives the query its reader after it starts them, with `attachReader`. The reader holds access management and a function that finds the starter of each run. The runtime owns that function, so the logger still never reads the runs table. Before `attachReader`, the query throws "internal".
+
+```mermaid
+flowchart TB
+    start["query(actor, filter)"] --> run{"Filter has a run ID?"}
+    run -->|yes| owner{"Starter, or zelkova:runs-all in a session?"}
+    owner -->|no| nf["not_found: the same for a missing run"]
+    owner -->|yes| select
+    run -->|no| logs{"zelkova:logs in a session?"}
+    logs -->|no| denied["permission_denied, and an access.denied entry"]
+    logs -->|yes| select["Select newest first, one page and a cursor"]
+    select --> data{"May the reader see the data?"}
+    data -->|yes| dec["Decrypt the data"]
+    data -->|no| omit["Entry without its data"]
+```
+
+| Entry | Who sees its data |
+| --- | --- |
+| an entry of a run | the starter of the run, and an administrator with `zelkova:runs-all` in a session |
+| an entry without a run | an administrator: a holder of `zelkova:logs` |
+
+Access management writes the `access.denied` entry when it refuses the query. The query sees only the entries in the table, so a best-effort entry in the buffer is not visible yet. The response type `LogPage` and its item `LogView` are in the core contracts.
 
 ## Conclusion
 

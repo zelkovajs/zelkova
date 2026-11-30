@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { IdentityModule } from '../identity/index.js';
+import type { Logger } from '../logger/index.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
@@ -22,6 +23,7 @@ export interface ServerModules {
   access: Pick<AccessManagement, 'scope' | 'require' | 'explain'>;
   router: Router;
   runs: Runs;
+  logger: Pick<Logger, 'query'>;
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
 }
 

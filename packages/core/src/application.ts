@@ -15,7 +15,7 @@ import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
-import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from './runtime/index.js';
+import { createRuntime, dbosExecutor, defineWorkflows, runHooks, runStarters } from './runtime/index.js';
 import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
@@ -541,6 +541,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         started.runtime = runtime;
+        // The logger's query needs access management and the starters of the runs.
+        logger.attachReader({ access: accessModule, runStarters: (ids) => runStarters(store, ids) });
         // The runtime hands back its runs. Then the logger flushes, before the adapters close.
         stoppers.push({
           name: 'runtime',
@@ -562,6 +564,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           access: accessModule,
           router: runtime.router,
           runs: runtime.runs,
+          logger,
           store,
           settings: values.server,
           console: values.console,

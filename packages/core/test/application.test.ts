@@ -92,6 +92,12 @@ describe('the application', () => {
     expect(view.status).toBe('succeeded');
     expect(view.result).toEqual({ text: 'report: {"host":"crm-db.internal","input":{"month":"2026-11"}}' });
 
+    // The application gives the logger its reader, so the starter reads the logs of the run.
+    await modules.logger.flush();
+    const logs = await modules.access.scope(() => modules.logger.query(caller, { runId: run.id }));
+    expect(logs.items.length).toBeGreaterThan(0);
+    expect(logs.items.every((item) => item.runId === run.id)).toBe(true);
+
     const ready = await modules.server.fastify.inject({ method: 'GET', url: '/readyz' });
     expect(ready.statusCode).toBe(200);
   });
