@@ -116,6 +116,20 @@ describe('the application', () => {
     expect(error.problems).toEqual(['The setting runtime.maxRuning is not known. Check the name for a typo.']);
   });
 
+  it('stops at step 1 for a database URL that DBOS refuses, and names the socket form that works', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const env = { ZELKOVA_DATABASE_URL: 'postgresql:///db?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: Buffer.alloc(32, 1).toString('base64') };
+    // Without a master key provider, startup reads the bootstrap variables.
+    const options = testOptions(db, dir, env);
+    delete options.masterKeyProvider;
+    const error = await startupError(Zelkova.create(AppModule, options));
+    expect(error.step).toBe(1);
+    expect(error.exitCode).toBe(2);
+    expect(error.problems[0]).toContain('ZELKOVA_DATABASE_URL has no user name and no host name.');
+    expect(error.problems[0]).toContain('postgresql://<user>@localhost/<database>?host=/var/run/postgresql');
+    expect(error.cause).toMatchObject({ code: 'invalid_input' });
+  });
+
   it('acceptance 2: a misspelt ZELKOVA__ variable also stops startup', async () => {
     const { dir } = await project(BASE_CONFIG);
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir, { ZELKOVA__RUNTIME__MAX_RUNING: '5' })));

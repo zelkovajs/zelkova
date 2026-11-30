@@ -155,20 +155,49 @@ function isSet(env: Env, name: string): boolean {
   return value !== undefined && value !== '';
 }
 
+/** The form of `ZELKOVA_DATABASE_URL` for a Unix socket. DBOS accepts it, and `pg` uses the socket. */
+const SOCKET_URL_FORM = 'postgresql://<user>@localhost/<database>?host=/var/run/postgresql';
+
 /**
- * `ZELKOVA_DATABASE_URL`. It must be a `postgres:` or a `postgresql:` URL. A Unix socket
- * goes in the `host` parameter: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`.
+ * `ZELKOVA_DATABASE_URL`. It must be a `postgres:` or a `postgresql:` URL. The URL must
+ * also hold a user name, a host name and a database name of 1 to 63 characters. These
+ * are the rules of `getSystemDatabaseUrl` in `@dbos-inc/dbos-sdk` 5.7.0. The DBOS executor
+ * gives this URL to DBOS, and DBOS refuses a URL that breaks them. A Unix socket goes in
+ * the `host` parameter: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`.
  */
 function readDatabaseUrl(env: Env): string {
   const databaseUrl = env['ZELKOVA_DATABASE_URL'];
   if (databaseUrl === undefined || databaseUrl === '') {
     throw missing('ZELKOVA_DATABASE_URL');
   }
-  // The message does not hold the value, because the URL can hold a password.
+  // The messages do not hold the value, because the URL can hold a password.
   if (!URL.canParse(databaseUrl) || !['postgres:', 'postgresql:'].includes(new URL(databaseUrl).protocol)) {
     throw new ZelkovaError(
       'invalid_input',
       'ZELKOVA_DATABASE_URL is not a PostgreSQL URL. Use the form postgres://<user>:<password>@<host>:<port>/<database>.',
+      { setting: 'ZELKOVA_DATABASE_URL' },
+    );
+  }
+  const url = new URL(databaseUrl);
+  // DBOS reads the database name from the path in the same way.
+  const databaseName = url.pathname.slice(1);
+  const absent = [
+    ...(url.username === '' ? ['user name'] : []),
+    ...(url.hostname === '' ? ['host name'] : []),
+    ...(databaseName === '' ? ['database name'] : []),
+  ];
+  if (absent.length > 0) {
+    throw new ZelkovaError(
+      'invalid_input',
+      `ZELKOVA_DATABASE_URL has no ${absent.join(' and no ')}. DBOS needs a user name, a host name and a database name in the URL. ` +
+        `Use the form postgres://<user>:<password>@<host>:<port>/<database>. For a Unix socket, use the form ${SOCKET_URL_FORM}.`,
+      { setting: 'ZELKOVA_DATABASE_URL' },
+    );
+  }
+  if (databaseName.length > 63) {
+    throw new ZelkovaError(
+      'invalid_input',
+      'The database name in ZELKOVA_DATABASE_URL is longer than 63 characters. DBOS refuses a longer name.',
       { setting: 'ZELKOVA_DATABASE_URL' },
     );
   }

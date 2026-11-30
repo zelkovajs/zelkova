@@ -91,7 +91,7 @@ describe('zelkova check', () => {
 
   it('stops at step 1 for an unknown ZELKOVA_MASTER_KEY_PROVIDER, as startup does', async () => {
     await entry('BrokenModule');
-    const env = { ZELKOVA_DATABASE_URL: 'postgres://db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'other' };
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'other' };
     expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
     const message = errors.join('\n');
     expect(message).toContain('Startup stopped at step 1: ZELKOVA_MASTER_KEY_PROVIDER "other" is not known.');
@@ -100,7 +100,7 @@ describe('zelkova check', () => {
 
   it('reports a missing master key if only ZELKOVA_DATABASE_URL is set, as startup does', async () => {
     await entry('GoodModule');
-    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_DATABASE_URL: 'postgres://db/zelkova' }))).toBe(2);
+    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' }))).toBe(2);
     expect(errors.join('\n')).toContain('Startup stopped at step 1: The environment variable ZELKOVA_MASTER_KEY is not set.');
   });
 
@@ -126,6 +126,15 @@ describe('zelkova check', () => {
     const env = { ZELKOVA_DATABASE_URL: 'postgresql://zelkova@localhost/zelkova?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: KEY };
     expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(0);
     expect(errors).toEqual([]);
+  });
+
+  it('stops at step 1 for a socket URL with no user name and no host name, as startup does', async () => {
+    await entry('GoodModule');
+    const env = { ZELKOVA_DATABASE_URL: 'postgresql:///zelkova?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: KEY };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('Startup stopped at step 1: ZELKOVA_DATABASE_URL has no user name and no host name.');
+    expect(message).toContain('postgresql://<user>@localhost/<database>?host=/var/run/postgresql');
   });
 
   it('reports an invalid configuration with the code 2', async () => {
