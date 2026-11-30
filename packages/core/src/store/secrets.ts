@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Kysely } from 'kysely';
 
-import { ZelkovaError } from '../contracts/index.js';
+import { ZelkovaError, isSecretName } from '../contracts/index.js';
 import type { AccountId, Clock, LogEntry } from '../contracts/index.js';
 
 import type { Database, Transaction } from './database.js';
@@ -83,9 +83,26 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
     return [...new Set(users)].sort();
   };
 
+  // `use` and `delete` accept any name that is not empty. A row from before the name
+  // rule can have a name that does not match it, and these paths must still reach it.
   const checkName = (name: string): void => {
     if (typeof name !== 'string' || name === '') {
       throw new ZelkovaError('invalid_input', 'A secret needs a name.');
+    }
+  };
+
+  // `put` applies the name rule of the configuration check, so each stored name is a
+  // name that a configuration can give.
+  const checkNewName = (name: string): void => {
+    checkName(name);
+    if (!isSecretName(name)) {
+      throw new ZelkovaError(
+        'invalid_input',
+        `The secret name "${name}" is not valid. A secret name has one or more parts with a dot between them. ` +
+          'Each part starts with a lowercase letter, holds only lowercase letters, digits, "_" and "-", ' +
+          'and has 63 characters or fewer.',
+        { secret: name },
+      );
     }
   };
 
@@ -98,7 +115,7 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
     },
 
     async put(name, kind, value, actor) {
-      checkName(name);
+      checkNewName(name);
       if (!SECRET_KINDS.includes(kind)) {
         throw new ZelkovaError('invalid_input', `The secret kind "${String(kind)}" is not known.`, { kind });
       }

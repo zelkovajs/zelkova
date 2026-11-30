@@ -28,6 +28,10 @@ The `credentials` value of a connection gives the name of its stored secret:
 | a data adapter | `crm-db` | `connection.crm-db` |
 | a model | `anthropic` | `model.anthropic` |
 
+A secret name has one or more parts with a dot between them. Each part starts with a
+lowercase letter. It holds only lowercase letters, digits, `_` and `-`, and it has 63
+characters or fewer. The instance refuses to store a secret with a different name.
+
 A secret has one of four kinds: `connection`, `model`, `adapter` and `internal`.
 Zelkova creates the internal secrets for its own use. Nobody can change an internal
 secret through the API.
