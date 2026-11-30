@@ -278,7 +278,7 @@ create table run_unsafe_calls (                   -- tools that must never run t
 | --- | --- |
 | A workflow's input | The run ID, nothing else |
 | A step's saved result | Ciphertext: Zelkova encrypts the result before DBOS saves it and decrypts it on replay |
-| A message to a waiting workflow | Nothing. Zelkova sends no DBOS messages: a waiting run is resumed, and it reads the answer from `run_waits.answer_enc` |
+| A message to a waiting workflow | A message with no content, on the topic `wait:<wait id>`. The run reads the answer from `run_waits.answer_enc` |
 | A workflow's final result | Nothing; the result is in `runs.result_enc` |
 
 No module reads or writes DBOS's tables. The runtime uses DBOS's public interface, and every other module uses the runtime's.
@@ -422,7 +422,7 @@ The contracts package and the modules that implement these rules are done when t
 | 4 | A running run whose instance stops after two of four steps | It is judged lost and another instance recovers the run | Steps 1 and 2 return saved results; only steps 3 and 4 execute |
 | 5 | A run already moved from `waiting` to `cancelled` | Another instance tries `waiting` to `running` | No row changes, and a `conflict` entry is written |
 | 6 | A run created with idempotency key `k` | The same account sends key `k` again with the same input, then with different input | The first repeat returns the original run ID; the second fails with `conflict` |
-| 7 | A workflow with two unnamed waits | It is resumed after each answer | The waits are stored as `wait-1` and `wait-2` and each resume finds its answer |
+| 7 | A workflow with two unnamed waits | It continues after each answer | The waits are stored as `wait-1` and `wait-2`, and the run finds the answer of each |
 | 8 | A step that throws a plain `TypeError` | The step runs | The error is wrapped as `internal`, the step is not retried, and the API response omits the message |
 | 9 | A run whose input contains a marker string | The run completes and is logged | The marker appears in no column except those ending in `_enc` |
 | 10 | The `logs` table is unavailable | A step completes | The step and run still succeed, and the logger reports the failed write on its health check |
@@ -1530,7 +1530,7 @@ create table instances (
 | A workflow ID chosen by the caller | `DBOS.startWorkflow(fn, { workflowID, queueName })`; an existing ID returns the existing workflow | The run ID is the workflow ID, so starting the same run twice has no effect |
 | Queues with a limit per process and a limit across processes | `DBOS.registerQueue(name, { workerConcurrency, globalConcurrency })`, called after `DBOS.launch()` | A workflow's `concurrency`, and the per-instance limit |
 | Listening only to chosen queues | `listenQueues` in the configuration | An instance runs only the workflow versions its code contains |
-| Resuming a cancelled workflow from its last finished step | `DBOS.cancelWorkflow(workflowID)`, then `DBOS.resumeWorkflow(workflowID, { queueName })` | Parking a run at a wait and resuming it on an answer or a timeout |
+| Messages to a workflow, with a timeout | `DBOS.recv(topic, timeoutSeconds)` in the workflow; `DBOS.send(workflowID, message, topic)` outside it | A run that waits at a wait, and the signal that an answer arrived (decision 0002) |
 | Durable sleep | `DBOS.sleep(ms)` | Retry backoff that survives a restart |
 | Cancelling a workflow | `DBOS.cancelWorkflow(workflowID)`; a running step sees `DBOS.stepStatus.cancelSignal` | Cancellation |
 | Listing a workflow's steps | `DBOS.listWorkflowSteps(workflowID)` | The console's step view |
@@ -1544,7 +1544,7 @@ create table instances (
 
 **Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
 
-**The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time it resumes; it gives the place back when it finishes or parks at a wait. At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
+**The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time DBOS runs it again after a crash; it gives the place back when it finishes. A waiting run keeps its place (decision 0002). At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
 
 **Admitting a request.** `router.submit` runs these checks in order and stops at the first failure:
 
@@ -1586,14 +1586,14 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 **Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait.
 
 1. In a step, insert the `run_waits` row as `open`, with the encrypted question, the answer schema as JSON Schema, `answerable_by` from `from` or `{ starter: true }`, `humanOnly`, the default answer, and `timeout_at`; add the time since the last update to `active_ms`; and move the run to `waiting`.
-2. Read the wait's row, outside any step. If it is still `open` and its timeout has not passed, **park** the run: give back the place in the instance limit, cancel the run's own DBOS workflow, and stop. Nothing of the run stays in memory, and a cancelled workflow holds no place in its queue, so waiting runs never count toward `runtime.maxRunning` or a workflow's `concurrency`.
-3. When the run is resumed, DBOS runs the wrapper again. Finished steps return their saved results, step 1 included, and the run arrives at step 2 again. This time the row is `answered`, or its timeout has passed, so the run goes on.
+2. In a step, read the wait's row. If it is still `open` and its timeout has not passed, call `DBOS.recv` on the topic `wait:<wait id>`. Its timeout is the time that is left until `timeout_at`. The run waits there. Its DBOS workflow stays `PENDING`, and its code stays in memory. A waiting run holds its place in its queue and in the instance limit, so it counts toward `runtime.maxRunning` and toward its workflow's `concurrency`.
+3. `DBOS.recv` returns when a message arrives or the timeout passes. A message that arrived before the call is not lost, and the call returns it at once. The run then goes on to step 4. After a crash, DBOS runs the wrapper again. Finished steps return their saved results, step 2 included, and `DBOS.recv` waits again until the same deadline.
 4. In a step, close the wait and set `delivered_at`. If the row is `answered`, read the answer and move the run back to `running`. If it is still `open`, the timeout passed: with a default answer, mark it answered with the default and no `answered_by`, and move the run back to `running`; without one, mark it `timed_out` and move the run from `waiting` to `failed` with `timeout`. The update is guarded on the row's status, so an answer that arrives at the same moment as the timeout is never lost.
 5. Return the answer, parsed again with the zod schema; for a timed-out wait without a default, the run has failed and the wrapper ends.
 
-A parked run is `waiting` in Zelkova's `runs` table and `CANCELLED` in DBOS. The wrapper tells parking from a real cancellation by the run's status in Zelkova's table, which is the only place a run's state is read from.
+The message holds no answer. It only wakes the run, and the run reads the answer from the row. Each wait has its own topic, so a second message for one wait changes nothing.
 
-Two behaviours of DBOS 5.7 that this design relies on are not stated in its documentation and must be checked in a short trial before the wait is built: a workflow can cancel itself and then stop cleanly, and resuming a workflow that is not cancelled does nothing. If either fails, the fallback is `DBOS.recv` and `DBOS.send`, at the cost of each waiting run holding a place in its queue.
+Decision 0002 states why a waiting run does not cancel its own DBOS workflow. In DBOS 5.7, `DBOS.resumeWorkflow` on a running workflow starts a second execution, and the step in progress runs again.
 
 **Answering a wait.** `runs.answer`:
 
@@ -1601,9 +1601,9 @@ Two behaviours of DBOS 5.7 that this design relies on are not stated in its docu
 2. `access.mayAnswer(caller, answerable_by, starter)`; otherwise `permission_denied`.
 3. The value passes the stored JSON Schema; otherwise `invalid_input`.
 4. In one transaction, guarded on the wait being `open`, mark it `answered` with the encrypted answer and `answered_by`. Of two answers at once, one updates no row and gets `conflict`.
-5. Resume the run with `DBOS.resumeWorkflow(runId, { queueName })` on the queue `<workflow>@<version>`, so the workflow's limits apply to it like to any other run.
+5. Wake the run with `DBOS.send(runId, null, 'wait:<wait id>')`.
 
-If the instance stops between steps 4 and 5, or the answer lands in the moment between a run reading its wait and parking, the sweeper resumes the run later. The run resumes with the starter's permissions, never the answerer's.
+If the instance stops between steps 4 and 5, the sweeper sends the message later. The run continues with the starter's permissions, never the answerer's.
 
 **Model calls and approvals.** A step never pauses, so a model call is not a step. `llm.generate(name, request)` is called at the workflow level; inside a step it throws `internal`. The LLM provider saves each model turn and each tool call as a step of its own, named under the call's name, through `RunHooks.subStep`, which is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps, opened through `RunHooks.approval` with `humanOnly: true` and `from` defaulting to the starter. After the answer, or after a restart, the saved turns are returned without calling the model again.
 
@@ -1617,7 +1617,7 @@ If the instance stops between steps 4 and 5, or the answer lands in the moment b
 
 **Cancellation.** The starter, or an administrator in a session with `zelkova:runs-all`, may cancel. `runs.cancel` moves the run to `cancelled` with a guarded update, marks an open wait `cancelled`, and cancels the DBOS workflow, which then stops at its next DBOS call. The `zelkova_runs_changed` notification reaches the instance executing the run, which aborts `ctx.signal` so a step in progress can stop early. Cancelling a finished run returns it unchanged.
 
-A waiting run is parked, so its DBOS workflow is already cancelled; cancelling the run only updates Zelkova's rows, and no later resume can revive it, because the wrapper ends when the run's status is `cancelled`.
+A waiting run waits in `DBOS.recv`. The cancel of its DBOS workflow ends that call, and the run stops. A later message does not start the run again, because its DBOS workflow is `CANCELLED`.
 
 When identity emits `account.suspended`, the runtime cancels that account's unfinished runs the same way, with reason `account-suspended`, including scheduled runs owned by a suspended service account.
 
@@ -1635,7 +1635,7 @@ A slow instance can be judged lost while it is still working, and its run then e
 
 1. Recovers lost and stopped instances, as above.
 2. Enqueues runs that have been `queued` for more than 30 seconds without a DBOS workflow.
-3. Resumes waiting runs whose wait has no `delivered_at` and either was `answered` more than 30 seconds ago or is past its `timeout_at`. This is also what makes a wait time out.
+3. Sends the message of step 5 of "Answering a wait" again to each waiting run whose wait has no `delivered_at` and was `answered` more than 30 seconds ago. The timeout of `DBOS.recv` makes a wait time out, not the sweeper.
 4. Cancels unfinished runs of a workflow version older than this instance's, or of a workflow this instance no longer has, with reason `upgrade`. Runs of newer versions are left for newer instances.
 5. Fails, with `internal`, any run that has been `queued` or `running` in Zelkova's table for more than 30 seconds while its DBOS workflow has ended: its DBOS status, read with `DBOS.listWorkflows`, is `ERROR`, `SUCCESS`, `CANCELLED`, or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. This catches a bug in the wrapper itself, and a workflow that DBOS has stopped recovering, which it does after 100 recovery attempts.
 6. Deletes the row of each other instance whose `recovered_at` is more than one day old. If the engine cannot recover runs, it also deletes each row whose `stopped_at` is more than one day old. With an engine that can recover runs, a stopped row stays until task 1 sets `recovered_at`, because without the row no sweeper finds the runs of that instance.
@@ -1672,7 +1672,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |
 | An answer from someone the wait's rule does not allow, or from an OAuth client for a `humanOnly` wait | `permission_denied` |
-| An answer recorded, but the instance stopped before resuming the run | The sweeper resumes the run |
+| An answer recorded, but the instance stopped before it sent the message to the run | The sweeper sends the message |
 | A saved answer that fails the zod schema on resume | The run fails with `invalid_input`, naming the wait |
 | A cancel request for a run that already finished | The run is returned unchanged |
 | The starter's permissions were revoked while the run waited | The next operation that needs them fails with `permission_denied`, a permanent error |
@@ -1713,7 +1713,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 6 | A step failing with `source_unavailable` twice, then succeeding | The run executes | Three attempts ran, with backoff between them, and the run succeeds |
 | 7 | A step failing with `permission_denied` | The run executes | It fails at once with that code and the step's name |
 | 8 | A step that called a `repeatSafe: false` tool | The run is restarted before the step completes | The run fails with `non_retryable`, and the tool was not called again |
-| 9 | A run waiting with `from: { permission: 'reports:approve', excludeStarter: true }` | The starter answers; then an approver answers | The first is `permission_denied`; the second resumes the run, which still acts with the starter's permissions |
+| 9 | A run waiting with `from: { permission: 'reports:approve', excludeStarter: true }` | The starter answers; then an approver answers | The first is `permission_denied`; the second wakes the run, which still acts with the starter's permissions |
 | 10 | A waiting run | Two answers arrive at once | One is accepted, the other gets `conflict` |
 | 11 | A wait with `timeout: '3d'` and a default | The clock advances 3 days | The run continues with the default answer, and `answered_by` is null |
 | 12 | The same wait without a default | The clock advances 3 days | The run fails with `timeout` |
@@ -1721,7 +1721,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 14 | A running run in a long step that honours `ctx.signal` | The starter cancels it | The step's signal aborts, no later step starts, and the run is `cancelled` |
 | 15 | A workflow that calls `ctx.waitForInput` inside `ctx.step` | It runs | The step fails with `internal` |
 | 16 | Unfinished runs of version 1 | `zelkova migrate` deploys version 2 | They are cancelled with reason `upgrade`; new runs get version 2 and only version 2 instances run them |
-| 17 | An answer recorded for a wait, with the instance killed before it resumed the run | The sweeper runs | The run resumes with that answer |
+| 17 | An answer recorded for a wait, with the instance killed before it sent the message to the run | The sweeper runs | The run continues with that answer |
 | 18 | An instance with two running runs | It receives `SIGTERM` | It sets `stopped_at`, and another instance resumes both at its next sweep |
 | 19 | A run started by Alice | Bob, who has no wait to answer and is not an administrator, reads it | `not_found` |
 | 20 | An approver reading a waiting run | They read it | They see the question but not `result` |
@@ -1729,14 +1729,14 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 22 | A run of an MCP quick call that finishes in 2 seconds | `settle(caller, id, 10_000)` is called | It resolves in about 2 seconds with the result |
 | 23 | A run recorded but never enqueued, because its instance stopped | The sweeper runs on another instance | The run starts within about 30 seconds |
 | 24 | Any run with input, step results, and an answer | DBOS's tables are read directly | They hold the run ID and ciphertext, and no readable organization data |
-| 25 | A workflow with `concurrency: 1` and one run of it waiting for an answer | A second run of it is submitted | The second run executes at once; the waiting run does not count toward the limit |
-| 26 | `runtime.maxRunning: 2` and two runs waiting for answers on one instance | Two more runs are submitted | Both execute; waiting runs hold no place in the instance limit |
+| 25 | A workflow with `concurrency: 1` and one run of it waiting for an answer | A second run of it is submitted | The second run stays `queued` until the waiting run finishes; the waiting run counts toward the limit |
+| 26 | `runtime.maxRunning: 2` and two runs waiting for answers on one instance | Two more runs are submitted | Neither executes on that instance until a waiting run finishes; waiting runs hold places in the instance limit |
 | 27 | `runtime.maxRunning: 2` and three queued runs of three different workflows on one instance | They run | At most two are ever `running` at once |
-| 28 | A run that reaches a wait | It parks | Its DBOS workflow is `CANCELLED`, its Zelkova status is `waiting`, and no code of the run is executing |
-| 29 | A parked run with two finished steps before the wait | It is answered | The run resumes through its queue, the two steps do not run again, and it continues after the wait |
-| 30 | An answer committed in the moment between a run reading its wait and parking | The sweeper runs | The run resumes with that answer within about 30 seconds |
-| 31 | A waiting run | The starter cancels it; then a late resume arrives | The run stays `cancelled` and no step runs |
-| 32 | A waiting run whose instance is killed | Its wait is answered on another instance | The run resumes there; recovering the lost instance did not restart it |
+| 28 | A run that reaches a wait | It waits | Its DBOS workflow is `PENDING`, its Zelkova status is `waiting`, and it holds a place in its queue |
+| 29 | A waiting run with two finished steps before the wait | It is answered | The two steps do not run again, and the run continues after the wait |
+| 30 | An answer committed and sent between the moment a run reads its wait and its call of `DBOS.recv` | The run calls `DBOS.recv` | The call returns at once, and the run continues with that answer |
+| 31 | A waiting run | The starter cancels it; then a late message arrives | The run stays `cancelled` and no step runs |
+| 32 | A waiting run whose instance is killed | The sweeper recovers the instance's runs; then the wait is answered | The run waits again on another instance, and it continues there after the answer |
 | 33 | A `running` run whose DBOS workflow has ended in `ERROR` | The sweeper runs | The run is `failed` with `internal` |
 | 34 | An expired run | The retention job deletes it | Its DBOS workflow and saved steps are gone too |
 | 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
