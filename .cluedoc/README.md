@@ -7,6 +7,7 @@ sources:
   - docs/decisions/
   - trials/
   - examples/monthly-sales-report/  # the scenario of milestone 1
+  - examples/custom-console/  # an example of a custom console
   - docs/milestones/
 ---
 

@@ -6,6 +6,7 @@ sources:
   - packages/core/src/console.ts  # the directory of the built-in console
   - packages/core/src/application.ts  # the choice of the console directory
   - SPECS.md  # section "Console", part "A custom console"
+  - examples/custom-console/  # the example of a custom console, and its browser test
 ---
 
 # Console
@@ -196,6 +197,18 @@ A custom console has the same duties as the built-in console:
 - It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
 
 The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
+
+The repository holds an example of a custom console. It has four pages and no framework: sign-in, the invitation page, a home page with a form for each workflow, and a run page. The run page waits on the long poll and shows the result as text. The setting of the console directory names its build output.
+
+```
+  example console             web server                 runtime
+  ---------------             ----------                 -------
+  sign-in page   --- /auth --->  identity
+  home page      --- /v1  --->  workflows list, start --->  run
+  run page       --- /v1  --->  long poll on the run  <---  status, result
+```
+
+The browser test of the example builds it, starts the example application on the embedded PostgreSQL, and drives Chromium. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
 
 ### Build and tests
 
