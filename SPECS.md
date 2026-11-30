@@ -2925,7 +2925,7 @@ The `instances` rows also carry each instance's logger health, so the System pag
 - `console.enabled: false` serves no console. The API stays.
 - The `consoleRoot` option of `Zelkova.create` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
 
-The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too.
+The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too. The setting `console.csp` can add sources to the policy, and part 6 states the rule.
 
 The server reserves these paths and each path under them. A console puts no file and no page there. The console owns each other path.
 
@@ -2987,7 +2987,8 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 **Security.**
 
-- The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The console loads no third-party scripts, fonts, or images.
+- The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The built-in console loads no third-party scripts, fonts, or images.
+- The setting `console.csp` adds sources to some directives of this policy, for a custom console that loads assets from a CDN. Part 6 states the rule. No setting changes `default-src`, `frame-ancestors` or `base-uri`. Without the setting, the header stays exactly as above.
 - It never renders HTML from the API: run results, questions, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
 - Links in content are shown as plain text, not followed.
 
@@ -3014,8 +3015,21 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
 | `console.title` | string shown in the header | `Zelkova` |
 | `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
+| `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
 
 Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
+
+**The decision about the CSP.** The policy stays fixed by default, and an application can add sources with `console.csp`. A custom console often loads fonts or images from a CDN, so a fixed policy is too strict for it. The setting can only add sources. These rules apply:
+
+- Each directive starts with `'self'`, and the server adds the sources of the setting after it. `script-src` is always in the header. Each other directive is in the header only if the setting gives it a source. Otherwise `default-src 'self'` applies to it.
+- The order of the directives is `default-src`, `script-src`, `style-src`, `img-src`, `font-src`, `connect-src`, `frame-ancestors`, `base-uri`.
+- Each directive accepts an `https` source with a host, such as `https://cdn.example.com` or `https://*.example.com`. The source can have a port and a path. A wildcard covers the subdomains of one domain, so `https://*.com` is not valid.
+- `scriptSrc` and `styleSrc` also accept a hash: `'sha256-<base64>'`, `'sha384-<base64>'` or `'sha512-<base64>'`.
+- `imgSrc` and `fontSrc` also accept `data:`. `connectSrc` also accepts a `wss` source with a host.
+- Startup refuses each other value at step 1, and `zelkova check` and `zelkova config` report it. So the setting refuses `*`, a scheme without a host such as `https:`, `http:` sources, `data:` in `scriptSrc`, `'unsafe-inline'`, `'unsafe-eval'`, `'strict-dynamic'`, a nonce, and a value with a space, a semicolon, a comma or a quote.
+- `console.csp` has no key for `default-src`, `frame-ancestors` or `base-uri`. Startup refuses an unknown key. So `frame-ancestors 'none'` and `base-uri 'none'` stay in each response.
+
+A `ZELKOVA__CONSOLE__CSP__*` variable, such as `ZELKOVA__CONSOLE__CSP__FONT_SRC`, holds a JSON array or values with commas between them. The server sends the same policy on each response, the API responses too.
 
 The console reads everything else from `GET /v1/me` and the API. Turning it off removes the pages, not the API.
 

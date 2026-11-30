@@ -10,7 +10,7 @@ import type { Caller, Clock, HttpRequestRecord, RunId } from '../../src/contract
 import { createIdentity } from '../../src/identity/index.js';
 import type { Router } from '../../src/runtime/index.js';
 
-import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
+import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
 import type { ServerHarness } from './support/harness.js';
@@ -773,6 +773,26 @@ describe('the console files', () => {
     }
   });
 
+  it('adds the sources of console.csp to the policy, and keeps frame-ancestors and base-uri', async () => {
+    const h = await open();
+    const server = h.serverWith({
+      console: {
+        csp: {
+          scriptSrc: ['https://cdn.example.com'],
+          fontSrc: ['https://fonts.gstatic.com', 'data:'],
+          connectSrc: ['wss://events.example.com'],
+        },
+      },
+    });
+    for (const path of ['/', '/app.js', '/v1/me', '/healthz']) {
+      const response = await send(h, path, { server });
+      expect(response.headers['content-security-policy']).toBe(
+        "default-src 'self'; script-src 'self' https://cdn.example.com; font-src 'self' https://fonts.gstatic.com data:; " +
+          "connect-src 'self' wss://events.example.com; frame-ancestors 'none'; base-uri 'none'",
+      );
+    }
+  });
+
   it('answers not_found for an unknown path when the server has no console', async () => {
     const h = await open();
     const server = h.serverWith({ consoleRoot: undefined });
@@ -821,9 +841,65 @@ describe('resolveServerSettings', () => {
 });
 
 describe('resolveConsoleSettings', () => {
-  it('has no link by default', () => {
-    expect(resolveConsoleSettings()).toEqual({ links: [] });
-    expect(resolveConsoleSettings({})).toEqual({ links: [] });
+  const DEFAULT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+  it('has no link and the default policy by default', () => {
+    expect(resolveConsoleSettings()).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings({})).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings(CONSOLE_SETTING_DEFAULTS).contentSecurityPolicy).toBe(DEFAULT_CSP);
+    expect(resolveConsoleSettings({ csp: {} }).contentSecurityPolicy).toBe(DEFAULT_CSP);
+  });
+
+  it('adds each valid source to its directive, in a fixed order', () => {
+    const csp = {
+      connectSrc: ['https://api.example.com', 'wss://events.example.com:8443'],
+      fontSrc: ['https://fonts.gstatic.com', 'data:'],
+      imgSrc: ['https://*.images.example.com/avatars/', 'data:'],
+      styleSrc: ['https://fonts.googleapis.com', "'sha256-AbC+/12_-xyz='"],
+      scriptSrc: ["'sha384-q1w2e3=='"],
+    };
+    expect(resolveConsoleSettings({ csp }).contentSecurityPolicy).toBe(
+      "default-src 'self'; script-src 'self' 'sha384-q1w2e3=='; " +
+        "style-src 'self' https://fonts.googleapis.com 'sha256-AbC+/12_-xyz='; " +
+        "img-src 'self' https://*.images.example.com/avatars/ data:; font-src 'self' https://fonts.gstatic.com data:; " +
+        "connect-src 'self' https://api.example.com wss://events.example.com:8443; frame-ancestors 'none'; base-uri 'none'",
+    );
+  });
+
+  it.each([
+    ['scriptSrc', "'unsafe-inline'"],
+    ['scriptSrc', "'unsafe-eval'"],
+    ['scriptSrc', "'strict-dynamic'"],
+    ['scriptSrc', "'nonce-abc'"],
+    ['scriptSrc', '*'],
+    ['scriptSrc', 'https://*'],
+    ['scriptSrc', 'https://*.com'],
+    ['scriptSrc', 'https:'],
+    ['scriptSrc', 'http://cdn.example.com'],
+    ['scriptSrc', 'cdn.example.com'],
+    ['scriptSrc', 'data:'],
+    ['scriptSrc', 'https://cdn.example.com; frame-ancestors *'],
+    ['scriptSrc', 'https://a.example.com,https://b.example.com'],
+    ['scriptSrc', 'https://a.example.com https://b.example.com'],
+    ['scriptSrc', "https://cdn.example.com/'self'"],
+    ['styleSrc', "'unsafe-inline'"],
+    ['imgSrc', 'blob:'],
+    ['imgSrc', "'sha256-abc='"],
+    ['fontSrc', 'wss://fonts.example.com'],
+    ['connectSrc', 'ws://events.example.com'],
+    ['connectSrc', ''],
+  ])('refuses the source %s %j', (key, source) => {
+    expect(() => resolveConsoleSettings({ csp: { [key]: ['https://ok.example.com', source] } })).toThrow(
+      new RegExp(`^The setting console\\.csp\\.${key}\\.1 must be `),
+    );
+  });
+
+  it('has no setting for default-src, frame-ancestors or base-uri', () => {
+    for (const key of ['defaultSrc', 'frameAncestors', 'baseUri']) {
+      expect(() => resolveConsoleSettings({ csp: { [key]: ['https://evil.example.com'] } as never })).toThrow(
+        `The setting console.csp.${key} is not known.`,
+      );
+    }
   });
 
   it('accepts a path on the same origin and an https URL', () => {

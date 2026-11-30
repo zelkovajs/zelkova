@@ -195,6 +195,8 @@ A custom console has the same duties as the built-in console:
 - It serves the pages that identity sends a person to: sign-in and the invitation page now, and the link page and the consent page in later milestones.
 - It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
 
+A custom console can load assets from a CDN. The configuration then adds the sources to the content security policy. The [web server](../web-server/README.md) paper states the rule.
+
 The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
 
 ### Build and tests

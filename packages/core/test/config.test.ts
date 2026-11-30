@@ -123,6 +123,34 @@ describe('configuration', () => {
     ]);
   });
 
+  it('reads console.csp from the file and from ZELKOVA__CONSOLE__CSP__*', async () => {
+    const dir = await dirWith({ ...BASE_CONFIG, console: { csp: { fontSrc: ['https://fonts.gstatic.com'] } } });
+    expect((await loadConfig({ cwd: dir, env: {} })).values.console.csp).toEqual({
+      scriptSrc: [],
+      styleSrc: [],
+      imgSrc: [],
+      fontSrc: ['https://fonts.gstatic.com'],
+      connectSrc: [],
+    });
+    const config = await loadConfig({
+      cwd: dir,
+      env: { ZELKOVA__CONSOLE__CSP__SCRIPT_SRC: 'https://a.example.com,https://b.example.com' },
+    });
+    expect(config.values.console.csp?.scriptSrc).toEqual(['https://a.example.com', 'https://b.example.com']);
+    expect(config.source('console.csp.scriptSrc')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__CSP__SCRIPT_SRC' });
+  });
+
+  it('refuses at startup a source of console.csp that is not valid', async () => {
+    const dir = await dirWith({ ...BASE_CONFIG, console: { csp: { scriptSrc: ["'unsafe-inline'"] } } });
+    expect(await problems(loadConfig({ cwd: dir, env: {} }))).toEqual([
+      "The setting console.csp.scriptSrc.0 must be an https source with a host, such as https://cdn.example.com, or a hash, such as 'sha256-<base64>'.",
+    ]);
+    const other = await dirWith({ ...BASE_CONFIG, console: { csp: { frameAncestors: ['https://evil.example.com'] } } });
+    expect(await problems(loadConfig({ cwd: other, env: {} }))).toEqual([
+      'The setting console.csp.frameAncestors is not known. Check the name for a typo.',
+    ]);
+  });
+
   it('reads console.root relative to the project root, and refuses a directory without index.html', async () => {
     const made = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, console: { root: 'web' } }) });
     projects.push(made);
