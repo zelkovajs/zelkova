@@ -17,7 +17,7 @@ import type { RunningLogger } from './logger/index.js';
 import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from './runtime/index.js';
 import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
 import { createServer } from './server/index.js';
-import type { RunningServer } from './server/index.js';
+import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
@@ -27,7 +27,7 @@ import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import { moduleContributions, storeAccess } from './bootstrap.js';
 import type { CustomExecutorRetention } from './bootstrap.js';
 import type { StoreAccess } from './bootstrap.js';
-import { loadConfig } from './config.js';
+import { consoleRootDir, loadConfig } from './config.js';
 import type { Configuration, Environment } from './config.js';
 import { Container } from './container.js';
 import { ShutdownError, StartupError, problemsOf } from './errors.js';
@@ -86,7 +86,11 @@ export interface CreateOptions {
    * application ignores this option without `executor`.
    */
   beforeDeleteRuns?: CustomExecutorRetention['beforeDeleteRuns'];
-  /** The directory of the console files. The default is the console package. `null` serves no console. */
+  /**
+   * The directory of the console files. `null` serves no console. It wins over the
+   * settings `console.enabled` and `console.root`, which an application uses. Without
+   * the option and the settings, the web server serves the built-in console.
+   */
   consoleRoot?: string | null;
   /** The address that the web server binds. The default is `0.0.0.0`. */
   host?: string;
@@ -316,6 +320,17 @@ interface ApplicationParts {
   env: Environment;
 }
 
+/**
+ * The directory of the console files, or `null` for no console. The `consoleRoot`
+ * option of a test wins. Then `console.enabled` and `console.root` decide.
+ */
+function consoleRootOf(options: CreateOptions, settings: ConsoleSettingsInput): string | null {
+  if (options.consoleRoot !== undefined) return options.consoleRoot;
+  if (settings.enabled === false) return null;
+  if (settings.root === undefined) return CONSOLE_ROOT;
+  return consoleRootDir(options.cwd ?? process.cwd(), settings.root);
+}
+
 function createApplication(parts: ApplicationParts): StartedApplication {
   const { options, config, access, registries, out, env } = parts;
   const values = config.values;
@@ -537,7 +552,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
-        const consoleRoot = options.consoleRoot === undefined ? CONSOLE_ROOT : options.consoleRoot;
+        const consoleRoot = consoleRootOf(options, values.console);
         const server = createServer({
           identity,
           access: accessModule,

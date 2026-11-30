@@ -3,7 +3,9 @@ title: Console
 sources:
   - packages/core/console/src/
   - packages/core/test/console/
-  - SPECS.md  # section "Console"
+  - packages/core/src/console.ts  # the directory of the built-in console
+  - packages/core/src/application.ts  # the choice of the console directory
+  - SPECS.md  # section "Console", part "A custom console"
 ---
 
 # Console
@@ -172,6 +174,28 @@ A list field is a fieldset with its title as the legend. Each item is a row with
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
+
+### A custom console
+
+An application can serve its own console in place of the built-in console. The setting of the console directory names a directory of the project. The directory must hold the start page, or the startup stops at the first step. A second setting turns the console off, and the API stays.
+
+```mermaid
+flowchart TB
+    test{"Test option given?"} -->|yes| option["The directory of the option, or no console"]
+    test -->|no| enabled{"Console enabled?"}
+    enabled -->|no| none["No console"]
+    enabled -->|yes| root{"Console directory set?"}
+    root -->|yes| custom["The custom console, relative to the project root"]
+    root -->|no| builtin["The built-in console"]
+```
+
+A custom console has the same duties as the built-in console:
+
+- It puts no file and no page under a path that the server keeps: the API, the sign-in paths, the OAuth paths, the MCP path and the health checks.
+- It serves the pages that identity sends a person to: sign-in and the invitation page now, and the link page and the consent page in later milestones.
+- It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
+
+The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
 
 ### Build and tests
 

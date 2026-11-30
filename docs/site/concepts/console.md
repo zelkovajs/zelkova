@@ -35,6 +35,29 @@ The browser loads the page of a link in full, so the page need not be a console 
 The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
 [Configuration](../reference/configuration.md#console) lists the setting.
 
+## A custom console
+
+An application can serve its own console in place of the built-in console. Put the
+files of the console in a directory of the project, and name the directory in the
+setting `console.root`. A relative path starts at the project root. `zelkova start`
+and `zelkova dev` read the setting from `zelkova.config.ts`, or from the variable
+`ZELKOVA__CONSOLE__ROOT`.
+
+The directory must hold `index.html`. If the file is missing, the startup stops at
+step 1. The web server serves each file of the directory at its path. For each other
+page path, it sends `index.html`, so the console can route its pages in the browser.
+
+The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
+`/.well-known`, `/mcp`, `/healthz` and `/readyz`. Put no file and no page under them.
+
+A custom console must serve the pages that identity sends a person to: `/sign-in` and
+`/invite/<token>`. The section "Console" of `SPECS.md` states the values and the
+calls of each page. To serve no console, set `console.enabled` to `false`. The API
+stays.
+
+The `/v1` API can change in a minor version before 1.0. The release notes name each
+such change. From 1.0, no breaking change comes inside one major version.
+
 ## Start a run
 
 The page of a workflow builds a form from the JSON Schema of the workflow input. The

@@ -98,6 +98,13 @@ export interface ConsoleLink {
 
 /** The settings of SPECS.md, section "Console", part "6. Configuration", that the web server reads. */
 export interface ConsoleSettingsInput {
+  /** `console.enabled`. If it is `false`, the web server serves no console. */
+  enabled?: boolean;
+  /**
+   * `console.root`: the directory of the console files, relative to the project root.
+   * Without it, the web server serves the built-in console. The application reads it.
+   */
+  root?: string;
   /** `console.links`. */
   links?: readonly ConsoleLink[];
 }
@@ -107,7 +114,8 @@ export interface ConsoleSettings {
   links: ConsoleLink[];
 }
 
-export const CONSOLE_SETTING_DEFAULTS = { links: [] } as const satisfies Required<ConsoleSettingsInput>;
+// `console.root` has no default: without it, the web server serves the built-in console.
+export const CONSOLE_SETTING_DEFAULTS = { enabled: true, links: [] } as const satisfies Required<Omit<ConsoleSettingsInput, 'root'>>;
 
 /**
  * Checks the console settings.

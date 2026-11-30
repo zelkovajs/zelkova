@@ -58,6 +58,24 @@ Zelkova publishes five npm packages:
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
+### Compatibility of the public interfaces
+
+A client that Zelkova does not build, such as a custom console, depends on two
+interfaces: the HTTP API under `/v1`, and the entry point `@zelkovajs/core/contracts`.
+This rule controls a breaking change to them. The rule starts at version 1.0.
+
+- Before 1.0, a minor version can hold a breaking change to `/v1` or to
+  `@zelkovajs/core/contracts`. The release notes name each such change.
+- A patch version holds no breaking change.
+- From 1.0, no breaking change comes inside one major version.
+
+A breaking change removes or renames an endpoint, a field, a query value, an error
+code or an exported name. It also changes the type or the meaning of one of them, or
+adds a required input. An added endpoint, an added optional input, an added response
+field and an added export are not breaking changes. So a client ignores each response
+field that it does not know. `docs/releasing.md` states how the release notes name a
+breaking change.
+
 Application code imports from these entry points of `@zelkovajs/core`:
 
 | Entry point | Holds |
@@ -905,7 +923,7 @@ export interface IdentityModule {
 }
 ```
 
-**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/consent`).
+**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/consent`). Section Console, part 2, states the contract of each page: its query values and the calls that it makes.
 
 | Path | Served by | Method behind it |
 | --- | --- | --- |
@@ -2348,7 +2366,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `/auth/*`, `/oauth2/*`, `/jwks`, `/.well-known/*` | Public | `identity.httpHandler` |
 | `GET /healthz`, `GET /readyz` | Public | Liveness and readiness |
 | `POST /mcp` | MCP clients | The MCP server |
-| Everything else | Public | The console's static files, with `index.html` for unknown paths |
+| Everything else | Public | The console's static files, with `index.html` for unknown paths. The files come from `console.root`, else from the built-in console; section Console, part 2, states the reserved paths |
 
 The whitepaper's "Administration" group gains the secrets, budgets, usage, and logs endpoints that its console pages already need.
 
@@ -2856,7 +2874,7 @@ It holds no data and makes no decisions. Hiding a page from someone is a conveni
 
 ### 2. Public interface
 
-The console's interface is its pages. It is built with React and TypeScript into static files in the application image, under `@zelkovajs/console`. Forms for workflow inputs and wait answers are generated from JSON Schema.
+The console's interface is its pages. It is built with React and TypeScript into static files in the application image, in `@zelkovajs/core`. Forms for workflow inputs and wait answers are generated from JSON Schema.
 
 | Page | Route | Shown to | Uses |
 | --- | --- | --- | --- |
@@ -2899,6 +2917,45 @@ The console decides which pages to show from the permissions in `GET /v1/me`, so
 | System store | Secret info includes who last changed each secret and which modules reference it; the system endpoint reports the master key provider and the last applied migration | `GET /v1/admin/secrets`, `GET /v1/admin/system` |
 
 The `instances` rows also carry each instance's logger health, so the System page shows dropped log entries.
+
+**A custom console.** An application can replace the built-in console with its own files. This is a supported option.
+
+- The setting `console.root` names the directory of the files. A relative path starts at the project root. `zelkova start` and `zelkova dev` read it as each other setting, from `zelkova.config.ts` or from `ZELKOVA__CONSOLE__ROOT`.
+- The directory must hold `index.html`. Otherwise startup stops at step 1, and `zelkova check` and `zelkova config` report the problem.
+- `console.enabled: false` serves no console. The API stays.
+- The `consoleRoot` option of `Zelkova.create` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
+
+The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too.
+
+The server reserves these paths and each path under them. A console puts no file and no page there. The console owns each other path.
+
+| Path | Served from |
+| --- | --- |
+| `/v1` | Milestone 1 |
+| `/auth` | Milestone 1 |
+| `/healthz`, `/readyz` | Milestone 1 |
+| `/oauth2`, `/jwks`, `/.well-known` | Milestone 3 |
+| `/mcp` | Milestone 3 |
+
+The server serves a custom console on the origin of `server.publicUrl`. So the console uses the session cookie, as the built-in console does, and needs no token and no CORS. A console on a different origin needs the bearer tokens of milestone 3 or CORS for `server.allowedOrigins`.
+
+**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth`, `/oauth2` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
+
+| Page | Who sends the person there | Values | Calls of the page | After a success |
+| --- | --- | --- | --- | --- |
+| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in | `POST /auth/sign-in/email` with `{ "email", "password" }`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | Opens `return` if it is a safe console path, else `/` |
+| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length | Opens `/` |
+| `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
+| `/consent` (milestone 3) | Better Auth's `mcp()` at `/oauth2/authorize`, for a signed-in person | Query values that identify the client and the request. Milestone 3 fixes their names | The permission checklist from `GET /v1/me`. The decision goes to `/oauth2/*` | Follows the redirect that `/oauth2` returns |
+
+These rules apply to each page of a console:
+
+- The page reads the session with `GET /v1/me`. A `401` opens `/sign-in`, with the current path as `return`.
+- The page ignores a `return` value that is not a console path. Such a value does not start with exactly one `/`, holds a backslash or a control character, or points under a reserved path, `/sign-in` or `/invite`. The page then opens `/`. This rule stops an open redirect.
+- Sign-out is `POST /auth/sign-out` with `{}`.
+- An `/auth` error has the body `{ "code", "message" }`. A `/v1` error has the body of the core contracts, `{ "error": { "code", "message", "details", "requestId" } }`.
+
+In milestone 1, `/auth` serves only `POST /auth/sign-in/email`, `POST /auth/sign-out`, `GET /auth/get-session`, and `GET` and `POST /auth/invite/<token>`. Each other `/auth` path answers `404`. A later milestone adds the paths of passkeys, two-factor and `/enroll` when it builds them, and this table then states them.
 
 ### 3. Data
 
@@ -2953,7 +3010,8 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 | Setting | Type | Default |
 | --- | --- | --- |
-| `console.enabled` | boolean | `true` |
+| `console.enabled` | boolean; `false` serves no console | `true` |
+| `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
 | `console.title` | string shown in the header | `Zelkova` |
 | `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
 

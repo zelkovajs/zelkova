@@ -65,6 +65,8 @@ The testing module can give the values of layer 2 directly. The application then
 
 The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
 
+The configuration can name the directory of a custom console, relative to the project root. If that directory holds no start page, startup stops at the first step. The [console](../console/README.md) paper states the choice of the console directory.
+
 Most settings hold a text, a number, a boolean or a list of texts. The console links are a list of objects. So their environment variable holds a JSON array, and the validation then checks each object.
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
