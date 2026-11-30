@@ -473,4 +473,37 @@ describe('console in the browser', () => {
     await page.getByText('The email or the password is not correct.').waitFor();
     expect(new URL(page.url()).pathname).toBe('/sign-in');
   }, BROWSER_TIMEOUT_MS);
+
+  it('logs: an owner with zelkova:logs sees the Logs page and filters it, and a member does not see it', async () => {
+    // The largest log IDs, so these entries come first. The other tests write more entries.
+    const adminEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZB';
+    const requestEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZA';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, account_id, outcome, meta) values ($1, now(), 'admin', $2, 'ok', $3), ($4, now(), 'request', $2, 'ok', null)`,
+      [adminEntry, instance.alice.id, JSON.stringify({ action: 'keys.rewrap' }), requestEntry],
+    );
+
+    const { page, problems } = await signedIn(instance.alice);
+    const items = await navLinks(page).allTextContents();
+    expect(items[items.length - 1]).toBe('Logs');
+    await navLinks(page).getByText('Logs').click();
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
+    await adminRow.waitFor();
+    await adminRow.getByText('Show').click();
+    expect(await adminRow.getByLabel(`Details of ${adminEntry}`).textContent()).toContain('keys.rewrap');
+
+    await page.getByLabel('Kind').selectOption('request');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await page.locator(`[data-log-id="${requestEntry}"]`).waitFor();
+    await expect.poll(() => adminRow.count()).toBe(0);
+    expect(new Set(await page.locator('[data-log-id] td:nth-child(2)').allTextContents())).toEqual(new Set(['request']));
+    expect(problems).toEqual([]);
+
+    const member = await signedIn(instance.bob);
+    expect(await navLinks(member.page).allTextContents()).not.toContain('Logs');
+    await member.page.goto('/admin/logs');
+    await member.page.getByText('This needs a permission that you do not have: zelkova:logs.').waitFor();
+    expect(member.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
 });

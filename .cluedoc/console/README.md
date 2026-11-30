@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail"]
+        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone. The inbox, the answer forms, the cancel action, the steps and logs of a run, the account page and the administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the Logs page. The inbox, the answer forms, the cancel action, the steps and logs of a run, the account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -53,6 +53,7 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
 - [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, and keeps the session.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
+- [Logger](../logger/README.md) — gives the log entries of the Logs page, and decides who sees their data.
 
 ## Description
 
@@ -67,8 +68,20 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30&status=<status>` |
+| `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+
+### The Logs page
+
+The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
+
+```
+ Zelkova | Home  Workflows  Runs  <links>  Logs |  Alice  [Sign out]
+                                           '-- only with zelkova:logs
+```
+
+The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts.
 
 ### Links of the application in the header
 

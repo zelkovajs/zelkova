@@ -4,6 +4,9 @@ export { LOG_KINDS, META_MAX_KEYS, META_MAX_STRING, cutData, prepareEntry } from
 export type { NewLogEntry, PrepareContext, PreparedEntry } from './entry.js';
 export { LOGGER_MODULE, deleteExpiredRunEntries, loggerContribution, loggerMigrations, loggerRetention } from './migrations.js';
 export type { LogRunExpiryTable, LogsTable } from './migrations.js';
+export { LOGS_PERMISSION, LOG_QUERY_LIMIT_DEFAULT, LOG_QUERY_LIMIT_MAX, RUNS_ALL_PERMISSION, queryLogs } from './query.js';
+export type { LogFilter, LogReader, QueryContext } from './query.js';
+export type { LogPage, LogView } from '../contracts/index.js';
 export { currentLogScope, withLogScope } from './scope.js';
 export type { LogScope } from './scope.js';
 export { LOG_SETTING_DEFAULTS, resolveLogSettings } from './settings.js';

@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { NAME_PATTERN, ZelkovaError } from '../contracts/index.js';
-import type { Caller, Clock, InternalRequest, RequestId, RunId } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, InternalRequest, LogKind, RequestId, RunId } from '../contracts/index.js';
+import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
 
@@ -81,6 +82,21 @@ const listRunsQuery = z.object({
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
+/** `kind` comes as one value, as values with commas between them, or as a repeated parameter. */
+const logKinds = z
+  .union([z.string(), z.array(z.string())])
+  .transform((value) => (Array.isArray(value) ? value : [value]).flatMap((item) => item.split(',')).filter((item) => item !== ''))
+  .pipe(z.array(z.enum(LOG_KINDS)).min(1).max(LOG_KINDS.length));
+const isoTime = z.string().min(1).max(64).refine((value) => !Number.isNaN(new Date(value).getTime()), 'Not a valid ISO 8601 time.');
+const listLogsQuery = z.object({
+  kind: logKinds.optional(),
+  account: z.string().min(1).max(128).optional(),
+  run: z.string().min(1).max(128).optional(),
+  since: isoTime.optional(),
+  until: isoTime.optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
 const secretParams = z.object({ name: z.string().min(1).max(256) });
 // The API refuses the kind 'internal'. Modules create those secrets for their own use.
 const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
@@ -88,7 +104,7 @@ const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), 
 /** Registers the `/v1` routes of milestone 1. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, store } = modules;
+  const { identity, access, router, runs, logger, store } = modules;
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
@@ -168,6 +184,21 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       access: await access.explain(caller),
       console: { links: options.consoleLinks },
     };
+  });
+
+  route('GET', '/admin/logs', async ({ request, caller }) => {
+    // The endpoint needs a session. The logger's query applies the other read rules.
+    requireSession(caller);
+    const query = parse(listLogsQuery, request.query, 'query');
+    return logger.query(caller, {
+      ...(query.kind !== undefined ? { kind: query.kind as LogKind[] } : {}),
+      ...(query.account !== undefined ? { accountId: query.account as AccountId } : {}),
+      ...(query.run !== undefined ? { runId: query.run as RunId } : {}),
+      ...(query.since !== undefined ? { since: query.since } : {}),
+      ...(query.until !== undefined ? { until: query.until } : {}),
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
+    });
   });
 
   const secretsAdmin = async (caller: Caller): Promise<void> => {

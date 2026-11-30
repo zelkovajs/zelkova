@@ -2,22 +2,21 @@ import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
 import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Clock, IdGenerator, LogEntry, Metrics, OutputLine, RunId, Timer, Timestamp } from '../contracts/index.js';
+import type { Caller, Clock, IdGenerator, LogEntry, LogPage, Metrics, OutputLine, RunId, Timer, Timestamp } from '../contracts/index.js';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 
 import { prepareEntry } from './entry.js';
 import type { NewLogEntry, PreparedEntry } from './entry.js';
 import { loggerContribution } from './migrations.js';
 import type { LogsTable } from './migrations.js';
+import { queryLogs } from './query.js';
+import type { LogFilter, LogReader } from './query.js';
 import { currentLogScope } from './scope.js';
 import type { LogScope } from './scope.js';
 import { resolveLogSettings } from './settings.js';
 import type { LogSettingsInput } from './settings.js';
 
-/**
- * The logger of SPECS.md, section "Logger". `query` belongs to a later milestone, so
- * this version does not have it.
- */
+/** The logger of SPECS.md, section "Logger". */
 export interface Logger {
   /** Best effort. Never throws and never waits for the database. Refuses kind 'admin'. */
   write(entry: NewLogEntry): void;
@@ -28,6 +27,17 @@ export interface Logger {
    * A second call for the same run replaces the time.
    */
   expireRun(tx: Transaction, runId: RunId, purgeAfter: Timestamp): Promise<void>;
+  /**
+   * Run logs for the starter or an administrator; all logs for zelkova:logs in a session.
+   * @throws {ZelkovaError} `internal` before `attachReader`.
+   */
+  query(actor: Caller, filter: LogFilter): Promise<LogPage>;
+  /**
+   * Gives the query access management and the starters of the runs. The logger starts
+   * before those modules, so the application calls this method after it starts them.
+   * The spec does not name this method, so it is an addition.
+   */
+  attachReader(reader: LogReader): void;
   /** Writes everything buffered; used at shutdown and in tests. */
   flush(): Promise<void>;
   health(): LoggerHealth;
@@ -151,6 +161,7 @@ export function createLogger(options: LoggerOptions): RunningLogger {
   let linesLostSinceWarning = 0;
   let lastLineWarningAt = Number.NEGATIVE_INFINITY;
   let lastWriteError: LoggerWriteError | null = null;
+  let reader: LogReader | null = null;
 
   // Each batch insert and each check of the pending lines runs alone, in order.
   let chain: Promise<unknown> = Promise.resolve();
@@ -399,6 +410,15 @@ export function createLogger(options: LoggerOptions): RunningLogger {
         .values({ run_id: runId, purge_after: at })
         .onConflict((conflict) => conflict.column('run_id').doUpdateSet({ purge_after: at }))
         .execute();
+    },
+
+    async query(actor, filter) {
+      if (reader === null) throw new ZelkovaError('internal', 'The logger has no reader. Call attachReader first.');
+      return queryLogs({ db, crypto, reader }, actor, filter);
+    },
+
+    attachReader(next) {
+      reader = next;
     },
 
     async flush() {

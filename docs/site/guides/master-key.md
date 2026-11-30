@@ -169,8 +169,21 @@ The entry holds no key material. It holds these values:
 | `meta.oldMasterKeyProvider` and `meta.oldMasterKeyRef` | the provider and the fingerprint of the old key |
 | `meta.newMasterKeyProvider` and `meta.newMasterKeyRef` | the provider and the fingerprint of the new key |
 
-The console of this version does not show the admin log. Read the entries in the
-database of the instance:
+An account with the permission `zelkova:logs` can read the entries. An owner and an
+administrator have it. Use one of these ways:
+
+- In the console, open **Logs**. Set **Kind** to `admin`, and click **Apply**. Click
+  **Show** on an entry to see its `meta`.
+- Send `GET /v1/admin/logs?kind=admin` with the session cookie of the console. The
+  response holds `items`, newest first, and `next` for the next page.
+
+```sh
+curl -s --cookie "<the session cookie>" "https://zelkova.example.com/v1/admin/logs?kind=admin"
+```
+
+The [console](../concepts/console.md#logs) page lists each filter of the Logs page.
+
+You can also read the entries in the database of the instance:
 
 ```sh
 psql "$ZELKOVA_DATABASE_URL" -c "select at, account_id, meta from logs where meta->>'action' = 'keys.rewrap' order by at"

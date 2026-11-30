@@ -21,6 +21,7 @@ flowchart TB
     access["Access management"]
     runtime["Router and run service"]
     store["System store"]
+    logger["Logger"]
 
     client --> hooks
     hooks --> api
@@ -32,6 +33,7 @@ flowchart TB
     api -->|"permission scope"| access
     api --> runtime
     api -->|"secrets"| store
+    api -->|"log query"| logger
     health --> store
 ```
 
@@ -43,7 +45,7 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
 
 ## Related Work
 
@@ -53,6 +55,7 @@ The first milestone serves the run endpoints, the account endpoint, the secret e
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
+- [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs`, and applies the read rules.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 
 ## Description
@@ -97,8 +100,11 @@ sequenceDiagram
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
+| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
 
 The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
+
+The log endpoint needs a session. The [logger](../logger/README.md) applies the other read rules: a filter with a run goes to its starter and to administrators, and each other filter needs `zelkova:logs`. `kind` takes one kind, kinds with commas between them, or a repeated parameter.
 
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
 

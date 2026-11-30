@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -79,4 +79,25 @@ export function runQuery(id: string) {
     queryKey: ['run', id],
     queryFn: ({ signal }) => api.request<RunView>(runPath(id), { signal }),
   });
+}
+
+/** The filters of the Logs page. An empty value is no filter. `since` and `until` are ISO 8601 times. */
+export interface LogFilters {
+  kind?: LogKind;
+  account?: string;
+  run?: string;
+  since?: string;
+  until?: string;
+}
+
+/** The path of `GET /v1/admin/logs` with the filters, the page size and the cursor. */
+export function logsPath(filters: LogFilters, limit: number, cursor?: string): string {
+  const query = new URLSearchParams();
+  for (const name of ['kind', 'account', 'run', 'since', 'until'] as const) {
+    const value = filters[name];
+    if (value !== undefined && value !== '') query.set(name, value);
+  }
+  query.set('limit', String(limit));
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/logs?${query.toString()}`;
 }

@@ -1,5 +1,5 @@
 import { ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
-import type { Caller, Clock, RunId } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, RunId } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { SystemStore } from '../store/index.js';
 
@@ -181,4 +181,15 @@ function decodeCursor(cursor: string): string {
   const id = typeof cursor === 'string' ? Buffer.from(cursor, 'base64url').toString('utf8') : '';
   if (!hasIdPrefix(id, 'run')) throw new ZelkovaError('invalid_input', 'The cursor is not valid.', { field: 'cursor' });
   return id;
+}
+
+/**
+ * The account that started each run. A run that does not exist has no item in the map.
+ * The logger's query reads the starters through this function, because the logger does
+ * not read the `runs` table.
+ */
+export async function runStarters(store: Pick<SystemStore, 'db'>, ids: readonly RunId[]): Promise<ReadonlyMap<string, AccountId>> {
+  if (ids.length === 0) return new Map();
+  const rows = await store.db.selectFrom('runs').select(['id', 'caller_account_id']).where('id', 'in', [...ids]).execute();
+  return new Map(rows.map((row) => [row.id, row.caller_account_id as AccountId]));
 }

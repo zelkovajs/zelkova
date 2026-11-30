@@ -6,7 +6,8 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
-import type { Caller, Clock, HttpRequestRecord, RunId } from '../../src/contracts/index.js';
+import type { Caller, Clock, HttpRequestRecord, LogPage, RunId } from '../../src/contracts/index.js';
+import type { NewLogEntry } from '../../src/logger/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import type { Router } from '../../src/runtime/index.js';
 
@@ -649,6 +650,101 @@ describe('the secrets endpoints', () => {
     const remove = await send(h, '/v1/admin/secrets/identity.auth-secret', { method: 'DELETE', cookie });
     expect(remove.statusCode).toBe(403);
   });
+});
+
+describe('GET /v1/admin/logs', () => {
+  /** Writes entries for this test only. Each one commits at once, so the query sees it. */
+  async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<string> {
+    const since = new Date().toISOString();
+    for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
+    return since;
+  }
+
+  it('returns the entries with each filter, newest first, and pages with next', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const run = await startRun(h);
+    const since = await entries(h, [
+      { kind: 'admin', accountId: h.alice.id, outcome: 'ok', meta: { action: 'keys.rewrap' } },
+      { kind: 'step', runId: run, accountId: h.alice.id, name: 'draft', outcome: 'ok', data: { draft: 'text' } },
+      { kind: 'request', accountId: h.bob.id, outcome: 'ok' },
+    ]);
+    const read = async (query: string) => {
+      const response = await send(h, `/v1/admin/logs?since=${encodeURIComponent(since)}&${query}`, { cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LogPage>();
+    };
+
+    expect((await read('kind=admin')).items).toEqual([
+      expect.objectContaining({ kind: 'admin', accountId: h.alice.id, meta: { action: 'keys.rewrap' } }),
+    ]);
+    // `kind` takes values with commas between them, or a repeated parameter.
+    expect((await read('kind=admin,request')).items.map((item) => item.kind)).toEqual(['request', 'admin']);
+    expect((await read('kind=admin&kind=request')).items.map((item) => item.kind)).toEqual(['request', 'admin']);
+    expect((await read(`account=${h.bob.id}&kind=request`)).items.map((item) => item.accountId)).toEqual([h.bob.id]);
+    const ofRun = await read(`run=${run}&kind=step`);
+    expect(ofRun.items).toEqual([expect.objectContaining({ runId: run, name: 'draft', data: { draft: 'text' } })]);
+    expect((await read(`until=${encodeURIComponent(since)}`)).items).toEqual([]);
+
+    const first = await read('kind=admin,step,request&limit=2');
+    expect(first.items).toHaveLength(2);
+    expect(first.next).toEqual(expect.any(String));
+    const second = await read(`kind=admin,step,request&limit=2&cursor=${first.next!}`);
+    expect(second.items.map((item) => item.kind)).toEqual(['admin']);
+    expect(second.next).toBeUndefined();
+  });
+
+  it('refuses a member without zelkova:logs, and records the denial as an access.denied entry', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/logs', { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:logs'] } } });
+
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id })]);
+  });
+
+  it('gives the starter the logs of the run, and not_found for a run of a different account', async () => {
+    const h = await open();
+    const own = await startRun(h, h.bob.cookie);
+    const other = await startRun(h);
+    await entries(h, [{ kind: 'step', runId: own, outcome: 'ok', data: { mine: true } }]);
+
+    const mine = await send(h, `/v1/admin/logs?run=${own}&kind=step`, { cookie: h.bob.cookie });
+    expect(mine.statusCode).toBe(200);
+    expect(mine.json<LogPage>().items).toEqual([expect.objectContaining({ runId: own, data: { mine: true } })]);
+
+    const theirs = await send(h, `/v1/admin/logs?run=${other}`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(theirs.json()).toMatchObject({ error: { code: 'not_found', runId: other } });
+  });
+
+  it('refuses a caller without a session with details.reason session_required', async () => {
+    const h = await open();
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const response = await send(h, '/v1/admin/logs', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+
+  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc'])(
+    'answers 400 invalid_input for %s',
+    async (query) => {
+      const h = await open();
+      const response = await send(h, `/v1/admin/logs?${query}`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    },
+  );
 });
 
 describe('the /auth mount', () => {
