@@ -77,7 +77,7 @@ The top-level features of the core:
 - [Web server](./web-server/README.md) — the HTTP API, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
-- [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock.
+- [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
 
 ## Description
 

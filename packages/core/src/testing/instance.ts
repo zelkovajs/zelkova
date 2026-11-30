@@ -1,0 +1,105 @@
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
+
+import { migrateApplication, moduleContributions } from '../index.js';
+import type { ExecutorDeps, StartedApplication } from '../index.js';
+import { memoryExecutor } from '../runtime/index.js';
+import { envMasterKeyProvider } from '../store/index.js';
+
+import { newPglite, pgliteConnection } from './pglite.js';
+import { createApp } from './testing-module.js';
+
+export interface TestInstanceOptions {
+  /** The project root. The instance reads `zelkova.config.ts` there, if the file exists. The default is the current directory. */
+  cwd?: string;
+  /**
+   * The environment of the instance, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`.
+   * The default is no variable: the instance does not read `process.env`. The
+   * instance sets `ZELKOVA__SERVER__PUBLIC_URL` and `ZELKOVA__SERVER__PORT` itself.
+   */
+  env?: Record<string, string>;
+  /**
+   * The directory of the console files, for example the output of `vite build`. `null`
+   * serves no console. Without this option, the settings `console.enabled` and
+   * `console.root` decide, as on a deployed instance.
+   */
+  consoleRoot?: string | null;
+}
+
+export interface TestInstance {
+  /** The public URL, for example `http://localhost:41234`. A browser opens the console here. */
+  readonly url: string;
+  /** The started application. `app.modules()` gives the modules, for example `identity` to invite an owner. */
+  readonly app: StartedApplication;
+  /** Stops the application, which abandons each unfinished run, and closes the database. */
+  close(): Promise<void>;
+}
+
+/**
+ * Starts the application module on a free local port, with a new embedded PostgreSQL
+ * and every migration. The web server serves the console and the HTTP API. The runs
+ * execute in the background on the in-memory engine of decision 0001, with the system
+ * clock. So a browser test of a console can use the instance as a deployed one.
+ */
+export async function startTestInstance(appModule: object, options: TestInstanceOptions = {}): Promise<TestInstance> {
+  const port = await freePort();
+  const url = `http://localhost:${port}`;
+  const env = { ...options.env, ZELKOVA__SERVER__PUBLIC_URL: url, ZELKOVA__SERVER__PORT: String(port) };
+  const pg = await newPglite();
+  const connection = pgliteConnection(pg);
+  const masterKeyProvider = envMasterKeyProvider(randomBytes(32));
+  let app: StartedApplication | undefined;
+  try {
+    app = await createApp(appModule, {
+      cwd: options.cwd ?? process.cwd(),
+      env,
+      connection,
+      masterKeyProvider,
+      executor: (deps: ExecutorDeps) => memoryExecutor({ instantiate: deps.instantiate, tools: deps.tools, out: deps.out }).factory,
+      ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
+      host: '127.0.0.1',
+      handleSignals: false,
+      out: () => {},
+    });
+    await migrateApplication({
+      config: app.config,
+      access: { connection, masterKeyProvider, databaseUrl: null },
+      contributions: moduleContributions({ databaseUrl: null }),
+      env: {},
+      out: () => {},
+    });
+    await app.start();
+  } catch (error) {
+    await app?.stop();
+    await pg.close();
+    throw error;
+  }
+  const started = app;
+  let closed = false;
+  return {
+    url,
+    app: started,
+    async close() {
+      if (closed) return;
+      closed = true;
+      try {
+        await started.stop();
+      } finally {
+        await pg.close();
+      }
+    },
+  };
+}
+
+/** A free TCP port on the loopback address. */
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}

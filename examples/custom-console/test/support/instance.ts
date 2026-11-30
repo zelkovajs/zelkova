@@ -1,20 +1,11 @@
-import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PGlite } from '@electric-sql/pglite';
-import { Zelkova, loadConfig, migrateApplication, moduleContributions } from '@zelkovajs/core';
-import type { ExecutorDeps, StartedApplication } from '@zelkovajs/core';
-import { envMasterKeyProvider } from '@zelkovajs/core/internal';
-import { pgliteConnection } from '@zelkovajs/core/testing';
+import { startTestInstance } from '@zelkovajs/core/testing';
 import { build } from 'vite';
-
-// The in-memory engine of decision 0001 is not a public export. The core tests import
-// it by a relative path, and this test does the same.
-import { memoryExecutor } from '../../../../packages/core/src/runtime/index.js';
 
 import { AppModule } from '../../src/app.module.js';
 
@@ -64,59 +55,36 @@ export interface Instance {
 }
 
 /**
- * Starts the application of the example on an embedded PostgreSQL, with the runs on
- * the in-memory engine. The setting `console.root` names the directory of the built
- * console, as `zelkova.config.ts` does in a real project. `extraEnv` adds more
- * `ZELKOVA__` variables, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`.
+ * Starts the application of the example with `startTestInstance`. The instance serves
+ * the built console from `consoleDir`, in place of the setting `console.root`.
+ * `extraEnv` adds more `ZELKOVA__` variables, for example
+ * `ZELKOVA__SERVER__ALLOWED_ORIGINS`.
  */
 export async function startInstance(consoleDir: string, extraEnv: Record<string, string> = {}): Promise<Instance> {
-  const port = await freePort();
-  const url = `http://localhost:${port}`;
-  const env = {
-    ZELKOVA__SERVER__PUBLIC_URL: url,
-    ZELKOVA__SERVER__PORT: String(port),
-    ZELKOVA__CONSOLE__ROOT: consoleDir,
-    ...extraEnv,
-  };
-  const pg = await PGlite.create();
-  const connection = pgliteConnection(pg);
-  const masterKeyProvider = envMasterKeyProvider(randomBytes(32));
-  let app: StartedApplication | undefined;
+  // #region start-test-instance
+  const instance = await startTestInstance(AppModule, {
+    cwd: projectDir,
+    consoleRoot: consoleDir,
+    env: extraEnv,
+  });
+  // #endregion start-test-instance
   try {
-    await migrateApplication({
-      config: await loadConfig({ cwd: projectDir, env }),
-      access: { connection, masterKeyProvider, databaseUrl: null },
-      contributions: moduleContributions({ databaseUrl: null }),
-      env: {},
-      out: () => {},
-    });
-    app = await Zelkova.create(AppModule, {
-      cwd: projectDir,
-      env,
-      connection,
-      masterKeyProvider,
-      executor: (deps: ExecutorDeps) => memoryExecutor({ instantiate: deps.instantiate, tools: deps.tools, out: () => {} }).factory,
-      host: '127.0.0.1',
-      handleSignals: false,
-      out: () => {},
-    });
-    await app.start();
-
+    // #region invite-owner
     const email = 'ada@example.com';
-    const { inviteUrl } = await app.modules()!.identity.createOwner({ email, displayName: 'Ada', appRoles: ['greeter'] });
-    const started = app;
+    const { inviteUrl } = await instance.app.modules()!.identity.createOwner({
+      email,
+      displayName: 'Ada',
+      appRoles: ['greeter'],
+    });
+    // #endregion invite-owner
     return {
-      url,
+      url: instance.url,
       email,
       inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1),
-      async close() {
-        await started.stop();
-        await pg.close();
-      },
+      close: () => instance.close(),
     };
   } catch (error) {
-    await app?.stop();
-    await pg.close();
+    await instance.close();
     throw error;
   }
 }

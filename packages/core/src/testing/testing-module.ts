@@ -493,8 +493,8 @@ function stallError(runIds: readonly RunId[], activeSteps: ReadonlyMap<RunId, Re
 /** A database that the role check never opens: `Zelkova.create` only reads the options. */
 class PGliteStub {}
 
-/** `Zelkova.create`, with the hint for Vitest when decorator metadata is missing. */
-async function createApp(appModule: object, options: Parameters<typeof Zelkova.create>[1]): Promise<StartedApplication> {
+/** `Zelkova.create`, with the hint for Vitest when decorator metadata is missing. `index.ts` does not export it. */
+export async function createApp(appModule: object, options: Parameters<typeof Zelkova.create>[1]): Promise<StartedApplication> {
   try {
     return await Zelkova.create(appModule, options);
   } catch (error) {

@@ -14,6 +14,7 @@ import type { Instance } from './support/instance.js';
 
 const BROWSER_TIMEOUT_MS = 120_000;
 
+// #region lifecycle
 let consoleDir: string | undefined;
 let instance: Instance | undefined;
 let browser: Browser | undefined;
@@ -29,6 +30,7 @@ afterAll(async () => {
   await instance?.close();
   if (consoleDir !== undefined) await rm(consoleDir, { recursive: true, force: true });
 }, BROWSER_TIMEOUT_MS);
+// #endregion lifecycle
 
 /** A new page without cookies. It collects each page error and each refused resource of the policy. */
 async function newPage(): Promise<{ page: Page; problems: string[] }> {

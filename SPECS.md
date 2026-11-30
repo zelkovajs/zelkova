@@ -2930,7 +2930,7 @@ The `instances` rows also carry each instance's logger health, so the System pag
 - The setting `console.root` names the directory of the files. A relative path starts at the project root. `zelkova start` and `zelkova dev` read it as each other setting, from `zelkova.config.ts` or from `ZELKOVA__CONSOLE__ROOT`.
 - The directory must hold `index.html`. Otherwise startup stops at step 1, and `zelkova check` and `zelkova config` report the problem.
 - `console.enabled: false` serves no console. The API stays.
-- The `consoleRoot` option of `Zelkova.create` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
+- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
 
 The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too. The setting `console.csp` can add sources to the policy, and part 6 states the rule.
 
@@ -3280,6 +3280,19 @@ export interface TestingModule {
   close(): Promise<void>;
 }
 
+export interface TestInstanceOptions {
+  cwd?: string;                         // the project root; the default is the current directory
+  env?: Record<string, string>;         // the ZELKOVA__ variables; process.env has no effect
+  consoleRoot?: string | null;          // the console files; null serves no console
+}
+export interface TestInstance {
+  readonly url: string;                 // the public URL, for example http://localhost:41234
+  readonly app: StartedApplication;     // app.modules() gives the modules, for example identity
+  close(): Promise<void>;
+}
+/** Starts the application module on a free local port, for a test through HTTP. */
+export function startTestInstance(appModule: Constructor, options?: TestInstanceOptions): Promise<TestInstance>;
+
 export interface TestRun {
   readonly id: RunId;
   readonly status: RunStatus;           // always current
@@ -3336,6 +3349,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Models.** `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
 
+**A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
+
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
@@ -3377,6 +3392,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 | 8 | `ZELKOVA_TEST_LLM=replay` and a changed prompt | The test runs | It fails, naming the step, without calling a model |
 | 9 | Two testing modules in one test file, used in parallel | It runs | Each has its own database and clock, and neither sees the other's runs |
 | 10 | A step that waits on a promise that never resolves, and the default `stallTimeout` | `start` | `start` fails with `internal` after about 2 seconds, and the message names the run and the step |
+| 11 | `startTestInstance` with a `consoleRoot` that holds `index.html` | A browser opens `url` | The web server serves the console and the API, and the test imports nothing outside the public entry points |
 
 ## Adapter kit
 

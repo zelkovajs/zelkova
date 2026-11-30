@@ -8,3 +8,5 @@ export { scriptedLlm } from './scripted.js';
 export type { ScriptedTurn } from './scripted.js';
 export { DEFAULT_STALL_TIMEOUT, VITEST_METADATA_HINT, createTestingModule } from './testing-module.js';
 export type { TestCaller, TestRun, TestingModule, TestingOptions } from './testing-module.js';
+export { startTestInstance } from './instance.js';
+export type { TestInstance, TestInstanceOptions } from './instance.js';
