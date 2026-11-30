@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { ColumnType } from 'kysely';
 
 import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
+import type { RunStatus } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of the runtime in `schema_migrations`. */
@@ -11,7 +12,8 @@ export const RUNTIME_MODULE = 'runtime';
 /** The stored secret that is the HMAC key of `runs.idempotency_hash`. */
 export const IDEMPOTENCY_SECRET = 'runtime.idempotency-key';
 
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+// The core contracts own the type, because the `/v1` API returns it.
+export type { RunStatus };
 
 /** Each run status, in the order of the check constraint on `runs.status`. */
 export const RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'];

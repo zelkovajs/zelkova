@@ -1,5 +1,5 @@
 import { ApiError, FINISHED, request, safeReturnPath } from './api.js';
-import type { Invitation, Me, RunView, StartableWorkflow } from './api.js';
+import type { Invitation, Me, RunView, StartableWorkflow, StartableWorkflowList } from './api.js';
 
 // The example console has four pages: `/sign-in`, `/invite/<token>`, `/` and
 // `/runs/<id>`. The web server sends `index.html` for each path that it does not
@@ -109,7 +109,7 @@ async function invitePage(token: string): Promise<void> {
 /** Home: the signed-in person, and a form to start each workflow that the person can start. */
 async function homePage(): Promise<void> {
   const me = await request<Me>('/v1/me');
-  const { items } = await request<{ items: StartableWorkflow[] }>('/v1/workflows');
+  const { items } = await request<StartableWorkflowList>('/v1/workflows');
   const signOut = h('button', { type: 'button' }, 'Sign out');
   signOut.addEventListener('click', () => {
     void request('/auth/sign-out', { method: 'POST', body: {} }).then(() => go('/sign-in'));

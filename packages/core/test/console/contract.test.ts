@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { LogPage as ContractLogPage } from '../../src/contracts/index.js';
+import type { LogPage as ContractLogPage, Me as ContractMe, RunPage as ContractRunPage } from '../../src/contracts/index.js';
 import { LOGS_PERMISSION as LOGGER_LOGS_PERMISSION, LOG_KINDS as LOGGER_LOG_KINDS } from '../../src/logger/index.js';
 import { FINISHED_STATUSES as RUNTIME_FINISHED, RUN_STATUSES as RUNTIME_STATUSES } from '../../src/runtime/index.js';
 import type { RunView as RuntimeRunView, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
@@ -8,7 +8,7 @@ import { REQUEST_ID_HEADER as SERVER_REQUEST_ID_HEADER } from '../../src/server/
 import type { ConsoleLink as ServerConsoleLink } from '../../src/server/index.js';
 
 import { FINISHED_STATUSES, LOGS_PERMISSION, LOG_KINDS, REQUEST_ID_HEADER, RUN_STATUSES } from '../../console/src/app/api.js';
-import type { ConsoleLink, LogPage, RunView, StartableWorkflow } from '../../console/src/app/api.js';
+import type { ConsoleLink, LogPage, Me, RunPage, RunView, StartableWorkflow } from '../../console/src/app/api.js';
 
 // The console reaches Zelkova only through the API, and its bundle cannot hold the
 // server modules. So it keeps its own copy of the API types. These checks fail when
@@ -19,6 +19,8 @@ const runView = (view: RuntimeRunView): RunView => view;
 const workflow = (item: RuntimeWorkflow): StartableWorkflow => ({ ...item, inputSchema: item.inputSchema as Record<string, unknown> });
 const consoleLink = (link: ServerConsoleLink): ConsoleLink => link;
 const logPage = (page: ContractLogPage): LogPage => page;
+const runPage = (page: ContractRunPage): RunPage => page;
+const me = (body: ContractMe): Me => body;
 
 describe('the API types of the console', () => {
   it('have the run statuses and the finished statuses of the runtime', () => {
@@ -27,6 +29,8 @@ describe('the API types of the console', () => {
     expect(typeof runView).toBe('function');
     expect(typeof workflow).toBe('function');
     expect(typeof consoleLink).toBe('function');
+    expect(typeof runPage).toBe('function');
+    expect(typeof me).toBe('function');
   });
 
   it('have the log kinds of the logger, its permission and the log page of the contracts', () => {

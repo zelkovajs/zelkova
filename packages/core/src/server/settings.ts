@@ -1,5 +1,5 @@
 import { ZelkovaError, positiveDuration } from '../contracts/index.js';
-import type { Duration } from '../contracts/index.js';
+import type { ConsoleLink, Duration } from '../contracts/index.js';
 
 /**
  * The settings of SPECS.md, section "Entry points", part "6. Configuration", that the
@@ -89,13 +89,8 @@ export function resolveServerSettings(input: ServerSettingsInput): ServerSetting
   };
 }
 
-/** One link of `console.links`: a link in the header of the console, after Runs. */
-export interface ConsoleLink {
-  /** The text of the link. */
-  label: string;
-  /** A path on the origin of the console, such as `/services/`, or an `https` URL. */
-  href: string;
-}
+// The core contracts own `ConsoleLink`, because `GET /v1/me` returns it. The web server exports it again.
+export type { ConsoleLink };
 
 /** The settings of SPECS.md, section "Console", part "6. Configuration", that the web server reads. */
 export interface ConsoleSettingsInput {

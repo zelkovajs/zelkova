@@ -19,6 +19,7 @@ flowchart LR
         errors["Error codes and rules"]
         log["Log entry"]
         output["Operational output line"]
+        views["API response types"]
     end
     store["System store"] --> contracts
     logger["Logger"] --> contracts
@@ -30,7 +31,7 @@ flowchart LR
 
 ## Abstract
 
-The core contracts are the shared vocabulary of Zelkova. They define the IDs, the caller, the internal request, the permissions, the error codes and the log entry. Each other part of the core uses these definitions, and the contracts use no other part.
+The core contracts are the shared vocabulary of Zelkova. They define the IDs, the caller, the internal request, the permissions, the error codes, the log entry and the response types of the API. Each other part of the core uses these definitions, and the contracts use no other part.
 
 ## Introduction
 
@@ -44,7 +45,8 @@ The contracts hold almost no behavior. They hold types, patterns and small helpe
 - [Logger](../logger/README.md) — writes the log entry that the contracts define.
 - [Access management](../access-management/README.md) — implements the permission check that the contracts define.
 - [Workflow runs](../workflow-runs/README.md) — reads the retry rule of each error code.
-- [Web server](../web-server/README.md) — reads the HTTP status of each error code.
+- [Web server](../web-server/README.md) — reads the HTTP status of each error code, and returns the response types.
+- [Console](../console/README.md) — reads the response types, in the built-in console and in a custom console.
 
 ## Description
 
@@ -123,6 +125,20 @@ An error has a message and optional details. The message can hold organization d
 ### The log entry
 
 A log entry has a kind, an outcome and optional IDs of the request, the run and the account. The kinds cover requests, run status changes, steps, tool calls, model calls, waits, access denials, administrative changes and conflicts. Safe metadata goes into a plain field. Organization data goes into a separate data field, and the logger encrypts it.
+
+### The response types of the API
+
+A console reads the body of each `/v1` route. A custom console cannot import the server code, so the contracts export the type of each body. The `@zelkovajs/core/contracts` entry point holds them.
+
+| Route | Type |
+| --- | --- |
+| GET /v1/me | `Me`: the account, how the request arrived, the permissions and the console links |
+| GET /v1/workflows | `StartableWorkflowList` |
+| POST /v1/workflows/{name}/runs, GET /v1/runs/{id} | `RunView` |
+| GET /v1/runs | `RunPage` |
+| GET /v1/runs/{id}/logs, GET /v1/admin/logs | `LogPage` |
+
+The contracts own these types. The runtime, identity, access management and the web server export them again under the same names. The compatibility rule of the public interfaces covers each type.
 
 ### The operational output line
 

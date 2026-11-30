@@ -83,7 +83,7 @@ The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:lo
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets "Not found or not yours." from the run itself.
 
-The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts.
+The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
 
 ### Links of the application in the header
 
@@ -215,7 +215,7 @@ A custom console can load assets from a CDN. The configuration then adds the sou
 
 The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
 
-The repository holds an example of a custom console. It has four pages and no framework: sign-in, the invitation page, a home page with a form for each workflow, and a run page. The run page waits on the long poll and shows the result as text. The setting of the console directory names its build output.
+The repository holds an example of a custom console. It has four pages and no framework: sign-in, the invitation page, a home page with a form for each workflow, and a run page. The run page waits on the long poll and shows the result as text. The setting of the console directory names its build output. The example imports the response types of the API from `@zelkovajs/core/contracts` with `import type`, so it keeps no copy, and its bundle takes no server code.
 
 ```
   example console             web server                 runtime

@@ -2,10 +2,24 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { NAME_PATTERN, ZelkovaError } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, InternalRequest, LogKind, RequestId, RunId } from '../contracts/index.js';
+import type {
+  AccountId,
+  Caller,
+  Clock,
+  InternalRequest,
+  LogKind,
+  LogPage,
+  Me,
+  RequestId,
+  RunId,
+  RunPage,
+  RunView,
+  StartableWorkflowList,
+} from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
+import type { SecretInfo } from '../store/index.js';
 
 import { authenticate, requireSession } from './authenticate.js';
 import type { ConsoleLink } from './settings.js';
@@ -33,7 +47,28 @@ export interface ApiOptions {
   draining: AbortSignal;
 }
 
-type Handler = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<unknown>;
+/**
+ * The response body of each `/v1` route, by its method and its path under `/v1`.
+ * The core contracts export each type that a console reads. A route handler must
+ * return the type of its key, so the typecheck fails when a route and its type differ.
+ */
+export interface ApiResponses {
+  'GET /workflows': StartableWorkflowList;
+  'POST /workflows/:name/runs': RunView;
+  'GET /runs': RunPage;
+  'GET /runs/:id': RunView;
+  'GET /runs/:id/logs': LogPage;
+  'GET /me': Me;
+  'GET /admin/logs': LogPage;
+  'GET /admin/secrets': { items: SecretInfo[] };
+  'PUT /admin/secrets/:name': null;
+  'DELETE /admin/secrets/:name': null;
+}
+
+type ApiRoute = keyof ApiResponses;
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+type Handler<R extends ApiRoute> = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<ApiResponses[R]>;
 
 /**
  * Parses one part of the request against its schema. Step 5 of "Handling a web request".
@@ -113,7 +148,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
   });
 
-  const route = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, handler: Handler): void => {
+  const route = <R extends ApiRoute>(key: R, handler: Handler<R>): void => {
+    const [method, url] = key.split(' ') as [Method, string];
     api.route({
       method,
       url,
@@ -126,9 +162,9 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   };
 
-  route('GET', '/workflows', async ({ caller }) => ({ items: await router.startable(caller) }));
+  route('GET /workflows', async ({ caller }) => ({ items: await router.startable(caller) }));
 
-  route('POST', '/workflows/:name/runs', async ({ request, reply, caller }) => {
+  route('POST /workflows/:name/runs', async ({ request, reply, caller }) => {
     const { name } = parse(workflowParams, request.params, 'path');
     const body = parse(startBody, request.body, 'body');
     const key = idempotencyKeyOf(request);
@@ -146,7 +182,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return run;
   });
 
-  route('GET', '/runs', async ({ request, caller }) => {
+  route('GET /runs', async ({ request, caller }) => {
     const query = parse(listRunsQuery, request.query, 'query');
     return runs.list(caller, {
       ...(query.workflow !== undefined ? { workflow: query.workflow } : {}),
@@ -159,7 +195,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   });
 
-  route('GET', '/runs/:id', async ({ request, caller }) => {
+  route('GET /runs/:id', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
     const { wait, status } = parse(getRunQuery, request.query, 'query');
     const runId = id as RunId;
@@ -179,7 +215,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
   });
 
-  route('GET', '/runs/:id/logs', async ({ request, caller }) => {
+  route('GET /runs/:id/logs', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
     const query = parse(listRunLogsQuery, request.query, 'query');
     // The logger's query applies the read rule of a run: the starter, or an administrator
@@ -191,7 +227,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   });
 
-  route('GET', '/me', async ({ caller }) => {
+  route('GET /me', async ({ caller }) => {
     return {
       account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
@@ -200,7 +236,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     };
   });
 
-  route('GET', '/admin/logs', async ({ request, caller }) => {
+  route('GET /admin/logs', async ({ request, caller }) => {
     // The endpoint needs a session. The logger's query applies the other read rules.
     requireSession(caller);
     const query = parse(listLogsQuery, request.query, 'query');
@@ -226,12 +262,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
   };
 
-  route('GET', '/admin/secrets', async ({ caller }) => {
+  route('GET /admin/secrets', async ({ caller }) => {
     await secretsAdmin(caller);
     return { items: await store.secrets.list() };
   });
 
-  route('PUT', '/admin/secrets/:name', async ({ request, reply, caller }) => {
+  route('PUT /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
     const body = parse(secretBody, request.body, 'body');
@@ -241,7 +277,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return null;
   });
 
-  route('DELETE', '/admin/secrets/:name', async ({ request, reply, caller }) => {
+  route('DELETE /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
     await refuseInternal(name);

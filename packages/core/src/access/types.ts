@@ -1,4 +1,4 @@
-import type { AccessCheck, AccountId, Caller, ErrorCode, Permission, Timestamp } from '../contracts/index.js';
+import type { AccessCheck, AccountId, Caller, ErrorCode, Explanation, Permission, Timestamp } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Access management", part
@@ -43,13 +43,8 @@ export interface ConnectionInfo {
   lastErrorAt: Timestamp | null;
 }
 
-export interface Explanation {
-  permissions: Permission[];
-  fromRoles: Record<string, Permission[]>;
-  narrowedByGrant: boolean;
-  sessionOnlyRemoved: Permission[];  // zelkova: permissions withheld because the caller has no session
-  ignoredRoles: string[];            // assigned roles the roles file no longer defines
-}
+// The core contracts own `Explanation`, because `GET /v1/me` returns it. Access management exports it again.
+export type { Explanation };
 
 /** Matches run_waits.answerable_by. */
 export type AnswerRule =

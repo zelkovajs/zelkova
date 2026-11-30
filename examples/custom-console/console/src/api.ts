@@ -1,41 +1,16 @@
 // #region types
-import type { AccountId, ErrorCode, Permission, RunId, Timestamp, Trigger } from '@zelkovajs/core/contracts';
+import type { Me, RunStatus, RunView, StartableWorkflow, StartableWorkflowList, Timestamp } from '@zelkovajs/core/contracts';
 
 // The client of the example console. It calls only `/auth` and `/v1` on its own
 // origin, with the session cookie that the browser keeps. It stores no token.
 // SPECS.md, section "Console", part 2, states the contract.
 
-/** The run statuses of `GET /v1/runs/<id>`. */
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+// `@zelkovajs/core/contracts` exports the response type of each `/v1` route. The
+// example imports them, so it keeps no copy. A type-only import adds no code to the bundle.
+export type { Me, RunStatus, RunView, StartableWorkflow, StartableWorkflowList };
 
 /** The statuses after which a run does not change. */
 export const FINISHED: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
-
-/** The body of `GET /v1/me`. The example reads only these fields. */
-export interface Me {
-  account: { id: AccountId; displayName: string; email: string | null };
-  access: { permissions: Permission[] };
-}
-
-/** One item of `GET /v1/workflows`: a workflow that the caller can start. */
-export interface StartableWorkflow {
-  name: string;
-  description: string;
-  version: number;
-  inputSchema: Record<string, unknown>;
-}
-
-/** The run view of `GET /v1/runs/<id>`. The example reads only these fields. */
-export interface RunView {
-  id: RunId;
-  workflow: string;
-  status: RunStatus;
-  trigger: Trigger;
-  createdAt: Timestamp;
-  finishedAt: Timestamp | null;
-  result?: unknown;
-  error?: { code: ErrorCode; message: string };
-}
 // #endregion types
 
 /** The body of `GET /auth/invite/<token>`. */
