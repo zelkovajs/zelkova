@@ -52,6 +52,15 @@ function instance(mode: 'migrate' | 'start', env: Record<string, string>, lines:
   return child;
 }
 
+/** Parses one line of standard output. DBOS also writes plain-text lines there, so a line that is not JSON gives `undefined`. */
+function parseLine(line: string): { runId?: string } | undefined {
+  try {
+    return JSON.parse(line) as { runId?: string };
+  } catch {
+    return undefined;
+  }
+}
+
 function exited(child: ChildProcess): Promise<number | null> {
   if (child.exitCode !== null) return Promise.resolve(child.exitCode);
   return new Promise((resolve) => child.once('exit', (code) => resolve(code)));
@@ -107,7 +116,7 @@ describe.skipIf(SERVER_URL === undefined)('recovery on a real PostgreSQL server'
       const a = instance('start', { ...base, ZELKOVA_INSTANCE_ID: 'instance-a', BLOCK_STEP_B: '1', RUN_ACCOUNT: alice }, linesA);
       const calls = async (): Promise<string[]> => (existsSync(callsFile) ? (await readFile(callsFile, 'utf8')).trim().split('\n') : []);
       await expect.poll(calls, { timeout: 60_000, interval: 200 }).toEqual(['a instance-a', 'b instance-a']);
-      const runId = linesA.map((line) => JSON.parse(line) as { runId?: string }).find((line) => line.runId !== undefined)?.runId;
+      const runId = linesA.map(parseLine).find((line) => line?.runId !== undefined)?.runId;
       expect(runId).toBeDefined();
 
       // SIGTERM stops instance A during step `b`. After runtime.shutdownGrace, A sets stopped_at.
