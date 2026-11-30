@@ -124,7 +124,7 @@ stateDiagram-v2
 
 ### The console files and the headers
 
-If the application gives a directory of console files, the server serves them. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
+The application gives the server a directory of console files, or no directory. The directory holds the built-in console, or a custom console that the configuration names. If the server gets a directory, it serves the files. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
 
 The server also checks the console links of the configuration when it starts. Each link needs a label. Its target must be a path on the origin of the console or an `https` URL. A path that starts with two slashes goes to a different host, so the server refuses it. The server also refuses a target with a space, a control character or a backslash. The links do not change the content security policy, because a link loads no script.
 

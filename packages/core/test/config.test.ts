@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { GIVEN_VALUES, StartupError, defineConfig, loadConfig } from '../src/index.js';
@@ -118,6 +121,23 @@ describe('configuration', () => {
     expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: '[{"label":"Services"}]' } }))).toEqual([
       expect.stringMatching(/^The setting console\.links\.0\.href is /),
     ]);
+  });
+
+  it('reads console.root relative to the project root, and refuses a directory without index.html', async () => {
+    const made = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, console: { root: 'web' } }) });
+    projects.push(made);
+    expect(await problems(loadConfig({ cwd: made.dir, env: {} }))).toEqual([
+      `The setting console.root names the directory ${join(made.dir, 'web')}, which holds no index.html.`,
+    ]);
+    // A disabled console needs no files.
+    expect((await loadConfig({ cwd: made.dir, env: { ZELKOVA__CONSOLE__ENABLED: 'false' } })).values.console.enabled).toBe(false);
+
+    await mkdir(join(made.dir, 'web'));
+    await writeFile(join(made.dir, 'web', 'index.html'), '<!doctype html>');
+    expect((await loadConfig({ cwd: made.dir, env: {} })).values.console.root).toBe('web');
+    const config = await loadConfig({ cwd: made.dir, env: { ZELKOVA__CONSOLE__ROOT: './web/' } });
+    expect(config.values.console.root).toBe('./web/');
+    expect(config.source('console.root')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__ROOT' });
   });
 
   it('reads the file that ZELKOVA_CONFIG names, and refuses a name with no file', async () => {

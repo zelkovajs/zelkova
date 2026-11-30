@@ -171,6 +171,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     shutdownGrace: optional(duration, 'The time that open connections get at shutdown before the server closes them.'),
   }),
   console: z.strictObject({
+    enabled: optional(z.boolean(), 'If it is `false`, the web server serves no console. The API stays.'),
+    root: optional(
+      z.string(),
+      'The directory of a custom console, relative to the project root. The directory must hold `index.html`. ' +
+        'Without this setting, the web server serves the built-in console.',
+    ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
       'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
@@ -268,6 +274,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.maxBodyBytes', 'number'],
   ['server.requestTimeout', 'string'],
   ['server.shutdownGrace', 'string'],
+  ['console.enabled', 'boolean'],
+  ['console.root', 'string'],
   ['console.links', 'object-list'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],

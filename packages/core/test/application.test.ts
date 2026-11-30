@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -216,6 +219,38 @@ describe('the application', () => {
     await app.start();
     const ready = await app.modules()!.server.fastify.inject({ method: 'GET', url: '/readyz' });
     expect(ready.statusCode).toBe(200);
+  });
+
+  it('serves the console files of console.root, and no console when console.enabled is false', async () => {
+    const made = await newProject({
+      'zelkova.config.ts': configFile({ server: BASE_CONFIG.server, console: { root: 'web' } }),
+    });
+    projects.push(made);
+    await mkdir(join(made.dir, 'web'));
+    await writeFile(join(made.dir, 'web', 'index.html'), '<!doctype html><title>Custom console</title>');
+    await migrated(db, made.dir);
+    @ZelkovaModule({})
+    class EmptyModule {}
+
+    // The test options give `consoleRoot: null`. Without that option, the settings decide.
+    const options = testOptions(db, made.dir);
+    delete options.consoleRoot;
+    const app = await Zelkova.create(EmptyModule, options);
+    apps.push(app);
+    await app.start();
+    const server = app.modules()!.server.fastify;
+    for (const url of ['/', '/sign-in', '/invite/abc']) {
+      const page = await server.inject({ method: 'GET', url });
+      expect(page.statusCode, url).toBe(200);
+      expect(page.body).toContain('Custom console');
+    }
+    expect((await server.inject({ method: 'GET', url: '/v1/nothing' })).statusCode).toBe(404);
+    await app.stop();
+
+    const off = await Zelkova.create(EmptyModule, { ...options, env: { ZELKOVA__CONSOLE__ENABLED: 'false' } });
+    apps.push(off);
+    await off.start();
+    expect((await off.modules()!.server.fastify.inject({ method: 'GET', url: '/' })).statusCode).toBe(404);
   });
 
   it('reports the problems of steps 2 and 3 together', async () => {
