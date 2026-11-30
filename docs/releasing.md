@@ -172,6 +172,39 @@ release. A note about a version or about `staging` can become wrong at the relea
 2. If a note becomes wrong at the release, change it on a task branch. Merge that
    branch into `staging` before the release pull request.
 
+## The release notes
+
+The body of the release pull request and the GitHub release hold the release notes.
+The Releases section of `AGENTS.md` states the four groups: breaking changes, added,
+changed and fixed.
+
+SPECS.md, section "Compatibility of the public interfaces", states the rule for a
+breaking change to the `/v1` API, to `@zelkovajs/core/contracts` and to the identity
+contract of a console. Before 1.0, a minor version can hold such a change, and the
+release notes name each one. From 1.0, no breaking change comes inside one major
+version.
+
+So before 1.0, start the notes with a group "Breaking changes" if the release holds
+one. In that group, write one item for each change:
+
+- the endpoint, page path, field, query value, error code or exported name that
+  changed;
+- what a client must change;
+- the pull request of the change.
+
+To find each change, read the diff since the last tag. The server holds `/v1`.
+Identity holds `/auth` and the page paths of the identity contract.
+`packages/core/src/exports/contracts.ts` states the modules of
+`@zelkovajs/core/contracts`:
+
+    git diff <last-tag>..origin/staging -- packages/core/src/server \
+      packages/core/src/identity \
+      packages/core/src/exports/contracts.ts packages/core/src/contracts \
+      packages/core/src/data packages/core/src/llm
+
+If the release holds no breaking change, leave out the group. A patch release never
+holds one.
+
 ## A later release
 
 1. Do the GitHub steps of the release, with the tag push.

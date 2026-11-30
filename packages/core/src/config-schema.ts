@@ -70,6 +70,9 @@ const positive = duration.refine((value) => {
   }
 }, 'Use a duration longer than 0ms.');
 
+/** The rule for an `https` source of `console.csp`. */
+const CSP_HTTPS = 'Use an `https` source with a host, such as `https://cdn.example.com`.';
+
 /** An optional setting and its description. The reference page of the website shows the description. */
 function optional<T extends z.ZodType>(type: T, description: string): z.ZodOptional<T> {
   return type.optional().describe(description);
@@ -178,12 +181,30 @@ export const CONFIG_SCHEMA = z.strictObject({
     shutdownGrace: optional(duration, 'The time that open connections get at shutdown before the server closes them.'),
   }),
   console: z.strictObject({
+    enabled: optional(z.boolean(), 'If it is `false`, the web server serves no console. The API stays.'),
+    root: optional(
+      z.string(),
+      'The directory of a custom console, relative to the project root. The directory must hold `index.html`. ' +
+        'Without this setting, the web server serves the built-in console.',
+    ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
       'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
         'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
         'The environment variable holds a JSON array.',
     ),
+    csp: z
+      .strictObject({
+        scriptSrc: optional(z.array(z.string()), `More sources for \`script-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
+        styleSrc: optional(z.array(z.string()), `More sources for \`style-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
+        imgSrc: optional(z.array(z.string()), `More sources for \`img-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        fontSrc: optional(z.array(z.string()), `More sources for \`font-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        connectSrc: optional(
+          z.array(z.string()),
+          'More sources for `connect-src`. Use an `https` or `wss` source with a host, such as `https://api.example.com`.',
+        ),
+      })
+      .optional(),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -279,7 +300,14 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.maxBodyBytes', 'number'],
   ['server.requestTimeout', 'string'],
   ['server.shutdownGrace', 'string'],
+  ['console.enabled', 'boolean'],
+  ['console.root', 'string'],
   ['console.links', 'object-list'],
+  ['console.csp.scriptSrc', 'list'],
+  ['console.csp.styleSrc', 'list'],
+  ['console.csp.imgSrc', 'list'],
+  ['console.csp.fontSrc', 'list'],
+  ['console.csp.connectSrc', 'list'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],

@@ -1,0 +1,29 @@
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 1rem;
+  font-family: system-ui, sans-serif;
+  background: #fafafa;
+  color: #222;
+}
+
+form {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+textarea {
+  min-height: 4rem;
+  font-family: ui-monospace, monospace;
+}
+
+pre {
+  padding: 0.5rem;
+  background: #eee;
+  white-space: pre-wrap;
+}
+
+[role='alert'] {
+  color: #a00;
+}

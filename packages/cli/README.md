@@ -20,7 +20,7 @@ the project of the application:
 | --- | --- |
 | `zelkova dev [--src <dir>] [--entry <file>]` | Runs the application from source, and restarts it on each change |
 | `zelkova start [--entry <file>]` | Runs the built application |
-| `zelkova check [--entry <file>]` | Runs the startup checks that need no database, for CI. It also checks the form of each bootstrap variable that is set. It exits with the code 2 if it finds a problem |
+| `zelkova check [--entry <file>]` | Runs the startup checks that need no database, for CI. If a bootstrap variable is set, it also checks each bootstrap variable. It exits with the code 2 if it finds a problem |
 | `zelkova config` | Prints each configuration value in effect and its source: the default, the file or the environment. It prints `<secret>` in place of each secret value |
 | `zelkova migrate [--status]` | Applies the migrations, or lists them |
 | `zelkova keys rewrap` | Wraps each data key with a new master key. No encrypted row changes. `zelkova keys rewrap --help` states how to give the old key and the new key |

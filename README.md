@@ -85,7 +85,7 @@ system store is in `packages/core/src/store/`.
 Most projects import only from `@zelkovajs/core`. `packages/core/README.md` shows an
 application module.
 
-## Example
+## Examples
 
 `examples/monthly-sales-report` is the example project of milestone 1. Its
 `monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
@@ -94,6 +94,12 @@ the report.
 `docs/milestones/1-first-run.md` states how to run the example by hand, against a real
 instance and a real model. `examples/monthly-sales-report/test/scenario.test.ts` runs
 the same scenario as a test.
+
+`examples/custom-console` is a console that the application builds itself. The setting
+`console.root` tells the web server to serve it in place of the built-in console. The
+console signs a person in, lists the workflows, starts a run and shows the result.
+`examples/custom-console/README.md` states how to run it, and its test drives it in a
+browser.
 
 ## Documentation
 

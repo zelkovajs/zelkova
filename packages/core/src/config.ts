@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { isSecretName, parseDuration } from './contracts/index.js';
@@ -123,7 +123,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   problems.push(...secretProblems(merged, ''));
   if (problems.length > 0) throw new StartupError(1, problems);
   const config = (validated as { config: ZelkovaConfig }).config;
-  problems.push(...moduleProblems(config));
+  problems.push(...moduleProblems(config), ...consoleRootProblems(config, cwd));
   if (problems.length > 0) throw new StartupError(1, problems);
 
   return {
@@ -174,6 +174,23 @@ function moduleProblems(config: ZelkovaConfig): string[] {
     }
   });
   return problems;
+}
+
+/**
+ * The web server sends `index.html` of the console for each page path. So a directory
+ * in `console.root` without that file stops startup. A disabled console needs no files.
+ */
+function consoleRootProblems(config: ZelkovaConfig, cwd: string): string[] {
+  const root = config.console.root;
+  if (root === undefined || config.console.enabled === false) return [];
+  const dir = consoleRootDir(cwd, root);
+  if (existsSync(join(dir, 'index.html'))) return [];
+  return [`The setting console.root names the directory ${dir}, which holds no index.html.`];
+}
+
+/** The absolute directory of `console.root`. A relative path starts at the project root. */
+export function consoleRootDir(cwd: string, root: string): string {
+  return resolve(cwd, root);
 }
 
 const SECRET_WORDS: ReadonlySet<string> = new Set(['password', 'secret', 'token', 'key']);

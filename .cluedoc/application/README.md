@@ -65,6 +65,8 @@ The testing module can give the values of layer 2 directly. The application then
 
 The application module validates the merged result once, and then it runs the settings check of each module. An unknown key, a wrong type or a bad duration stops startup. The error lists every problem, so a typo never passes silently. The configuration records the source of each value: a default, the file, or a variable.
 
+The configuration can name the directory of a custom console, relative to the project root. If that directory holds no start page, startup stops at the first step. The [console](../console/README.md) paper states the choice of the console directory.
+
 Most settings hold a text, a number, a boolean or a list of texts. The console links are a list of objects. So their environment variable holds a JSON array, and the validation then checks each object.
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
@@ -73,7 +75,7 @@ The instance ID also comes from the environment. If no variable sets it, the app
 
 The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
 
-The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. The error names the variable, but it does not show the value, because the URL can hold a password.
+The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. A Unix socket goes in the `host` parameter of that URL. The URL must also hold a user name, a host name and a database name of 1 to 63 characters, because DBOS refuses a URL without them. Step 1 refuses such a URL, so the instance does not stop later when DBOS starts. The error names the variable, but it does not show the value, because the URL can hold a password.
 
 ### Settings in the application module
 
@@ -146,7 +148,7 @@ The dev command refuses to run in production. It uses the database of the databa
 
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
 
-The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It connects to no database and to no key service, so a CI job needs neither. If the environment sets a bootstrap variable, the command checks its form with the rules of step 1. The database address must be a PostgreSQL URL, the key provider must be known, and the variables of the provider must be valid. A bootstrap variable that is not set gives no problem. The command reports these problems and all problems of steps 2 and 3 in one run, and it exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
+The check command reads the application module in the same way. Then it runs steps 1 to 3 with the same code as the create step. It connects to no database and to no key service, so a CI job needs neither. If the environment sets no bootstrap variable, the command does not check them. If it sets one, the command checks each bootstrap variable with the rules of step 1. Then a missing variable is a problem too, as at startup. A bootstrap problem stops the command at step 1, as it stops startup. Otherwise, the command reports all problems of steps 2 and 3 in one run. It exits with the code 2 if a problem exists. A class with no decorator metadata gives a problem that names the class and the compiler settings to turn on. If no problem exists, the command prints the number of workflows, tools and models.
 
 The keys rewrap command reads the old master key from the usual master key variables. It reads the new master key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY`. A missing or bad variable gives the exit code 2. A failure in the database gives the exit code 1, and each data key stays as it was. A run that rewraps a data key writes one `keys.rewrap` admin entry in the same transaction. The entry holds the count of data keys and the provider and reference of each master key, but no key material. A run that changes nothing writes no entry. After a success, the operator puts the new key in the master key variables and restarts each instance.
 

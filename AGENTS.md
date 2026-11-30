@@ -360,6 +360,9 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
   issue yourself, abandon it, or ask the user.
 - Before you end, check that no worktree, branch, claim ref or `in-progress` label of
   your issues remains. Leave the ones that the user asked you to keep.
+- Before you end, check that no background process of a sub-agent still runs. Stop
+  each one that remains. Some tools keep a sub-agent open while it has a live
+  background process.
 
 ### A sub-agent
 
@@ -373,6 +376,16 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
   cleanup.
 - Do not ask the user. If you need a decision from the user, stop. Report the question
   to the parent agent.
+
+A slow command, such as a commit with its hook, can run in the background. These
+rules apply to each background process that you start.
+
+- Do not write a loop that waits for a background command. If your tool tells you
+  when the command ends, wait for that notice.
+- If your tool sends no notice, wait on the process ID of the command.
+- Do not use `pgrep -f` to wait for a process. Its pattern also matches the command
+  line of the shell that runs it, so the wait does not end.
+- Before you send your report, stop each background process that you started.
 
 End with a report to the parent agent. State the pull-request number, the result of
 the required checks, and each open question.
@@ -398,7 +411,8 @@ Follow these steps for each release.
 3. If the project stores the version in a file, change it on a task branch. Merge
    that branch into `staging` with the normal pull-request steps.
 4. Open a pull request from `staging` to `main`. Use the title `Release vX.Y.Z`.
-5. In the body, list the changes in three groups: added, changed and fixed.
+5. In the body, list the changes in four groups: breaking changes, added, changed and
+   fixed. `docs/releasing.md` states the group of breaking changes.
 6. Wait for the required checks.
 7. When the user asks for the merge, merge with a merge commit. Do not squash.
 8. Fetch `origin`. Fast-forward the local `main` with `git pull --ff-only`.
@@ -491,6 +505,63 @@ that build.
 
 `SPECS.md`, `WHITEPAPER.md`, `docs/decisions/` and `.cluedoc/` are for the
 contributors. They are not user documentation.
+
+## Claude Code
+
+These rules apply only to Claude Code. Claude Code reads `CLAUDE.md`, and that file
+imports this file.
+
+- Create a task worktree with `git worktree add .worktrees/<task>`. Enter it by path.
+- The `EnterWorktree` tool defaults to `.claude/worktrees/`, and the worktree policy
+  forbids that directory. Use the tool only with an explicit `path` argument that
+  points at a worktree under `.worktrees/`.
+- The pre-commit hook runs lint and the full test suite, and it can take several
+  minutes. Allow for that time. Do not time the commit out.
+- A commit that returns in seconds possibly did not run the hook. Git skips a missing
+  or non-executable hook silently, and exits 0.
+- Before you trust a fast commit, check that `.githooks/pre-commit` exists and is
+  executable. Check that `git config core.hooksPath` prints `.githooks`.
+- If the hook did not run, run its commands by hand.
+- The same rules apply to the pre-push hook. A push that returns at once possibly did
+  not run it.
+
+### Replies to Hawky
+
+The auto mode classifier refuses a `gh api` call that posts `@hawky ignore`. So
+`.claude/settings.json` allows one script for that reply, and no other `gh api` call.
+
+- Use only `scripts/hawky-reply.sh <pr> <comment-id> <body-file>` to reply to a Hawky
+  finding.
+- Run the script from the root of the checkout or the worktree. The allow rule
+  matches only the relative path `scripts/hawky-reply.sh`.
+- Start the body with `@hawky ignore`. Then give the evidence: the commit, the lines
+  and the command output that show why the finding is wrong.
+- Give the ID of the first comment of the thread, not the ID of a reply.
+
+The script refuses a comment that Hawky did not write. It also refuses a body that
+has no evidence. This evidence is the check that remains, because no person reads the
+reply before Hawky acts on it.
+
+### The Agent tool
+
+The Sub-agents section above states the roles. These rules apply to the `Agent`
+tool.
+
+- Do not set `isolation: "worktree"` on the `Agent` tool. It creates the worktree in
+  `.claude/worktrees/`, and it can start the branch from `main`, not from
+  `origin/staging`.
+- That option also changes `core.hooksPath` to an absolute path, and it does not
+  change the value back. `check-hooks` then fails at the next commit. If you see that
+  failure, run `git config core.hooksPath .githooks`.
+- Create each worktree yourself with `git worktree add`, as the Worktrees section
+  states. Put its absolute path in the prompt of the sub-agent.
+- Tell the sub-agent to run each command in that path. A sub-agent's shell starts in
+  the primary checkout, not in the worktree.
+- Give the sub-agent the `AGENTS.md` rules for a sub-agent. It does not see your
+  conversation.
+- Run each sub-agent in the background. The harness tells you when a sub-agent ends.
+  Do not poll its output file.
+- If the work of a sub-agent goes wrong, stop the sub-agent with `TaskStop`.
 
 ## Setup for a new repository
 
