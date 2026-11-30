@@ -21,6 +21,7 @@ workflow reads notes from a PostgreSQL table, and an Anthropic model writes a su
 | `src/queries/notes.ts` | The SQL statements of the `app-db` adapter |
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
+| `tsconfig.build.json` | The settings of `npm run build`: it compiles `src/` to `dist/` |
 | `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
 
 ## Install scripts
@@ -43,6 +44,18 @@ change the version in both settings.
 The test needs no database and no API key:
 
     npm test
+
+## Build and start
+
+`npm run dev` compiles the project itself. For a server, compile the project once,
+and then start the built entry file:
+
+    npm run build
+    npm start
+
+`npm run build` writes `dist/main.js`, and `zelkova start` reads that file. The
+instance needs the variables of step 3 below. The deploy guide of the Zelkova
+documentation states each step on a server.
 
 ## Run the instance
 

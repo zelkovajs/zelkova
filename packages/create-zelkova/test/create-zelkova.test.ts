@@ -77,6 +77,9 @@ async function linkWorkspaceModules(project: string, pkg: ProjectPackage): Promi
     await mkdir(join(link, '..'), { recursive: true });
     await symlink(source, link, 'dir');
   }
+  // `npm run build` finds `tsc` in `node_modules/.bin`, as after an install.
+  await mkdir(join(project, 'node_modules/.bin'), { recursive: true });
+  await symlink('../typescript/bin/tsc', join(project, 'node_modules/.bin/tsc'));
 }
 
 /**
@@ -108,6 +111,7 @@ describe('create-zelkova', () => {
         'sql',
         'src',
         'test',
+        'tsconfig.build.json',
         'tsconfig.json',
         'vitest.config.ts',
         'zelkova.config.ts',
@@ -187,6 +191,26 @@ export default mergeConfig(config, {
     );
     expect(vitest.output).toMatch(/Tests\s+2 passed/);
     expect(vitest.status).toBe(0);
+  });
+
+  it('writes a project whose build script writes the default entry of zelkova start, without the tests', { timeout: 300_000 }, async () => {
+    expect(await main(['my-app', '--no-install'], context())).toBe(0);
+    const project = join(dir, 'my-app');
+    const pkg = await readJson<ProjectPackage & { scripts: Record<string, string> }>(join(project, 'package.json'));
+    expect(pkg.scripts).toMatchObject({ build: 'tsc -p tsconfig.build.json', start: 'zelkova start', typecheck: 'tsc -p tsconfig.json' });
+    await linkWorkspaceModules(project, pkg);
+
+    // The workspace packages export their `dist` files, and the tests run before the
+    // build. So `--noCheck` skips the types. The test above typechecks the project.
+    const build = run('npm', ['run', 'build', '--', '--noCheck'], project);
+    expect(build.status, build.output).toBe(0);
+    // Without `--entry` and without a `main` field, `zelkova start` reads `dist/main.js`.
+    expect(pkg).not.toHaveProperty('main');
+    expect(existsSync(join(project, 'dist/main.js'))).toBe(true);
+    expect(existsSync(join(project, 'dist/workflows/summarize-notes.workflow.js'))).toBe(true);
+    expect(existsSync(join(project, 'dist/test'))).toBe(false);
+    expect(existsSync(join(project, 'dist/zelkova.config.js'))).toBe(false);
+    expect(readFileSync(join(project, '.gitignore'), 'utf8')).toMatch(/^dist\/$/m);
   });
 
   it('refuses a directory that is not empty, and changes nothing in it', async () => {
