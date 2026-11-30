@@ -360,6 +360,9 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
   issue yourself, abandon it, or ask the user.
 - Before you end, check that no worktree, branch, claim ref or `in-progress` label of
   your issues remains. Leave the ones that the user asked you to keep.
+- Before you end, check that no background process of a sub-agent still runs. Stop
+  each one that remains. Some tools keep a sub-agent open while it has a live
+  background process.
 
 ### A sub-agent
 
@@ -373,6 +376,16 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
   cleanup.
 - Do not ask the user. If you need a decision from the user, stop. Report the question
   to the parent agent.
+
+A slow command, such as a commit with its hook, can run in the background. These
+rules apply to each background process that you start.
+
+- Do not write a loop that waits for a background command. If your tool tells you
+  when the command ends, wait for that notice.
+- If your tool sends no notice, wait on the process ID of the command.
+- Do not use `pgrep -f` to wait for a process. Its pattern also matches the command
+  line of the shell that runs it, so the wait does not end.
+- Before you send your report, stop each background process that you started.
 
 End with a report to the parent agent. State the pull-request number, the result of
 the required checks, and each open question.
