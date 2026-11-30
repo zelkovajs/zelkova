@@ -228,8 +228,9 @@ The web server then serves the console on the origin of `server.publicUrl`. The
 console uses the session cookie, and it needs no CORS and no token.
 [Deploy an instance](./deploy.md) states the other steps.
 
-The option `consoleRoot` of `Zelkova.create` also names a console directory. That
+The option `consoleRoot` of `startTestInstance` also names a console directory. That
 option is for tests. A deployed application uses the setting `console.root`.
+[Testing](./testing.md) states how a browser test starts an instance with the console.
 
 ### A console on a different origin
 
@@ -242,6 +243,7 @@ Milestone 3 plans bearer tokens for such a console, and CORS for the origins in
 
 ## Related pages
 
+- [Testing](./testing.md) states how a test starts an instance with a custom console.
 - [The console](../concepts/console.md) explains the built-in console and the
   settings of a custom console.
 - [Identity and roles](../concepts/identity-and-roles.md) explains the accounts and

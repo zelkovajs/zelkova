@@ -223,7 +223,7 @@ The repository holds an example of a custom console. It has four pages and no fr
   run page       --- /v1  --->  long poll on the run  <---  status, result
 ```
 
-The browser test of the example builds it, starts the example application on the embedded PostgreSQL, and drives Chromium. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
+The browser test of the example builds it, starts the example application in a [test instance](../testing-module/README.md#the-test-instance), and drives Chromium. The test uses only the public entry points of the package. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
 
 The Vite config of the example also sets a dev server. Its proxy sends `/v1` and `/auth` to the instance. The instance accepts a write from the dev server only if `server.allowedOrigins` holds its origin. A second browser test starts the dev server and runs the same steps through the proxy. The user guide "Build a custom console" in `docs/site/guides/` imports its code samples from the example.
 

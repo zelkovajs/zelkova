@@ -25,7 +25,7 @@ the default Content-Security-Policy applies without a change.
 | `console/vite.config.ts` | The build and the dev server. `pnpm build` writes the files to `console/dist` |
 | `zelkova.config.ts` | The setting `console.root: 'console/dist'`, which tells the web server to serve the files |
 | `src/` | The application: the `greeting` workflow and the role `greeter` |
-| `test/console.browser.test.ts` | The test. It builds the console, starts the application on an embedded PostgreSQL and drives the console in Chromium |
+| `test/console.browser.test.ts` | The test. It builds the console, starts the application with `startTestInstance` from `@zelkovajs/core/testing` and drives the console in Chromium |
 | `test/dev-proxy.browser.test.ts` | The test of the dev server. It drives the console through the proxy of `console/vite.config.ts` |
 
 ## Run the example
