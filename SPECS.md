@@ -268,6 +268,7 @@ No module reads or writes DBOS's tables. The runtime uses DBOS's public interfac
 | --- | --- | --- |
 | `queued` | `running` | The run's workflow starts executing |
 | `queued` | `cancelled` | A cancel request arrives |
+| `queued` | `failed` | The sweeper finds that the run's DBOS workflow ended (sweeper task 5) |
 | `running` | `waiting` | The run opens a wait |
 | `waiting` | `running` | A valid answer arrives, or the wait times out and has a default answer |
 | `running` | `succeeded` | `run` returned |
@@ -1597,7 +1598,7 @@ A waiting run is parked, so its DBOS workflow is already cancelled; cancelling t
 
 When identity emits `account.suspended`, the runtime cancels that account's unfinished runs the same way, with reason `account-suspended`, including scheduled runs owned by a suspended service account.
 
-**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps.
+**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps. The heartbeat and this check use the time of the database, `now()`, so the clocks of the hosts do not have to agree. Under the lock, the sweeper reads the row again, so a second sweeper skips an instance that the first one recovered.
 
 **The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
 
@@ -1618,6 +1619,8 @@ A slow instance can be judged lost while it is still working, and its run then e
 **Upgrades.** The runtime's upgrade hook, run by `zelkova migrate`, upgrades DBOS's tables and cancels unfinished runs whose `workflow@version` is not in the new code, with reason `upgrade`. During the rolling restart, an old instance may still admit a run at the old version; the first new instance's sweeper cancels it, and its caller sees `cancelled` with reason `upgrade`. Because each instance listens only to the queues of versions it has, a new run of a changed workflow waits until a new instance is up.
 
 **Shutdown.** On `SIGTERM` the instance stops taking runs from its queues and waits up to `runtime.shutdownGrace` for runs to reach a step boundary or a wait. It then shuts DBOS down and sets `stopped_at`, so another instance recovers its remaining runs at its next sweep instead of waiting for `runtime.instanceTimeout`. Steps that were in progress run again there.
+
+A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Cloud Run, for example, gives 10 seconds by default. Then the platform stops the process before it sets `stopped_at`. The heartbeat of that instance stops too, so the sweeper finds the instance as lost after `runtime.instanceTimeout` and recovers its runs then. The design covers this case, and the recovery only comes later.
 
 **Reading and listing.** A run is visible to its starter, to any caller who may answer its open wait, and to an administrator in a session with `zelkova:runs-all`; to anyone else, `not_found`. `result` and the error message are included only for the starter and administrators: an approver sees the question, not the result. `list` reads Zelkova's `runs` table: the caller's own runs by default, `waiting: 'mine'` for runs with an open wait the caller may answer, and `all: true` or `account` with `zelkova:runs-all`. Lists are ordered by run ID, newest first, with an opaque cursor.
 
@@ -1660,7 +1663,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | `runtime.heartbeat` | duration | `10s` |
 | `runtime.instanceTimeout` | duration, at least three heartbeats | `60s` |
 | `runtime.sweepInterval` | duration | `10s` |
-| `runtime.shutdownGrace` | duration | `30s` |
+| `runtime.shutdownGrace` | duration; a platform that stops the process sooner delays the recovery to `runtime.instanceTimeout` (see Shutdown) | `30s` |
 | `runtime.defaultRunTimeout` | duration | `1h` |
 | `runtime.defaultStepTimeout` | duration | `5m` |
 | `runtime.defaultRetry` | `{ attempts, initial, max }` | `{ attempts: 3, initial: '1s', max: '5m' }` |
@@ -3259,7 +3262,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
 
-**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
+**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. It never uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
 ### 5. Errors and edge cases
 

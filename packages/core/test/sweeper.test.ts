@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import type { RequestId, RunId } from '../src/contracts/index.js';
+import { dbosExecutor } from '../src/runtime/index.js';
+import type { ExecutorFactory } from '../src/runtime/index.js';
+import { ENDED_RUN_MESSAGE, recoverLockName } from '../src/runtime/sweeper.js';
+import { tryHoldAdvisoryLock } from '../src/store/index.js';
+import { Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
+import type { ExecutorDeps, StartedApplication, WorkflowContext } from '../src/index.js';
+
+import { manualClock } from './logger/support/clock.js';
+import type { ManualClock } from './logger/support/clock.js';
+import { FakeDbos, FakeSystemDatabase } from './runtime/support/fake-dbos.js';
+import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from './support/app.js';
+import type { Database, Project } from './support/app.js';
+
+// These tests run several instances on one PGlite. Each instance has its own fake DBOS,
+// and the fakes share one `FakeSystemDatabase`, as instances share the DBOS tables.
+// DBOS itself does not run on PGlite (decision 0001), and one process holds one DBOS.
+// So a test with the real DBOS on two instances needs a real server: see
+// `sweeper-postgres.test.ts`.
+
+const ids = createIdGenerator(systemClock);
+
+/** Each call of a step. The first call of `b` never returns, as if its process stopped in the step. */
+const calls: string[] = [];
+let blockFirstCall = true;
+
+@Workflow({ name: 'slow-report', description: 'Runs three steps.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class SlowReport {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    await ctx.step('a', async () => {
+      calls.push('a');
+      return 1;
+    });
+    await ctx.step('b', async () => {
+      calls.push('b');
+      if (blockFirstCall) {
+        blockFirstCall = false;
+        await new Promise(() => {});
+      }
+      return 2;
+    });
+    return ctx.step('c', async () => {
+      calls.push('c');
+      return 'done';
+    });
+  }
+}
+
+@ZelkovaModule({ workflows: [SlowReport], roles: { analyst: ['reports:run'] } })
+class SlowModule {}
+
+let db: Database;
+let made: Project;
+let system: FakeSystemDatabase;
+const apps: StartedApplication[] = [];
+
+beforeEach(async () => {
+  db = await newDatabase();
+  made = await newProject({ 'zelkova.config.ts': configFile(BASE_CONFIG) });
+  await migrated(db, made.dir);
+  system = new FakeSystemDatabase();
+  calls.length = 0;
+  blockFirstCall = true;
+}, 30_000);
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  await made.remove();
+  await db.close();
+}, 30_000);
+
+interface Instance {
+  app: StartedApplication;
+  dbos: FakeDbos;
+  /** The clock of the heartbeat and the sweeper. It moves only when the test moves it. */
+  clock: ManualClock;
+}
+
+/** Starts an instance with the ID `id` and the DBOS executor on a fake DBOS. */
+async function startInstance(id: string, env: Record<string, string> = {}): Promise<Instance> {
+  const dbos = new FakeDbos(system);
+  const clock = manualClock(new Date());
+  const app = await Zelkova.create(SlowModule, {
+    ...testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: id, ...env }),
+    instanceLockClock: clock,
+    executor: (deps: ExecutorDeps): ExecutorFactory =>
+      dbosExecutor({
+        instanceId: deps.instanceId,
+        databaseUrl: 'postgres://db/zelkova',
+        instantiate: deps.instantiate,
+        tools: deps.tools,
+        out: () => {},
+        dbos,
+      }),
+  });
+  apps.push(app);
+  await app.start();
+  return { app, dbos, clock };
+}
+
+/** Starts a run of `slow-report` on the instance. The run stops in step `b`. */
+async function startRun(instance: Instance): Promise<RunId> {
+  const alice = ids('acc');
+  await db.pg.query(
+    `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', $2, 'active', 'member')`,
+    [alice, `${alice}@example.com`],
+  );
+  await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'analyst', $1)`, [alice]);
+  const modules = instance.app.modules()!;
+  const caller = { accountId: alice, accountKind: 'person' as const, via: { kind: 'session' as const } };
+  const { run } = await modules.access.scope(() =>
+    modules.runtime.router.submit({
+      requestId: ids('req') as RequestId,
+      receivedAt: new Date().toISOString(),
+      trigger: 'api',
+      caller,
+      workflow: 'slow-report',
+      input: {},
+    }),
+  );
+  await expect.poll(() => calls).toEqual(['a', 'b']);
+  return run.id;
+}
+
+interface InstanceRow {
+  id: string;
+  host: string;
+  stopped_at: Date | null;
+  recovered_at: Date | null;
+  last_seen_at: Date;
+}
+
+async function instanceRow(id: string): Promise<InstanceRow | undefined> {
+  const { rows } = await db.pg.query<InstanceRow>('select * from instances where id = $1', [id]);
+  return rows[0];
+}
+
+async function runStatus(id: RunId): Promise<{ status: string; error_code: string | null }> {
+  const { rows } = await db.pg.query<{ status: string; error_code: string | null }>('select status, error_code from runs where id = $1', [id]);
+  return rows[0]!;
+}
+
+/** Moves the heartbeat of the instance back by `ms`, as if the instance stopped its heartbeat. */
+async function ageHeartbeat(id: string, ms: number): Promise<void> {
+  await db.pg.query(`update instances set last_seen_at = now() - $2 * interval '1 millisecond' where id = $1`, [id, ms]);
+}
+
+describe('the row of an instance', () => {
+  it('holds the ID, the host and the heartbeat, and gets stopped_at at shutdown', async () => {
+    const a = await startInstance('worker-a');
+    const row = await instanceRow('worker-a');
+    expect(row?.host).toBeTruthy();
+    expect(row?.stopped_at).toBeNull();
+    expect(row?.recovered_at).toBeNull();
+
+    await a.app.stop();
+    expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
+    // The engine got runtime.shutdownGrace for the runs that execute.
+    expect(a.dbos.shutdownOptions).toEqual([{ workflowCompletionTimeoutMS: 30_000 }]);
+  });
+
+  it('gives the engine the runtime.shutdownGrace of the configuration', async () => {
+    const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '2s' });
+    await a.app.stop();
+    expect(a.dbos.shutdownOptions).toEqual([{ workflowCompletionTimeoutMS: 2_000 }]);
+  });
+
+  it('writes last_seen_at again at each runtime.heartbeat', async () => {
+    const a = await startInstance('worker-a');
+    await ageHeartbeat('worker-a', 120_000);
+    const old = (await instanceRow('worker-a'))!.last_seen_at.getTime();
+    a.clock.advance(10_000);
+    await expect.poll(async () => (await instanceRow('worker-a'))!.last_seen_at.getTime()).toBeGreaterThan(old + 60_000);
+  });
+
+  it('clears stopped_at and recovered_at when an instance with the same ID starts again', async () => {
+    const first = await startInstance('worker-a');
+    await first.app.stop();
+    await db.pg.query(`update instances set recovered_at = now() where id = 'worker-a'`);
+    await startInstance('worker-a');
+    const row = await instanceRow('worker-a');
+    expect(row?.stopped_at).toBeNull();
+    expect(row?.recovered_at).toBeNull();
+  });
+});
+
+describe('sweeper task 1', () => {
+  it('done 1: an instance with a new ID recovers the runs of an instance that stopped with stopped_at', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    // Instance A stops during step `b`. Its fake DBOS does nothing more, as after a stop.
+    await a.app.stop();
+    expect(system.workflows.get(runId)?.status).toBe('PENDING');
+    expect((await runStatus(runId)).status).toBe('running');
+
+    const b = await startInstance('worker-b');
+    // DBOS recovers only the runs of its own executor ID at launch.
+    expect(b.dbos.recovered).toEqual([]);
+    await b.app.modules()!.runtime.sweep();
+
+    expect(b.dbos.recoverCalls).toEqual([['worker-a']]);
+    expect(b.dbos.recovered).toEqual([runId]);
+    await Promise.all(b.dbos.runs);
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    // Step `a` returns its saved output. Only step `b`, which did not end, runs again.
+    expect(calls).toEqual(['a', 'b', 'b', 'c']);
+    expect((await instanceRow('worker-a'))?.recovered_at).not.toBeNull();
+
+    // The next pass finds no instance to recover.
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recoverCalls).toEqual([['worker-a']]);
+  });
+
+  it('done 2: recovers the runs of an instance whose heartbeat is older than runtime.instanceTimeout', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    const b = await startInstance('worker-b');
+    const sweep = () => b.app.modules()!.runtime.sweep();
+
+    // A live instance keeps its runs.
+    await ageHeartbeat('worker-a', 59_000);
+    await sweep();
+    expect(b.dbos.recoverCalls).toEqual([]);
+
+    // Instance A stops its heartbeat without a shutdown, as after a SIGKILL.
+    await ageHeartbeat('worker-a', 61_000);
+    await sweep();
+    expect(b.dbos.recoverCalls).toEqual([['worker-a']]);
+    await Promise.all(b.dbos.runs);
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    const row = await instanceRow('worker-a');
+    expect(row?.stopped_at).toBeNull();
+    expect(row?.recovered_at).not.toBeNull();
+  });
+
+  it('uses the runtime.instanceTimeout of the configuration', async () => {
+    await startInstance('worker-a');
+    const b = await startInstance('worker-b', { ZELKOVA__RUNTIME__INSTANCE_TIMEOUT: '5m' });
+    await ageHeartbeat('worker-a', 120_000);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recoverCalls).toEqual([]);
+    await ageHeartbeat('worker-a', 301_000);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recoverCalls).toEqual([['worker-a']]);
+  });
+
+  it('never recovers its own ID', async () => {
+    const a = await startInstance('worker-a');
+    await ageHeartbeat('worker-a', 120_000);
+    await a.app.modules()!.runtime.sweep();
+    expect(a.dbos.recoverCalls).toEqual([]);
+  });
+
+  it('done 3: two sweepers at the same moment recover a stopped instance once', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    await a.app.stop();
+    const b = await startInstance('worker-b');
+    const c = await startInstance('worker-c');
+
+    await Promise.all([b.app.modules()!.runtime.sweep(), c.app.modules()!.runtime.sweep()]);
+    await Promise.all([b.app.modules()!.runtime.sweep(), c.app.modules()!.runtime.sweep()]);
+
+    expect([...b.dbos.recoverCalls, ...c.dbos.recoverCalls]).toEqual([['worker-a']]);
+    await Promise.all([...b.dbos.runs, ...c.dbos.runs]);
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    expect(calls).toEqual(['a', 'b', 'b', 'c']);
+  });
+
+  it('done 3: skips an instance while a different sweeper holds the lock zelkova.recover.<id>', async () => {
+    const a = await startInstance('worker-a');
+    await startRun(a);
+    await a.app.stop();
+    const b = await startInstance('worker-b');
+    const store = b.app.modules()!.store;
+
+    const other = await tryHoldAdvisoryLock(store.db, recoverLockName('worker-a'));
+    expect(other).not.toBeNull();
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recoverCalls).toEqual([]);
+    expect((await instanceRow('worker-a'))?.recovered_at).toBeNull();
+
+    // The holder set recovered_at before it released the lock. So this sweeper reads the row again and skips it.
+    await db.pg.query(`update instances set recovered_at = now() where id = 'worker-a'`);
+    await other!.release();
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recoverCalls).toEqual([]);
+  });
+
+  it('runs at each runtime.sweepInterval', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    await a.app.stop();
+    const b = await startInstance('worker-b', { ZELKOVA__RUNTIME__SWEEP_INTERVAL: '5s' });
+
+    b.clock.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(b.dbos.recoverCalls).toEqual([]);
+    b.clock.advance(1);
+    await expect.poll(() => b.dbos.recoverCalls).toEqual([['worker-a']]);
+    await expect.poll(async () => (await runStatus(runId)).status).toBe('succeeded');
+  });
+});
+
+describe('sweeper task 5', () => {
+  it('fails, with internal, a running run whose DBOS workflow ended more than 30 seconds after it started', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    system.workflows.get(runId)!.status = 'ERROR';
+    const sweep = () => a.app.modules()!.runtime.sweep();
+
+    // A run that started less than 30 seconds ago stays.
+    await sweep();
+    expect((await runStatus(runId)).status).toBe('running');
+
+    await db.pg.query(`update runs set started_at = now() - interval '31 seconds' where id = $1`, [runId]);
+    await sweep();
+    expect(await runStatus(runId)).toEqual({ status: 'failed', error_code: 'internal' });
+    const view = await a.app.modules()!.access.scope(async () => {
+      const row = await a.app.modules()!.runtime.records.read(runId);
+      return a.app.modules()!.runtime.records.errorMessage(row!);
+    });
+    expect(view).toBe(ENDED_RUN_MESSAGE);
+  });
+
+  it('fails a queued run whose DBOS workflow ended', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    system.workflows.get(runId)!.status = 'MAX_RECOVERY_ATTEMPTS_EXCEEDED';
+    await db.pg.query(`update runs set status = 'queued', started_at = null, created_at = now() - interval '1 minute' where id = $1`, [runId]);
+    await a.app.modules()!.runtime.sweep();
+    expect(await runStatus(runId)).toEqual({ status: 'failed', error_code: 'internal' });
+  });
+
+  it('keeps a run whose DBOS workflow is still pending, and a run that DBOS does not have', async () => {
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    await db.pg.query(`update runs set started_at = now() - interval '1 hour' where id = $1`, [runId]);
+    await a.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('running');
+
+    system.workflows.delete(runId);
+    await a.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('running');
+  });
+});

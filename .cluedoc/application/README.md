@@ -69,7 +69,7 @@ Most settings hold a text, a number, a boolean or a list of texts. The console l
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
 
-The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason.
+The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason. An instance with a different ID recovers the runs of a stopped or lost instance through the sweeper of the runtime.
 
 The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
 
@@ -99,7 +99,7 @@ Shutdown runs in the reverse order, inside the shutdown timeout of the applicati
 
 ```mermaid
 flowchart LR
-    a["Web server stops new requests"] --> b["Runtime hands back its runs"]
+    a["Web server stops new requests"] --> b["Runtime hands back its runs, sets stopped_at"]
     b --> c["Logger flushes"]
     c --> d["Model and data adapters close"]
     d --> f["Lock on the instance ID releases"]

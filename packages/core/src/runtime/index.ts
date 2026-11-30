@@ -22,7 +22,7 @@ export {
   runtimeContribution,
   runtimeMigrations,
 } from './migrations.js';
-export type { RunsTable } from './migrations.js';
+export type { InstancesTable, RunsTable } from './migrations.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';
 export type { Executor, ExecutorFactory, ExecutorHost, QueuedRun } from './executor.js';
@@ -42,6 +42,7 @@ export type { MemoryExecutor, MemoryExecutorOptions, SavedWorkflow } from './mem
 export {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
+  DBOS_ENDED_STATUSES,
   dbosDeleteRuns,
   dbosExecutor,
   dbosRuntimeContribution,

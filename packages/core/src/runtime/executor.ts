@@ -26,8 +26,24 @@ export interface Executor {
    * The engine gets only the run ID. It reads everything else through `ExecutorHost.records`.
    */
   enqueue(run: QueuedRun): Promise<void>;
-  /** Stops the engine. The runtime calls it from `close`. */
-  close?(): Promise<void>;
+  /**
+   * Stops the engine. The runtime calls it from `close`. The engine stops taking runs
+   * from its queues at once. Then it waits up to `graceMs` for the runs that execute.
+   */
+  close?(options?: { graceMs: number }): Promise<void>;
+  /**
+   * Gives the unfinished runs of each named instance to the live instances. For DBOS,
+   * the instance ID is the executor ID. Sweeper task 1 calls it. An engine without
+   * this method cannot recover the runs of a different instance.
+   * @returns the number of runs that the engine recovered.
+   */
+  recover?(instanceIds: string[]): Promise<number>;
+  /**
+   * Returns each run of `runIds` whose engine workflow ended: for DBOS, the status is
+   * `ERROR`, `SUCCESS`, `CANCELLED` or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. A run that
+   * the engine does not have did not end. Sweeper task 5 calls it.
+   */
+  ended?(runIds: RunId[]): Promise<RunId[]>;
 }
 
 /** What the runtime gives to the factory of the executor. */
