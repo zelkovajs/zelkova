@@ -23,15 +23,15 @@ notifications and the session advisory locks of PostgreSQL.
 
 ## 1. Build the application
 
-`zelkova start` runs the built entry file. It does not compile TypeScript. The
-project has no build script, so compile it with `tsc`:
+`zelkova start` runs the built entry file. It does not compile TypeScript. So
+compile the project with its `build` script:
 
 ```sh
-npx tsc -p tsconfig.json --noEmit false --outDir dist
+npm run build
 ```
 
-The `tsconfig.json` of the project includes `src/`, `test/` and the configuration
-files. So `tsc` writes the entry file to `dist/src/main.js`.
+The script runs `tsc -p tsconfig.build.json`. That file compiles `src/` only, so
+`tsc` writes the entry file to `dist/main.js`. The tests do not go into `dist/`.
 
 `tsc` keeps the decorator metadata, because `tsconfig.json` turns on
 `experimentalDecorators` and `emitDecoratorMetadata`. Do not build with a tool on
@@ -41,7 +41,7 @@ cannot start.
 Check the build. The command reads the built entry file, and it needs no database:
 
 ```sh
-npx zelkova check --entry dist/src/main.js
+npx zelkova check
 ```
 
 The `zelkova` command comes from `@zelkovajs/cli`, a dev dependency of the project.
@@ -95,12 +95,13 @@ options.
 ## 4. Start the instance
 
 ```sh
-npx zelkova start --entry dist/src/main.js
+npm start
 ```
 
-Without `--entry`, the command reads the `main` field of `package.json`. If that field
-does not exist, it reads `dist/main.js`. So you can set `"main": "dist/src/main.js"`
-in `package.json`, and then run `npx zelkova start`.
+The `start` script runs `zelkova start`. Without `--entry`, the command reads the
+`main` field of `package.json`. If that field does not exist, it reads
+`dist/main.js`, the entry file of the build. If you change the build output, give
+the entry file: `npx zelkova start --entry <file>`.
 
 The instance writes its log lines to standard output as JSON. If the startup fails,
 the process exits:

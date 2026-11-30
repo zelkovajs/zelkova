@@ -91,6 +91,9 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
     type: 'module',
     scripts: {
       dev: 'zelkova dev',
+      // tsconfig.build.json compiles `src/` only. So the entry is `dist/main.js`, the default entry of `zelkova start`.
+      build: 'tsc -p tsconfig.build.json',
+      start: 'zelkova start',
       migrate: 'zelkova migrate',
       test: 'vitest run',
       typecheck: 'tsc -p tsconfig.json',
