@@ -11,6 +11,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import { LOCAL_HOSTS } from '../src/server/settings.js';
 
 // The test of issue #174 on a real PostgreSQL server with the real DBOS. Instance A starts
 // a run and stops during a step. Instance B, with a different ID, finishes the run.
@@ -24,7 +25,6 @@ import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 //     pnpm vitest run packages/core/test/sweeper-postgres.test.ts
 
 const SERVER_URL = process.env['ZELKOVA_TEST_POSTGRES_URL'];
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const INSTANCE_SCRIPT = fileURLToPath(new URL('./support/postgres-instance.mjs', import.meta.url));
 const BUILD = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 

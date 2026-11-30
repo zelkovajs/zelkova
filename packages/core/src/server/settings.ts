@@ -44,7 +44,8 @@ export const SERVER_SETTING_DEFAULTS = {
   shutdownGrace: '30s',
 } as const satisfies Omit<Required<ServerSettingsInput>, 'publicUrl'>;
 
-const LOCAL_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** The host names of this computer, as `URL.hostname` gives them. */
+export const LOCAL_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * Applies the defaults and parses the values.

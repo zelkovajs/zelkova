@@ -118,8 +118,8 @@ export function recoverInstancesTask(options: {
   return {
     name: '1 recover-instances',
     async run() {
-      const recover = options.executor().recover;
-      if (recover === undefined) return;
+      const executor = options.executor();
+      if (executor.recover === undefined) return;
       const candidates = await db
         .selectFrom('instances')
         .select('id')
@@ -134,7 +134,7 @@ export function recoverInstancesTask(options: {
           // A different sweeper can complete the recovery before this one takes the lock.
           const still = await db.selectFrom('instances').select('stopped_at').where('id', '=', id).where(needsRecovery).executeTakeFirst();
           if (still === undefined) continue;
-          const count = await recover.call(options.executor(), [id]);
+          const count = await executor.recover([id]);
           await db.updateTable('instances').set({ recovered_at: sql<Date>`now()` }).where('id', '=', id).where('recovered_at', 'is', null).execute();
           writeLine(out, 'runtime', 'info', 'The sweeper recovered the runs of an instance.', {
             instance: id,
@@ -177,8 +177,8 @@ export function failEndedRunsTask(options: {
   return {
     name: '5 fail-ended-runs',
     async run() {
-      const ended = options.executor().ended;
-      if (ended === undefined) return;
+      const executor = options.executor();
+      if (executor.ended === undefined) return;
       const cutoff = new Date(clock.now().getTime() - ENDED_RUN_AGE_MS);
       let after = '';
       for (;;) {
@@ -193,7 +193,7 @@ export function failEndedRunsTask(options: {
           .execute();
         if (rows.length === 0) return;
         after = rows[rows.length - 1]!.id;
-        const endedIds = new Set<string>(await ended.call(options.executor(), rows.map((row) => row.id as RunId)));
+        const endedIds = new Set<string>(await executor.ended(rows.map((row) => row.id as RunId)));
         for (const row of rows) {
           if (!endedIds.has(row.id)) continue;
           const failed = await records.transition({
