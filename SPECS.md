@@ -58,12 +58,49 @@ Zelkova publishes five npm packages:
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
+### Compatibility of the public interfaces
+
+A client that Zelkova does not build, such as a custom console, depends on three
+interfaces. They are the HTTP API under `/v1`, the entry point
+`@zelkovajs/core/contracts` and the identity contract of a console. Section Console,
+part 2, states the identity contract: the page paths, such as `/sign-in` and
+`/invite/<token>`, their query values and the `/auth` calls of each page. This rule
+controls a breaking change to the three interfaces. The rule starts at version 1.0.
+
+- Before 1.0, a minor version can hold a breaking change to one of the three
+  interfaces. The release notes name each such change.
+- A patch version holds no breaking change.
+- From 1.0, no breaking change comes inside one major version.
+
+A breaking change removes or renames an endpoint, a page path, a field, a query value,
+an error code or an exported name. It also changes the type or the meaning of one of
+them, or adds a required input. An added endpoint, an added optional input, an added
+response field and an added export are not breaking changes. So a client ignores each
+response field that it does not know. `docs/releasing.md` states how the release notes
+name a breaking change.
+
+`@zelkovajs/core/contracts` exports the response type of each `/v1` route that a
+console reads. The rule above covers these types as exported names. A change to a
+type is a change to its route, so the rule covers both together.
+
+| Route | Exported type |
+| --- | --- |
+| `GET /v1/me` | `Me`, with `Account`, `Explanation` and `ConsoleLink` |
+| `GET /v1/workflows` | `StartableWorkflowList`, with `StartableWorkflow` |
+| `POST /v1/workflows/{name}/runs`, `GET /v1/runs/{id}` | `RunView`, with `RunStatus` |
+| `GET /v1/runs` | `RunPage` |
+| `GET /v1/runs/{id}/logs`, `GET /v1/admin/logs` | `LogPage`, with `LogView` |
+
+The core contracts own these types. The runtime, identity, access management and the
+web server export them again under the same names. The web server gives each route
+handler its response type, so the typecheck fails if a route returns a different type.
+
 Application code imports from these entry points of `@zelkovajs/core`:
 
 | Entry point | Holds |
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules |
+| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
 | `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database` and `@zelkovajs/core/testing/model` hold the conformance suites. |
 
 `@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
@@ -257,7 +294,7 @@ create table run_unsafe_calls (                   -- tools that must never run t
 | --- | --- |
 | A workflow's input | The run ID, nothing else |
 | A step's saved result | Ciphertext: Zelkova encrypts the result before DBOS saves it and decrypts it on replay |
-| A message to a waiting workflow | Nothing. Zelkova sends no DBOS messages: a waiting run is resumed, and it reads the answer from `run_waits.answer_enc` |
+| A message to a waiting workflow | A message with no content, on the topic `wait:<wait id>`. The run reads the answer from `run_waits.answer_enc` |
 | A workflow's final result | Nothing; the result is in `runs.result_enc` |
 
 No module reads or writes DBOS's tables. The runtime uses DBOS's public interface, and every other module uses the runtime's.
@@ -268,6 +305,7 @@ No module reads or writes DBOS's tables. The runtime uses DBOS's public interfac
 | --- | --- | --- |
 | `queued` | `running` | The run's workflow starts executing |
 | `queued` | `cancelled` | A cancel request arrives |
+| `queued` | `failed` | The sweeper finds that the run's DBOS workflow ended (sweeper task 5) |
 | `running` | `waiting` | The run opens a wait |
 | `waiting` | `running` | A valid answer arrives, or the wait times out and has a default answer |
 | `running` | `succeeded` | `run` returned |
@@ -400,7 +438,7 @@ The contracts package and the modules that implement these rules are done when t
 | 4 | A running run whose instance stops after two of four steps | It is judged lost and another instance recovers the run | Steps 1 and 2 return saved results; only steps 3 and 4 execute |
 | 5 | A run already moved from `waiting` to `cancelled` | Another instance tries `waiting` to `running` | No row changes, and a `conflict` entry is written |
 | 6 | A run created with idempotency key `k` | The same account sends key `k` again with the same input, then with different input | The first repeat returns the original run ID; the second fails with `conflict` |
-| 7 | A workflow with two unnamed waits | It is resumed after each answer | The waits are stored as `wait-1` and `wait-2` and each resume finds its answer |
+| 7 | A workflow with two unnamed waits | It continues after each answer | The waits are stored as `wait-1` and `wait-2`, and the run finds the answer of each |
 | 8 | A step that throws a plain `TypeError` | The step runs | The error is wrapped as `internal`, the step is not retried, and the API response omits the message |
 | 9 | A run whose input contains a marker string | The run completes and is logged | The marker appears in no column except those ending in `_enc` |
 | 10 | The `logs` table is unavailable | A step completes | The step and run still succeed, and the logger reports the failed write on its health check |
@@ -562,6 +600,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 **Secrets.**
 
 - `put` encrypts the value with `EncContext` `{ table: 'secrets', column: 'value_enc', rowId: name }`, writes the row, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name.
+- `put` refuses with `invalid_input` a name that does not match `SECRET_NAME_PATTERN`, the rule that the configuration check uses. A name has one or more parts with a dot between them, and each part matches `NAME_PATTERN`. `use`, `list` and `delete` do not apply the rule. So a row from before the rule stays readable, and an administrator can delete it.
 - `use` decrypts and caches the value in memory for 60 seconds. A `NOTIFY` clears that name from every instance's cache at once, so a replaced credential is used everywhere within moments.
 - `list` returns names, kinds, and who uses each secret, from the modules' `secretReferences`; it never decrypts.
 - `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`.
@@ -592,6 +631,8 @@ Advisory locks take numeric keys: each lock name is hashed to a 64-bit integer w
 ### 6. Configuration
 
 Only the two bootstrap secrets come from the environment, because they are needed before the store can open. Everything else is a stored secret or plain configuration. The `env` provider is for development, tests, and trials only: it keeps the master key next to the database, so an instance refuses to start with it when `NODE_ENV` is `production`. A production deployment uses a key service, and every instance must reach that service whenever it starts. `ZELKOVA_DATABASE_URL` must be a direct connection; through a transaction-mode pooler, such as a hosted service's pooled endpoint, the notifications and session advisory locks that secrets, runs, migrations, and recovery rely on do not work.
+
+`ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`. Startup refuses each other form, for example a key-value string or a bare socket path. The URL must also hold a user name, a host name and a database name of 1 to 63 characters. The DBOS executor gives the URL to DBOS, and DBOS refuses a URL that breaks this rule. So startup step 1 and `zelkova check` refuse it with `invalid_input`, and the instance does not stop later at step 7. The rule applies to each URL, also with a custom executor. A Unix socket goes in the `host` parameter of the URL: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`. The `host` parameter replaces the host name of the URL. The short form `postgresql:///db?host=/var/run/postgresql` has no user name and no host name, so startup refuses it. The message gives the socket form.
 
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
@@ -902,7 +943,7 @@ export interface IdentityModule {
 }
 ```
 
-**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/consent`).
+**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/consent`). Section Console, part 2, states the contract of each page: its query values and the calls that it makes.
 
 | Path | Served by | Method behind it |
 | --- | --- | --- |
@@ -1494,7 +1535,7 @@ create table instances (
 - `input_enc`, `result_enc`, questions, answers, default answers, and error messages are JSON, encrypted with the system store's `Crypto`. A step's result is encrypted the same way before DBOS saves it, with the context `dbos|step|<run id>/<step name>`.
 - A step result must survive `JSON.stringify` and `JSON.parse` unchanged. Values that do not, such as a `Date`, a `Map`, or `undefined`, are rejected with `internal` when the step completes, so a resume never sees a value different from the first execution.
 - One stored secret, `runtime.idempotency-key` (kind `internal`, 32 random bytes), created on the first migrate, is the HMAC key for `runs.idempotency_hash`.
-- Retention: `runs` is a target of the system store's retention job, which is the only thing that deletes runs. The runtime gives it a before-delete hook that calls `DBOS.deleteWorkflow` for each run in the batch, so DBOS's saved state goes with the run. Waits and unsafe-call records go by cascade. Instance rows are deleted a day after they stop or are recovered.
+- Retention: `runs` is a target of the system store's retention job, which is the only thing that deletes runs. The runtime gives it a before-delete hook that calls `DBOS.deleteWorkflow` for each run in the batch, so DBOS's saved state goes with the run. Waits and unsafe-call records go by cascade. Sweeper task 6 deletes an instance row a day after the instance stops or is recovered.
 - One notification channel, `zelkova_runs_changed`, carries `<run id>:<status>` after every committed status change.
 
 **What this spec uses from DBOS.** The pinned version is `@dbos-inc/dbos-sdk` 5.7.0, released on 24 November 2026; it needs Node.js 20 or later. It is MIT-licensed, which permits use in commercial and proprietary software. Zelkova does not install its optional companion package, `@dbos-inc/dbos-enterprise`, so it uses neither DBOS Conductor nor the features that need an Enterprise key: suspending a waiting workflow and archiving. The calls below are named as in the 5.7 documentation.
@@ -1505,7 +1546,7 @@ create table instances (
 | A workflow ID chosen by the caller | `DBOS.startWorkflow(fn, { workflowID, queueName })`; an existing ID returns the existing workflow | The run ID is the workflow ID, so starting the same run twice has no effect |
 | Queues with a limit per process and a limit across processes | `DBOS.registerQueue(name, { workerConcurrency, globalConcurrency })`, called after `DBOS.launch()` | A workflow's `concurrency`, and the per-instance limit |
 | Listening only to chosen queues | `listenQueues` in the configuration | An instance runs only the workflow versions its code contains |
-| Resuming a cancelled workflow from its last finished step | `DBOS.cancelWorkflow(workflowID)`, then `DBOS.resumeWorkflow(workflowID, { queueName })` | Parking a run at a wait and resuming it on an answer or a timeout |
+| Messages to a workflow, with a timeout | `DBOS.recv(topic, timeoutSeconds)` in the workflow; `DBOS.send(workflowID, message, topic)` outside it | A run that waits at a wait, and the signal that an answer arrived (decision 0002) |
 | Durable sleep | `DBOS.sleep(ms)` | Retry backoff that survives a restart |
 | Cancelling a workflow | `DBOS.cancelWorkflow(workflowID)`; a running step sees `DBOS.stepStatus.cancelSignal` | Cancellation |
 | Listing a workflow's steps | `DBOS.listWorkflowSteps(workflowID)` | The console's step view |
@@ -1519,7 +1560,7 @@ create table instances (
 
 **Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
 
-**The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time it resumes; it gives the place back when it finishes or parks at a wait. At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
+**The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time DBOS runs it again after a crash; it gives the place back when it finishes. A waiting run keeps its place (decision 0002). At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
 
 **Admitting a request.** `router.submit` runs these checks in order and stops at the first failure:
 
@@ -1561,14 +1602,14 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 **Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait.
 
 1. In a step, insert the `run_waits` row as `open`, with the encrypted question, the answer schema as JSON Schema, `answerable_by` from `from` or `{ starter: true }`, `humanOnly`, the default answer, and `timeout_at`; add the time since the last update to `active_ms`; and move the run to `waiting`.
-2. Read the wait's row, outside any step. If it is still `open` and its timeout has not passed, **park** the run: give back the place in the instance limit, cancel the run's own DBOS workflow, and stop. Nothing of the run stays in memory, and a cancelled workflow holds no place in its queue, so waiting runs never count toward `runtime.maxRunning` or a workflow's `concurrency`.
-3. When the run is resumed, DBOS runs the wrapper again. Finished steps return their saved results, step 1 included, and the run arrives at step 2 again. This time the row is `answered`, or its timeout has passed, so the run goes on.
+2. In a step, read the wait's row. If it is still `open` and its timeout has not passed, call `DBOS.recv` on the topic `wait:<wait id>`. Its timeout is the time that is left until `timeout_at`. The run waits there. Its DBOS workflow stays `PENDING`, and its code stays in memory. A waiting run holds its place in its queue and in the instance limit, so it counts toward `runtime.maxRunning` and toward its workflow's `concurrency`.
+3. `DBOS.recv` returns when a message arrives or the timeout passes. A message that arrived before the call is not lost, and the call returns it at once. The run then goes on to step 4. After a crash, DBOS runs the wrapper again. Finished steps return their saved results, step 2 included, and `DBOS.recv` waits again until the same deadline.
 4. In a step, close the wait and set `delivered_at`. If the row is `answered`, read the answer and move the run back to `running`. If it is still `open`, the timeout passed: with a default answer, mark it answered with the default and no `answered_by`, and move the run back to `running`; without one, mark it `timed_out` and move the run from `waiting` to `failed` with `timeout`. The update is guarded on the row's status, so an answer that arrives at the same moment as the timeout is never lost.
 5. Return the answer, parsed again with the zod schema; for a timed-out wait without a default, the run has failed and the wrapper ends.
 
-A parked run is `waiting` in Zelkova's `runs` table and `CANCELLED` in DBOS. The wrapper tells parking from a real cancellation by the run's status in Zelkova's table, which is the only place a run's state is read from.
+The message holds no answer. It only wakes the run, and the run reads the answer from the row. Each wait has its own topic, so a second message for one wait changes nothing.
 
-Two behaviours of DBOS 5.7 that this design relies on are not stated in its documentation and must be checked in a short trial before the wait is built: a workflow can cancel itself and then stop cleanly, and resuming a workflow that is not cancelled does nothing. If either fails, the fallback is `DBOS.recv` and `DBOS.send`, at the cost of each waiting run holding a place in its queue.
+Decision 0002 states why a waiting run does not cancel its own DBOS workflow. In DBOS 5.7, `DBOS.resumeWorkflow` on a running workflow starts a second execution, and the step in progress runs again.
 
 **Answering a wait.** `runs.answer`:
 
@@ -1576,9 +1617,9 @@ Two behaviours of DBOS 5.7 that this design relies on are not stated in its docu
 2. `access.mayAnswer(caller, answerable_by, starter)`; otherwise `permission_denied`.
 3. The value passes the stored JSON Schema; otherwise `invalid_input`.
 4. In one transaction, guarded on the wait being `open`, mark it `answered` with the encrypted answer and `answered_by`. Of two answers at once, one updates no row and gets `conflict`.
-5. Resume the run with `DBOS.resumeWorkflow(runId, { queueName })` on the queue `<workflow>@<version>`, so the workflow's limits apply to it like to any other run.
+5. Wake the run with `DBOS.send(runId, null, 'wait:<wait id>')`.
 
-If the instance stops between steps 4 and 5, or the answer lands in the moment between a run reading its wait and parking, the sweeper resumes the run later. The run resumes with the starter's permissions, never the answerer's.
+If the instance stops between steps 4 and 5, the sweeper sends the message later. The run continues with the starter's permissions, never the answerer's.
 
 **Model calls and approvals.** A step never pauses, so a model call is not a step. `llm.generate(name, request)` is called at the workflow level; inside a step it throws `internal`. The LLM provider saves each model turn and each tool call as a step of its own, named under the call's name, through `RunHooks.subStep`, which is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps, opened through `RunHooks.approval` with `humanOnly: true` and `from` defaulting to the starter. After the answer, or after a restart, the saved turns are returned without calling the model again.
 
@@ -1592,11 +1633,11 @@ If the instance stops between steps 4 and 5, or the answer lands in the moment b
 
 **Cancellation.** The starter, or an administrator in a session with `zelkova:runs-all`, may cancel. `runs.cancel` moves the run to `cancelled` with a guarded update, marks an open wait `cancelled`, and cancels the DBOS workflow, which then stops at its next DBOS call. The `zelkova_runs_changed` notification reaches the instance executing the run, which aborts `ctx.signal` so a step in progress can stop early. Cancelling a finished run returns it unchanged.
 
-A waiting run is parked, so its DBOS workflow is already cancelled; cancelling the run only updates Zelkova's rows, and no later resume can revive it, because the wrapper ends when the run's status is `cancelled`.
+A waiting run waits in `DBOS.recv`. The cancel of its DBOS workflow ends that call, and the run stops. A later message does not start the run again, because its DBOS workflow is `CANCELLED`.
 
 When identity emits `account.suspended`, the runtime cancels that account's unfinished runs the same way, with reason `account-suspended`, including scheduled runs owned by a suspended service account.
 
-**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps.
+**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. The row and each heartbeat also write `running`, the places of the instance limit in use, and `logger`, the logger's `health()`. At a clean shutdown, `running` becomes 0. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps. The heartbeat and this check use the time of the database, `now()`, so the clocks of the hosts do not have to agree. Under the lock, the sweeper reads the row again, so a second sweeper skips an instance that the first one recovered.
 
 **The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
 
@@ -1610,13 +1651,16 @@ A slow instance can be judged lost while it is still working, and its run then e
 
 1. Recovers lost and stopped instances, as above.
 2. Enqueues runs that have been `queued` for more than 30 seconds without a DBOS workflow.
-3. Resumes waiting runs whose wait has no `delivered_at` and either was `answered` more than 30 seconds ago or is past its `timeout_at`. This is also what makes a wait time out.
+3. Sends the message of step 5 of "Answering a wait" again to each waiting run whose wait has no `delivered_at` and was `answered` more than 30 seconds ago. The timeout of `DBOS.recv` makes a wait time out, not the sweeper.
 4. Cancels unfinished runs of a workflow version older than this instance's, or of a workflow this instance no longer has, with reason `upgrade`. Runs of newer versions are left for newer instances.
 5. Fails, with `internal`, any run that has been `queued` or `running` in Zelkova's table for more than 30 seconds while its DBOS workflow has ended: its DBOS status, read with `DBOS.listWorkflows`, is `ERROR`, `SUCCESS`, `CANCELLED`, or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. This catches a bug in the wrapper itself, and a workflow that DBOS has stopped recovering, which it does after 100 recovery attempts.
+6. Deletes the row of each other instance whose `recovered_at` is more than one day old. If the engine cannot recover runs, it also deletes each row whose `stopped_at` is more than one day old. With an engine that can recover runs, a stopped row stays until task 1 sets `recovered_at`, because without the row no sweeper finds the runs of that instance.
 
 **Upgrades.** The runtime's upgrade hook, run by `zelkova migrate`, upgrades DBOS's tables and cancels unfinished runs whose `workflow@version` is not in the new code, with reason `upgrade`. During the rolling restart, an old instance may still admit a run at the old version; the first new instance's sweeper cancels it, and its caller sees `cancelled` with reason `upgrade`. Because each instance listens only to the queues of versions it has, a new run of a changed workflow waits until a new instance is up.
 
 **Shutdown.** On `SIGTERM` the instance stops taking runs from its queues and waits up to `runtime.shutdownGrace` for runs to reach a step boundary or a wait. It then shuts DBOS down and sets `stopped_at`, so another instance recovers its remaining runs at its next sweep instead of waiting for `runtime.instanceTimeout`. Steps that were in progress run again there.
+
+A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Cloud Run, for example, gives 10 seconds by default. Then the platform stops the process before it sets `stopped_at`. The heartbeat of that instance stops too, so the sweeper finds the instance as lost after `runtime.instanceTimeout` and recovers its runs then. The design covers this case, and the recovery only comes later.
 
 **Reading and listing.** A run is visible to its starter, to any caller who may answer its open wait, and to an administrator in a session with `zelkova:runs-all`; to anyone else, `not_found`. `result` and the error message are included only for the starter and administrators: an approver sees the question, not the result. `list` reads Zelkova's `runs` table: the caller's own runs by default, `waiting: 'mine'` for runs with an open wait the caller may answer, and `all: true` or `account` with `zelkova:runs-all`. Lists are ordered by run ID, newest first, with an opaque cursor.
 
@@ -1644,7 +1688,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |
 | An answer from someone the wait's rule does not allow, or from an OAuth client for a `humanOnly` wait | `permission_denied` |
-| An answer recorded, but the instance stopped before resuming the run | The sweeper resumes the run |
+| An answer recorded, but the instance stopped before it sent the message to the run | The sweeper sends the message |
 | A saved answer that fails the zod schema on resume | The run fails with `invalid_input`, naming the wait |
 | A cancel request for a run that already finished | The run is returned unchanged |
 | The starter's permissions were revoked while the run waited | The next operation that needs them fails with `permission_denied`, a permanent error |
@@ -1659,7 +1703,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | `runtime.heartbeat` | duration | `10s` |
 | `runtime.instanceTimeout` | duration, at least three heartbeats | `60s` |
 | `runtime.sweepInterval` | duration | `10s` |
-| `runtime.shutdownGrace` | duration | `30s` |
+| `runtime.shutdownGrace` | duration; a platform that stops the process sooner delays the recovery to `runtime.instanceTimeout` (see Shutdown) | `30s` |
 | `runtime.defaultRunTimeout` | duration | `1h` |
 | `runtime.defaultStepTimeout` | duration | `5m` |
 | `runtime.defaultRetry` | `{ attempts, initial, max }` | `{ attempts: 3, initial: '1s', max: '5m' }` |
@@ -1685,7 +1729,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 6 | A step failing with `source_unavailable` twice, then succeeding | The run executes | Three attempts ran, with backoff between them, and the run succeeds |
 | 7 | A step failing with `permission_denied` | The run executes | It fails at once with that code and the step's name |
 | 8 | A step that called a `repeatSafe: false` tool | The run is restarted before the step completes | The run fails with `non_retryable`, and the tool was not called again |
-| 9 | A run waiting with `from: { permission: 'reports:approve', excludeStarter: true }` | The starter answers; then an approver answers | The first is `permission_denied`; the second resumes the run, which still acts with the starter's permissions |
+| 9 | A run waiting with `from: { permission: 'reports:approve', excludeStarter: true }` | The starter answers; then an approver answers | The first is `permission_denied`; the second wakes the run, which still acts with the starter's permissions |
 | 10 | A waiting run | Two answers arrive at once | One is accepted, the other gets `conflict` |
 | 11 | A wait with `timeout: '3d'` and a default | The clock advances 3 days | The run continues with the default answer, and `answered_by` is null |
 | 12 | The same wait without a default | The clock advances 3 days | The run fails with `timeout` |
@@ -1693,7 +1737,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 14 | A running run in a long step that honours `ctx.signal` | The starter cancels it | The step's signal aborts, no later step starts, and the run is `cancelled` |
 | 15 | A workflow that calls `ctx.waitForInput` inside `ctx.step` | It runs | The step fails with `internal` |
 | 16 | Unfinished runs of version 1 | `zelkova migrate` deploys version 2 | They are cancelled with reason `upgrade`; new runs get version 2 and only version 2 instances run them |
-| 17 | An answer recorded for a wait, with the instance killed before it resumed the run | The sweeper runs | The run resumes with that answer |
+| 17 | An answer recorded for a wait, with the instance killed before it sent the message to the run | The sweeper runs | The run continues with that answer |
 | 18 | An instance with two running runs | It receives `SIGTERM` | It sets `stopped_at`, and another instance resumes both at its next sweep |
 | 19 | A run started by Alice | Bob, who has no wait to answer and is not an administrator, reads it | `not_found` |
 | 20 | An approver reading a waiting run | They read it | They see the question but not `result` |
@@ -1701,14 +1745,14 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 22 | A run of an MCP quick call that finishes in 2 seconds | `settle(caller, id, 10_000)` is called | It resolves in about 2 seconds with the result |
 | 23 | A run recorded but never enqueued, because its instance stopped | The sweeper runs on another instance | The run starts within about 30 seconds |
 | 24 | Any run with input, step results, and an answer | DBOS's tables are read directly | They hold the run ID and ciphertext, and no readable organization data |
-| 25 | A workflow with `concurrency: 1` and one run of it waiting for an answer | A second run of it is submitted | The second run executes at once; the waiting run does not count toward the limit |
-| 26 | `runtime.maxRunning: 2` and two runs waiting for answers on one instance | Two more runs are submitted | Both execute; waiting runs hold no place in the instance limit |
+| 25 | A workflow with `concurrency: 1` and one run of it waiting for an answer | A second run of it is submitted | The second run stays `queued` until the waiting run finishes; the waiting run counts toward the limit |
+| 26 | `runtime.maxRunning: 2` and two runs waiting for answers on one instance | Two more runs are submitted | Neither executes on that instance until a waiting run finishes; waiting runs hold places in the instance limit |
 | 27 | `runtime.maxRunning: 2` and three queued runs of three different workflows on one instance | They run | At most two are ever `running` at once |
-| 28 | A run that reaches a wait | It parks | Its DBOS workflow is `CANCELLED`, its Zelkova status is `waiting`, and no code of the run is executing |
-| 29 | A parked run with two finished steps before the wait | It is answered | The run resumes through its queue, the two steps do not run again, and it continues after the wait |
-| 30 | An answer committed in the moment between a run reading its wait and parking | The sweeper runs | The run resumes with that answer within about 30 seconds |
-| 31 | A waiting run | The starter cancels it; then a late resume arrives | The run stays `cancelled` and no step runs |
-| 32 | A waiting run whose instance is killed | Its wait is answered on another instance | The run resumes there; recovering the lost instance did not restart it |
+| 28 | A run that reaches a wait | It waits | Its DBOS workflow is `PENDING`, its Zelkova status is `waiting`, and it holds a place in its queue |
+| 29 | A waiting run with two finished steps before the wait | It is answered | The two steps do not run again, and the run continues after the wait |
+| 30 | An answer committed and sent between the moment a run reads its wait and its call of `DBOS.recv` | The run calls `DBOS.recv` | The call returns at once, and the run continues with that answer |
+| 31 | A waiting run | The starter cancels it; then a late message arrives | The run stays `cancelled` and no step runs |
+| 32 | A waiting run whose instance is killed | The sweeper recovers the instance's runs; then the wait is answered | The run waits again on another instance, and it continues there after the answer |
 | 33 | A `running` run whose DBOS workflow has ended in `ERROR` | The sweeper runs | The run is `failed` with `internal` |
 | 34 | An expired run | The retention job deletes it | Its DBOS workflow and saved steps are gone too |
 | 35 | An instance that runs with `ZELKOVA_INSTANCE_ID=worker-1` | A second instance with the same ID starts on the same database | It stops at startup step 4 with exit code 2 and names `worker-1`; the first instance keeps running |
@@ -2325,7 +2369,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
-| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain` |
+| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
@@ -2345,7 +2389,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `/auth/*`, `/oauth2/*`, `/jwks`, `/.well-known/*` | Public | `identity.httpHandler` |
 | `GET /healthz`, `GET /readyz` | Public | Liveness and readiness |
 | `POST /mcp` | MCP clients | The MCP server |
-| Everything else | Public | The console's static files, with `index.html` for unknown paths |
+| Everything else | Public | The console's static files, with `index.html` for unknown paths. The files come from `console.root`, else from the built-in console; section Console, part 2, states the reserved paths |
 
 The whitepaper's "Administration" group gains the secrets, budgets, usage, and logs endpoints that its console pages already need.
 
@@ -2853,7 +2897,7 @@ It holds no data and makes no decisions. Hiding a page from someone is a conveni
 
 ### 2. Public interface
 
-The console's interface is its pages. It is built with React and TypeScript into static files in the application image, under `@zelkovajs/console`. Forms for workflow inputs and wait answers are generated from JSON Schema.
+The console's interface is its pages. It is built with React and TypeScript into static files in the application image, in `@zelkovajs/core`. Forms for workflow inputs and wait answers are generated from JSON Schema.
 
 | Page | Route | Shown to | Uses |
 | --- | --- | --- | --- |
@@ -2897,6 +2941,45 @@ The console decides which pages to show from the permissions in `GET /v1/me`, so
 
 The `instances` rows also carry each instance's logger health, so the System page shows dropped log entries.
 
+**A custom console.** An application can replace the built-in console with its own files. This is a supported option.
+
+- The setting `console.root` names the directory of the files. A relative path starts at the project root. `zelkova start` and `zelkova dev` read it as each other setting, from `zelkova.config.ts` or from `ZELKOVA__CONSOLE__ROOT`.
+- The directory must hold `index.html`. Otherwise startup stops at step 1, and `zelkova check` and `zelkova config` report the problem.
+- `console.enabled: false` serves no console. The API stays.
+- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
+
+The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too. The setting `console.csp` can add sources to the policy, and part 6 states the rule.
+
+The server reserves these paths and each path under them. A console puts no file and no page there. The console owns each other path.
+
+| Path | Served from |
+| --- | --- |
+| `/v1` | Milestone 1 |
+| `/auth` | Milestone 1 |
+| `/healthz`, `/readyz` | Milestone 1 |
+| `/oauth2`, `/jwks`, `/.well-known` | Milestone 3 |
+| `/mcp` | Milestone 3 |
+
+The server serves a custom console on the origin of `server.publicUrl`. So the console uses the session cookie, as the built-in console does, and needs no token and no CORS. A console on a different origin needs the bearer tokens of milestone 3 or CORS for `server.allowedOrigins`.
+
+**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth`, `/oauth2` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
+
+| Page | Who sends the person there | Values | Calls of the page | After a success |
+| --- | --- | --- | --- | --- |
+| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in | `POST /auth/sign-in/email` with `{ "email", "password" }`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | Opens `return` if it is a safe console path, else `/` |
+| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length | Opens `/` |
+| `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
+| `/consent` (milestone 3) | Better Auth's `mcp()` at `/oauth2/authorize`, for a signed-in person | Query values that identify the client and the request. Milestone 3 fixes their names | The permission checklist from `GET /v1/me`. The decision goes to `/oauth2/*` | Follows the redirect that `/oauth2` returns |
+
+These rules apply to each page of a console:
+
+- The page reads the session with `GET /v1/me`. A `401` opens `/sign-in`, with the current path as `return`.
+- The page ignores a `return` value that is not a console path. Such a value does not start with exactly one `/`, holds a backslash or a control character, or points under a reserved path, `/sign-in` or `/invite`. The page then opens `/`. This rule stops an open redirect.
+- Sign-out is `POST /auth/sign-out` with `{}`.
+- An `/auth` error has the body `{ "code", "message" }`. A `/v1` error has the body of the core contracts, `{ "error": { "code", "message", "details", "requestId" } }`.
+
+In milestone 1, `/auth` serves only `POST /auth/sign-in/email`, `POST /auth/sign-out`, `GET /auth/get-session`, and `GET` and `POST /auth/invite/<token>`. Each other `/auth` path answers `404`. A later milestone adds the paths of passkeys, two-factor and `/enroll` when it builds them, and this table then states them.
+
 ### 3. Data
 
 The console has no tables and stores nothing in the browser except what the browser keeps for the session cookie, plus display preferences such as table filters in `localStorage`. It never stores tokens, run data, or secret values in the browser.
@@ -2927,7 +3010,8 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 **Security.**
 
-- The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The console loads no third-party scripts, fonts, or images.
+- The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The built-in console loads no third-party scripts, fonts, or images.
+- The setting `console.csp` adds sources to some directives of this policy, for a custom console that loads assets from a CDN. Part 6 states the rule. No setting changes `default-src`, `frame-ancestors` or `base-uri`. Without the setting, the header stays exactly as above.
 - It never renders HTML from the API: run results, questions, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
 - Links in content are shown as plain text, not followed.
 
@@ -2950,8 +3034,25 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 | Setting | Type | Default |
 | --- | --- | --- |
-| `console.enabled` | boolean | `true` |
+| `console.enabled` | boolean; `false` serves no console | `true` |
+| `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
 | `console.title` | string shown in the header | `Zelkova` |
+| `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
+| `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
+
+Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
+
+**The decision about the CSP.** The policy stays fixed by default, and an application can add sources with `console.csp`. A custom console often loads fonts or images from a CDN, so a fixed policy is too strict for it. The setting can only add sources. These rules apply:
+
+- Each directive starts with `'self'`, and the server adds the sources of the setting after it. `script-src` is always in the header. Each other directive is in the header only if the setting gives it a source. Otherwise `default-src 'self'` applies to it.
+- The order of the directives is `default-src`, `script-src`, `style-src`, `img-src`, `font-src`, `connect-src`, `frame-ancestors`, `base-uri`.
+- Each directive accepts an `https` source with a host, such as `https://cdn.example.com` or `https://*.example.com`. The source can have a port and a path. A wildcard covers the subdomains of one domain, so `https://*.com` is not valid.
+- `scriptSrc` and `styleSrc` also accept a hash: `'sha256-<base64>'`, `'sha384-<base64>'` or `'sha512-<base64>'`.
+- `imgSrc` and `fontSrc` also accept `data:`. `connectSrc` also accepts a `wss` source with a host.
+- Startup refuses each other value at step 1, and `zelkova check` and `zelkova config` report it. So the setting refuses `*`, a scheme without a host such as `https:`, `http:` sources, `data:` in `scriptSrc`, `'unsafe-inline'`, `'unsafe-eval'`, `'strict-dynamic'`, a nonce, and a value with a space, a semicolon, a comma or a quote.
+- `console.csp` has no key for `default-src`, `frame-ancestors` or `base-uri`. Startup refuses an unknown key. So `frame-ancestors 'none'` and `base-uri 'none'` stay in each response.
+
+A `ZELKOVA__CONSOLE__CSP__*` variable, such as `ZELKOVA__CONSOLE__CSP__FONT_SRC`, holds a JSON array or values with commas between them. The server sends the same policy on each response, the API responses too.
 
 The console reads everything else from `GET /v1/me` and the API. Turning it off removes the pages, not the API.
 
@@ -3079,7 +3180,7 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.
 8. Start the entry points. `/readyz` answers `200` only now.
 
-`zelkova check` runs steps 1 to 3 and exits.
+`zelkova check` runs steps 1 to 3 and exits. It connects to no database and to no key service. If no bootstrap variable is set, it does not read the bootstrap variables, so CI needs none. If one bootstrap variable is set, it reads all of them with the rules of step 1. Then each problem stops the check at step 1, as it stops startup. A missing variable is a problem.
 
 **Shutdown.** On `SIGTERM` or `SIGINT`, in order: the entry points stop accepting requests; the scheduler stops ticking; the runtime hands back its runs; the logger flushes; adapters close; the store closes. The whole sequence is limited to `app.shutdownTimeout`, after which the process exits with code 1. A second signal exits at once.
 
@@ -3195,6 +3296,19 @@ export interface TestingModule {
   close(): Promise<void>;
 }
 
+export interface TestInstanceOptions {
+  cwd?: string;                         // the project root; the default is the current directory
+  env?: Record<string, string>;         // the ZELKOVA__ variables; process.env has no effect
+  consoleRoot?: string | null;          // the console files; null serves no console
+}
+export interface TestInstance {
+  readonly url: string;                 // the public URL, for example http://localhost:41234
+  readonly app: StartedApplication;     // app.modules() gives the modules, for example identity
+  close(): Promise<void>;
+}
+/** Starts the application module on a free local port, for a test through HTTP. */
+export function startTestInstance(appModule: Constructor, options?: TestInstanceOptions): Promise<TestInstance>;
+
 export interface TestRun {
   readonly id: RunId;
   readonly status: RunStatus;           // always current
@@ -3251,11 +3365,13 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Models.** `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
 
+**A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
+
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
 
-**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
+**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. It never uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
 ### 5. Errors and edge cases
 
@@ -3292,6 +3408,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 | 8 | `ZELKOVA_TEST_LLM=replay` and a changed prompt | The test runs | It fails, naming the step, without calling a model |
 | 9 | Two testing modules in one test file, used in parallel | It runs | Each has its own database and clock, and neither sees the other's runs |
 | 10 | A step that waits on a promise that never resolves, and the default `stallTimeout` | `start` | `start` fails with `internal` after about 2 seconds, and the message names the run and the step |
+| 11 | `startTestInstance` with a `consoleRoot` that holds `index.html` | A browser opens `url` | The web server serves the console and the API, and the test imports nothing outside the public entry points |
 
 ## Adapter kit
 

@@ -22,12 +22,12 @@ export {
   runtimeContribution,
   runtimeMigrations,
 } from './migrations.js';
-export type { RunsTable } from './migrations.js';
+export type { InstancesTable, RunsTable } from './migrations.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';
 export type { Executor, ExecutorFactory, ExecutorHost, QueuedRun } from './executor.js';
 export { START_RATE_WINDOW_MS } from './router.js';
-export { INTERNAL_MESSAGE, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, RUNS_ALL, SETTLE_POLL_MS } from './runs.js';
+export { INTERNAL_MESSAGE, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, RUNS_ALL, SETTLE_POLL_MS, runStarters } from './runs.js';
 export { RUNTIME_SETTING_DEFAULTS, resolveRuntimeSettings } from './settings.js';
 export type { RuntimeSettings, RuntimeSettingsInput } from './settings.js';
 export { createRuntime } from './runtime.js';
@@ -42,6 +42,7 @@ export type { MemoryExecutor, MemoryExecutorOptions, SavedWorkflow } from './mem
 export {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
+  DBOS_ENDED_STATUSES,
   dbosDeleteRuns,
   dbosExecutor,
   dbosRuntimeContribution,

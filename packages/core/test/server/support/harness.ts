@@ -14,7 +14,7 @@ import { createIdentity, identityContribution } from '../../../src/identity/inde
 import type { IdentityModule } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { Workflow, createRuntime, defineWorkflows, runtimeContribution } from '../../../src/runtime/index.js';
+import { Workflow, createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
 import type { RunningRuntime } from '../../../src/runtime/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
 import type { Database, OpenSystemStore, StoreContribution, StoreOptions } from '../../../src/store/index.js';
@@ -151,6 +151,7 @@ export async function newServerHarness(): Promise<ServerHarness> {
     executor: test.factory,
     out: () => {},
   });
+  logger.attachReader({ access, runStarters: (ids) => runStarters(store, ids) });
 
   const consoleRoot = await mkdtemp(join(tmpdir(), 'zelkova-console-'));
   await writeFile(join(consoleRoot, 'index.html'), INDEX_HTML);
@@ -162,6 +163,7 @@ export async function newServerHarness(): Promise<ServerHarness> {
     access,
     router: runtime.router,
     runs: runtime.runs,
+    logger,
     store,
     settings: { publicUrl: PUBLIC_URL },
     contributions,

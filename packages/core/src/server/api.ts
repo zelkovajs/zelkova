@@ -2,11 +2,27 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { NAME_PATTERN, ZelkovaError } from '../contracts/index.js';
-import type { Caller, Clock, InternalRequest, RequestId, RunId } from '../contracts/index.js';
+import type {
+  AccountId,
+  Caller,
+  Clock,
+  InternalRequest,
+  LogKind,
+  LogPage,
+  Me,
+  RequestId,
+  RunId,
+  RunPage,
+  RunView,
+  StartableWorkflowList,
+} from '../contracts/index.js';
+import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
+import type { SecretInfo } from '../store/index.js';
 
 import { authenticate, requireSession } from './authenticate.js';
+import type { ConsoleLink } from './settings.js';
 import type { ServerModules } from './types.js';
 
 /** The longest `?wait=` of `GET /v1/runs/{id}`, in seconds. A larger value counts as this one. */
@@ -19,6 +35,8 @@ export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
 export interface ApiOptions {
   modules: ServerModules;
   origins: ReadonlySet<string>;
+  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them in its header. */
+  consoleLinks: readonly ConsoleLink[];
   clock: Clock;
   /** Returns the request ID that the server gave to the request. */
   requestIdOf(request: FastifyRequest): RequestId;
@@ -29,7 +47,28 @@ export interface ApiOptions {
   draining: AbortSignal;
 }
 
-type Handler = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<unknown>;
+/**
+ * The response body of each `/v1` route, by its method and its path under `/v1`.
+ * The core contracts export each type that a console reads. A route handler must
+ * return the type of its key, so the typecheck fails when a route and its type differ.
+ */
+export interface ApiResponses {
+  'GET /workflows': StartableWorkflowList;
+  'POST /workflows/:name/runs': RunView;
+  'GET /runs': RunPage;
+  'GET /runs/:id': RunView;
+  'GET /runs/:id/logs': LogPage;
+  'GET /me': Me;
+  'GET /admin/logs': LogPage;
+  'GET /admin/secrets': { items: SecretInfo[] };
+  'PUT /admin/secrets/:name': null;
+  'DELETE /admin/secrets/:name': null;
+}
+
+type ApiRoute = keyof ApiResponses;
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+type Handler<R extends ApiRoute> = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<ApiResponses[R]>;
 
 /**
  * Parses one part of the request against its schema. Step 5 of "Handling a web request".
@@ -78,6 +117,23 @@ const listRunsQuery = z.object({
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
+/** `kind` comes as one value, as values with commas between them, or as a repeated parameter. */
+const logKinds = z
+  .union([z.string(), z.array(z.string())])
+  .transform((value) => (Array.isArray(value) ? value : [value]).flatMap((item) => item.split(',')).filter((item) => item !== ''))
+  .pipe(z.array(z.enum(LOG_KINDS)).min(1).max(LOG_KINDS.length));
+const isoTime = z.string().min(1).max(64).refine((value) => !Number.isNaN(new Date(value).getTime()), 'Not a valid ISO 8601 time.');
+const listLogsQuery = z.object({
+  kind: logKinds.optional(),
+  account: z.string().min(1).max(128).optional(),
+  run: z.string().min(1).max(128).optional(),
+  since: isoTime.optional(),
+  until: isoTime.optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
+/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
+const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 const secretParams = z.object({ name: z.string().min(1).max(256) });
 // The API refuses the kind 'internal'. Modules create those secrets for their own use.
 const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
@@ -85,14 +141,15 @@ const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), 
 /** Registers the `/v1` routes of milestone 1. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, store } = modules;
+  const { identity, access, router, runs, logger, store } = modules;
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
     options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
   });
 
-  const route = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, handler: Handler): void => {
+  const route = <R extends ApiRoute>(key: R, handler: Handler<R>): void => {
+    const [method, url] = key.split(' ') as [Method, string];
     api.route({
       method,
       url,
@@ -105,9 +162,9 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   };
 
-  route('GET', '/workflows', async ({ caller }) => ({ items: await router.startable(caller) }));
+  route('GET /workflows', async ({ caller }) => ({ items: await router.startable(caller) }));
 
-  route('POST', '/workflows/:name/runs', async ({ request, reply, caller }) => {
+  route('POST /workflows/:name/runs', async ({ request, reply, caller }) => {
     const { name } = parse(workflowParams, request.params, 'path');
     const body = parse(startBody, request.body, 'body');
     const key = idempotencyKeyOf(request);
@@ -125,7 +182,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return run;
   });
 
-  route('GET', '/runs', async ({ request, caller }) => {
+  route('GET /runs', async ({ request, caller }) => {
     const query = parse(listRunsQuery, request.query, 'query');
     return runs.list(caller, {
       ...(query.workflow !== undefined ? { workflow: query.workflow } : {}),
@@ -138,7 +195,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   });
 
-  route('GET', '/runs/:id', async ({ request, caller }) => {
+  route('GET /runs/:id', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
     const { wait, status } = parse(getRunQuery, request.query, 'query');
     const runId = id as RunId;
@@ -158,12 +215,40 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
   });
 
-  route('GET', '/me', async ({ caller }) => {
+  route('GET /runs/:id/logs', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    const query = parse(listRunLogsQuery, request.query, 'query');
+    // The logger's query applies the read rule of a run: the starter, or an administrator
+    // with zelkova:runs-all in a session. Each other caller gets not_found, as GET /v1/runs/{id} does.
+    return logger.query(caller, {
+      runId: id as RunId,
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
+    });
+  });
+
+  route('GET /me', async ({ caller }) => {
     return {
       account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
       access: await access.explain(caller),
+      console: { links: options.consoleLinks },
     };
+  });
+
+  route('GET /admin/logs', async ({ request, caller }) => {
+    // The endpoint needs a session. The logger's query applies the other read rules.
+    requireSession(caller);
+    const query = parse(listLogsQuery, request.query, 'query');
+    return logger.query(caller, {
+      ...(query.kind !== undefined ? { kind: query.kind as LogKind[] } : {}),
+      ...(query.account !== undefined ? { accountId: query.account as AccountId } : {}),
+      ...(query.run !== undefined ? { runId: query.run as RunId } : {}),
+      ...(query.since !== undefined ? { since: query.since } : {}),
+      ...(query.until !== undefined ? { until: query.until } : {}),
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
+    });
   });
 
   const secretsAdmin = async (caller: Caller): Promise<void> => {
@@ -177,12 +262,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
   };
 
-  route('GET', '/admin/secrets', async ({ caller }) => {
+  route('GET /admin/secrets', async ({ caller }) => {
     await secretsAdmin(caller);
     return { items: await store.secrets.list() };
   });
 
-  route('PUT', '/admin/secrets/:name', async ({ request, reply, caller }) => {
+  route('PUT /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
     const body = parse(secretBody, request.body, 'body');
@@ -192,7 +277,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return null;
   });
 
-  route('DELETE', '/admin/secrets/:name', async ({ request, reply, caller }) => {
+  route('DELETE /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
     await refuseInternal(name);

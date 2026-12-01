@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 
+import { LOGS_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -13,7 +14,11 @@ export function Layout() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   // The app route loads `GET /v1/me` before this frame shows, so the data is in the cache.
-  const account = useQuery(meQuery).data?.account;
+  const me = useQuery(meQuery).data;
+  const account = me?.account;
+  const links = me?.console.links ?? [];
+  // The API checks each permission. The navigation only hides the pages that the person cannot use.
+  const showLogs = me?.access.permissions.includes(LOGS_PERMISSION) ?? false;
 
   const signOut = async (): Promise<void> => {
     try {
@@ -42,6 +47,19 @@ export function Layout() {
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
               <Link to="/runs">{t('nav.runs')}</Link>
             </Button>
+            {links.map((link, index) => (
+              // A plain `a`, not the router `Link`: the page of a link is not a console page, so
+              // the browser loads it in full.
+              <Button key={`${index}:${link.href}`} asChild variant="ghost" size="sm">
+                <a href={link.href}>{link.label}</a>
+              </Button>
+            ))}
+            {/* The administration pages come after the links of `console.links`, which follow Runs. */}
+            {showLogs && (
+              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+                <Link to="/admin/logs">{t('nav.logs')}</Link>
+              </Button>
+            )}
           </nav>
           {account !== undefined && (
             <div role="group" aria-label={t('nav.account')} className="flex min-w-0 flex-col items-end text-right leading-tight">

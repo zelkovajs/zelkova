@@ -102,7 +102,7 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
              additional data: table | column | row ID
 ```
 
-Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone. The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules, so the check passes only if step 1 accepts the variables that are set.
+Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone. The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules, so the check passes only if step 1 accepts the variables that are set. The database address must hold a user name, a host name and a database name, as DBOS requires. So the check also refuses an address that DBOS would refuse later at startup.
 
 The command `zelkova keys rewrap` changes the master key. It unwraps each data key with the old master key, and it wraps the same data key with the new one. Each blob names its data key, and the data key does not change. So no encrypted row changes, and the command takes seconds for any size of data.
 
@@ -138,6 +138,7 @@ stateDiagram-v2
     Stored --> [*]: delete (refused while a part uses it)
 ```
 
+- A new secret needs a valid secret name, for example `connection.crm-db`. The configuration check uses the same rule. A stored row with an older, invalid name stays readable, and an administrator can delete it.
 - Each change sends a database notification. Each instance then removes the name from its cache.
 - The cache keeps a value for 60 seconds by default.
 - If the listener of the notifications loses its connection, the cache turns off until the listener returns.

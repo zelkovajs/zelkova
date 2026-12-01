@@ -83,7 +83,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'check',
     usage: ['Run the startup checks that need no database'],
     description:
-      'Runs startup steps 1 to 3: the configuration, the application module and the roles. If a bootstrap variable is set, the command checks it too. The command connects to no database.',
+      'Runs startup steps 1 to 3: the configuration, the application module and the roles. If a bootstrap variable is set, the command checks each bootstrap variable, as startup step 1 does. The command connects to no database.',
     options: [
       {
         name: '--entry',

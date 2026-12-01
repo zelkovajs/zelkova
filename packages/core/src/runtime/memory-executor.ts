@@ -188,9 +188,10 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
   const factory: ExecutorFactory = (given) => {
     host = given;
     const out = options.out ?? standardOutput;
+    const limiter = createInstanceLimiter(given.settings.maxRunning);
     execution = createRunExecution({
       host: given,
-      limiter: createInstanceLimiter(given.settings.maxRunning),
+      limiter,
       out,
       ...(options.instantiate !== undefined ? { instantiate: options.instantiate } : {}),
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
@@ -247,6 +248,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           runIds: left,
         });
       },
+      running: () => limiter.running(),
     };
     return executor;
   };

@@ -3,7 +3,10 @@ title: Console
 sources:
   - packages/core/console/src/
   - packages/core/test/console/
-  - SPECS.md  # section "Console"
+  - packages/core/src/console.ts  # the directory of the built-in console
+  - packages/core/src/application.ts  # the choice of the console directory
+  - SPECS.md  # section "Console", part "A custom console"
+  - examples/custom-console/  # the example of a custom console, and its browser test
 ---
 
 # Console
@@ -13,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail"]
+        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -42,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone. The inbox, the answer forms, the cancel action, the steps and logs of a run, the account page and the administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the Logs page and the logs of a run. The inbox, the answer forms, the cancel action, the steps of a run, the account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -50,6 +53,7 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
 - [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, and keeps the session.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
+- [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
 
 ## Description
 
@@ -63,9 +67,37 @@ This paper describes the pages of the first milestone. The inbox, the answer for
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, result or error | `GET /v1/runs/<id>?wait=30&status=<status>` |
+| `/runs/<id>` | status, times, result or error, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/logs` |
+| `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+
+### The Logs page
+
+The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
+
+```
+ Zelkova | Home  Workflows  Runs  <links>  Logs |  Alice  [Sign out]
+                                           '-- only with zelkova:logs
+```
+
+The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets "Not found or not yours." from the run itself.
+
+The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
+
+### Links of the application in the header
+
+An application can serve its own pages beside the console. The configuration can add a link to each such page. The header then shows the links after Runs.
+
+```
+ Zelkova | Home  Workflows  Runs  Services  Handbook |  Bob  [Sign out]
+         '------ console routes -----'  '- links of the application -'
+```
+
+- The console reads the links from the answer of `GET /v1/me`, so it needs no request of its own.
+- Each link of the application is a plain link, not a console route. So the browser loads its page in full.
+- The label of a link comes from the configuration, not from the message catalog.
+- The web server checked each link at startup. A link goes to a path on the origin of the console, or to an `https` URL.
 
 ### Sign-in and the return path
 
@@ -124,7 +156,7 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. When the status changes, the page reads the logs of the run again. The lists refresh every 15 seconds while the tab is visible.
 
 ### Errors and safe text
 
@@ -158,6 +190,44 @@ A list field is a fieldset with its title as the legend. Each item is a row with
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
+
+### A custom console
+
+An application can serve its own console in place of the built-in console. The setting of the console directory names a directory of the project. The directory must hold the start page, or the startup stops at the first step. A second setting turns the console off, and the API stays.
+
+```mermaid
+flowchart TB
+    test{"Test option given?"} -->|yes| option["The directory of the option, or no console"]
+    test -->|no| enabled{"Console enabled?"}
+    enabled -->|no| none["No console"]
+    enabled -->|yes| root{"Console directory set?"}
+    root -->|yes| custom["The custom console, relative to the project root"]
+    root -->|no| builtin["The built-in console"]
+```
+
+A custom console has the same duties as the built-in console:
+
+- It puts no file and no page under a path that the server keeps: the API, the sign-in paths, the OAuth paths, the MCP path and the health checks.
+- It serves the pages that identity sends a person to: sign-in and the invitation page now, and the link page and the consent page in later milestones.
+- It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
+
+A custom console can load assets from a CDN. The configuration then adds the sources to the content security policy. The [web server](../web-server/README.md) paper states the rule.
+
+The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
+
+The repository holds an example of a custom console. It has four pages and no framework: sign-in, the invitation page, a home page with a form for each workflow, and a run page. The run page waits on the long poll and shows the result as text. The setting of the console directory names its build output. The example imports the response types of the API from `@zelkovajs/core/contracts` with `import type`, so it keeps no copy, and its bundle takes no server code.
+
+```
+  example console             web server                 runtime
+  ---------------             ----------                 -------
+  sign-in page   --- /auth --->  identity
+  home page      --- /v1  --->  workflows list, start --->  run
+  run page       --- /v1  --->  long poll on the run  <---  status, result
+```
+
+The browser test of the example builds it, starts the example application in a [test instance](../testing-module/README.md#the-test-instance), and drives Chromium. The test uses only the public entry points of the package. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
+
+The Vite config of the example also sets a dev server. Its proxy sends `/v1` and `/auth` to the instance. The instance accepts a write from the dev server only if `server.allowedOrigins` holds its origin. A second browser test starts the dev server and runs the same steps through the proxy. The user guide "Build a custom console" in `docs/site/guides/` imports its code samples from the example.
 
 ### Build and tests
 

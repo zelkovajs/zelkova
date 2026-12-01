@@ -23,15 +23,15 @@ notifications and the session advisory locks of PostgreSQL.
 
 ## 1. Build the application
 
-`zelkova start` runs the built entry file. It does not compile TypeScript. The
-project has no build script, so compile it with `tsc`:
+`zelkova start` runs the built entry file. It does not compile TypeScript. So
+compile the project with its `build` script:
 
 ```sh
-npx tsc -p tsconfig.json --noEmit false --outDir dist
+npm run build
 ```
 
-The `tsconfig.json` of the project includes `src/`, `test/` and the configuration
-files. So `tsc` writes the entry file to `dist/src/main.js`.
+The script runs `tsc -p tsconfig.build.json`. That file compiles `src/` only, so
+`tsc` writes the entry file to `dist/main.js`. The tests do not go into `dist/`.
 
 `tsc` keeps the decorator metadata, because `tsconfig.json` turns on
 `experimentalDecorators` and `emitDecoratorMetadata`. Do not build with a tool on
@@ -41,7 +41,7 @@ cannot start.
 Check the build. The command reads the built entry file, and it needs no database:
 
 ```sh
-npx zelkova check --entry dist/src/main.js
+npx zelkova check
 ```
 
 The `zelkova` command comes from `@zelkovajs/cli`, a dev dependency of the project.
@@ -57,6 +57,21 @@ export ZELKOVA_MASTER_KEY=<the master key>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
 
+`ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
+The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
+socket path. To connect through a Unix socket, put the socket directory in the
+`host` parameter:
+
+```sh
+export ZELKOVA_DATABASE_URL='postgresql://<user>@localhost/<database>?host=/var/run/postgresql'
+```
+
+The `host` parameter replaces `localhost`. The URL must hold a user name, a host
+name and a database name of 1 to 63 characters, because DBOS refuses a URL without
+them. So keep the user name and `localhost` in the URL. `zelkova check` and the
+instance refuse the short form `postgresql:///<database>?host=/var/run/postgresql`.
+The message gives the form above.
+
 `ZELKOVA_CONFIG` is optional. It names the configuration file of the server. This is
 the file of the example project:
 
@@ -66,6 +81,34 @@ Each instance has an instance ID. The default ID is the host name and 8 hex
 characters from the project root. If two instances run on one host from one
 directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the
 exit code 2 when a different instance holds its ID.
+
+### Recovery of the runs of an instance
+
+Each instance writes a heartbeat to the database every `runtime.heartbeat` (default
+`10s`). Each `runtime.sweepInterval` (default `10s`), the sweeper of each instance
+looks for the instances that stopped or that it lost:
+
+- An instance stopped when it set its stop time at shutdown. Step 6 below states the
+  shutdown.
+- An instance is lost when its last heartbeat is older than `runtime.instanceTimeout`
+  (default `60s`). This occurs after a crash or a `SIGKILL`.
+
+The sweeper then gives the unfinished runs of that instance to a live instance. The
+run continues from its last finished step. Only one sweeper recovers each instance.
+
+So an instance with a new ID recovers the runs of an old ID. Some platforms start the
+new container before they stop the old one, for example Cloud Run and a rolling
+Kubernetes deployment. On such a platform, give each container its own ID. The
+default ID or one ID for each revision works. Do not give one fixed ID to all the
+containers: the new container then cannot take the ID, and it stops with the exit
+code 2.
+
+If an instance restarts with the same ID, it recovers its own runs at startup. It does
+not wait for the sweeper.
+
+Each instance has one row in the `instances` table. The sweeper deletes the row of an
+old instance one day after a different instance recovered it. So a new ID at each
+deploy does not make the table grow without a limit.
 
 [Environment variables](../reference/configuration.md#environment-variables) in the
 reference lists each variable.
@@ -95,12 +138,13 @@ options.
 ## 4. Start the instance
 
 ```sh
-npx zelkova start --entry dist/src/main.js
+npm start
 ```
 
-Without `--entry`, the command reads the `main` field of `package.json`. If that field
-does not exist, it reads `dist/main.js`. So you can set `"main": "dist/src/main.js"`
-in `package.json`, and then run `npx zelkova start`.
+The `start` script runs `zelkova start`. Without `--entry`, the command reads the
+`main` field of `package.json`. If that field does not exist, it reads
+`dist/main.js`, the entry file of the build. If you change the build output, give
+the entry file: `npx zelkova start --entry <file>`.
 
 The instance writes its log lines to standard output as JSON. If the startup fails,
 the process exits:
@@ -137,7 +181,17 @@ Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
 1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
 2. The server waits for the open requests. After `server.shutdownGrace` (default
    `30s`), it closes each connection that is still open.
-3. The other modules of the instance stop, in the reverse order of the startup.
+3. The instance stops taking runs. The runs that execute get up to
+   `runtime.shutdownGrace` (default `30s`). Then the instance stops its workflow
+   engine, and it records its stop time.
+4. The other modules of the instance stop, in the reverse order of the startup.
+
+After step 3, the sweeper of a different instance recovers the remaining runs at its
+next pass. A step that did not finish runs again there.
+
+A platform can stop the process before step 3 completes. Cloud Run, for example, gives
+10 seconds after `SIGTERM` by default. Then the instance records no stop time. The
+other instances recover its runs after `runtime.instanceTimeout` instead.
 
 `app.shutdownTimeout` (default `45s`) limits the whole shutdown. The process exits
 with the code 0. If the shutdown fails or takes longer than the limit, the code is 1.

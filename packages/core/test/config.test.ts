@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { GIVEN_VALUES, StartupError, defineConfig, loadConfig } from '../src/index.js';
@@ -92,6 +95,77 @@ describe('configuration', () => {
       'The setting store.pool.max must be a whole number of 2 or more.',
       'The setting identity.session.extendAfter must be shorter than identity.session.lifetime.',
     ]);
+  });
+
+  it('reads console.links from the file and from ZELKOVA__CONSOLE__LINKS', async () => {
+    const services = [{ label: 'Services', href: '/services/' }];
+    const dir = await dirWith({ ...BASE_CONFIG, console: { links: services } });
+    expect((await loadConfig({ cwd: dir, env: {} })).values.console.links).toEqual(services);
+    const handbook = [{ label: 'Handbook', href: 'https://handbook.example.com/' }];
+    const config = await loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: JSON.stringify(handbook) } });
+    expect(config.values.console.links).toEqual(handbook);
+    expect(config.source('console.links')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__LINKS' });
+  });
+
+  it('refuses at startup a console link that is not a same-origin path or an https URL', async () => {
+    const dir = await dirWith({
+      ...BASE_CONFIG,
+      console: { links: [{ label: 'Services', href: '/services/' }, { label: 'Old', href: 'http://old.example.com/' }] },
+    });
+    expect(await problems(loadConfig({ cwd: dir, env: {} }))).toEqual([
+      'The setting console.links.1.href must be a path that starts with one "/", or an https URL.',
+    ]);
+    expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: 'Services' } }))).toEqual([
+      'The environment variable ZELKOVA__CONSOLE__LINKS must hold a JSON array of objects.',
+    ]);
+    expect(await problems(loadConfig({ cwd: dir, env: { ZELKOVA__CONSOLE__LINKS: '[{"label":"Services"}]' } }))).toEqual([
+      expect.stringMatching(/^The setting console\.links\.0\.href is /),
+    ]);
+  });
+
+  it('reads console.csp from the file and from ZELKOVA__CONSOLE__CSP__*', async () => {
+    const dir = await dirWith({ ...BASE_CONFIG, console: { csp: { fontSrc: ['https://fonts.gstatic.com'] } } });
+    expect((await loadConfig({ cwd: dir, env: {} })).values.console.csp).toEqual({
+      scriptSrc: [],
+      styleSrc: [],
+      imgSrc: [],
+      fontSrc: ['https://fonts.gstatic.com'],
+      connectSrc: [],
+    });
+    const config = await loadConfig({
+      cwd: dir,
+      env: { ZELKOVA__CONSOLE__CSP__SCRIPT_SRC: 'https://a.example.com,https://b.example.com' },
+    });
+    expect(config.values.console.csp?.scriptSrc).toEqual(['https://a.example.com', 'https://b.example.com']);
+    expect(config.source('console.csp.scriptSrc')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__CSP__SCRIPT_SRC' });
+  });
+
+  it('refuses at startup a source of console.csp that is not valid', async () => {
+    const dir = await dirWith({ ...BASE_CONFIG, console: { csp: { scriptSrc: ["'unsafe-inline'"] } } });
+    expect(await problems(loadConfig({ cwd: dir, env: {} }))).toEqual([
+      "The setting console.csp.scriptSrc.0 must be an https source with a host, such as https://cdn.example.com, or a hash, such as 'sha256-<base64>'.",
+    ]);
+    const other = await dirWith({ ...BASE_CONFIG, console: { csp: { frameAncestors: ['https://evil.example.com'] } } });
+    expect(await problems(loadConfig({ cwd: other, env: {} }))).toEqual([
+      'The setting console.csp.frameAncestors is not known. Check the name for a typo.',
+    ]);
+  });
+
+  it('reads console.root relative to the project root, and refuses a directory without index.html', async () => {
+    const made = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, console: { root: 'web' } }) });
+    projects.push(made);
+    expect(await problems(loadConfig({ cwd: made.dir, env: {} }))).toEqual([
+      `The setting console.root names the directory ${join(made.dir, 'web')}, which holds no index.html.`,
+    ]);
+    // A disabled console needs no files.
+    expect((await loadConfig({ cwd: made.dir, env: { ZELKOVA__CONSOLE__ENABLED: 'false' } })).values.console.enabled).toBe(false);
+
+    await mkdir(join(made.dir, 'web'));
+    await writeFile(join(made.dir, 'web', 'index.html'), '<!doctype html>');
+    expect((await loadConfig({ cwd: made.dir, env: {} })).values.console.root).toBe('web');
+    const config = await loadConfig({ cwd: made.dir, env: { ZELKOVA__CONSOLE__ROOT: './web/' } });
+    expect(config.values.console.root).toBe('./web/');
+    expect(config.source('console.root')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__ROOT' });
   });
 
   it('reads the file that ZELKOVA_CONFIG names, and refuses a name with no file', async () => {

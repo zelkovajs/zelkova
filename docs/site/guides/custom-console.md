@@ -1,0 +1,260 @@
+# Build a custom console
+
+This guide shows how to build a console of your own. The web server of the instance
+then serves it in place of the built-in console. [The console](../concepts/console.md#a-custom-console)
+explains the settings `console.root` and `console.enabled`, and the paths that the
+server keeps.
+
+The code samples come from the
+[example console](https://github.com/KontextMachine/zelkova/tree/staging/examples/custom-console).
+A browser test drives that console, so each sample works with this version. The
+example uses Vite and TypeScript, and no framework. Any tool that writes static files
+works too.
+
+::: warning
+The `/v1` API can change in a minor version before 1.0. The release notes name each
+such change. Read them before you update Zelkova.
+:::
+
+## What the console must do
+
+A custom console follows the same contract as the built-in console:
+
+- It calls only `/v1` and `/auth` on its own origin, with the session cookie and with
+  JSON bodies.
+- It serves the page `/sign-in`. The console opens it after a `401` from `/v1`.
+- It serves the page `/invite/<token>`. Each invitation URL points at it.
+- It puts no file and no page under a path that the server keeps, for example `/v1`
+  or `/auth`.
+
+The server sends `index.html` for each other `GET` path, so the console routes its
+pages in the browser.
+
+## Sign in and the session cookie
+
+The sign-in page sends the email and the password to `POST /auth/sign-in/email`. A
+`200` sets the session cookie. A `401` means a wrong email or a wrong password. A
+`429` with the code `rate_limited` means too many failed sign-ins for the email.
+
+<<< ../../../examples/custom-console/console/src/main.ts#sign-in
+
+The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`. A script cannot read it, and
+no response body holds the session token. So the console keeps no token. The browser
+sends the cookie with each request to the same origin. A browser accepts a `Secure`
+cookie from `http://localhost` too, so the cookie works on a local instance.
+
+The invitation page reads `GET /auth/invite/<token>`. That call returns the email, the
+display name and the expiry time. A `404` means an unknown, used or expired
+invitation. `POST /auth/invite/<token>` with `{ "password" }` sets the password and
+the session cookie. Then the page opens `/`.
+
+To sign out, send `POST /auth/sign-out` with the body `{}`.
+
+### After a 401
+
+Each page reads the session from `GET /v1/me`. If a `/v1` call returns `401`, the
+session is not valid. The console then opens `/sign-in` and puts the current path in
+the query value `return`.
+
+<<< ../../../examples/custom-console/console/src/main.ts#guarded
+
+After the sign-in, the console opens the `return` path. A `return` value can come
+from a link on a different site. So the console opens it only if it is a console
+path. Otherwise it opens `/`. This rule stops an open redirect.
+
+<<< ../../../examples/custom-console/console/src/api.ts#return-path
+
+## The Origin check on writes
+
+A browser adds the `Origin` header to each `POST`. For each `/v1` request other than
+`GET` and `HEAD`, the server compares that header with a list of origins. The list
+holds the origin of `server.publicUrl` and each origin in `server.allowedOrigins`.
+
+If the origin is not in the list, the server refuses the request with `403`. The
+error code is `permission_denied`, and `details.reason` is `origin`. A request
+without an `Origin` header gets the same answer. This check stops a different site
+that tries to use the session cookie of a person.
+
+A console on the origin of `server.publicUrl` needs no change. Add an origin to
+`server.allowedOrigins` only for a dev server. The next section shows how.
+
+## Develop with the Vite dev server
+
+The Vite dev server reloads the console after each change. Its proxy sends `/v1` and
+`/auth` to the instance, so the console, the API and the cookie share one origin.
+
+<<< ../../../examples/custom-console/console/vite.config.ts#proxy
+
+The proxy keeps the `Origin` header of the browser, `http://localhost:5173`. So the
+instance must know this origin. Otherwise each write to `/v1` gets `403`. Give the
+origin when you start the instance:
+
+```sh
+export ZELKOVA__SERVER__ALLOWED_ORIGINS=http://localhost:5173
+pnpm exec zelkova dev
+```
+
+`console.root` must hold `index.html` before the instance starts. So run `pnpm build`
+once first. Then start the dev server in a second terminal:
+
+```sh
+pnpm dev:console
+```
+
+Open the console at `http://localhost:5173`. An invitation URL holds the address of
+`server.publicUrl`. To open it on the dev server, change the port in the URL from
+`8080` to `5173`.
+
+Do not put the origin of a dev server in the configuration of a deployed instance.
+The variable keeps it in the shell of your computer.
+
+## The types
+
+The package `@zelkovajs/core/contracts` exports the shared types, such as `RunId`,
+`AccountId`, `Timestamp`, `Permission`, `Trigger` and `ErrorCode`. It also exports
+the body type of each `/v1` route that a console reads:
+
+| Route | Type |
+| --- | --- |
+| `GET /v1/me` | `Me` |
+| `GET /v1/workflows` | `StartableWorkflowList`, a list of `StartableWorkflow` |
+| `POST /v1/workflows/<name>/runs` | `RunView` |
+| `GET /v1/runs` | `RunPage` |
+| `GET /v1/runs/<id>` | `RunView` |
+| `GET /v1/runs/<id>/logs` | `LogPage` |
+| `GET /v1/admin/logs` | `LogPage` |
+
+Import them with `import type`. Then the build of the console takes no server code.
+The example console keeps no copy of these types:
+
+<<< ../../../examples/custom-console/console/src/api.ts#types
+
+## Errors
+
+A `/v1` error and an `/auth` error have different bodies:
+
+| Path | Body |
+| --- | --- |
+| `/v1` | `{ "error": { "code", "message", "details", "requestId" } }` |
+| `/auth` | `{ "code", "message" }` |
+
+The `code` is a `ZelkovaError` code. The `message` is text for a person. `details`
+holds safe values, for example `details.missing` with the permissions that the caller
+lacks. If an error names a run, the body holds `runId` and no `message`. An
+`internal` error always has a general message, and the server writes the real message
+to its log.
+
+Each response has the header `Zelkova-Request-Id`. The body of a `/v1` error holds
+the same ID in `requestId`. Show it for an error with the status 500, so a person can
+give it to support.
+
+| Code | Status | What it means |
+| --- | --- | --- |
+| `invalid_input` | 400 | The request is not valid. `details` names the part. A body over `server.maxBodyBytes` gets 413 |
+| `unauthenticated` | 401 | No valid session. Open `/sign-in` |
+| `permission_denied` | 403 | The caller lacks a permission, or the Origin check refused the write |
+| `budget_exceeded` | 403 | A model budget is spent |
+| `model_not_allowed` | 403 | The run cannot use the model |
+| `not_found` | 404 | The item does not exist, or the caller cannot see it |
+| `conflict` | 409 | The item changed. Read it again |
+| `rate_limited` | 429 | Too many requests. If the `Retry-After` header is present, it gives the seconds to wait |
+| `non_retryable` | 500 | A workflow or a tool stopped the retries |
+| `internal` | 500 | An error in the server. Show the request ID |
+| `source_unavailable` | 503 | A data source or a model is not available. Try again later |
+| `timeout` | 504 | The operation took too long |
+
+The `error.code` of a failed run uses the same codes. The codes `cancelled` and
+`approval_refused` occur only in a run, not in a response.
+
+The example reads both bodies in one function:
+
+<<< ../../../examples/custom-console/console/src/api.ts#request
+
+## Start a run
+
+To start a run, send `POST /v1/workflows/<name>/runs` with the body `{ "input" }`.
+Send an `Idempotency-Key` header with a new value for each form submission. The key
+holds 1 to 255 printable ASCII characters.
+
+<<< ../../../examples/custom-console/console/src/main.ts#start-run
+
+The server answers `202` for a new run. If a run with the same key exists, the server
+answers `200` and returns that run. So a retry after a lost answer starts no second
+run. The `Location` header holds the path of the run.
+
+## Follow a run
+
+`GET /v1/runs/<id>` returns the run at once. Add `?wait=<seconds>` to wait on the
+server for a change. The longest wait is 30 seconds, and a larger value counts as 30.
+
+Also add `status=<status>`, with the status that the page shows. The server then
+answers when the status differs, or when the run finishes. Without `status`, the
+server answers when the run waits or finishes. In each case, the server answers with
+the current run after the wait time.
+
+<<< ../../../examples/custom-console/console/src/main.ts#follow-run
+
+The loop sends the next request after each answer. It stops when the run finishes,
+or when the person leaves the page. At a shutdown, the server ends each wait at once
+with the current run.
+
+The console shows each value from the API as text. A run result can hold text from a
+model, so the console never writes it into the page as HTML.
+
+## The Content-Security-Policy
+
+The web server sends this policy with each file of the console:
+
+```text
+default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'
+```
+
+The policy sets these limits on a console:
+
+- The console loads scripts, styles, images and fonts only from its own origin.
+- The page holds no inline script and no inline style. The browser refuses each one.
+- The console cannot use `eval` or `new Function`.
+- An asset in a `data:` URL does not load. So the example sets `assetsInlineLimit: 0`
+  in its Vite build.
+- No other site can show the console in a frame.
+
+<<< ../../../examples/custom-console/console/vite.config.ts#build
+
+If the console loads assets from a CDN, add the sources to `console.csp`. The setting
+accepts `https` sources, hashes for scripts and styles, and `data:` for images and
+fonts. It never accepts `'unsafe-inline'` or `'unsafe-eval'`.
+[Assets from a different origin](../concepts/console.md#assets-from-a-different-origin)
+states each rule.
+
+## Deploy the console
+
+Build the console files as a step of the application build. Put the directory in the
+application image, and name it in `console.root`:
+
+<<< ../../../examples/custom-console/zelkova.config.ts
+
+The web server then serves the console on the origin of `server.publicUrl`. The
+console uses the session cookie, and it needs no CORS and no token.
+[Deploy an instance](./deploy.md) states the other steps.
+
+The option `consoleRoot` of `startTestInstance` also names a console directory. That
+option is for tests. A deployed application uses the setting `console.root`.
+[Testing](./testing.md) states how a browser test starts an instance with the console.
+
+### A console on a different origin
+
+This version does not support a console on a different origin. The server sends no
+CORS headers, so the browser does not let such a console read the responses. The
+server also accepts only the session cookie, and no token.
+
+Milestone 3 plans bearer tokens for such a console, and CORS for the origins in
+`server.allowedOrigins`. Until then, serve the console through `console.root`.
+
+## Related pages
+
+- [Testing](./testing.md) states how a test starts an instance with a custom console.
+- [The console](../concepts/console.md) explains the built-in console and the
+  settings of a custom console.
+- [Identity and roles](../concepts/identity-and-roles.md) explains the accounts and
+  the permissions that `GET /v1/me` returns.
+- [Configuration](../reference/configuration.md#console) lists each `console` setting.

@@ -35,6 +35,8 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Configuration', link: '/guides/configuration' },
       { text: 'Deploy an instance', link: '/guides/deploy' },
       { text: 'The master key', link: '/guides/master-key' },
+      { text: 'Build a custom console', link: '/guides/custom-console' },
+      { text: 'Testing', link: '/guides/testing' },
     ],
   },
   {

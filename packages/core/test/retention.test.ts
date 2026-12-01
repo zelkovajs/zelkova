@@ -14,7 +14,7 @@ import { AppModule, BASE_CONFIG, configFile, newDatabase, newProject, testOption
 import type { Database, Project, TestEngine } from './support/app.js';
 
 const ids = createIdGenerator(systemClock);
-const DATABASE_URL = 'postgres://db.internal/zelkova';
+const DATABASE_URL = 'postgres://zelkova@db.internal/zelkova';
 
 // PGlite starts in the hook, which takes several seconds on a busy machine.
 const HOOK_TIMEOUT_MS = 30_000;

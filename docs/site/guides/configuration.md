@@ -104,10 +104,17 @@ The command does three steps:
    contexts, the adapters and the models.
 3. It checks the roles against the permissions that the application declares.
 
-It also checks each bootstrap variable that is set. `ZELKOVA_DATABASE_URL` must be a
-PostgreSQL URL. If a master key variable is set, the provider must be known, and its
-key must be valid. A variable that is not set gives no problem. So CI needs no
-database URL and no master key.
+If no bootstrap variable is set, the command does not check them. So CI needs no
+database URL and no master key. If one bootstrap variable is set, the command checks
+each bootstrap variable, as step 1 of the startup does:
+
+- `ZELKOVA_DATABASE_URL` must be set, and it must be a `postgres:` or a
+  `postgresql:` URL. The URL must hold a user name, a host name and a database
+  name. The [deploy guide](./deploy.md#_2-set-the-environment) states the rule.
+- The master key provider must be known, and its key must be set and valid.
+
+A problem with a bootstrap variable stops the check at step 1, as it stops the
+startup.
 
 If the command finds no problem, it prints a count and exits with the code 0:
 
@@ -118,7 +125,7 @@ The check found no problem: 1 workflow(s), 1 tool(s), 1 model(s).
 Otherwise, it prints each problem and exits with the code 2:
 
 ```text
-Startup stopped at step 2: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
+Startup stopped at step 1: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
 ```
 
 If the project has a built entry file, the command reads it, as `zelkova start` does.

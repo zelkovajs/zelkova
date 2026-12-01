@@ -14,11 +14,102 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, and the result or the error |
+| A run | `/runs/<id>` | The status, the times, the result or the error, and the logs of the run |
+| Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The Workflows page shows only the workflows that the person may start. The console has
+The header shows Home, Workflows and Runs. The application can add more links after
+Runs with the setting `console.links`. The next section states how.
+
+The header shows Logs after those links, but only to a person with the permission
+`zelkova:logs`. The Workflows page shows only the workflows that the person may start. The console has
 no page for accounts, roles or secrets. The `zelkova` command and the API do these
 tasks.
+
+## Links in the header
+
+An application can serve its own pages beside the console. To add a link to such a
+page, put the link in the list `console.links` in `zelkova.config.ts`.
+
+Each link holds a `label` and an `href`. The `href` is a path on the origin of the
+console, such as `/services/`, or an `https` URL. Startup refuses each other value.
+The browser loads the page of a link in full, so the page need not be a console page.
+
+The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
+[Configuration](../reference/configuration.md#console) lists the setting.
+
+## A custom console
+
+An application can serve its own console in place of the built-in console. Put the
+files of the console in a directory of the project, and name the directory in the
+setting `console.root`. A relative path starts at the project root. `zelkova start`
+and `zelkova dev` read the setting from `zelkova.config.ts`, or from the variable
+`ZELKOVA__CONSOLE__ROOT`.
+
+The directory must hold `index.html`. If the file is missing, the startup stops at
+step 1. The web server serves each file of the directory at its path. For each other
+page path, it sends `index.html`, so the console can route its pages in the browser.
+
+The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
+`/.well-known`, `/mcp`, `/healthz` and `/readyz`. Put no file and no page under them.
+
+A custom console must serve the pages that identity sends a person to: `/sign-in` and
+`/invite/<token>`. The section "Console" of `SPECS.md` states the values and the
+calls of each page. To serve no console, set `console.enabled` to `false`. The API
+stays.
+
+The `/v1` API can change in a minor version before 1.0. The release notes name each
+such change. From 1.0, no breaking change comes inside one major version.
+
+### Assets from a different origin
+
+The web server sends a Content-Security-Policy with each response. By default, the
+console can load scripts, styles, images and fonts only from its own origin. If a
+custom console loads assets from a CDN, add the sources to the setting `console.csp`
+in `zelkova.config.ts`.
+
+The setting has five lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc` and
+`connectSrc`. Each list accepts an `https` source with a host, such as
+`https://cdn.example.com` or `https://*.example.com`. `scriptSrc` and `styleSrc` also
+accept a hash, such as `'sha256-<base64>'`. `imgSrc` and `fontSrc` also accept
+`data:`, and `connectSrc` also accepts a `wss` source.
+
+Startup refuses each other value, for example `*`, `'unsafe-inline'` and
+`'unsafe-eval'`. The setting can only add sources. The policy always keeps
+`frame-ancestors 'none'` and `base-uri 'none'`, so no other site can frame the console.
+[Configuration](../reference/configuration.md#console) lists each variable.
+
+## Logs
+
+The Logs page shows the log entries of the instance, newest first. An owner and an
+administrator have the permission `zelkova:logs`, so they see the page. If a person
+without the permission opens `/admin/logs`, the page names the missing permission.
+
+The page has these filters. Click **Apply** to use them, and **Clear** to remove them.
+
+| Filter | Shows |
+| --- | --- |
+| Kind | the entries of one kind, for example `admin` or `access.denied` |
+| Account ID | the entries of one account, for example `acc_01JD…` |
+| Run ID | the entries of one run |
+| From | the entries at this time or later |
+| Before | the entries before this time |
+
+Click **Show** on an entry to see its details. The details hold `meta`, and the data of
+the entry when you may see it. The data of a run goes only to the person who started
+the run and to an administrator with `zelkova:runs-all`.
+
+The page reads `GET /v1/admin/logs`. A script with the same session can send the same
+request with the query values `kind`, `account`, `run`, `since`, `until`, `cursor` and
+`limit`. `kind` takes one or more kinds, with commas between them.
+
+### The logs of a run
+
+The page of a run shows the log entries of that run, newest first. The person who
+started the run sees them. An administrator with `zelkova:runs-all` sees them too.
+Each other person gets "Not found or not yours", as for the run itself.
+
+The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
+and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
 
 ## Start a run
 
@@ -34,8 +125,8 @@ key, so only one run starts.
 
 While a run is unfinished, the page of the run asks the server for changes. The server
 answers when the status changes, or after 30 seconds. So the page shows each change
-of the status without a reload. The lists refresh every 15 seconds while the browser
-tab is visible.
+of the status without a reload. The page also reads the logs of the run again when the
+status changes. The lists refresh every 15 seconds while the browser tab is visible.
 
 ## Safe text
 
@@ -55,3 +146,5 @@ permission, and the console makes no decision about access.
 - [Workflows and runs](./workflows-and-runs.md) explains the statuses on the page of
   a run.
 - [The first run](../getting-started/first-run.md) starts a run from the console.
+- [Build a custom console](../guides/custom-console.md) shows how to build and deploy
+  a console of your own.

@@ -1,31 +1,12 @@
-import type { Caller, ErrorCode, InternalRequest, RunId, Timestamp, WaitId } from '../contracts/index.js';
+import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
-import type { RunStatus } from './migrations.js';
-
-export type { RunStatus };
+// The core contracts own the response types of the `/v1` API. The runtime exports them again.
+export type { RunStatus, RunView, StartableWorkflow };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
 // "2. Public interface", file `index.ts`. Milestone 1 builds a part of `Runs`:
 // `answer`, `cancel` and `steps` arrive in milestone 2, and `stats` in milestone 6.
-
-export interface RunView {
-  id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
-  trigger: InternalRequest['trigger'];
-  createdAt: Timestamp; startedAt: Timestamp | null; finishedAt: Timestamp | null;
-  result?: unknown;                                   // only for the starter and zelkova:runs-all
-  error?: { code: ErrorCode; step: string | null; message: string };
-  cancelReason?: string;
-  wait?: { id: WaitId; name: string; question: string; answerSchema: object;
-           timeoutAt: Timestamp | null; mayAnswer: boolean };
-}
-
-export interface StartableWorkflow {
-  name: string;
-  description: string;
-  version: number;
-  inputSchema: object;
-}
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */

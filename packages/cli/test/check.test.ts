@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import type { CliContext } from '../src/index.js';
 
+const KEY = Buffer.alloc(32, 7).toString('base64');
 const FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
 
 let dir: string;
@@ -79,28 +80,61 @@ describe('zelkova check', () => {
     expect(message).toContain('experimentalDecorators and emitDecoratorMetadata');
   });
 
-  it('gives the code 2 and names ZELKOVA_DATABASE_URL for a database URL that does not parse', async () => {
+  it('gives the code 2 at step 1 and names ZELKOVA_DATABASE_URL for a database URL that does not parse', async () => {
     await entry('GoodModule');
-    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn' }))).toBe(2);
+    const env = { ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn', ZELKOVA_MASTER_KEY: KEY };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
     const message = errors.join('\n');
-    expect(message).toContain('ZELKOVA_DATABASE_URL is not a PostgreSQL URL.');
+    expect(message).toContain('Startup stopped at step 1: ZELKOVA_DATABASE_URL is not a PostgreSQL URL.');
     expect(message).not.toContain('pw-in-dsn');
   });
 
-  it('gives the code 2 for an unknown ZELKOVA_MASTER_KEY_PROVIDER, with the problems of steps 2 and 3', async () => {
+  it('stops at step 1 for an unknown ZELKOVA_MASTER_KEY_PROVIDER, as startup does', async () => {
     await entry('BrokenModule');
-    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_MASTER_KEY_PROVIDER: 'other' }))).toBe(2);
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'other' };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
     const message = errors.join('\n');
-    expect(message).toContain('ZELKOVA_MASTER_KEY_PROVIDER "other" is not known.');
-    expect(message).toContain('The tool registry lists the tool "sales_by_month" twice.');
+    expect(message).toContain('Startup stopped at step 1: ZELKOVA_MASTER_KEY_PROVIDER "other" is not known.');
+    expect(message).not.toContain('sales_by_month');
+  });
+
+  it('reports a missing master key if only ZELKOVA_DATABASE_URL is set, as startup does', async () => {
+    await entry('GoodModule');
+    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' }))).toBe(2);
+    expect(errors.join('\n')).toContain('Startup stopped at step 1: The environment variable ZELKOVA_MASTER_KEY is not set.');
+  });
+
+  it('reports each missing bootstrap variable in one run', async () => {
+    await entry('GoodModule');
+    expect(await main(['check', '--entry', 'main.js'], context({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' }))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('Startup stopped at step 1 with 2 problems:');
+    expect(message).toContain('The environment variable ZELKOVA_DATABASE_URL is not set.');
+    expect(message).toContain('The environment variable ZELKOVA_MASTER_KEY is not set.');
   });
 
   it('exits with the code 0 for valid bootstrap variables, and connects to no database', async () => {
     await entry('GoodModule');
     // Nothing listens at this address. A connection attempt would fail.
-    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova:pw@127.0.0.1:1/zelkova', ZELKOVA_MASTER_KEY: Buffer.alloc(32, 7).toString('base64') };
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova:pw@127.0.0.1:1/zelkova', ZELKOVA_MASTER_KEY: KEY };
     expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(0);
     expect(errors).toEqual([]);
+  });
+
+  it('exits with the code 0 for a database URL with a Unix socket', async () => {
+    await entry('GoodModule');
+    const env = { ZELKOVA_DATABASE_URL: 'postgresql://zelkova@localhost/zelkova?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: KEY };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it('stops at step 1 for a socket URL with no user name and no host name, as startup does', async () => {
+    await entry('GoodModule');
+    const env = { ZELKOVA_DATABASE_URL: 'postgresql:///zelkova?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: KEY };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('Startup stopped at step 1: ZELKOVA_DATABASE_URL has no user name and no host name.');
+    expect(message).toContain('postgresql://<user>@localhost/<database>?host=/var/run/postgresql');
   });
 
   it('reports an invalid configuration with the code 2', async () => {

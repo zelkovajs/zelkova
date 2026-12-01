@@ -6,11 +6,12 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
-import type { Caller, Clock, HttpRequestRecord, RunId } from '../../src/contracts/index.js';
+import type { Caller, Clock, HttpRequestRecord, LogPage, RunId } from '../../src/contracts/index.js';
+import type { NewLogEntry } from '../../src/logger/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import type { Router } from '../../src/runtime/index.js';
 
-import { INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveServerSettings } from '../../src/server/index.js';
+import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
 import type { ServerHarness } from './support/harness.js';
@@ -567,6 +568,18 @@ describe('GET /v1/me', () => {
     });
   });
 
+  it('returns the links of console.links, and no link without the setting', async () => {
+    const h = await open();
+    expect((await send(h, '/v1/me', { cookie: h.alice.cookie })).json()).toMatchObject({ console: { links: [] } });
+    const links = [
+      { label: 'Services', href: '/services/' },
+      { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
+    ];
+    const server = h.serverWith({ console: { links } });
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie, server });
+    expect(response.json<{ console: unknown }>().console).toEqual({ links });
+  });
+
   it('returns no field that the Account of the spec does not list', async () => {
     const h = await open();
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
@@ -636,6 +649,182 @@ describe('the secrets endpoints', () => {
     expect(replace.json()).toMatchObject({ error: { details: { reason: 'internal_secret' } } });
     const remove = await send(h, '/v1/admin/secrets/identity.auth-secret', { method: 'DELETE', cookie });
     expect(remove.statusCode).toBe(403);
+  });
+});
+
+describe('GET /v1/admin/logs', () => {
+  /** Writes entries for this test only. Each one commits at once, so the query sees it. */
+  async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<string> {
+    const since = new Date().toISOString();
+    for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
+    return since;
+  }
+
+  it('returns the entries with each filter, newest first, and pages with next', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const run = await startRun(h);
+    const since = await entries(h, [
+      { kind: 'admin', accountId: h.alice.id, outcome: 'ok', meta: { action: 'keys.rewrap' } },
+      { kind: 'step', runId: run, accountId: h.alice.id, name: 'draft', outcome: 'ok', data: { draft: 'text' } },
+      { kind: 'request', accountId: h.bob.id, outcome: 'ok' },
+    ]);
+    const read = async (query: string) => {
+      const response = await send(h, `/v1/admin/logs?since=${encodeURIComponent(since)}&${query}`, { cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LogPage>();
+    };
+
+    expect((await read('kind=admin')).items).toEqual([
+      expect.objectContaining({ kind: 'admin', accountId: h.alice.id, meta: { action: 'keys.rewrap' } }),
+    ]);
+    // `kind` takes values with commas between them, or a repeated parameter.
+    expect((await read('kind=admin,request')).items.map((item) => item.kind)).toEqual(['request', 'admin']);
+    expect((await read('kind=admin&kind=request')).items.map((item) => item.kind)).toEqual(['request', 'admin']);
+    expect((await read(`account=${h.bob.id}&kind=request`)).items.map((item) => item.accountId)).toEqual([h.bob.id]);
+    const ofRun = await read(`run=${run}&kind=step`);
+    expect(ofRun.items).toEqual([expect.objectContaining({ runId: run, name: 'draft', data: { draft: 'text' } })]);
+    expect((await read(`until=${encodeURIComponent(since)}`)).items).toEqual([]);
+
+    const first = await read('kind=admin,step,request&limit=2');
+    expect(first.items).toHaveLength(2);
+    expect(first.next).toEqual(expect.any(String));
+    const second = await read(`kind=admin,step,request&limit=2&cursor=${first.next!}`);
+    expect(second.items.map((item) => item.kind)).toEqual(['admin']);
+    expect(second.next).toBeUndefined();
+  });
+
+  it('refuses a member without zelkova:logs, and records the denial as an access.denied entry', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/logs', { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:logs'] } } });
+
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id })]);
+  });
+
+  it('gives the starter the logs of the run, and not_found for a run of a different account', async () => {
+    const h = await open();
+    const own = await startRun(h, h.bob.cookie);
+    const other = await startRun(h);
+    await entries(h, [{ kind: 'step', runId: own, outcome: 'ok', data: { mine: true } }]);
+
+    const mine = await send(h, `/v1/admin/logs?run=${own}&kind=step`, { cookie: h.bob.cookie });
+    expect(mine.statusCode).toBe(200);
+    expect(mine.json<LogPage>().items).toEqual([expect.objectContaining({ runId: own, data: { mine: true } })]);
+
+    const theirs = await send(h, `/v1/admin/logs?run=${other}`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(theirs.json()).toMatchObject({ error: { code: 'not_found', runId: other } });
+  });
+
+  it('refuses a caller without a session with details.reason session_required', async () => {
+    const h = await open();
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const response = await send(h, '/v1/admin/logs', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+
+  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc'])(
+    'answers 400 invalid_input for %s',
+    async (query) => {
+      const h = await open();
+      const response = await send(h, `/v1/admin/logs?${query}`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    },
+  );
+});
+
+describe('GET /v1/runs/{id}/logs', () => {
+  async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<void> {
+    for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
+  }
+
+  it('returns the entries of the run to its starter, newest first, and pages with next', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const other = await startRun(h);
+    await entries(h, [
+      { kind: 'step', runId: run, accountId: h.bob.id, name: 'gather', outcome: 'ok', data: { rows: 3 } },
+      { kind: 'step', runId: run, accountId: h.bob.id, name: 'draft', outcome: 'ok' },
+      { kind: 'step', runId: other, accountId: h.alice.id, name: 'other', outcome: 'ok' },
+    ]);
+
+    const all = await send(h, `/v1/runs/${run}/logs`, { cookie: h.bob.cookie });
+    expect(all.statusCode).toBe(200);
+    const page = all.json<LogPage>();
+    expect(page.items.every((item) => item.runId === run)).toBe(true);
+    const steps = page.items.filter((item) => item.kind === 'step');
+    expect(steps.map((item) => item.name)).toEqual(['draft', 'gather']);
+    expect(steps[1]).toMatchObject({ data: { rows: 3 } });
+
+    const first = await send(h, `/v1/runs/${run}/logs?limit=1`, { cookie: h.bob.cookie });
+    const firstPage = first.json<LogPage>();
+    expect(firstPage.items).toHaveLength(1);
+    expect(firstPage.next).toEqual(expect.any(String));
+    const second = await send(h, `/v1/runs/${run}/logs?limit=1&cursor=${firstPage.next!}`, { cookie: h.bob.cookie });
+    expect(second.statusCode).toBe(200);
+    expect(second.json<LogPage>().items[0]?.id).not.toBe(firstPage.items[0]?.id);
+  });
+
+  it('returns the entries of a run of a different account to an administrator in a session, with data', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await entries(h, [{ kind: 'step', runId: run, accountId: h.bob.id, name: 'draft', outcome: 'ok', data: { draft: 'text' } }]);
+
+    const response = await send(h, `/v1/runs/${run}/logs`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<LogPage>().items).toContainEqual(expect.objectContaining({ runId: run, name: 'draft', data: { draft: 'text' } }));
+  });
+
+  it('answers 404 to a different member, the same as for a run that does not exist', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    const missing = ids('run');
+
+    const theirs = await send(h, `/v1/runs/${run}/logs`, { cookie: h.bob.cookie });
+    const nothing = await send(h, `/v1/runs/${missing}/logs`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(nothing.statusCode).toBe(404);
+    expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: run } });
+    expect(nothing.json()).toEqual({ error: { code: 'not_found', requestId: nothing.headers['zelkova-request-id'], runId: missing } });
+  });
+
+  it('without a session, answers 200 to the starter and 404 to an administrator of a different account', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const grantOf = (accountId: typeof h.alice.id): Caller => ({
+      accountId,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+
+    const starter = await send(h, `/v1/runs/${run}/logs`, { server: serverOf(grantOf(h.bob.id)) });
+    expect(starter.statusCode).toBe(200);
+    const admin = await send(h, `/v1/runs/${run}/logs`, { server: serverOf(grantOf(h.alice.id)) });
+    expect(admin.statusCode).toBe(404);
+    expect(admin.json()).toMatchObject({ error: { code: 'not_found', runId: run } });
+  });
+
+  it.each(['limit=0', 'limit=201', 'cursor=abc'])('answers 400 invalid_input for %s', async (query) => {
+    const h = await open();
+    const run = await startRun(h);
+    const response = await send(h, `/v1/runs/${run}/logs?${query}`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
   });
 });
 
@@ -761,6 +950,26 @@ describe('the console files', () => {
     }
   });
 
+  it('adds the sources of console.csp to the policy, and keeps frame-ancestors and base-uri', async () => {
+    const h = await open();
+    const server = h.serverWith({
+      console: {
+        csp: {
+          scriptSrc: ['https://cdn.example.com'],
+          fontSrc: ['https://fonts.gstatic.com', 'data:'],
+          connectSrc: ['wss://events.example.com'],
+        },
+      },
+    });
+    for (const path of ['/', '/app.js', '/v1/me', '/healthz']) {
+      const response = await send(h, path, { server });
+      expect(response.headers['content-security-policy']).toBe(
+        "default-src 'self'; script-src 'self' https://cdn.example.com; font-src 'self' https://fonts.gstatic.com data:; " +
+          "connect-src 'self' wss://events.example.com; frame-ancestors 'none'; base-uri 'none'",
+      );
+    }
+  });
+
   it('answers not_found for an unknown path when the server has no console', async () => {
     const h = await open();
     const server = h.serverWith({ consoleRoot: undefined });
@@ -805,5 +1014,100 @@ describe('resolveServerSettings', () => {
       server,
     });
     expect(response.statusCode).toBe(202);
+  });
+});
+
+describe('resolveConsoleSettings', () => {
+  const DEFAULT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+  it('has no link and the default policy by default', () => {
+    expect(resolveConsoleSettings()).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings({})).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings(CONSOLE_SETTING_DEFAULTS).contentSecurityPolicy).toBe(DEFAULT_CSP);
+    expect(resolveConsoleSettings({ csp: {} }).contentSecurityPolicy).toBe(DEFAULT_CSP);
+  });
+
+  it('adds each valid source to its directive, in a fixed order', () => {
+    const csp = {
+      connectSrc: ['https://api.example.com', 'wss://events.example.com:8443'],
+      fontSrc: ['https://fonts.gstatic.com', 'data:'],
+      imgSrc: ['https://*.images.example.com/avatars/', 'data:'],
+      styleSrc: ['https://fonts.googleapis.com', "'sha256-AbC+/12_-xyz='"],
+      scriptSrc: ["'sha384-q1w2e3=='"],
+    };
+    expect(resolveConsoleSettings({ csp }).contentSecurityPolicy).toBe(
+      "default-src 'self'; script-src 'self' 'sha384-q1w2e3=='; " +
+        "style-src 'self' https://fonts.googleapis.com 'sha256-AbC+/12_-xyz='; " +
+        "img-src 'self' https://*.images.example.com/avatars/ data:; font-src 'self' https://fonts.gstatic.com data:; " +
+        "connect-src 'self' https://api.example.com wss://events.example.com:8443; frame-ancestors 'none'; base-uri 'none'",
+    );
+  });
+
+  it.each([
+    ['scriptSrc', "'unsafe-inline'"],
+    ['scriptSrc', "'unsafe-eval'"],
+    ['scriptSrc', "'strict-dynamic'"],
+    ['scriptSrc', "'nonce-abc'"],
+    ['scriptSrc', '*'],
+    ['scriptSrc', 'https://*'],
+    ['scriptSrc', 'https://*.com'],
+    ['scriptSrc', 'https:'],
+    ['scriptSrc', 'http://cdn.example.com'],
+    ['scriptSrc', 'cdn.example.com'],
+    ['scriptSrc', 'data:'],
+    ['scriptSrc', 'https://cdn.example.com; frame-ancestors *'],
+    ['scriptSrc', 'https://a.example.com,https://b.example.com'],
+    ['scriptSrc', 'https://a.example.com https://b.example.com'],
+    ['scriptSrc', "https://cdn.example.com/'self'"],
+    ['styleSrc', "'unsafe-inline'"],
+    ['imgSrc', 'blob:'],
+    ['imgSrc', "'sha256-abc='"],
+    ['fontSrc', 'wss://fonts.example.com'],
+    ['connectSrc', 'ws://events.example.com'],
+    ['connectSrc', ''],
+  ])('refuses the source %s %j', (key, source) => {
+    expect(() => resolveConsoleSettings({ csp: { [key]: ['https://ok.example.com', source] } })).toThrow(
+      new RegExp(`^The setting console\\.csp\\.${key}\\.1 must be `),
+    );
+  });
+
+  it('has no setting for default-src, frame-ancestors or base-uri', () => {
+    for (const key of ['defaultSrc', 'frameAncestors', 'baseUri']) {
+      expect(() => resolveConsoleSettings({ csp: { [key]: ['https://evil.example.com'] } as never })).toThrow(
+        `The setting console.csp.${key} is not known.`,
+      );
+    }
+  });
+
+  it('accepts a path on the same origin and an https URL', () => {
+    const links = [
+      { label: 'Services', href: '/services/' },
+      { label: 'Report', href: '/reports?month=2026-10#top' },
+      { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
+    ];
+    expect(resolveConsoleSettings({ links }).links).toEqual(links);
+  });
+
+  it.each([
+    'services/',
+    '//evil.example.com/',
+    '/\\evil.example.com/',
+    'http://handbook.example.com/',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'https:',
+    '/a b',
+    '/a\tb',
+    '',
+  ])('refuses the href %j', (href) => {
+    expect(() => resolveConsoleSettings({ links: [{ label: 'Bad', href }] })).toThrow(
+      'The setting console.links.0.href must be a path that starts with one "/", or an https URL.',
+    );
+  });
+
+  it('refuses a link without a label', () => {
+    expect(() => resolveConsoleSettings({ links: [{ label: ' ', href: '/services/' }] })).toThrow(
+      'The setting console.links.0.label must be a text that is not empty.',
+    );
   });
 });

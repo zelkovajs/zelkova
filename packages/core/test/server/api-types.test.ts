@@ -1,0 +1,86 @@
+import type { FastifyInstance } from 'fastify';
+
+import { describe, expect, expectTypeOf, it } from 'vitest';
+
+import { systemClock } from '../../src/contracts/index.js';
+import type {
+  Account,
+  ConsoleLink,
+  Explanation,
+  LogPage,
+  Me,
+  RunPage,
+  RunStatus,
+  RunView,
+  StartableWorkflow,
+  StartableWorkflowList,
+} from '../../src/contracts/index.js';
+import type { Explanation as AccessExplanation } from '../../src/access/index.js';
+import type { Account as IdentityAccount } from '../../src/identity/index.js';
+import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
+import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
+import { registerApi } from '../../src/server/api.js';
+import type { ApiOptions, ApiResponses } from '../../src/server/api.js';
+import type { ConsoleLink as ServerConsoleLink } from '../../src/server/index.js';
+
+// `registerApi` gives each route handler the type `ApiResponses[route]`, so the
+// typecheck fails if a handler returns a different type. These checks tie each
+// entry of `ApiResponses` to the type that `@zelkovajs/core/contracts` exports.
+
+/** Each route of `ApiResponses`. The typecheck fails if this list misses a route or names an unknown one. */
+const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
+  'GET /workflows': true,
+  'POST /workflows/:name/runs': true,
+  'GET /runs': true,
+  'GET /runs/:id': true,
+  'GET /runs/:id/logs': true,
+  'GET /me': true,
+  'GET /admin/logs': true,
+  'GET /admin/secrets': true,
+  'PUT /admin/secrets/:name': true,
+  'DELETE /admin/secrets/:name': true,
+};
+
+describe('the response types of the /v1 routes', () => {
+  it('are the types that the contracts export', () => {
+    expectTypeOf<ApiResponses['GET /workflows']>().toEqualTypeOf<StartableWorkflowList>();
+    expectTypeOf<ApiResponses['POST /workflows/:name/runs']>().toEqualTypeOf<RunView>();
+    expectTypeOf<ApiResponses['GET /runs']>().toEqualTypeOf<RunPage>();
+    expectTypeOf<ApiResponses['GET /runs/:id']>().toEqualTypeOf<RunView>();
+    expectTypeOf<ApiResponses['GET /runs/:id/logs']>().toEqualTypeOf<LogPage>();
+    expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();
+    expectTypeOf<ApiResponses['GET /admin/logs']>().toEqualTypeOf<LogPage>();
+  });
+
+  it('are the types that the modules return', () => {
+    expectTypeOf<RuntimeRunView>().toEqualTypeOf<RunView>();
+    expectTypeOf<RuntimeRunStatus>().toEqualTypeOf<RunStatus>();
+    expectTypeOf<RuntimeWorkflow>().toEqualTypeOf<StartableWorkflow>();
+    expectTypeOf<Awaited<ReturnType<Router['startable']>>>().toEqualTypeOf<StartableWorkflow[]>();
+    expectTypeOf<Awaited<ReturnType<Runs['get']>>>().toEqualTypeOf<RunView>();
+    expectTypeOf<Awaited<ReturnType<Runs['list']>>>().toExtend<RunPage>();
+    expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
+    expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
+    expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
+    expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
+  });
+
+  it('cover each route that registerApi registers', () => {
+    const registered: string[] = [];
+    const api = {
+      addHook: () => undefined,
+      route: (options: { method: string; url: string }) => {
+        registered.push(`${options.method} ${options.url}`);
+      },
+    } as unknown as FastifyInstance;
+    const options = {
+      modules: {},
+      origins: new Set<string>(),
+      consoleLinks: [],
+      clock: systemClock,
+      draining: new AbortController().signal,
+    } as unknown as ApiOptions;
+    registerApi(api, options);
+    expect(registered.sort()).toEqual(Object.keys(ROUTES).sort());
+  });
+});

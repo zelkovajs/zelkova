@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The Zelkova framework: the application module, the workflow runtime, the system store, the web server, the console and the testing module.",
   "license": "Apache-2.0",
   "repository": {
@@ -78,6 +78,7 @@
   "devDependencies": {
     "@cfworker/json-schema": "4.1.6",
     "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite-socket": "0.3.0",
     "@rjsf/core": "6.11.1",
     "@rjsf/utils": "6.11.1",
     "@tailwindcss/vite": "4.3.5",

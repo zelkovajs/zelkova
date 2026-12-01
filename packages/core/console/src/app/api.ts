@@ -47,15 +47,55 @@ export interface Me {
     email: string | null;
     status: string;
     systemRole: string;
-    appRoles: string[];
+    appRoles: readonly string[];
   };
   via: string;
   access: { permissions: string[] };
+  /** The `console` settings of the instance. */
+  console: { links: readonly ConsoleLink[] };
+}
+
+/** One link of `console.links`, which the header shows after Runs. */
+export interface ConsoleLink {
+  label: string;
+  /** A path on the origin of the console, or an `https` URL. The server checked it at startup. */
+  href: string;
 }
 
 /** One page of `GET /v1/runs`. */
 export interface RunPage {
   items: RunView[];
+  next?: string;
+}
+
+/** The log kinds of the core contracts. */
+export const LOG_KINDS = ['request', 'run.state', 'step', 'tool.call', 'model.call', 'wait', 'access.denied', 'admin', 'conflict'] as const;
+export type LogKind = (typeof LOG_KINDS)[number];
+
+/** The permission that shows the Logs page. */
+export const LOGS_PERMISSION = 'zelkova:logs';
+
+/** One entry of `GET /v1/admin/logs` and of `GET /v1/runs/<id>/logs`. SPECS.md, section "Core contracts", part "Log entries". */
+export interface LogView {
+  id: string;
+  at: string;
+  kind: LogKind;
+  requestId?: string;
+  runId?: string;
+  accountId?: string;
+  name?: string;
+  outcome: 'ok' | 'error';
+  errorCode?: string;
+  durationMs?: number;
+  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
+  meta?: Record<string, string | number | boolean>;
+  /** Present only when the reader may see it. */
+  data?: unknown;
+}
+
+/** One page of `GET /v1/admin/logs` and of `GET /v1/runs/<id>/logs`. */
+export interface LogPage {
+  items: LogView[];
   next?: string;
 }
 

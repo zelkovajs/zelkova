@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
 import { parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
@@ -14,10 +15,10 @@ import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
-import { createRuntime, dbosExecutor, defineWorkflows, runHooks } from './runtime/index.js';
+import { createRuntime, dbosExecutor, defineWorkflows, runHooks, runStarters } from './runtime/index.js';
 import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
 import { createServer } from './server/index.js';
-import type { RunningServer } from './server/index.js';
+import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
@@ -27,7 +28,7 @@ import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import { moduleContributions, storeAccess } from './bootstrap.js';
 import type { CustomExecutorRetention } from './bootstrap.js';
 import type { StoreAccess } from './bootstrap.js';
-import { loadConfig } from './config.js';
+import { consoleRootDir, loadConfig } from './config.js';
 import type { Configuration, Environment } from './config.js';
 import { Container } from './container.js';
 import { ShutdownError, StartupError, problemsOf } from './errors.js';
@@ -86,7 +87,11 @@ export interface CreateOptions {
    * application ignores this option without `executor`.
    */
   beforeDeleteRuns?: CustomExecutorRetention['beforeDeleteRuns'];
-  /** The directory of the console files. The default is the console package. `null` serves no console. */
+  /**
+   * The directory of the console files. `null` serves no console. It wins over the
+   * settings `console.enabled` and `console.root`, which an application uses. Without
+   * the option and the settings, the web server serves the built-in console.
+   */
   consoleRoot?: string | null;
   /** The address that the web server binds. The default is `0.0.0.0`. */
   host?: string;
@@ -94,8 +99,9 @@ export interface CreateOptions {
   handleSignals?: boolean;
   clock?: Clock;
   /**
-   * The clock of the checks of the lock on the instance ID. The default is `clock`. A
-   * test that moves `clock` itself can give a different clock here.
+   * The clock of the checks of the lock on the instance ID, of the heartbeat and of the
+   * sweeper. The default is `clock`. A test that moves `clock` itself can give a
+   * different clock here.
    */
   instanceLockClock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -174,20 +180,23 @@ export interface CheckResult {
 
 /**
  * The logic of `zelkova check`: startup steps 1 to 3, as `Zelkova.create` runs them.
- * It connects to no database and to no key service. If a bootstrap variable is set,
- * the check reads it with the rules of startup step 1, and it reports each problem
- * with the problems of steps 2 and 3. A bootstrap variable that is not set gives no
- * problem. The application module comes from `readApplicationModule`.
- * @throws {StartupError} with the exit code 2 and every problem that it found.
+ * It connects to no database and to no key service. If no bootstrap variable is set,
+ * the check reads none. So CI needs no database URL and no master key. If one is set,
+ * the check reads all of them with the rules of startup step 1. Then a problem stops
+ * the check at step 1, as it stops startup. The application module comes from
+ * `readApplicationModule`.
+ * @throws {StartupError} with the exit code 2 and every problem of the first step that failed.
  */
 export async function checkApplication(moduleOptions: ZelkovaModuleOptions, options: CheckOptions = {}): Promise<CheckResult> {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   // Step 1.
   const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
+  const bootstrapProblems = checkStoreEnvironment(env);
+  if (bootstrapProblems.length > 0) throw new StartupError(1, bootstrapProblems);
   instanceIdOf(cwd, env);
-  // Steps 2 and 3, with the bootstrap variables of step 1 that are set.
-  const registries = buildRegistries(moduleOptions, config, options.out ?? standardOutput, checkStoreEnvironment(env));
+  // Steps 2 and 3.
+  const registries = buildRegistries(moduleOptions, config, options.out ?? standardOutput);
   return {
     config,
     counts: {
@@ -208,12 +217,9 @@ function optionsOfModule(appModule: Constructor | object): ZelkovaModuleOptions 
   return options;
 }
 
-/**
- * Step 2 and step 3 of startup. All problems of both steps go out together, after the
- * problems that the caller found before.
- */
-function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, out: OutputLine, earlier: readonly string[] = []): Registries {
-  const problems: string[] = [...earlier];
+/** Step 2 and step 3 of startup. All problems of both steps go out together. */
+function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, out: OutputLine): Registries {
+  const problems: string[] = [];
   const workflowClasses = options.workflows ?? [];
   const providers = options.providers ?? [];
   const contextClasses = options.contexts ?? [];
@@ -314,6 +320,17 @@ interface ApplicationParts {
   instanceId: string;
   out: OutputLine;
   env: Environment;
+}
+
+/**
+ * The directory of the console files, or `null` for no console. The `consoleRoot`
+ * option of a test wins. Then `console.enabled` and `console.root` decide.
+ */
+function consoleRootOf(options: CreateOptions, settings: ConsoleSettingsInput): string | null {
+  if (options.consoleRoot !== undefined) return options.consoleRoot;
+  if (settings.enabled === false) return null;
+  if (settings.root === undefined) return CONSOLE_ROOT;
+  return consoleRootDir(options.cwd ?? process.cwd(), settings.root);
 }
 
 function createApplication(parts: ApplicationParts): StartedApplication {
@@ -518,10 +535,14 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           executor,
           settings: { ...values.runtime, ...values.router },
           metrics,
+          instance: { id: parts.instanceId, host: hostname(), version: parts.version },
+          instanceClock: options.instanceLockClock ?? options.clock ?? systemClock,
           ...clockOption,
           ...quiet,
         });
         started.runtime = runtime;
+        // The logger's query needs access management and the starters of the runs.
+        logger.attachReader({ access: accessModule, runStarters: (ids) => runStarters(store, ids) });
         // The runtime hands back its runs. Then the logger flushes, before the adapters close.
         stoppers.push({
           name: 'runtime',
@@ -537,14 +558,16 @@ function createApplication(parts: ApplicationParts): StartedApplication {
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
-        const consoleRoot = options.consoleRoot === undefined ? CONSOLE_ROOT : options.consoleRoot;
+        const consoleRoot = consoleRootOf(options, values.console);
         const server = createServer({
           identity,
           access: accessModule,
           router: runtime.router,
           runs: runtime.runs,
+          logger,
           store,
           settings: values.server,
+          console: values.console,
           contributions,
           metrics,
           ...(consoleRoot !== null ? { consoleRoot } : {}),

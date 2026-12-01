@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { ColumnType } from 'kysely';
 
 import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
+import type { RunStatus } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of the runtime in `schema_migrations`. */
@@ -11,7 +12,8 @@ export const RUNTIME_MODULE = 'runtime';
 /** The stored secret that is the HMAC key of `runs.idempotency_hash`. */
 export const IDEMPOTENCY_SECRET = 'runtime.idempotency-key';
 
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+// The core contracts own the type, because the `/v1` API returns it.
+export type { RunStatus };
 
 /** Each run status, in the order of the check constraint on `runs.status`. */
 export const RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'];
@@ -42,16 +44,33 @@ export interface RunsTable {
   purge_after: Date | null;
 }
 
+/**
+ * A row of the `instances` table of SPECS.md, section "Router and runs", part "3. Data".
+ * Each instance writes its own row. The sweeper reads the rows of the other instances.
+ */
+export interface InstancesTable {
+  id: string;
+  host: string;
+  version: string;
+  started_at: Date;
+  last_seen_at: Date;
+  stopped_at: Date | null;
+  recovered_at: Date | null;
+  running: ColumnType<number, number | undefined, number>;
+  logger: ColumnType<unknown, string | null | undefined, string | null>;
+}
+
 declare module '../store/index.js' {
   interface Database {
     runs: RunsTable;
+    instances: InstancesTable;
   }
 }
 
 /**
  * The migrations of the runtime. The Application spec orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each identity migration.
- * `run_waits` and `run_unsafe_calls` arrive in milestone 2, and `instances` in milestone 6.
+ * `run_waits` and `run_unsafe_calls` arrive in milestone 2.
  */
 export const runtimeMigrations: Migration[] = [
   {
@@ -87,6 +106,24 @@ export const runtimeMigrations: Migration[] = [
       `create index runs_unfinished on runs (status, id) where status in ('queued','running','waiting')`,
       `create index runs_by_caller on runs (caller_account_id, id desc)`,
       `create index runs_by_workflow on runs (workflow, id desc)`,
+    ],
+  },
+  {
+    // The heartbeat and the sweeper of issue #174. The migration only adds a table, so
+    // an older instance runs on the new schema during a rolling restart.
+    id: '202611300300_runtime_instances',
+    sql: [
+      `create table instances (
+        id            text primary key,
+        host          text not null,
+        version       text not null,
+        started_at    timestamptz not null,
+        last_seen_at  timestamptz not null,
+        stopped_at    timestamptz,
+        recovered_at  timestamptz,
+        running       integer not null default 0,
+        logger        jsonb
+      )`,
     ],
   },
 ];

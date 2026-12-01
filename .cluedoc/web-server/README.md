@@ -21,6 +21,7 @@ flowchart TB
     access["Access management"]
     runtime["Router and run service"]
     store["System store"]
+    logger["Logger"]
 
     client --> hooks
     hooks --> api
@@ -32,6 +33,7 @@ flowchart TB
     api -->|"permission scope"| access
     api --> runtime
     api -->|"secrets"| store
+    api -->|"log query"| logger
     health --> store
 ```
 
@@ -43,7 +45,7 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
 
 ## Related Work
 
@@ -53,6 +55,7 @@ The first milestone serves the run endpoints, the account endpoint, the secret e
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
+- [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 
 ## Description
@@ -93,12 +96,20 @@ sequenceDiagram
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
 | GET /v1/runs | list the runs of the caller, one page at a time |
 | GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
-| GET /v1/me | the account with its name and email, how it arrived, and its permissions with their sources |
+| GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
+| GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
+| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
+
+The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
 
 The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
+
+The log endpoint needs a session. The [logger](../logger/README.md) applies the other read rules: a filter with a run goes to its starter and to administrators, and each other filter needs `zelkova:logs`. `kind` takes one kind, kinds with commas between them, or a repeated parameter.
+
+The log endpoint of a run needs no session. The logger gives the entries to the starter of the run, and to an administrator with `zelkova:runs-all` in a session. Each other caller gets 404 "not found", the same answer as for a run that does not exist.
 
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
 
@@ -124,7 +135,20 @@ stateDiagram-v2
 
 ### The console files and the headers
 
-If the application gives a directory of console files, the server serves them. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
+The application gives the server a directory of console files, or no directory. The directory holds the built-in console, or a custom console that the configuration names. If the server gets a directory, it serves the files. An unknown path outside the API and the sign-in paths gets the console start page, because the console routes its pages in the browser. Each response carries the security headers: a strict content security policy, a fixed content type, and a same-origin referrer policy.
+
+The server also checks the console links of the configuration when it starts. Each link needs a label. Its target must be a path on the origin of the console or an `https` URL. A path that starts with two slashes goes to a different host, so the server refuses it. The server also refuses a target with a space, a control character or a backslash. The links do not change the content security policy, because a link loads no script.
+
+The content security policy has a fixed default. A custom console often loads fonts or images from a CDN, so the configuration can add sources to five directives: scripts, styles, images, fonts and connections. The server checks each source at startup. It accepts an `https` source with a host, a hash for scripts and styles, `data:` for images and fonts, and a `wss` source for connections. It refuses each other value, such as `*` or `'unsafe-inline'`. No setting can change the default source, the frame ancestors or the base URI. So no other site can frame the console. The server then sends the same policy on each response.
+
+```mermaid
+flowchart LR
+    setting["console.csp"] --> check{"Each source valid?"}
+    check -->|no| stop["Startup stops at step 1"]
+    check -->|yes| policy["'self' plus the sources, in a fixed order"]
+    policy --> header["Content-Security-Policy of each response"]
+    fixed["frame-ancestors 'none', base-uri 'none'"] --> header
+```
 
 ## Conclusion
 

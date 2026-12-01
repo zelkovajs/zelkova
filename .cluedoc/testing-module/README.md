@@ -7,6 +7,7 @@ sources:
   - packages/core/src/config.ts               # configuration values in place of the file
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
+  - examples/custom-console/test/  # a browser test that uses the test instance
 ---
 
 # Testing module
@@ -43,7 +44,7 @@ flowchart LR
 
 ## Abstract
 
-The testing module starts a real Zelkova application inside a test. It replaces only the edges: the data contexts, the models, the clock and the caller. So a test shows the same steps, retries and permission checks as production.
+The testing module starts a real Zelkova application inside a test. It replaces only the edges: the data contexts, the models, the clock and the caller. So a test shows the same steps, retries and permission checks as production. A second tool, the test instance, starts the application of a project behind a real web server, for a test through HTTP.
 
 ## Introduction
 
@@ -59,6 +60,8 @@ A decision record states that the durable engine does not run on the embedded da
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
 - [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
 - [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module.
+- [Console](../console/README.md) — the browser test of the example console starts a test instance.
+- [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 
 ## Description
 
@@ -118,6 +121,30 @@ A test caller becomes a real account. The account gets the roles of its permissi
 | Run | The status, the result and the error of each run |
 
 A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps.
+
+### The test instance
+
+The testing module starts no web server, and nothing runs in the background. So it does not fit a browser test of a console. The test instance fills that gap with the public entry point only.
+
+```mermaid
+flowchart LR
+    test["Browser test"] -->|"application module, console directory"| ti["Test instance"]
+    ti -->|"free local port"| web["Web server"]
+    web --> console["Console files"]
+    web --> api["HTTP API"]
+    api --> engine["In-memory engine, system clock"]
+    ti --> db[("Embedded PostgreSQL")]
+    browser["Chromium"] -->|"public URL"| web
+```
+
+The test instance does these steps:
+
+1. It finds a free port, and sets the public URL and the port of the server to it.
+2. It starts the application module of the project. It reads the configuration file of the project, if one exists.
+3. It applies every migration to a new embedded PostgreSQL.
+4. It starts the web server. The console directory of the test takes the place of the console setting.
+
+The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
 ## Conclusion
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,7 +48,31 @@ describe('zelkova config', () => {
     expect(await main(['config'], context({ ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080' }))).toBe(0);
     expect(printed[0]).toBe('Configuration file: none. The defaults and the environment give each value.');
     const sections = new Set(printed.map((line) => /^([a-z]+)\.\S+\s/.exec(line)?.[1]).filter((s) => s !== undefined));
-    expect([...sections].sort()).toEqual(['app', 'identity', 'llm', 'logs', 'router', 'runtime', 'server', 'store', 'telemetry', 'tools']);
+    expect([...sections].sort()).toEqual(['app', 'console', 'identity', 'llm', 'logs', 'router', 'runtime', 'server', 'store', 'telemetry', 'tools']);
+    expect(row('console.links')).toMatch(/^console\.links\s+\[\]\s+default$/);
+  });
+
+  it('prints console.root from ZELKOVA__CONSOLE__ROOT, and refuses a directory without index.html', async () => {
+    const env = { ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080', ZELKOVA__CONSOLE__ROOT: 'web' };
+    expect(await main(['config'], context(env))).toBe(2);
+    expect(errors.join('\n')).toContain(`The setting console.root names the directory ${join(dir, 'web')}, which holds no index.html.`);
+
+    errors = [];
+    await mkdir(join(dir, 'web'));
+    await writeFile(join(dir, 'web', 'index.html'), '<!doctype html>');
+    expect(await main(['config'], context(env)), errors.join('\n')).toBe(0);
+    expect(row('console.root')).toMatch(/^console\.root\s+"web"\s+environment ZELKOVA__CONSOLE__ROOT$/);
+    expect(row('console.enabled')).toMatch(/^console\.enabled\s+true\s+default$/);
+  });
+
+  it('prints console.csp.fontSrc from ZELKOVA__CONSOLE__CSP__FONT_SRC, and refuses a source that is not valid', async () => {
+    const env = { ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080', ZELKOVA__CONSOLE__CSP__FONT_SRC: 'https://fonts.gstatic.com' };
+    expect(await main(['config'], context(env)), errors.join('\n')).toBe(0);
+    expect(row('console.csp.fontSrc')).toMatch(/^console\.csp\.fontSrc\s+\["https:\/\/fonts\.gstatic\.com"\]\s+environment ZELKOVA__CONSOLE__CSP__FONT_SRC$/);
+    expect(row('console.csp.scriptSrc')).toMatch(/^console\.csp\.scriptSrc\s+\[\]\s+default$/);
+
+    expect(await main(['config'], context({ ...env, ZELKOVA__CONSOLE__CSP__SCRIPT_SRC: '*' }))).toBe(2);
+    expect(errors.join('\n')).toContain('The setting console.csp.scriptSrc.0 must be an https source with a host');
   });
 
   it('prints no secret value', async () => {

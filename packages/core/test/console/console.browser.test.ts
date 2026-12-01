@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
+import { CONSOLE_LINKS, PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
 import type { Instance, Person } from './support/instance.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
@@ -107,7 +107,8 @@ describe('console in the browser', () => {
     await signIn(page, instance.bob);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
 
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs']);
+    // The instance sets two `console.links`, and the header shows them after Runs.
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', 'Services', 'Handbook']);
     const hrefs = await Promise.all((await page.locator('a').all()).map(async (link) => (await link.getAttribute('href')) ?? ''));
     expect(hrefs.filter((href) => href.startsWith('/admin') || href.startsWith('/owner'))).toEqual([]);
 
@@ -122,6 +123,27 @@ describe('console in the browser', () => {
 
     await navLinks(page).getByText('Runs').click();
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('console.links: the header shows each link after Runs, and a link opens with a full page load', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', ...CONSOLE_LINKS.map((l) => l.label)]);
+    for (const link of CONSOLE_LINKS) {
+      expect(await nav.getByRole('link', { name: link.label, exact: true }).getAttribute('href')).toBe(link.href);
+    }
+
+    // The application serves its own page at /services/. A route of the browser stands in for it.
+    await page.route('**/services/', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Services</title><h1>Services of the application</h1>' }),
+    );
+    // A full page load clears this mark. A move of the console router keeps it.
+    await page.evaluate(() => Object.assign(globalThis, { consoleMark: true }));
+    await nav.getByRole('link', { name: 'Services', exact: true }).click();
+    await page.getByRole('heading', { name: 'Services of the application', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/services/');
+    expect(await page.evaluate(() => (globalThis as { consoleMark?: boolean }).consoleMark)).toBeUndefined();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -292,6 +314,9 @@ describe('console in the browser', () => {
     const { page } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     await page.getByRole('heading', { name: /^Run / }).waitFor();
+    // The run page reads its logs after the run. Without this wait, that read gets the 401 first.
+    const logs = page.getByRole('region', { name: 'Logs' });
+    await logs.getByRole('table').or(logs.getByText('The run has no log entries yet.')).waitFor();
     await instance.pg.query('delete from auth_sessions');
 
     await navLinks(page).getByText('Runs').click();
@@ -450,5 +475,60 @@ describe('console in the browser', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.getByText('The email or the password is not correct.').waitFor();
     expect(new URL(page.url()).pathname).toBe('/sign-in');
+  }, BROWSER_TIMEOUT_MS);
+
+  it('logs: an owner with zelkova:logs sees the Logs page and filters it, and a member does not see it', async () => {
+    // The largest log IDs, so these entries come first. The other tests write more entries.
+    const adminEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZB';
+    const requestEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZA';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, account_id, outcome, meta) values ($1, now(), 'admin', $2, 'ok', $3), ($4, now(), 'request', $2, 'ok', null)`,
+      [adminEntry, instance.alice.id, JSON.stringify({ action: 'keys.rewrap' }), requestEntry],
+    );
+
+    const { page, problems } = await signedIn(instance.alice);
+    const items = await navLinks(page).allTextContents();
+    expect(items[items.length - 1]).toBe('Logs');
+    await navLinks(page).getByText('Logs').click();
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
+    await adminRow.waitFor();
+    await adminRow.getByText('Show').click();
+    expect(await adminRow.getByLabel(`Details of ${adminEntry}`).textContent()).toContain('keys.rewrap');
+
+    await page.getByLabel('Kind').selectOption('request');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await page.locator(`[data-log-id="${requestEntry}"]`).waitFor();
+    await expect.poll(() => adminRow.count()).toBe(0);
+    expect(new Set(await page.locator('[data-log-id] td:nth-child(2)').allTextContents())).toEqual(new Set(['request']));
+    expect(problems).toEqual([]);
+
+    const member = await signedIn(instance.bob);
+    expect(await navLinks(member.page).allTextContents()).not.toContain('Logs');
+    await member.page.goto('/admin/logs');
+    await member.page.getByText('This needs a permission that you do not have: zelkova:logs.').waitFor();
+    expect(member.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('run logs: the starter sees the logs of the run on the run page, and they refresh when the status changes', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    const logs = page.getByRole('region', { name: 'Logs' });
+    await logs.waitFor();
+    expect(await logs.getByRole('columnheader').allTextContents()).not.toContain('Run');
+
+    // The page read the logs already. The entry shows after the next change of the status.
+    const entry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZC';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, run_id, account_id, name, outcome, meta) values ($1, now(), 'step', $2, $3, 'gather', 'ok', $4)`,
+      [entry, id, instance.bob.id, JSON.stringify({ rows: 3 })],
+    );
+    await instance.start(id);
+    const row = logs.locator(`[data-log-id="${entry}"]`);
+    await row.waitFor({ timeout: 5_000 });
+    expect(await row.getByText('gather').count()).toBe(1);
+    await row.getByText('Show').click();
+    expect(await row.getByLabel(`Details of ${entry}`).textContent()).toContain('"rows": 3');
+    expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

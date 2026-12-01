@@ -9,15 +9,18 @@ import { findPendingMigrations } from '../store/index.js';
 import { registerApi } from './api.js';
 import { webHeaders } from './authenticate.js';
 import { classify, errorBody, retryAfterSeconds } from './errors.js';
-import { resolveServerSettings } from './settings.js';
+import { DEFAULT_CONTENT_SECURITY_POLICY, resolveConsoleSettings, resolveServerSettings } from './settings.js';
 import type { RunningServer, ServerOptions } from './types.js';
 
 /** The response header that carries the request ID. */
 export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
 
-/** The security headers of SPECS.md, section "Console". The server sends them on each response. */
+/**
+ * The default security headers of SPECS.md, section "Console". The server sends them on
+ * each response. The setting `console.csp` can add sources to `content-security-policy`.
+ */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  'content-security-policy': "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': DEFAULT_CONTENT_SECURITY_POLICY,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
 };
@@ -49,6 +52,8 @@ function pathOf(request: FastifyRequest): string {
  */
 export function createServer(options: ServerOptions): RunningServer {
   const settings = resolveServerSettings(options.settings);
+  const consoleSettings = resolveConsoleSettings(options.console);
+  const securityHeaders = { ...SECURITY_HEADERS, 'content-security-policy': consoleSettings.contentSecurityPolicy };
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? createIdGenerator(clock);
   const out = options.out ?? standardOutput;
@@ -77,7 +82,7 @@ export function createServer(options: ServerOptions): RunningServer {
   fastify.addHook('onRequest', async (request, reply) => {
     started.set(request, clock.now().getTime());
     reply.header(REQUEST_ID_HEADER, request.id);
-    reply.headers(SECURITY_HEADERS);
+    reply.headers(securityHeaders);
     const path = pathOf(request);
     if (isApiPath(path) || path === '/healthz' || path === '/readyz') reply.header('cache-control', 'no-store');
   });
@@ -146,6 +151,7 @@ export function createServer(options: ServerOptions): RunningServer {
       registerApi(api, {
         modules: options,
         origins: settings.origins,
+        consoleLinks: consoleSettings.links,
         clock,
         requestIdOf,
         setCaller: (request, caller) => callers.set(request, caller),

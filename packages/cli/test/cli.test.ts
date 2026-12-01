@@ -304,7 +304,7 @@ describe('zelkova start', () => {
 describe('zelkova keys rewrap', () => {
   // The connection comes from the context, so ZELKOVA_DATABASE_URL only has to be set.
   const keyEnv = (oldKey: Buffer, newKey?: Buffer): Record<string, string> => ({
-    ZELKOVA_DATABASE_URL: 'postgres://unused/zelkova',
+    ZELKOVA_DATABASE_URL: 'postgres://zelkova@unused/zelkova',
     ZELKOVA_MASTER_KEY: oldKey.toString('base64'),
     ...(newKey !== undefined ? { ZELKOVA_NEW_MASTER_KEY: newKey.toString('base64') } : {}),
   });

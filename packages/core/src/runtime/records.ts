@@ -16,7 +16,8 @@ export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', '
 
 /** The status changes of the table "Transitions" in the core contracts: from each status, the statuses it can go to. */
 export const TRANSITIONS: { readonly [S in RunStatus]: readonly RunStatus[] } = {
-  queued: ['running', 'cancelled'],
+  // The sweeper fails a queued run whose DBOS workflow ended (sweeper task 5).
+  queued: ['running', 'failed', 'cancelled'],
   running: ['waiting', 'succeeded', 'failed', 'cancelled'],
   waiting: ['running', 'failed', 'cancelled'],
   succeeded: [],

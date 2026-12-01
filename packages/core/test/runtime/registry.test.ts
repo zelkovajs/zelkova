@@ -124,6 +124,10 @@ describe('resolveRuntimeSettings', () => {
   it('applies the defaults of the spec', () => {
     expect(resolveRuntimeSettings()).toEqual({
       maxRunning: 10,
+      heartbeatMs: 10_000,
+      instanceTimeoutMs: 60_000,
+      sweepIntervalMs: 10_000,
+      shutdownGraceMs: 30_000,
       defaultRunTimeoutMs: 3_600_000,
       defaultStepTimeoutMs: 300_000,
       defaultRetry: { attempts: 3, initialMs: 1_000, maxMs: 300_000 },
@@ -143,6 +147,12 @@ describe('resolveRuntimeSettings', () => {
     expect(() => resolveRuntimeSettings({ defaultStepTimeout: '0ms' })).toThrow(/runtime.defaultStepTimeout/);
     expect(() => resolveRuntimeSettings({ defaultRetry: { attempts: 0 } })).toThrow(/runtime.defaultRetry.attempts/);
     expect(() => resolveRuntimeSettings({ defaultRetry: { initial: '10s', max: '1s' } })).toThrow(/runtime.defaultRetry.max/);
+    expect(() => resolveRuntimeSettings({ heartbeat: '0s' })).toThrow(/runtime.heartbeat/);
+    expect(() => resolveRuntimeSettings({ sweepInterval: '0s' })).toThrow(/runtime.sweepInterval/);
+    expect(() => resolveRuntimeSettings({ shutdownGrace: '0s' })).toThrow(/runtime.shutdownGrace/);
+    // runtime.instanceTimeout must be at least three heartbeats.
+    expect(() => resolveRuntimeSettings({ heartbeat: '10s', instanceTimeout: '29s' })).toThrow(/runtime.instanceTimeout/);
+    expect(resolveRuntimeSettings({ heartbeat: '10s', instanceTimeout: '30s' }).instanceTimeoutMs).toBe(30_000);
     // A partial retry setting keeps the defaults of the other fields.
     expect(resolveRuntimeSettings({ defaultRetry: { attempts: 5 } }).defaultRetry).toEqual({ attempts: 5, initialMs: 1_000, maxMs: 300_000 });
   });

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { isSecretName, parseDuration } from './contracts/index.js';
@@ -7,7 +7,7 @@ import { resolveIdentitySettings } from './identity/index.js';
 import { resolveLlmSettings } from './llm/index.js';
 import { resolveLogSettings } from './logger/index.js';
 import { resolveRuntimeSettings } from './runtime/index.js';
-import { resolveServerSettings } from './server/index.js';
+import { resolveConsoleSettings, resolveServerSettings } from './server/index.js';
 import { resolveStoreSettings } from './store/index.js';
 import { resolveToolSettings } from './tools/index.js';
 
@@ -123,7 +123,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   problems.push(...secretProblems(merged, ''));
   if (problems.length > 0) throw new StartupError(1, problems);
   const config = (validated as { config: ZelkovaConfig }).config;
-  problems.push(...moduleProblems(config));
+  problems.push(...moduleProblems(config), ...consoleRootProblems(config, cwd));
   if (problems.length > 0) throw new StartupError(1, problems);
 
   return {
@@ -165,6 +165,7 @@ function moduleProblems(config: ZelkovaConfig): string[] {
   check(() => resolveLlmSettings(config.llm));
   check(() => resolveToolSettings(config.tools));
   check(() => resolveServerSettings(config.server));
+  check(() => resolveConsoleSettings(config.console));
   check(() => {
     try {
       parseDuration(config.app.shutdownTimeout);
@@ -173,6 +174,23 @@ function moduleProblems(config: ZelkovaConfig): string[] {
     }
   });
   return problems;
+}
+
+/**
+ * The web server sends `index.html` of the console for each page path. So a directory
+ * in `console.root` without that file stops startup. A disabled console needs no files.
+ */
+function consoleRootProblems(config: ZelkovaConfig, cwd: string): string[] {
+  const root = config.console.root;
+  if (root === undefined || config.console.enabled === false) return [];
+  const dir = consoleRootDir(cwd, root);
+  if (existsSync(join(dir, 'index.html'))) return [];
+  return [`The setting console.root names the directory ${dir}, which holds no index.html.`];
+}
+
+/** The absolute directory of `console.root`. A relative path starts at the project root. */
+export function consoleRootDir(cwd: string, root: string): string {
+  return resolve(cwd, root);
 }
 
 const SECRET_WORDS: ReadonlySet<string> = new Set(['password', 'secret', 'token', 'key']);
@@ -309,6 +327,8 @@ function kindName(kind: LeafKind): string {
       return 'list: a JSON array, or values with commas between them';
     case 'boolean-or-list':
       return 'true, false or a list';
+    case 'object-list':
+      return 'JSON array of objects';
     case 'string':
       return 'string';
   }
@@ -330,6 +350,18 @@ function parseEnvValue(raw: string, kind: LeafKind): unknown {
       return parseList(raw);
     case 'boolean-or-list':
       return raw === 'true' ? true : raw === 'false' ? false : parseList(raw);
+    case 'object-list':
+      return parseObjectList(raw);
+  }
+}
+
+/** A JSON array of objects, such as the links of `console.links`. The validation then checks each key. */
+function parseObjectList(raw: string): Record<string, unknown>[] | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) && value.every(isPlainObject) ? value : undefined;
+  } catch {
+    return undefined;
   }
 }
 

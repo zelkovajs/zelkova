@@ -8,8 +8,8 @@ import { LOG_SETTING_DEFAULTS } from './logger/index.js';
 import type { LogSettingsInput } from './logger/index.js';
 import { RUNTIME_SETTING_DEFAULTS } from './runtime/index.js';
 import type { RuntimeSettingsInput } from './runtime/index.js';
-import { SERVER_SETTING_DEFAULTS } from './server/index.js';
-import type { ServerSettingsInput } from './server/index.js';
+import { CONSOLE_SETTING_DEFAULTS, SERVER_SETTING_DEFAULTS } from './server/index.js';
+import type { ConsoleSettingsInput, ServerSettingsInput } from './server/index.js';
 import { STORE_SETTING_DEFAULTS } from './store/index.js';
 import type { StoreSettingsInput } from './store/index.js';
 import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
@@ -44,6 +44,7 @@ export interface ZelkovaConfigInput {
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
   server?: Partial<ServerSettingsInput>;
+  console?: ConsoleSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -68,6 +69,9 @@ const positive = duration.refine((value) => {
     return false;
   }
 }, 'Use a duration longer than 0ms.');
+
+/** The rule for an `https` source of `console.csp`. */
+const CSP_HTTPS = 'Use an `https` source with a host, such as `https://cdn.example.com`.';
 
 /** An optional setting and its description. The reference page of the website shows the description. */
 function optional<T extends z.ZodType>(type: T, description: string): z.ZodOptional<T> {
@@ -122,6 +126,13 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
+    heartbeat: optional(duration, 'The time between two heartbeats of an instance in the `instances` table.'),
+    instanceTimeout: optional(
+      duration,
+      'The time without a heartbeat after which the other instances recover the runs of an instance. Use at least three times `runtime.heartbeat`.',
+    ),
+    sweepInterval: optional(duration, 'The time between two passes of the sweeper, which recovers the runs of stopped and lost instances.'),
+    shutdownGrace: optional(duration, 'The time that the runs get at shutdown before the instance stops its workflow engine.'),
     defaultRunTimeout: optional(duration, 'The time limit of a run whose workflow gives no timeout.'),
     defaultStepTimeout: optional(duration, 'The time limit of a step that gives no timeout.'),
     defaultRetry: z
@@ -169,6 +180,32 @@ export const CONFIG_SCHEMA = z.strictObject({
     requestTimeout: optional(duration, 'The time limit of one request.'),
     shutdownGrace: optional(duration, 'The time that open connections get at shutdown before the server closes them.'),
   }),
+  console: z.strictObject({
+    enabled: optional(z.boolean(), 'If it is `false`, the web server serves no console. The API stays.'),
+    root: optional(
+      z.string(),
+      'The directory of a custom console, relative to the project root. The directory must hold `index.html`. ' +
+        'Without this setting, the web server serves the built-in console.',
+    ),
+    links: optional(
+      z.array(z.strictObject({ label: z.string(), href: z.string() })),
+      'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
+        'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
+        'The environment variable holds a JSON array.',
+    ),
+    csp: z
+      .strictObject({
+        scriptSrc: optional(z.array(z.string()), `More sources for \`script-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
+        styleSrc: optional(z.array(z.string()), `More sources for \`style-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
+        imgSrc: optional(z.array(z.string()), `More sources for \`img-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        fontSrc: optional(z.array(z.string()), `More sources for \`font-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        connectSrc: optional(
+          z.array(z.string()),
+          'More sources for `connect-src`. Use an `https` or `wss` source with a host, such as `https://api.example.com`.',
+        ),
+      })
+      .optional(),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
@@ -214,7 +251,7 @@ export function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
 }
 
 /** How a `ZELKOVA__` variable turns into the type of its setting. */
-export type LeafKind = 'string' | 'number' | 'boolean' | 'list' | 'boolean-or-list';
+export type LeafKind = 'string' | 'number' | 'boolean' | 'list' | 'boolean-or-list' | 'object-list';
 
 /** The type of each setting that a `ZELKOVA__` variable can set, by path. `app.*` is free. */
 export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, LeafKind>([
@@ -236,6 +273,10 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['runtime.maxRunning', 'number'],
+  ['runtime.heartbeat', 'string'],
+  ['runtime.instanceTimeout', 'string'],
+  ['runtime.sweepInterval', 'string'],
+  ['runtime.shutdownGrace', 'string'],
   ['runtime.defaultRunTimeout', 'string'],
   ['runtime.defaultStepTimeout', 'string'],
   ['runtime.defaultRetry.attempts', 'number'],
@@ -259,6 +300,14 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.maxBodyBytes', 'number'],
   ['server.requestTimeout', 'string'],
   ['server.shutdownGrace', 'string'],
+  ['console.enabled', 'boolean'],
+  ['console.root', 'string'],
+  ['console.links', 'object-list'],
+  ['console.csp.scriptSrc', 'list'],
+  ['console.csp.styleSrc', 'list'],
+  ['console.csp.imgSrc', 'list'],
+  ['console.csp.fontSrc', 'list'],
+  ['console.csp.connectSrc', 'list'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -276,6 +325,7 @@ export function moduleDefaults(): Record<string, unknown> {
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
+    console: CONSOLE_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

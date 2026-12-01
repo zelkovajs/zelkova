@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -89,6 +92,12 @@ describe('the application', () => {
     expect(view.status).toBe('succeeded');
     expect(view.result).toEqual({ text: 'report: {"host":"crm-db.internal","input":{"month":"2026-11"}}' });
 
+    // The application gives the logger its reader, so the starter reads the logs of the run.
+    await modules.logger.flush();
+    const logs = await modules.access.scope(() => modules.logger.query(caller, { runId: run.id }));
+    expect(logs.items.length).toBeGreaterThan(0);
+    expect(logs.items.every((item) => item.runId === run.id)).toBe(true);
+
     const ready = await modules.server.fastify.inject({ method: 'GET', url: '/readyz' });
     expect(ready.statusCode).toBe(200);
   });
@@ -114,6 +123,20 @@ describe('the application', () => {
     expect(error.exitCode).toBe(2);
     expect(error.step).toBe(1);
     expect(error.problems).toEqual(['The setting runtime.maxRuning is not known. Check the name for a typo.']);
+  });
+
+  it('stops at step 1 for a database URL that DBOS refuses, and names the socket form that works', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const env = { ZELKOVA_DATABASE_URL: 'postgresql:///db?host=/var/run/postgresql', ZELKOVA_MASTER_KEY: Buffer.alloc(32, 1).toString('base64') };
+    // Without a master key provider, startup reads the bootstrap variables.
+    const options = testOptions(db, dir, env);
+    delete options.masterKeyProvider;
+    const error = await startupError(Zelkova.create(AppModule, options));
+    expect(error.step).toBe(1);
+    expect(error.exitCode).toBe(2);
+    expect(error.problems[0]).toContain('ZELKOVA_DATABASE_URL has no user name and no host name.');
+    expect(error.problems[0]).toContain('postgresql://<user>@localhost/<database>?host=/var/run/postgresql');
+    expect(error.cause).toMatchObject({ code: 'invalid_input' });
   });
 
   it('acceptance 2: a misspelt ZELKOVA__ variable also stops startup', async () => {
@@ -202,6 +225,38 @@ describe('the application', () => {
     await app.start();
     const ready = await app.modules()!.server.fastify.inject({ method: 'GET', url: '/readyz' });
     expect(ready.statusCode).toBe(200);
+  });
+
+  it('serves the console files of console.root, and no console when console.enabled is false', async () => {
+    const made = await newProject({
+      'zelkova.config.ts': configFile({ server: BASE_CONFIG.server, console: { root: 'web' } }),
+    });
+    projects.push(made);
+    await mkdir(join(made.dir, 'web'));
+    await writeFile(join(made.dir, 'web', 'index.html'), '<!doctype html><title>Custom console</title>');
+    await migrated(db, made.dir);
+    @ZelkovaModule({})
+    class EmptyModule {}
+
+    // The test options give `consoleRoot: null`. Without that option, the settings decide.
+    const options = testOptions(db, made.dir);
+    delete options.consoleRoot;
+    const app = await Zelkova.create(EmptyModule, options);
+    apps.push(app);
+    await app.start();
+    const server = app.modules()!.server.fastify;
+    for (const url of ['/', '/sign-in', '/invite/abc']) {
+      const page = await server.inject({ method: 'GET', url });
+      expect(page.statusCode, url).toBe(200);
+      expect(page.body).toContain('Custom console');
+    }
+    expect((await server.inject({ method: 'GET', url: '/v1/nothing' })).statusCode).toBe(404);
+    await app.stop();
+
+    const off = await Zelkova.create(EmptyModule, { ...options, env: { ZELKOVA__CONSOLE__ENABLED: 'false' } });
+    apps.push(off);
+    await off.start();
+    expect((await off.modules()!.server.fastify.inject({ method: 'GET', url: '/' })).statusCode).toBe(404);
   });
 
   it('reports the problems of steps 2 and 3 together', async () => {
