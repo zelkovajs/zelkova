@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 5 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 6 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -97,6 +97,12 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 
 `create-zelkova@0.1.0` used these steps. It came from `staging` at `0792645`, after
 `v0.1.0`. So the GitHub release `v0.1.0` does not list it.
+
+`@zelkovajs/adapter-gdrive` (issue #232) is new after `v0.4.0`. It uses API of
+`@zelkovajs/core/contracts` that `0.4.0` does not have, such as `StorageAdapter`. So
+the steps above cannot publish it before the next release. The `Stage on npm` job of
+that release cannot stage it either, because npm does not have it. Decide the order
+of its first publish before the next tag push.
 
 ## Set up the trusted publishers
 

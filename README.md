@@ -69,6 +69,7 @@ All the packages share one version.
 | [`@zelkovajs/cli`](packages/cli) | The `zelkova` command |
 | [`create-zelkova`](packages/create-zelkova) | Starts a new project: `npm create zelkova@latest <dir>` |
 | [`@zelkovajs/adapter-postgres`](packages/adapter-postgres) | The PostgreSQL database adapter: named, reviewed SQL statements |
+| [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
 
 `@zelkovajs/core` has these entry points:

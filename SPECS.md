@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes five npm packages:
+Zelkova publishes six npm packages:
 
 | Package | Holds |
 | --- | --- |
@@ -56,6 +56,7 @@ Zelkova publishes five npm packages:
 | `@zelkovajs/cli` | The `zelkova` command |
 | `create-zelkova` | The starter, for `npm create zelkova` |
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
+| `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
 ### Compatibility of the public interfaces

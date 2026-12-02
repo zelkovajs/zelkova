@@ -111,7 +111,8 @@ One npm package holds every part of the core in the table above. It also holds t
 @zelkovajs/cli                   the command line
 create-zelkova                   the starter of a new project
 @zelkovajs/adapter-postgres  ─┐  one package for each integration;
-@zelkovajs/model-anthropic   ─┘  each one has the core as a peer dependency
+@zelkovajs/adapter-gdrive    ─┤  each one has the core as a peer dependency
+@zelkovajs/model-anthropic   ─┘
 ```
 
 An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
