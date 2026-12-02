@@ -39,6 +39,10 @@
       "types": "./dist/testing/database.d.ts",
       "default": "./dist/testing/database.js"
     },
+    "./testing/storage": {
+      "types": "./dist/testing/storage.d.ts",
+      "default": "./dist/testing/storage.js"
+    },
     "./testing/model": {
       "types": "./dist/testing/model.d.ts",
       "default": "./dist/testing/model.js"

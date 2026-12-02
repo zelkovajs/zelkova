@@ -7,6 +7,7 @@ This section explains the main parts of Zelkova, and how they work together.
 | [Workflows and runs](./workflows-and-runs.md) | A workflow, its steps, and the statuses of a run |
 | [Identity and roles](./identity-and-roles.md) | Accounts, permissions, system roles and application roles |
 | [Secrets and connections](./secrets-and-connections.md) | The adapters of an application, and their stored secrets |
+| [File contexts](./file-contexts.md) | How tools read and write files through storage adapters |
 | [The console](./console.md) | The web client: its pages, and how it starts and follows a run |
 
 An application declares its workflows, tools, data contexts, adapters and models in

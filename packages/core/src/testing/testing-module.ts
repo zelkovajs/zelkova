@@ -19,7 +19,7 @@ import { envMasterKeyProvider } from '../store/index.js';
 import type { ToolDefinition } from '../tools/index.js';
 
 import { TestClock } from './clock.js';
-import { isFakeContext } from './fakes.js';
+import { fakeFileContextOf, isFakeContext } from './fakes.js';
 import type { FakeContext } from './fakes.js';
 import { pgliteConnection } from './pglite.js';
 
@@ -41,7 +41,7 @@ export interface TestingOptions {
   workflows: readonly WorkflowClass[];
   /** Milestone 1 has `fromOperation` tools only. */
   tools: readonly ToolDefinition[];
-  /** Context name to a fake from `fakeContext`, or to a real `@DataContext` class. */
+  /** Context name to a fake from `fakeContext` or `fakeFileContext`, or to a real `@DataContext` class. */
   contexts?: Record<string, FakeContext | ContextClass>;
   /** For real contexts over fake or test adapters. */
   adapters?: Record<string, ConfiguredAdapter>;
@@ -116,7 +116,7 @@ interface Account {
 export async function createTestingModule(options: TestingOptions): Promise<TestingModule> {
   const workflows = [...options.workflows];
   const stallMs = parseDuration(options.stallTimeout ?? DEFAULT_STALL_TIMEOUT);
-  const contexts = contextClasses(options.contexts ?? {});
+  const { classes: contexts, adapters: fakeAdapters } = contextClasses(options.contexts ?? {}, options.adapters ?? {});
   const models = modelAdapters(options, workflows);
   const declared = declaredPermissions(workflows, contexts, Object.keys(models));
 
@@ -175,7 +175,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     workflows,
     tools: options.tools,
     contexts,
-    adapters: options.adapters ?? {},
+    adapters: { ...options.adapters, ...fakeAdapters },
     models: configuredModels,
   };
   const config = withDefaults(options.config ?? {}, models);
@@ -511,10 +511,27 @@ export async function createApp(appModule: object, options: Parameters<typeof Ze
   }
 }
 
-/** The classes of the `contexts` option. Each key must be the name of its context. */
-function contextClasses(contexts: Record<string, FakeContext | ContextClass>): ContextClass[] {
+/**
+ * The classes of the `contexts` option. Each key must be the name of its context. A
+ * `fakeFileContext` takes its key as its name, and brings its in-memory storage adapter.
+ */
+function contextClasses(
+  contexts: Record<string, FakeContext | ContextClass>,
+  adapters: Record<string, ConfiguredAdapter>,
+): { classes: ContextClass[]; adapters: Record<string, ConfiguredAdapter> } {
   const classes: ContextClass[] = [];
+  const fakeAdapters: Record<string, ConfiguredAdapter> = {};
   for (const [name, target] of Object.entries(contexts)) {
+    const bind = fakeFileContextOf(target);
+    if (bind !== undefined) {
+      const bound = bind(name);
+      if (Object.hasOwn(adapters, bound.adapter)) {
+        throw new ZelkovaError('invalid_input', `The fake file context "${name}" needs the adapter name "${bound.adapter}", which the adapters option uses.`);
+      }
+      classes.push(bound.context);
+      fakeAdapters[bound.adapter] = bound.configured;
+      continue;
+    }
     const meta = typeof target === 'function' ? contextOf(target) : undefined;
     if (meta === undefined) {
       throw new ZelkovaError('invalid_input', `The context "${name}" is not a @DataContext class or a fakeContext.`);
@@ -525,7 +542,7 @@ function contextClasses(contexts: Record<string, FakeContext | ContextClass>): C
     }
     classes.push(target);
   }
-  return classes;
+  return { classes, adapters: fakeAdapters };
 }
 
 /** The model adapters by model name. */

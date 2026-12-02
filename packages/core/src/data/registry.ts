@@ -4,9 +4,11 @@ import { ZelkovaError, isPermission, isValidName } from '../contracts/index.js';
 import type { Permission } from '../contracts/index.js';
 import type { DeclaredPermissions } from '../access/index.js';
 
-import type { AdapterRegistry } from './adapters.js';
+import type { AdapterKind, AdapterRegistry } from './adapters.js';
 import { contextOf, dataSourcesOf, operationsOf } from './contexts.js';
 import type { ContextClass } from './contexts.js';
+import { fileContextOf, prefixProblem } from './files.js';
+import type { FileContextMeta } from './files.js';
 import { isZodSchema } from './schema.js';
 
 /** One operation after the startup checks. */
@@ -29,6 +31,8 @@ export interface ContextDefinition {
   adapters: readonly string[];
   /** The adapter of each constructor parameter, by parameter index. */
   parameters: ReadonlyMap<number, string>;
+  /** The kind of each adapter of `adapters`. A database adapter gets a `DataAdapterClient`, and a storage adapter a `FileAdapterClient`. */
+  kinds: ReadonlyMap<string, AdapterKind>;
   operations: ReadonlyMap<string, OperationDefinition>;
   target: ContextClass;
 }
@@ -83,9 +87,14 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
       problems.push(`${label} sets "restricted". Restricted contexts arrive in milestone 5 of Zelkova.`);
     }
 
-    // The adapters of the constructor.
+    // The routes of a file context. Its route checks replace the adapter checks of @DataSource.
+    const file = fileContextOf(target);
+    if (file !== undefined) problems.push(...fileContextProblems(label, file, options.adapters));
+
+    // The adapters of the constructor. The kind of the adapter selects the client.
     const parameters = new Map<number, string>();
     const adapters: string[] = [];
+    const kinds = new Map<string, AdapterKind>();
     for (const use of uses) {
       if (use.method !== undefined) {
         problems.push(`${label} has @DataSource('${use.adapter}') on a parameter of the method "${String(use.method)}". Use @DataSource only in a constructor.`);
@@ -93,9 +102,9 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
       }
       const adapter = options.adapters.get(use.adapter);
       if (adapter === undefined) {
-        problems.push(`${label} uses the adapter "${use.adapter}", which the application module does not register.`);
-      } else if (adapter.kind !== 'database') {
-        problems.push(`${label} uses the adapter "${use.adapter}" as a database adapter, but it is a ${adapter.kind} adapter.`);
+        if (file === undefined) problems.push(`${label} uses the adapter "${use.adapter}", which the application module does not register.`);
+      } else {
+        kinds.set(use.adapter, adapter.kind);
       }
       parameters.set(use.index, use.adapter);
       if (!adapters.includes(use.adapter)) adapters.push(use.adapter);
@@ -125,7 +134,8 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
         problems.push(`${opLabel} has no input schema. Give each @Operation a zod input schema.`);
       } else {
         try {
-          inputSchema = z.toJSONSchema(opts.input, { io: 'input' });
+          // The body of a file put can be a Uint8Array, which JSON Schema cannot express. A model sends a string.
+          inputSchema = z.toJSONSchema(opts.input, file !== undefined ? { io: 'input', unrepresentable: 'any' } : { io: 'input' });
         } catch (error) {
           problems.push(`${opLabel} has an input schema that JSON Schema cannot express: ${(error as Error).message}`);
         }
@@ -158,7 +168,7 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
     }
 
     if (problems.length > before) continue;
-    byName.set(meta.name, { name: meta.name, adapters, parameters, operations, target });
+    byName.set(meta.name, { name: meta.name, adapters, parameters, kinds, operations, target });
   }
 
   // The placement rule: a @DataSource outside a @DataContext constructor fails startup.
@@ -197,4 +207,30 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
     },
     declared: () => ({ all: () => declared }),
   };
+}
+
+/** The startup checks of a file context: each route names a storage adapter, and `writeTo` is the adapter of a route. */
+function fileContextProblems(label: string, file: FileContextMeta, adapters: AdapterRegistry): string[] {
+  const problems: string[] = [];
+  if (typeof file.rawRoutes !== 'object' || file.rawRoutes === null || Object.keys(file.rawRoutes).length === 0) {
+    return [`${label} has no routes. Give a file context one route or more.`];
+  }
+  for (const [prefix, name] of Object.entries(file.rawRoutes as Record<string, unknown>)) {
+    const problem = prefixProblem(prefix);
+    if (problem !== null) problems.push(`${label} has the route "${prefix}", which is not a valid prefix: ${problem}`);
+    if (typeof name !== 'string') {
+      problems.push(`${label} routes "${prefix}" to a value that is not an adapter name.`);
+      continue;
+    }
+    const adapter = adapters.get(name);
+    if (adapter === undefined) {
+      problems.push(`${label} routes "${prefix}" to the adapter "${name}", which the application module does not register.`);
+    } else if (adapter.kind !== 'storage') {
+      problems.push(`${label} routes "${prefix}" to the adapter "${name}", which is a ${adapter.kind} adapter. Use a storage adapter.`);
+    }
+  }
+  if (!file.routes.some((route) => route.adapter === file.writeTo)) {
+    problems.push(`${label} writes to "${String(file.writeTo)}", which is not the adapter of one of its routes.`);
+  }
+  return problems;
 }
