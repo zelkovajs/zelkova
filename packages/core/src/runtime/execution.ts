@@ -647,6 +647,19 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       step,
       waitForInput<S extends z.ZodTypeAny>(waitOptions: WaitOptions<S>): Promise<z.infer<S>> {
         const { from, humanOnly } = waitOptions ?? {};
+        // A role can grant only a declared permission. So an undeclared answer permission
+        // gives a wait that no person can answer, and the wait does not open.
+        const permission = from?.permission;
+        if (permission !== undefined && !workflow.permissions.includes(permission) && !workflow.answerPermissions.includes(permission)) {
+          return Promise.reject(
+            new ZelkovaError(
+              'internal',
+              `A wait names the answer permission "${permission}", but the workflow "${workflow.name}" does not declare it. ` +
+                'Add it to answerPermissions in the @Workflow options.',
+              { permission, workflow: workflow.name },
+            ),
+          );
+        }
         const rule: AnswerRule = { ...(from ?? { starter: true as const }), ...(humanOnly === true ? { humanOnly: true } : {}) };
         return wait(waitOptions, rule) as Promise<z.infer<S>>;
       },

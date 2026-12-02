@@ -22,7 +22,6 @@ import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
-import { mergeDeclared } from '../../../src/tools/registry.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
 import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store/index.js';
 
@@ -32,15 +31,14 @@ import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store
 // with the helpers of the store and runtime tests, and the web server on a real local port.
 import { testExecutor } from '../../runtime/support/harness.js';
 import type { TestExecutor } from '../../runtime/support/harness.js';
-import { MonthlySalesReport, Payroll, WeeklyDigest } from '../../server/support/harness.js';
+import { Payroll, WeeklyDigest } from '../../server/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
-import { TeamDigest } from './workflows.js';
+import { APPROVE_PERMISSION, MonthlySalesReport, TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
 
-/** The permission that answers the approval waits of the console tests. The role `approver` grants it. */
-export const APPROVE_PERMISSION = 'reports:approve';
+export { APPROVE_PERMISSION } from './workflows.js';
 
 /** A wait that a test opens on a running run. */
 export interface TestWait {
@@ -167,8 +165,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
   const access: RunningAccess = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'], approver: [APPROVE_PERMISSION] }),
-    // No workflow of the tests declares the permission of the approval waits, so the tests declare it here.
-    declared: mergeDeclared(workflows.declared(), { all: () => new Map([[APPROVE_PERMISSION, ['wait:approve']]]) }),
+    declared: workflows.declared(),
     identity: identity.roles,
     logger,
     secrets: store.secrets,

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
+import { checkRoles, defineRoles } from '../../src/access/index.js';
 
 import {
   NonRetryableError,
@@ -100,6 +101,32 @@ describe('@Workflow and defineWorkflows', () => {
       expect.stringContaining('has the timeout "1 hour"'),
       expect.stringContaining('has the concurrency 0'),
       'The class "Plain" has no @Workflow decorator.',
+    ]);
+  });
+
+  it('declares each answer permission once, so a role can grant a permission that only a wait uses', () => {
+    const registry = defineWorkflows([workflow({ answerPermissions: ['reports:approve', 'reports:run'] })], { out: () => {} });
+    expect(registry.get('report')?.answerPermissions).toEqual(['reports:approve', 'reports:run']);
+    expect([...registry.declared().all()]).toEqual([
+      ['reports:run', ['workflow:report']],
+      ['reports:approve', ['workflow:report']],
+    ]);
+    const roles = defineRoles({ reporter: ['reports:run'], approver: ['reports:approve'] });
+    expect(checkRoles(roles, registry.declared()).problems).toEqual([]);
+
+    // Without the declaration, startup check 2 refuses the role that grants it.
+    const plain = defineWorkflows([workflow()], { out: () => {} });
+    expect(checkRoles(roles, plain.declared()).problems).toEqual([
+      'The role "approver" grants "reports:approve", but no workflow, tool, operation or model declares it.',
+    ]);
+  });
+
+  it('refuses an answer permission that is not <namespace>:<action>, and answerPermissions that is not a list', () => {
+    expect(problemsOf([workflow({ answerPermissions: ['approve'] as unknown as Options['answerPermissions'] })])).toEqual([
+      expect.stringContaining('declares the answer permission "approve"'),
+    ]);
+    expect(problemsOf([workflow({ answerPermissions: 'reports:approve' as unknown as Options['answerPermissions'] })])).toEqual([
+      expect.stringContaining('has an answerPermissions value that is not a list'),
     ]);
   });
 

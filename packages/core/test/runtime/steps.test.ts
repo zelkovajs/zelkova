@@ -19,15 +19,15 @@ let script: Script = async () => null;
 
 const scriptedInput = z.object({ marker: z.string().optional() });
 
-@Workflow({ name: 'stepped', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'] })
+@Workflow({ name: 'stepped', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'], answerPermissions: ['reports:approve'] })
 class Stepped {
   run(input: { marker?: string }, ctx: WorkflowContext): Promise<unknown> {
     return script(input, ctx);
   }
 }
 
-/** `crm:read` stands for the permission of the approvers, because the harness declares it. */
-const APPROVERS = { permission: 'crm:read', excludeStarter: true } as const;
+/** The answer rule of an approver wait. The workflows of this file declare `reports:approve` in `answerPermissions`. */
+const APPROVERS = { permission: 'reports:approve', excludeStarter: true } as const;
 
 let harness: Harness | undefined;
 
@@ -38,9 +38,9 @@ afterEach(async () => {
 });
 
 async function start(options: HarnessOptions = {}): Promise<Harness> {
-  harness = await newHarness({ memory: { random: () => 0.5 }, workflows: [Stepped], ...options });
+  harness = await newHarness({ memory: { random: () => 0.5 }, workflows: [Stepped], roles: { approver: ['reports:approve'] }, ...options });
   // Alice starts the runs. Bob may answer the waits of APPROVERS. Carol is an administrator.
-  harness.roles.set(harness.bob, { appRoles: ['analyst'] });
+  harness.roles.set(harness.bob, { appRoles: ['approver'] });
   return harness;
 }
 
@@ -204,7 +204,7 @@ describe('runs.steps', () => {
   });
 
   it('gives an empty list for a run that did not start', async () => {
-    const h = await newHarness({ workflows: [Stepped] });
+    const h = await newHarness({ workflows: [Stepped], roles: { approver: ['reports:approve'] } });
     harness = h;
     const id = await submit(h);
     expect(await steps(h, sessionCaller(h.alice), id)).toEqual([]);

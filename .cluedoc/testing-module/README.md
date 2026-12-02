@@ -72,7 +72,7 @@ A decision record states that the durable engine does not run on the embedded da
 The testing module does these steps for each new module:
 
 1. It makes an application module from the workflows, tools, contexts and models of the test.
-2. It makes one role for each declared permission. If the test gives roles, the real startup checks run on those roles first.
+2. It makes one role for each declared permission. The answer permissions of each workflow are declared permissions too. If the test gives roles, the real startup checks run on those roles first.
 3. It creates a new embedded PostgreSQL, and applies every migration.
 4. It starts the application with the test clock, the in-memory engine and no console.
 

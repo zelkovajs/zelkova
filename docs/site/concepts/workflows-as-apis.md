@@ -25,6 +25,10 @@ This workflow asks an approver to approve an expense:
 
 <<< ../../../examples/api-client/src/workflows/expense-approval.workflow.ts#workflow
 
+The caller must hold `expenses:submit` to start a run. The wait names the permission
+`expenses:approve`, so only an approver can answer it. The workflow declares that
+permission in `answerPermissions`. A role can grant only a declared permission.
+
 The application module lists its workflows. The instance serves each one through the
 same API. Each workflow gets these features without more code:
 

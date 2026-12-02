@@ -25,6 +25,7 @@ export interface ExpenseResult {
   input: ExpenseInput,
   version: 1,
   permissions: ['expenses:submit'],
+  answerPermissions: ['expenses:approve'],
 })
 export class ExpenseApproval {
   async run(input: ExpenseInput, ctx: WorkflowContext): Promise<ExpenseResult> {

@@ -14,6 +14,7 @@ import type { TestCaller, TestingModule } from '../../src/testing/index.js';
   input: z.object({ amount: z.number() }),
   version: 1,
   permissions: ['expenses:submit'],
+  answerPermissions: ['expenses:approve'],
 })
 class ExpenseApproval {
   async run(input: { amount: number }, ctx: WorkflowContext): Promise<unknown> {
@@ -26,23 +27,9 @@ class ExpenseApproval {
     return { approved };
   }
 }
-
-// A test caller gets a permission only if a workflow, an operation or a model declares it.
-@Workflow({
-  name: 'expense-summary',
-  description: 'Lists the open expenses for a manager.',
-  input: z.object({}),
-  version: 1,
-  permissions: ['expenses:approve'],
-})
-class ExpenseSummary {
-  async run(): Promise<unknown> {
-    return [];
-  }
-}
 // #endregion approval-workflow
 
-const workflows = [ExpenseApproval, ExpenseSummary];
+const workflows = [ExpenseApproval];
 
 let t: TestingModule | undefined;
 

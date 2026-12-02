@@ -4,7 +4,7 @@ import { Kysely } from 'kysely';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
-import type { AccountId, Caller, Clock, InternalRequest, RequestId } from '../../../src/contracts/index.js';
+import type { AccountId, Caller, Clock, InternalRequest, Permission, RequestId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { identityContribution } from '../../../src/identity/index.js';
@@ -161,6 +161,8 @@ export interface HarnessOptions {
   executor?: ExecutorFactory;
   /** More workflow classes, beside the two of this file. */
   workflows?: readonly WorkflowClass[];
+  /** More roles, beside `reporter` and `analyst`. A workflow of the test must declare each permission of them. */
+  roles?: Readonly<Record<string, readonly Permission[]>>;
   metrics?: RuntimeOptions['metrics'];
 }
 
@@ -208,7 +210,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
   };
   const workflows = defineWorkflows([MonthlySalesReport, CrmExport, ...(options.workflows ?? [])], { out });
   const access = await createAccess({
-    roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'] }),
+    roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'], ...options.roles }),
     declared: workflows.declared(),
     identity: roles,
     logger,
