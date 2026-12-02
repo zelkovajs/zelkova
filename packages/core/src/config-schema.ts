@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { DATA_SETTING_DEFAULTS } from './data/index.js';
+import type { DataSettingsInput } from './data/index.js';
 import { IDENTITY_SETTING_DEFAULTS } from './identity/index.js';
 import type { IdentitySettingsInput } from './identity/index.js';
 import { LLM_SETTING_DEFAULTS } from './llm/index.js';
@@ -43,6 +45,7 @@ export interface ZelkovaConfigInput {
   router?: { startRate?: number };
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
+  data?: DataSettingsInput;
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
   telemetry?: TelemetrySettingsInput;
@@ -164,6 +167,15 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   tools: z.strictObject({
     maxResultBytes: optional(count, 'The most bytes of the JSON text of a tool result.'),
+  }),
+  data: z.strictObject({
+    maxFileBytes: optional(count, 'The largest file body that a file context puts, in bytes.'),
+    list: z
+      .strictObject({
+        defaultLimit: optional(count, 'The number of files on one page of a file list when the call gives no limit.'),
+        maxLimit: optional(count, 'The most files on one page of a file list. A larger limit becomes this value.'),
+      })
+      .optional(),
   }),
   server: z.strictObject({
     publicUrl: z.string().describe('The public URL of the application. Use `https`, except for `localhost`.'),
@@ -293,6 +305,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.retry.attempts', 'number'],
   ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
+  ['data.maxFileBytes', 'number'],
+  ['data.list.defaultLimit', 'number'],
+  ['data.list.maxLimit', 'number'],
   ['server.publicUrl', 'string'],
   ['server.port', 'number'],
   ['server.allowedOrigins', 'list'],
@@ -324,6 +339,7 @@ export function moduleDefaults(): Record<string, unknown> {
     router: { startRate },
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
+    data: DATA_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,

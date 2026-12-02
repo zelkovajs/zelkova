@@ -43,7 +43,7 @@ export { NonRetryableError, Workflow } from './runtime/index.js';
 export type { StepOptions, WorkflowContext, WorkflowOptions } from './runtime/index.js';
 export { defineRoles } from './access/index.js';
 export type { RoleDefinition } from './access/index.js';
-export { DataContext, DataSource, DatabaseAdapter, Operation, configureAdapter } from './data/index.js';
+export { DataContext, DataSource, DatabaseAdapter, Operation, StorageAdapter, configureAdapter, fileContext } from './data/index.js';
 export type {
   AdapterCallContext,
   AdapterLifecycle,
@@ -51,6 +51,11 @@ export type {
   ConfiguredAdapter,
   DataAdapter,
   DataAdapterClient,
+  FileAdapter,
+  FileAdapterClient,
+  FileContextOptions,
+  FileInfo,
+  FileObject,
   OperationContext,
   OperationOptions,
   PartialResult,

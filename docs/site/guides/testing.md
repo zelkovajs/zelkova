@@ -68,3 +68,5 @@ retries and the logs. It does not test DBOS itself.
   console follows.
 - [The console](../concepts/console.md) explains the settings `console.enabled` and
   `console.root`.
+- [File contexts](../concepts/file-contexts.md) explains `fakeFileContext`, an
+  in-memory file context for a workflow test.

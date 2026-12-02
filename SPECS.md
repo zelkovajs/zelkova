@@ -101,7 +101,7 @@ Application code imports from these entry points of `@zelkovajs/core`:
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
 | `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
-| `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database` and `@zelkovajs/core/testing/model` hold the conformance suites. |
+| `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database`, `@zelkovajs/core/testing/storage` and `@zelkovajs/core/testing/model` hold the conformance suites. |
 
 `@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
 

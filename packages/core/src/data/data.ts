@@ -3,8 +3,11 @@ import type { ErrorCode } from '../contracts/index.js';
 import { currentAdapterSet } from '../access/index.js';
 import type { AccessManagement } from '../access/index.js';
 
-import type { DataAdapter } from './adapters.js';
-import type { DataAdapterClient, OperationContext, PartialResult } from './contexts.js';
+import type { AdapterCallContext, DataAdapter, FileAdapter, FileInfo } from './adapters.js';
+import type { DataAdapterClient, FileAdapterClient, OperationContext, PartialResult } from './contexts.js';
+import { checkPath, checkPrefix } from './files.js';
+import { resolveDataSettings } from './settings.js';
+import type { DataSettings, DataSettingsInput } from './settings.js';
 import type { ContextDefinition, ContextRegistry, OperationDefinition } from './registry.js';
 import { issuesOf } from './schema.js';
 import { currentCallScope, currentOperationFrame, peekOperationFrame, withOperationFrame } from './scope.js';
@@ -17,6 +20,8 @@ export interface DataOptions {
   contexts: ContextRegistry;
   /** Access management. It checks each operation and holds the adapter instances. */
   access: Pick<AccessManagement, 'operation' | 'connections'>;
+  /** The `data` section of the configuration. */
+  settings?: DataSettingsInput;
 }
 
 /** The data contexts of a running instance. */
@@ -34,11 +39,15 @@ export interface DataModule {
  */
 export function createData(options: DataOptions): DataModule {
   const { contexts, access } = options;
+  const settings = resolveDataSettings(options.settings);
   const proxies = new Map<string, Record<string, unknown>>();
 
   for (const definition of contexts.all()) {
     const args: unknown[] = [];
-    for (const [index, adapter] of definition.parameters) args[index] = dataClient(definition.name, adapter);
+    for (const [index, adapter] of definition.parameters) {
+      args[index] =
+        definition.kinds.get(adapter) === 'storage' ? fileClient(definition.name, adapter, settings) : dataClient(definition.name, adapter);
+    }
     const instance = new (definition.target as unknown as new (...a: unknown[]) => object)(...args);
     const methods = new Map<string, (input: unknown) => Promise<unknown>>();
     for (const operation of definition.operations.values()) {
@@ -221,6 +230,102 @@ function dataClient(context: string, adapter: string): DataAdapterClient {
         });
       }
       return result as T;
+    },
+  };
+}
+
+/** The operation frame of a client call. It checks that the client belongs to the context of the operation. */
+function clientFrame(context: string, adapter: string): OperationFrame {
+  const frame = currentOperationFrame();
+  if (frame.context !== context) {
+    throw new ZelkovaError('internal', `A client of the context "${context}" ran in an operation of the context "${frame.context}".`, {
+      context,
+      adapter,
+    });
+  }
+  return frame;
+}
+
+/**
+ * The client of one storage adapter in one context. It checks each path before the
+ * adapter sees it. In a `partial` operation, a failed `get` returns `null` and a failed
+ * `list` returns no items. A failed `put` or `delete` still fails the operation.
+ */
+function fileClient(context: string, adapter: string, settings: DataSettings): FileAdapterClient {
+  /** Calls the adapter. `fallback` is the result of a read that failed in a `partial` operation. */
+  const call = async <T>(frame: OperationFrame, fallback: { value: T } | null, fn: (instance: FileAdapter, ctx: AdapterCallContext) => Promise<T>): Promise<T> => {
+    const partial = frame.onSourceFailure === 'partial' && fallback !== null;
+    if (frame.skipped.has(adapter)) {
+      frame.unavailable.add(adapter);
+      if (partial) return fallback.value;
+      throw new ZelkovaError('source_unavailable', `The adapter "${adapter}" is unavailable.`, { adapter });
+    }
+    const instance = currentAdapterSet().get<FileAdapter>(adapter);
+    try {
+      return await fn(instance, { signal: frame.scope.signal, idempotencyKey: frame.scope.idempotencyKey });
+    } catch (error) {
+      if (partial && error instanceof ZelkovaError && PARTIAL_CODES.includes(error.code)) {
+        frame.unavailable.add(adapter);
+        return fallback.value;
+      }
+      throw error;
+    }
+  };
+  /** A read tool may not put or delete a file. */
+  const writable = (frame: OperationFrame, method: string): void => {
+    if (frame.scope.effect === 'read') {
+      throw new ZelkovaError('internal', `The read tool "${frame.scope.tool}" reached the ${method} of the storage adapter "${adapter}".`, {
+        tool: frame.scope.tool,
+        adapter,
+        operation: method,
+      });
+    }
+  };
+
+  return {
+    async get(path) {
+      const frame = clientFrame(context, adapter);
+      checkPath(path);
+      return call(frame, { value: null }, (instance, ctx) => instance.get(path, ctx));
+    },
+    async put(path, body, options = {}) {
+      const frame = clientFrame(context, adapter);
+      checkPath(path);
+      writable(frame, 'put');
+      let bytes: Uint8Array;
+      if (typeof body === 'string') bytes = new TextEncoder().encode(body);
+      else if (body instanceof Uint8Array) bytes = body;
+      else throw new ZelkovaError('invalid_input', 'The body of a file must be a string or a Uint8Array.', { path });
+      if (bytes.byteLength > settings.maxFileBytes) {
+        throw new ZelkovaError(
+          'invalid_input',
+          `The file "${path}" has ${bytes.byteLength} bytes. The limit is data.maxFileBytes, ${settings.maxFileBytes} bytes.`,
+          { path },
+        );
+      }
+      const contentType = options.contentType;
+      if (contentType !== undefined && typeof contentType !== 'string') {
+        throw new ZelkovaError('invalid_input', 'The content type of a file must be a string.', { path });
+      }
+      return call(frame, null, (instance, ctx) => instance.put(path, bytes, contentType !== undefined ? { contentType } : {}, ctx));
+    },
+    async list(prefix, options = {}) {
+      const frame = clientFrame(context, adapter);
+      checkPrefix(prefix);
+      const limit = options.limit ?? settings.list.defaultLimit;
+      if (!Number.isSafeInteger(limit) || limit < 1) {
+        throw new ZelkovaError('invalid_input', 'The limit of a file list must be a whole number of 1 or more.', { prefix });
+      }
+      const listOptions: { cursor?: string; limit: number } = { limit: Math.min(limit, settings.list.maxLimit) };
+      if (options.cursor !== undefined) listOptions.cursor = options.cursor;
+      const empty: { items: FileInfo[]; next?: string } = { items: [] };
+      return call(frame, { value: empty }, (instance, ctx) => instance.list(prefix, listOptions, ctx));
+    },
+    async delete(path) {
+      const frame = clientFrame(context, adapter);
+      checkPath(path);
+      writable(frame, 'delete');
+      return call(frame, null, (instance, ctx) => instance.delete(path, ctx));
     },
   };
 }

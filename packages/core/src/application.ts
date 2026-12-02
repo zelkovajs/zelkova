@@ -511,7 +511,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // Step 7: the data contexts, the tools and the runtime with its executor.
         // The scheduler and the chat session manager arrive in milestone 4.
         step = 7;
-        const data = createData({ contexts: registries.contexts, access: accessModule });
+        const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
         const tools = createTools({
           tools: registries.tools,
           data,

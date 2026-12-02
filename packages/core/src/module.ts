@@ -5,10 +5,9 @@ import type { WorkflowClass } from './runtime/index.js';
 import type { ToolDefinition } from './tools/index.js';
 
 // `ZelkovaModuleOptions` follows SPECS.md, section "Application, configuration, and
-// command line", part "2. Public interface". Milestone 1 narrows two fields: `contexts`
-// holds `@DataContext` classes only, and `adapters` holds database adapters only.
-// `fileContext` arrives in milestone 2. `tools` holds `fromOperation` tools and `@Tool`
-// classes.
+// command line", part "2. Public interface". `tools` holds `fromOperation` tools and
+// `@Tool` classes. `contexts` holds `@DataContext` classes, and `fileContext` returns
+// such a class.
 
 /** A class that the container can create. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a class can take any constructor parameters, for injection.
@@ -21,7 +20,7 @@ export interface ZelkovaModuleOptions {
   tools?: readonly ToolDefinition[];
   /** The roles file: the value of `defineRoles`. */
   roles?: Readonly<Record<string, RoleDefinition>>;
-  /** The `@DataContext` classes. */
+  /** The `@DataContext` classes, and the classes that `fileContext` returns. */
   contexts?: readonly ContextClass[];
   /** Adapter name to `Adapter.configure({...})`. A config value can be a `setting('app.*')`. */
   adapters?: Readonly<Record<string, ConfiguredAdapter>>;

@@ -25,6 +25,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Workflows and runs', link: '/concepts/workflows-and-runs' },
       { text: 'Identity and roles', link: '/concepts/identity-and-roles' },
       { text: 'Secrets and connections', link: '/concepts/secrets-and-connections' },
+      { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'The console', link: '/concepts/console' },
     ],
   },
