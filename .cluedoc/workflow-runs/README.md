@@ -181,6 +181,7 @@ sequenceDiagram
 - **Answer checks.** `runs.answer` checks, in this order: the wait is the open wait of the run (else "conflict"), the caller may answer (else "permission_denied"), and the value matches the stored JSON Schema (else "invalid_input"). The guarded update lets only one of two answers at once succeed.
 - **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
 - **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
+- **Real DBOS.** The unit tests run the wait on a fake DBOS. The opt-in test `waits-postgres.test.ts` runs it on the real DBOS and a local PostgreSQL server. It covers the place in `runtime.maxRunning`, the answer, a restart during a wait, and the upgrade cancel of `zelkova migrate`.
 
 ### Cancellation
 
