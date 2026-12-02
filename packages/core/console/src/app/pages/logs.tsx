@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 
 import { LOG_KINDS } from '../api.js';
 import type { LogKind, LogPage } from '../api.js';
-import { LIST_REFRESH_MS, api, logsPath } from '../client.js';
+import { LIST_PAGE_SIZE, LIST_REFRESH_MS, api, logsPath } from '../client.js';
 import type { LogFilters } from '../client.js';
 import { ErrorMessage, Loading, PageTitle } from '../components.js';
 import { LogTable } from '../log-table.js';
@@ -13,8 +13,6 @@ import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
-
-const PAGE_SIZE = 50;
 
 /** The value of a `datetime-local` field, in the time zone of the browser, as an ISO 8601 time. */
 function isoTime(value: string): string | undefined {
@@ -32,7 +30,7 @@ export function LogsPage() {
   const [filters, setFilters] = useState<LogFilters>({});
   const logs = useInfiniteQuery({
     queryKey: ['logs', filters],
-    queryFn: ({ pageParam, signal }) => api.request<LogPage>(logsPath(filters, PAGE_SIZE, pageParam), { signal }),
+    queryFn: ({ pageParam, signal }) => api.request<LogPage>(logsPath(filters, LIST_PAGE_SIZE, pageParam), { signal }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
     refetchInterval: LIST_REFRESH_MS,

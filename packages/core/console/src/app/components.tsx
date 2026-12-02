@@ -63,7 +63,7 @@ export function statusLabel(status: RunStatus): string {
   return t(`status.${status}` as MessageKey);
 }
 
-type BadgeVariant = NonNullable<Parameters<typeof badgeVariants>[0]>['variant'];
+export type BadgeVariant = NonNullable<Parameters<typeof badgeVariants>[0]>['variant'];
 
 const STATUS_VARIANTS: Record<RunStatus, BadgeVariant> = {
   queued: 'outline',

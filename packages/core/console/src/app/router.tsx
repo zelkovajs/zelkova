@@ -9,6 +9,7 @@ import { HomePage } from './pages/home.js';
 import { InvitePage } from './pages/invite.js';
 import { Layout } from './pages/layout.js';
 import { LogsPage } from './pages/logs.js';
+import { PeoplePage } from './pages/people.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
 import { SignInPage } from './pages/sign-in.js';
@@ -95,12 +96,14 @@ const runRoute = createRoute({
   },
 });
 
+const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/people', component: PeoplePage });
+
 const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/logs', component: LogsPage });
 
 const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
-  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, logsRoute]),
+  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, peopleRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

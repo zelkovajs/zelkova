@@ -10,6 +10,9 @@ export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(in
 /** Lists refresh at this interval while the tab is visible. SPECS.md, section "Console". */
 export const LIST_REFRESH_MS = 15_000;
 
+/** The page size of the lists of the administration pages. */
+export const LIST_PAGE_SIZE = 50;
+
 let unauthorized: () => void = () => {};
 
 /** Sets the function that sends the person to sign-in. The router sets it at startup. */
@@ -107,4 +110,25 @@ export function runLogsPath(id: string, limit: number, cursor?: string): string 
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor !== undefined) query.set('cursor', cursor);
   return `${runPath(id)}/logs?${query.toString()}`;
+}
+
+/**
+ * The path of `GET /v1/admin/accounts` with the page size and the cursor. The People
+ * page lists only people. Service accounts come in a later milestone.
+ */
+export function accountsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ kind: 'person', limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/accounts?${query.toString()}`;
+}
+
+/** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation'): string {
+  const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `PUT` and `DELETE /v1/admin/accounts/<id>/roles/<role>`. */
+export function accountRolePath(id: string, role: string): string {
+  return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
 }
