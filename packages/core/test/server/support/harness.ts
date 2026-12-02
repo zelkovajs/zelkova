@@ -141,6 +141,7 @@ export async function newServerHarness(): Promise<ServerHarness> {
     secrets: store.secrets,
     out: () => {},
   });
+  identity.attachAccess(access);
   const test = testExecutor();
   const runtime = await createRuntime({
     store,

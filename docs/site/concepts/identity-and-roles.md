@@ -53,9 +53,37 @@ have a declaration in a workflow, a tool, an operation or a model. At least one 
 must grant each declared permission. If a check fails, the instance does not start.
 For a model permission without a role, access management gives only a warning.
 
-In this version, `zelkova accounts create-owner --role <name>` is the only way to give
-an account an application role. [The first run](../getting-started/first-run.md)
-shows the command.
+`zelkova accounts create-owner --role <name>` gives the first owner its application
+roles. [The first run](../getting-started/first-run.md) shows the command. After that,
+an administrator assigns the roles through the API. The next section states the
+requests.
+
+## Administer accounts
+
+An administrator manages the accounts through the API. Each request needs a session.
+A caller with an OAuth token gets `403` with `details.reason = 'session_required'`.
+
+| Request | What it does | Permission |
+| --- | --- | --- |
+| `GET /v1/admin/accounts` | Lists the accounts, one page at a time. The query takes `status`, `kind`, `role`, `cursor` and `limit`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts` | Invites a person. The body holds `email`, `displayName`, and optionally `systemRole` and `appRoles`. The answer is `201` with the account and `inviteUrl`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/suspend` | Suspends an account and ends its sessions. The body holds `reason`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/reactivate` | Makes a suspended account active again, or invited if the person never accepted the invitation | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/invitation` | Ends the open invitations and issues a new one. The answer holds `inviteUrl`. | `zelkova:accounts` |
+| `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
+| `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
+| `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
+
+A change to an account with the system role `admin` or `owner` also needs the
+permission `zelkova:admins`. An invitation with the system role `admin` or `owner`
+needs it too. Only an owner holds it.
+
+Only the response of an invitation holds the invitation URL. No later response holds
+it, so give the URL to the person at once. If the URL is lost, issue a new invitation.
+
+A deploy can remove a role from the roles file. An account then keeps the role, but
+access management ignores it. `GET /v1/admin/accounts` lists such a role in
+`unknownRoles`. Remove it with the `DELETE` request.
 
 ## Effective permissions
 

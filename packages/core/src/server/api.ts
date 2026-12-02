@@ -3,20 +3,29 @@ import { z } from 'zod';
 
 import { NAME_PATTERN, ZelkovaError } from '../contracts/index.js';
 import type {
+  Account,
   AccountId,
+  AdminAccount,
+  AdminAccountPage,
   Caller,
   Clock,
   InternalRequest,
+  Invitation,
   LogKind,
   LogPage,
   Me,
+  ReissuedInvitation,
   RequestId,
+  RoleHolder,
+  RoleList,
   RunId,
   RunPage,
   RunView,
   StartableWorkflowList,
   StepList,
 } from '../contracts/index.js';
+import { descriptionOf, grantsOf } from '../access/index.js';
+import { ROLES_PERMISSION } from '../identity/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
@@ -65,6 +74,14 @@ export interface ApiResponses {
   'GET /admin/secrets': { items: SecretInfo[] };
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
+  'GET /admin/accounts': AdminAccountPage;
+  'POST /admin/accounts': Invitation;
+  'POST /admin/accounts/:id/suspend': null;
+  'POST /admin/accounts/:id/reactivate': null;
+  'POST /admin/accounts/:id/invitation': ReissuedInvitation;
+  'PUT /admin/accounts/:id/roles/:role': null;
+  'DELETE /admin/accounts/:id/roles/:role': null;
+  'GET /admin/roles': RoleList;
 }
 
 type ApiRoute = keyof ApiResponses;
@@ -139,6 +156,25 @@ const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 const secretParams = z.object({ name: z.string().min(1).max(256) });
 // The API refuses the kind 'internal'. Modules create those secrets for their own use.
 const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
+// The admin methods of identity check each value again. The schemas only give the form.
+const accountParams = z.object({ id: z.string().min(1).max(128) });
+const accountRoleParams = accountParams.extend({ role: z.string().min(1).max(256) });
+const listAccountsQuery = z.object({
+  status: z.enum(['invited', 'active', 'suspended']).optional(),
+  kind: z.enum(['person', 'service']).optional(),
+  role: z.string().min(1).max(256).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
+const inviteBody = z
+  .object({
+    email: z.string().min(1).max(320),
+    displayName: z.string().min(1).max(256),
+    systemRole: z.enum(['owner', 'admin', 'member']).optional(),
+    appRoles: z.array(z.string().min(1).max(256)).max(100).optional(),
+  })
+  .strict();
+const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 
 /** Registers the `/v1` routes of milestone 1. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
@@ -293,5 +329,110 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await store.secrets.delete(name, caller.accountId);
     reply.code(204);
     return null;
+  });
+
+  // The account routes need a session. The admin methods of identity check each other permission.
+  const adminAccount = (account: Account): AdminAccount => {
+    const defined = access.roles();
+    return { ...account, unknownRoles: account.appRoles.filter((role) => !defined.has(role)) };
+  };
+
+  /** Each account that holds the role, from each page of `listAccounts`. */
+  const holdersOf = async (caller: Caller, role: string): Promise<RoleHolder[]> => {
+    const holders: RoleHolder[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await identity.admin.listAccounts(caller, {
+        role,
+        limit: API_LIST_LIMIT_MAX,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      for (const a of page.items) holders.push({ id: a.id, kind: a.kind, displayName: a.displayName, email: a.email, status: a.status });
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return holders;
+  };
+
+  route('GET /admin/accounts', async ({ request, caller }) => {
+    requireSession(caller);
+    const query = parse(listAccountsQuery, request.query, 'query');
+    const page = await identity.admin.listAccounts(caller, {
+      ...(query.status !== undefined ? { status: query.status } : {}),
+      ...(query.kind !== undefined ? { kind: query.kind } : {}),
+      ...(query.role !== undefined ? { role: query.role } : {}),
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      ...(query.limit !== undefined ? { limit: query.limit } : {}),
+    });
+    return { items: page.items.map(adminAccount), ...(page.next !== undefined ? { next: page.next } : {}) };
+  });
+
+  route('POST /admin/accounts', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const body = parse(inviteBody, request.body, 'body');
+    const { account, inviteUrl } = await identity.admin.invite(caller, {
+      email: body.email,
+      displayName: body.displayName,
+      ...(body.systemRole !== undefined ? { systemRole: body.systemRole } : {}),
+      ...(body.appRoles !== undefined ? { appRoles: body.appRoles } : {}),
+    });
+    reply.code(201);
+    return { account: adminAccount(account), inviteUrl };
+  });
+
+  route('POST /admin/accounts/:id/suspend', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    const { reason } = parse(suspendBody, request.body, 'body');
+    await identity.admin.suspend(caller, id as AccountId, reason);
+    reply.code(204);
+    return null;
+  });
+
+  route('POST /admin/accounts/:id/reactivate', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    await identity.admin.reactivate(caller, id as AccountId);
+    reply.code(204);
+    return null;
+  });
+
+  route('POST /admin/accounts/:id/invitation', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    return identity.admin.reissueInvite(caller, id as AccountId);
+  });
+
+  route('PUT /admin/accounts/:id/roles/:role', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id, role } = parse(accountRoleParams, request.params, 'path');
+    await identity.admin.assignRole(caller, id as AccountId, role);
+    reply.code(204);
+    return null;
+  });
+
+  route('DELETE /admin/accounts/:id/roles/:role', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id, role } = parse(accountRoleParams, request.params, 'path');
+    await identity.admin.removeRole(caller, id as AccountId, role);
+    reply.code(204);
+    return null;
+  });
+
+  route('GET /admin/roles', async ({ caller }) => {
+    requireSession(caller);
+    // The roles file has no module method that checks a permission, so the server checks zelkova:roles.
+    // listAccounts then checks zelkova:accounts for the holders of each role.
+    await access.require(caller, [ROLES_PERMISSION], { attempt: 'admin:roles' });
+    const roles = [...access.roles()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const items = [];
+    for (const [name, definition] of roles) {
+      items.push({
+        name,
+        description: descriptionOf(definition),
+        permissions: [...grantsOf(definition)],
+        accounts: await holdersOf(caller, name),
+      });
+    }
+    return { items };
   });
 }

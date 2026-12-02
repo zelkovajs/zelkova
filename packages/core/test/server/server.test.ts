@@ -6,7 +6,20 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
-import type { Caller, Clock, HttpRequestRecord, LogPage, RunId, StepList, WaitId } from '../../src/contracts/index.js';
+import type {
+  AdminAccount,
+  AdminAccountPage,
+  Caller,
+  Clock,
+  HttpRequestRecord,
+  Invitation,
+  LogPage,
+  ReissuedInvitation,
+  RoleList,
+  RunId,
+  StepList,
+  WaitId,
+} from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
@@ -934,6 +947,214 @@ describe('GET /v1/runs/{id}/steps', () => {
     const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
     expect(response.json<StepList>()).toEqual({ items: [] });
+  });
+});
+
+describe('the account administration endpoints', () => {
+  let next = 0;
+  /** Invites a new person through the API as Alice, with a unique email. */
+  async function invite(h: ServerHarness, body: Record<string, unknown> = {}) {
+    next += 1;
+    const email = `person-${next}-${Date.now()}@example.com`;
+    const response = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { email, displayName: `Person ${next}`, ...body },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json<Invitation>();
+  }
+
+  /** The account as `GET /v1/admin/accounts` gives it to Alice. */
+  async function listed(h: ServerHarness, id: string): Promise<AdminAccount | undefined> {
+    const items: AdminAccount[] = [];
+    let cursor: string | undefined;
+    do {
+      const response = await send(h, `/v1/admin/accounts?limit=200${cursor !== undefined ? `&cursor=${cursor}` : ''}`, {
+        cookie: h.alice.cookie,
+      });
+      expect(response.statusCode).toBe(200);
+      const page = response.json<AdminAccountPage>();
+      items.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return items.find((item) => item.id === id);
+  }
+
+  function expectDenied(response: { statusCode: number; json: () => unknown }, missing: string[]): void {
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing } } });
+  }
+
+  it('GET /v1/admin/accounts lists the accounts for an administrator and refuses a member', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/accounts?status=active&kind=person&role=reporter', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const ids = response.json<AdminAccountPage>().items.map((item) => item.id);
+    expect(ids).toEqual(expect.arrayContaining([h.alice.id, h.bob.id]));
+    expect(await listed(h, h.alice.id)).toMatchObject({ systemRole: 'owner', appRoles: ['reporter'], unknownRoles: [] });
+
+    expectDenied(await send(h, '/v1/admin/accounts', { cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const bad = await send(h, '/v1/admin/accounts?status=gone', { cookie: h.alice.cookie });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('GET /v1/admin/accounts shows a role that a deploy removed from the roles file as unknown', async () => {
+    const h = await open();
+    const { account } = await invite(h, { appRoles: ['analyst'] });
+    await h.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'retired', $2)`, [account.id, h.alice.id]);
+
+    const response = await send(h, '/v1/admin/accounts?role=retired', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<AdminAccountPage>().items).toEqual([
+      expect.objectContaining({ id: account.id, appRoles: ['analyst', 'retired'], unknownRoles: ['retired'] }),
+    ]);
+
+    // An administrator can remove the unknown role.
+    const removed = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'], unknownRoles: [] });
+  });
+
+  it('POST /v1/admin/accounts invites a person, and only its response holds the URL', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await invite(h, { appRoles: ['analyst'] });
+    expect(account).toMatchObject({ kind: 'person', status: 'invited', systemRole: 'member', appRoles: ['analyst'], unknownRoles: [] });
+    expect(inviteUrl).toMatch(new RegExp(`^${PUBLIC_URL}/invite/`));
+
+    const list = await send(h, '/v1/admin/accounts?limit=200&status=invited', { cookie: h.alice.cookie });
+    expect(list.body).not.toContain(inviteUrl);
+    expect(list.body).not.toContain('inviteUrl');
+    expect(h.lines.some((line) => JSON.stringify(line).includes(inviteUrl))).toBe(false);
+  });
+
+  it('POST /v1/admin/accounts refuses a member, a bad body and an email in use', async () => {
+    const h = await open();
+    const denied = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.bob.cookie,
+      body: { email: 'mallory@example.com', displayName: 'Mallory' },
+    });
+    expectDenied(denied, ['zelkova:accounts']);
+    const bad = await send(h, '/v1/admin/accounts', { method: 'POST', cookie: h.alice.cookie, body: { email: 'x@example.com' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    const used = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { email: 'bob@example.com', displayName: 'Bob' },
+    });
+    expect(used.statusCode).toBe(409);
+    expect(used.json()).toMatchObject({ error: { code: 'conflict', details: { reason: 'email_in_use' } } });
+  });
+
+  it('suspends and reactivates an account for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}`;
+
+    expectDenied(await send(h, `${url}/suspend`, { method: 'POST', cookie: h.bob.cookie, body: { reason: 'Left.' } }), [
+      'zelkova:accounts',
+    ]);
+    const noReason = await send(h, `${url}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: {} });
+    expect(noReason.statusCode).toBe(400);
+
+    const suspended = await send(h, `${url}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: { reason: 'Left the team.' } });
+    expect(suspended.statusCode).toBe(204);
+    expect(suspended.body).toBe('');
+    expect(await listed(h, account.id)).toMatchObject({ status: 'suspended' });
+
+    expectDenied(await send(h, `${url}/reactivate`, { method: 'POST', cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const reactivated = await send(h, `${url}/reactivate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(reactivated.statusCode).toBe(204);
+    // The person never accepted the invitation, so the account is invited again.
+    expect(await listed(h, account.id)).toMatchObject({ status: 'invited' });
+
+    const missing = await send(h, `/v1/admin/accounts/${ids('acc')}/reactivate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it('POST /v1/admin/accounts/{id}/invitation issues a new URL for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/invitation`;
+
+    expectDenied(await send(h, url, { method: 'POST', cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const response = await send(h, url, { method: 'POST', cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<ReissuedInvitation>();
+    expect(Object.keys(body)).toEqual(['inviteUrl']);
+    expect(body.inviteUrl).toMatch(new RegExp(`^${PUBLIC_URL}/invite/`));
+    expect(body.inviteUrl).not.toBe(inviteUrl);
+  });
+
+  it('assigns and removes a role for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/roles/analyst`;
+
+    expectDenied(await send(h, url, { method: 'PUT', cookie: h.bob.cookie }), ['zelkova:roles']);
+    const assigned = await send(h, url, { method: 'PUT', cookie: h.alice.cookie });
+    expect(assigned.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'] });
+
+    const unknown = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'PUT', cookie: h.alice.cookie });
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'role' } } });
+
+    expectDenied(await send(h, url, { method: 'DELETE', cookie: h.bob.cookie }), ['zelkova:roles']);
+    const removed = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: [] });
+  });
+
+  it('GET /v1/admin/roles lists each role of the roles file with its accounts for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h, { appRoles: ['payroll'] });
+
+    const response = await send(h, '/v1/admin/roles', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const items = response.json<RoleList>().items;
+    expect(items.map((item) => item.name)).toEqual(['analyst', 'payroll', 'reporter']);
+    const reporter = items.find((item) => item.name === 'reporter');
+    expect(reporter).toMatchObject({ description: null, permissions: ['reports:run'] });
+    expect(reporter?.accounts.map((holder) => holder.id)).toEqual(expect.arrayContaining([h.alice.id, h.bob.id]));
+    expect(items.find((item) => item.name === 'payroll')?.accounts).toContainEqual({
+      id: account.id,
+      kind: 'person',
+      displayName: account.displayName,
+      email: account.email,
+      status: 'invited',
+    });
+
+    expectDenied(await send(h, '/v1/admin/roles', { cookie: h.bob.cookie }), ['zelkova:roles']);
+  });
+
+  it('refuses each route to a caller without a session with details.reason session_required', async () => {
+    const h = await open();
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const id = h.bob.id;
+    const routes: [NonNullable<Parameters<typeof send>[2]>['method'], string, unknown?][] = [
+      ['GET', '/v1/admin/accounts'],
+      ['POST', '/v1/admin/accounts', { email: 'eve@example.com', displayName: 'Eve' }],
+      ['POST', `/v1/admin/accounts/${id}/suspend`, { reason: 'No.' }],
+      ['POST', `/v1/admin/accounts/${id}/reactivate`],
+      ['POST', `/v1/admin/accounts/${id}/invitation`],
+      ['PUT', `/v1/admin/accounts/${id}/roles/analyst`],
+      ['DELETE', `/v1/admin/accounts/${id}/roles/reporter`],
+      ['GET', '/v1/admin/roles'],
+    ];
+    for (const [method, url, body] of routes) {
+      const response = await send(h, url, { server, method, ...(body !== undefined ? { body } : {}) });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+    expect(await listed(h, h.bob.id)).toMatchObject({ status: 'active', appRoles: ['reporter'] });
   });
 });
 

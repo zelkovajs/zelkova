@@ -46,7 +46,7 @@ Zelkova has no public sign-up. A person gets an account only through an invitati
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path to identity, and asks identity for the caller of each request.
+- [Web server](../web-server/README.md) — sends each sign-in path to identity, asks identity for the caller of each request, and maps the `/v1/admin/accounts` routes onto the admin methods.
 
 ## Description
 
