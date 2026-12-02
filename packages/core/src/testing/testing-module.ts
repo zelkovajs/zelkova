@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
 import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '../contracts/index.js';
-import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId } from '../contracts/index.js';
+import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
 import type { ConfiguredAdapter, ContextClass } from '../data/index.js';
@@ -24,9 +24,8 @@ import type { FakeContext } from './fakes.js';
 import { pgliteConnection } from './pglite.js';
 
 // The types in this file follow SPECS.md, section "Testing module", part "2. Public
-// interface". Milestone 1 leaves out `answer`, `approve`, `decline` and `cancel` of
-// `TestRun`, because waits and cancellation arrive in milestone 2. `TestingModule.run`
-// is an addition.
+// interface". Milestone 2 leaves out `approve` and `decline` of `TestRun`, because
+// approvals arrive in milestone 3. `TestingModule.run` is an addition.
 
 export interface TestCaller {
   /** The account gets exactly these permissions. */
@@ -68,9 +67,21 @@ export interface TestRun {
   readonly result: unknown;
   /** The error of a failed run. The message is the stored message, also for `internal`. */
   readonly error: RunView['error'];
-  /** Waits arrive in milestone 2, so this is always `undefined`. */
+  /** The open wait of a waiting run, as the starter of the run sees it. `undefined` when the run does not wait. */
   readonly wait: RunView['wait'];
-  /** Acts as a crash of the instance that runs the run. The engine then recovers the run. */
+  /**
+   * Answers the open wait of the run with `runs.answer`, then drives the runs. The
+   * default caller is the starter of the run.
+   * @throws {ZelkovaError} the error of `runs.answer`, for example `permission_denied`.
+   */
+  answer(value: unknown, options?: { as?: TestCaller }): Promise<void>;
+  /**
+   * Cancels the run with `runs.cancel`, then drives the runs. The default caller is the
+   * starter of the run.
+   * @throws {ZelkovaError} the error of `runs.cancel`, for example `permission_denied`.
+   */
+  cancel(options?: { as?: TestCaller }): Promise<void>;
+  /** Acts as a crash of the instance that runs the run. The engine then recovers the run. A waiting run then waits again. */
   restart(): Promise<void>;
 }
 
@@ -285,6 +296,10 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
       const row = await modules.runtime.records.read(state.id);
       if (row === undefined) continue;
       state.status = row.status;
+      state.wait =
+        row.status === 'waiting'
+          ? (await modules.access.scope(async () => modules.runtime.runs.get(await starterOf(state, row.caller_account_id as AccountId), state.id))).wait
+          : undefined;
       state.result = row.result_enc !== null ? await modules.runtime.records.result(row) : undefined;
       state.error =
         row.error_code !== null
@@ -293,16 +308,46 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     }
   };
 
-  const testRun = (id: RunId): TestRunState => {
+  const testRun = (id: RunId, starter?: Caller): TestRunState => {
     let state = runs.get(id);
     if (state === undefined) {
-      state = new TestRunState(id, async () => {
-        await engine.restart(id);
-        await drive();
+      state = new TestRunState(id, {
+        restart: async () => {
+          await engine.restart(id);
+          await drive();
+        },
+        answer: async (value, as) => {
+          const run = runs.get(id)!;
+          const caller = as !== undefined ? await callerOf(as) : await starterOf(run);
+          await modules.access.scope(() => modules.runtime.runs.answer(caller, id, { waitId: run.wait?.id as WaitId, value }));
+          await drive();
+        },
+        cancel: async (as) => {
+          const caller = as !== undefined ? await callerOf(as) : await starterOf(runs.get(id)!);
+          await modules.access.scope(() => modules.runtime.runs.cancel(caller, id));
+          await drive();
+        },
       });
       runs.set(id, state);
     }
+    if (starter !== undefined && state.starter === undefined) state.starter = starter;
     return state;
+  };
+
+  /**
+   * The caller that started the run. A run that `start` did not start, for example a run
+   * of `TestingModule.run`, gets a session of the account that started it.
+   */
+  const starterOf = async (state: TestRunState, accountId?: AccountId): Promise<Caller> => {
+    if (state.starter !== undefined) return state.starter;
+    let account = accountId;
+    if (account === undefined) {
+      const row = await modules.runtime.records.read(state.id);
+      if (row === undefined) throw new ZelkovaError('not_found', 'The run does not exist.', { runId: state.id });
+      account = row.caller_account_id as AccountId;
+    }
+    const { kind } = await modules.store.db.selectFrom('accounts').select('kind').where('id', '=', account).executeTakeFirstOrThrow();
+    return { accountId: account, accountKind: kind as 'person' | 'service', via: { kind: kind === 'service' ? 'service-credentials' : 'session' } };
   };
 
   // The accounts of the test callers, by name.
@@ -370,7 +415,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
           ...(startOptions.idempotencyKey !== undefined ? { idempotencyKey: startOptions.idempotencyKey } : {}),
         }),
       );
-      const state = testRun(run.id);
+      const state = testRun(run.id, caller);
       await drive();
       return state;
     },
@@ -422,19 +467,36 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   };
 }
 
+/** What the testing module does for the methods of a `TestRun`. */
+interface TestRunActions {
+  restart(): Promise<void>;
+  answer(value: unknown, as: TestCaller | undefined): Promise<void>;
+  cancel(as: TestCaller | undefined): Promise<void>;
+}
+
 class TestRunState implements TestRun {
   status: RunStatus = 'queued';
   result: unknown = undefined;
   error: RunView['error'] = undefined;
-  readonly wait: RunView['wait'] = undefined;
+  wait: RunView['wait'] = undefined;
+  /** The caller that started the run, when `start` started it. */
+  starter: Caller | undefined = undefined;
 
   constructor(
     readonly id: RunId,
-    private readonly onRestart: () => Promise<void>,
+    private readonly actions: TestRunActions,
   ) {}
 
+  answer(value: unknown, options: { as?: TestCaller } = {}): Promise<void> {
+    return this.actions.answer(value, options.as);
+  }
+
+  cancel(options: { as?: TestCaller } = {}): Promise<void> {
+    return this.actions.cancel(options.as);
+  }
+
   restart(): Promise<void> {
-    return this.onRestart();
+    return this.actions.restart();
   }
 }
 
