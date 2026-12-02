@@ -8,13 +8,12 @@ import { storageAdapterConformance } from '@zelkovajs/core/testing/storage';
 
 import { GoogleDriveAdapter } from '../src/index.js';
 
-import { createFakeDrive } from './support/fake-drive.js';
+import { FOLDER, createFakeDrive } from './support/fake-drive.js';
 import type { FakeDrive } from './support/fake-drive.js';
 
 const context = (signal: AbortSignal = new AbortController().signal): AdapterCallContext => ({ signal, idempotencyKey: 'test:call' });
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const decode = (value: Uint8Array): string => new TextDecoder().decode(value);
-const FOLDER = 'application/vnd.google-apps.folder';
 const GOOGLE_DOC = 'application/vnd.google-apps.document';
 
 const failure = async (promise: Promise<unknown>): Promise<ZelkovaError> => {

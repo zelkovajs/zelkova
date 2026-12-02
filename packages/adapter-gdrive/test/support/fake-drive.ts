@@ -50,7 +50,7 @@ export interface FakeDrive {
   maxPageSize: number;
 }
 
-const FOLDER = 'application/vnd.google-apps.folder';
+export const FOLDER = 'application/vnd.google-apps.folder';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
 /** Makes a key in the format of a JSON key from the Google Cloud console. */
