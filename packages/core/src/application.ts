@@ -544,12 +544,25 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         started.runtime = runtime;
+        // A suspension cancels each unfinished run of the account (SPECS.md, "Cancellation").
+        // Identity emits the event after the commit, on the instance that suspended the account.
+        let runtimeOpen = true;
+        identity.on('account.suspended', (accountId) => {
+          if (!runtimeOpen) return;
+          runtime.cancelRunsOf(accountId).catch((error: unknown) => {
+            writeLine(out, 'runtime', 'error', 'The runtime did not cancel the runs of a suspended account.', {
+              accountId,
+              error: (error as Error).message,
+            });
+          });
+        });
         // The logger's query needs access management and the starters of the runs.
         logger.attachReader({ access: accessModule, runStarters: (ids) => runStarters(store, ids) });
         // The runtime hands back its runs. Then the logger flushes, before the adapters close.
         stoppers.push({
           name: 'runtime',
           stop: async () => {
+            runtimeOpen = false;
             await runtime.close();
             await closeLogger();
           },

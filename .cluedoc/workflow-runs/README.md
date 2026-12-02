@@ -20,7 +20,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, answer, settle, steps"]
+        service["Run service: get, list, answer, cancel, settle, steps"]
     end
     caller["Caller"]
 
@@ -30,11 +30,12 @@ flowchart LR
     caller --> service --> record
     service -->|"wake a waiting run"| exec
     service -->|"read the saved steps"| exec
+    service -->|"cancel the engine workflow"| exec
 ```
 
 ## Abstract
 
-The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result, and answer the question of a waiting run.
+The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result, answer the question of a waiting run, and cancel the run.
 
 ## Introduction
 
@@ -177,7 +178,33 @@ sequenceDiagram
 - **Answer checks.** `runs.answer` checks, in this order: the wait is the open wait of the run (else "conflict"), the caller may answer (else "permission_denied"), and the value matches the stored JSON Schema (else "invalid_input"). The guarded update lets only one of two answers at once succeed.
 - **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
 - **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
-- **Not yet.** The wait timeout, the default answer at the timeout and the sweeper task that sends a lost message again arrive with issue #225. The cancel of a waiting run arrives with issue #226. Until then, `timeout_at` stays empty.
+- **Not yet.** The wait timeout, the default answer at the timeout and the sweeper task that sends a lost message again arrive with issue #225. Until then, `timeout_at` stays empty.
+
+### Cancellation
+
+The starter, or an administrator in a session with `zelkova:runs-all`, cancels a run with `runs.cancel`. A caller who may answer the wait sees the run, but gets "permission_denied". Each other caller gets "not_found". The default reason is `user` for the starter and `admin` for an administrator.
+
+```mermaid
+sequenceDiagram
+    participant A as Caller
+    participant S as Run service
+    participant R as Run record
+    participant E as Engine
+    participant W as Run wrapper
+    A->>S: cancel(run, reason)
+    S->>R: one transaction: run to cancelled (guarded), open wait to cancelled, notify
+    R-->>W: zelkova_runs_changed: <run id>:cancelled
+    W->>W: abort ctx.signal
+    S->>E: cancel the workflow (DBOS.cancelWorkflow)
+    E-->>W: the next engine call stops, and recv ends
+```
+
+- **Guarded update.** If the status changed first, for example from `queued` to `running`, the service reads the run again and tries again. A finished run comes back unchanged.
+- **Signal.** Each instance gets the notification. The instance that executes the run aborts `ctx.signal`, so a step in progress can stop early.
+- **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
+- **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
+- **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
+- **Not yet.** The reason `upgrade` arrives with the workflow versions issue. The cancel of the scheduled runs of a suspended service account arrives in milestone 4.
 
 ### The engine and the tests
 
@@ -243,6 +270,7 @@ The run service gives these reads.
 | get | the view of one run |
 | list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
 | answer | the answer to the open wait of a run |
+| cancel | the cancel of a run, as the section "Cancellation" above states |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
 | steps | the steps of the run, with their attempts, times and results |
 

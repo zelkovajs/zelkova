@@ -114,7 +114,7 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | --- | --- | --- |
 | `invite` | `zelkova:accounts` | An invited person account and an invitation |
 | `reissueInvite` | `zelkova:accounts` | A new invitation; for an active account, a password reset |
-| `suspend` | `zelkova:accounts` | Status suspended; deletes the sessions; emits `account.suspended` after the commit |
+| `suspend` | `zelkova:accounts` | Status suspended; deletes the sessions; emits `account.suspended` after the commit. The runtime then cancels the unfinished runs of the account |
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
 | `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |

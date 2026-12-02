@@ -26,6 +26,11 @@ export interface MemoryExecutorOptions {
   closeTimeoutMs?: number;
 }
 
+/** The error of an engine call in a cancelled workflow. DBOS throws `DBOSWorkflowCancelledError` in this place. */
+function cancelledError(runId: RunId): ZelkovaError {
+  return new ZelkovaError('cancelled', 'The engine cancelled this workflow.', { runId });
+}
+
 /** The default of `closeTimeoutMs`. */
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
 
@@ -34,7 +39,7 @@ export interface SavedWorkflow {
   name: string;
   queue: string;
   input: unknown;
-  status: 'ENQUEUED' | 'PENDING' | 'SUCCESS' | 'ERROR';
+  status: 'ENQUEUED' | 'PENDING' | 'SUCCESS' | 'ERROR' | 'CANCELLED';
   steps: Array<{ name: string; output: unknown }>;
 }
 
@@ -80,6 +85,8 @@ interface EngineWorkflow {
   /** Grows at each restart. A step of an older execution saves nothing. */
   generation: number;
   abandon: AbortController;
+  /** Aborts at the cancel of the workflow. It wakes a sleep or a `recv` in progress. */
+  cancel: AbortController;
   done: Promise<void>;
 }
 
@@ -124,10 +131,15 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
     let sleeps = 0;
     let recvs = 0;
     const stale = (): boolean => wf.generation !== generation || closed;
+    /** As DBOS does, a cancelled workflow stops at its next engine call. */
+    const halt = (): void => {
+      if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+      if (wf.status === 'CANCELLED') throw cancelledError(id);
+    };
     return {
       abandoned: wf.abandon.signal,
       async step(name, fn) {
-        if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+        halt();
         const saved = wf.steps.get(name);
         if (saved !== undefined) return JSON.parse(saved) as never;
         const startedAtMs = host!.clock.now().getTime();
@@ -141,7 +153,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       },
       async sleep(ms) {
         const name = `$sleep#${++sleeps}`;
-        if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+        halt();
         const clock = host!.clock;
         let wakeAt = Number(wf.steps.get(name) ?? Number.NaN);
         if (Number.isNaN(wakeAt)) {
@@ -149,11 +161,12 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           wf.steps.set(name, String(wakeAt));
         }
         const left = wakeAt - clock.now().getTime();
-        if (left > 0) await clock.sleep(left, wf.abandon.signal);
+        if (left > 0) await clock.sleep(left, AbortSignal.any([wf.abandon.signal, wf.cancel.signal])).catch(() => {});
+        halt();
       },
       async recv(topic) {
         const name = `$recv#${++recvs}`;
-        if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+        halt();
         if (wf.steps.has(name)) return;
         // DBOS takes the message and saves the step in one transaction. This engine does both at once.
         while (!take(wf, topic)) {
@@ -161,11 +174,12 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           changed();
           checkIdle();
           try {
-            await new Promise<void>((resolve, reject) => {
-              const signal = wf.abandon.signal;
+            await new Promise<void>((resolve) => {
+              // An abandon or a cancel also ends the wait. The check below throws the error.
+              const signal = AbortSignal.any([wf.abandon.signal, wf.cancel.signal]);
               const onAbort = (): void => {
                 wf.wake.delete(onWake);
-                reject(new ZelkovaError('internal', 'The engine abandoned this execution.'));
+                resolve();
               };
               const onWake = (): void => {
                 wf.wake.delete(onWake);
@@ -183,7 +197,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
             receiving.delete(id);
             changed();
           }
-          if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+          halt();
         }
         wf.steps.set(name, 'null');
       },
@@ -201,10 +215,10 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
       .execute(id, durableFor(id, wf, generation))
       .then(
         () => {
-          if (wf.generation === generation) wf.status = 'SUCCESS';
+          if (wf.generation === generation && wf.status !== 'CANCELLED') wf.status = 'SUCCESS';
         },
         (error: unknown) => {
-          if (wf.generation !== generation) return;
+          if (wf.generation !== generation || wf.status === 'CANCELLED') return;
           wf.status = 'ERROR';
           writeLine(options.out ?? standardOutput, 'runtime', 'error', 'A run ended with an error of the engine.', {
             runId: id,
@@ -286,6 +300,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           wake: new Set(),
           generation: 0,
           abandon: new AbortController(),
+          cancel: new AbortController(),
           done: Promise.resolve(),
         });
         queue.pending.push(run.runId);
@@ -312,6 +327,16 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         });
       },
       running: () => limiter.running(),
+      async cancel(runId) {
+        const wf = workflows.get(runId);
+        if (wf === undefined || wf.status === 'SUCCESS' || wf.status === 'ERROR' || wf.status === 'CANCELLED') return;
+        wf.status = 'CANCELLED';
+        // A queued workflow leaves its queue. A workflow that executes stops at its next engine call.
+        const queue = queues.get(wf.queue);
+        if (queue !== undefined) queue.pending = queue.pending.filter((pending) => pending !== runId);
+        wf.cancel.abort();
+        changed();
+      },
       async send(runId, topic) {
         const wf = workflows.get(runId);
         // DBOS refuses a message to a workflow that does not exist.
@@ -343,6 +368,8 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
     async restart(runId) {
       const wf = workflows.get(runId);
       if (wf === undefined || execution === undefined) throw new ZelkovaError('not_found', 'The engine does not have the run.');
+      // DBOS does not recover a cancelled workflow.
+      if (wf.status === 'CANCELLED') return;
       const queue = queues.get(wf.queue)!;
       if (wf.status === 'PENDING') {
         wf.generation += 1;
