@@ -11,9 +11,6 @@ import { ThemedForm } from './form-theme.js';
 import { t } from './messages.js';
 import { formValidator } from './validator.js';
 
-/** The JSON Schema keywords whose value holds one more schema for each property. */
-const PROPERTY_KEYWORDS = ['properties'] as const;
-
 /**
  * Prepares the answer schema of a wait for the form. The function changes a copy, not the schema.
  *
@@ -26,11 +23,9 @@ export function answerFormSchema(schema: object): RJSFSchema {
     if (typeof node !== 'object' || node === null || Array.isArray(node)) return node;
     const copy: Record<string, unknown> = { ...(node as Record<string, unknown>) };
     if (copy['type'] === 'boolean' && copy['default'] === undefined) copy['default'] = false;
-    for (const keyword of PROPERTY_KEYWORDS) {
-      const properties = copy[keyword];
-      if (typeof properties === 'object' && properties !== null && !Array.isArray(properties)) {
-        copy[keyword] = Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, prepare(value)]));
-      }
+    const properties = copy['properties'];
+    if (typeof properties === 'object' && properties !== null && !Array.isArray(properties)) {
+      copy['properties'] = Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, prepare(value)]));
     }
     return copy;
   };

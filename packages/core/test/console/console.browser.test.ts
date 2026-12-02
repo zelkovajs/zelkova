@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE_LINKS, PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
 import type { TestWait } from './support/instance.js';
 import type { WaitId } from '../../src/contracts/index.js';
+import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
@@ -110,8 +111,8 @@ async function aliceWaitingRun(): Promise<{ id: string; waitId: WaitId }> {
   return { id, waitId };
 }
 
-async function waitRow(waitId: string): Promise<{ status: string; answered_by: string | null } | undefined> {
-  const { rows } = await instance.pg.query<{ status: string; answered_by: string | null }>(
+async function waitRow(waitId: string): Promise<Pick<WaitRow, 'status' | 'answered_by'> | undefined> {
+  const { rows } = await instance.pg.query<Pick<WaitRow, 'status' | 'answered_by'>>(
     'select status, answered_by from run_waits where id = $1',
     [waitId],
   );
