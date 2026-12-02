@@ -6,6 +6,7 @@ import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { HomePage } from './pages/home.js';
+import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
 import { Layout } from './pages/layout.js';
 import { LogsPage } from './pages/logs.js';
@@ -96,6 +97,8 @@ const runRoute = createRoute({
   },
 });
 
+const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: '/inbox', component: InboxPage });
+
 const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/people', component: PeoplePage });
 
 const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/logs', component: LogsPage });
@@ -103,7 +106,7 @@ const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/lo
 const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
-  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, peopleRoute, logsRoute]),
+  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, peopleRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

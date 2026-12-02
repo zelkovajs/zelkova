@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 
-import { recentRunsQuery, workflowsQuery } from '../client.js';
+import { LIST_PAGE_SIZE, recentRunsQuery, waitingRunsQuery, workflowsQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, RunTable, SectionTitle } from '../components.js';
 import { t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -9,13 +9,38 @@ import { Card, CardDescription, CardHeader, CardTitle } from '../ui/card.js';
 
 const RECENT_RUNS = 10;
 
-/** `/`: the workflows that the person may run, and their recent runs. */
+/**
+ * The count of the runs that wait for an answer from the person, with a link to the
+ * inbox. The count reads the first page of `GET /v1/runs?waiting=mine`. If more pages
+ * exist, the count shows the page size with a plus sign.
+ */
+function WaitingCount() {
+  const waiting = useQuery(waitingRunsQuery(LIST_PAGE_SIZE));
+  if (waiting.isPending) return <Loading />;
+  if (waiting.isError) return <ErrorMessage error={waiting.error} />;
+  const count = waiting.data.items.length;
+  const shown = waiting.data.next !== undefined ? `${count}+` : String(count);
+  return (
+    <p className="mb-2" data-waiting-count={shown}>
+      {count === 0 ? t('home.waitingNone') : t('home.waitingCount', { count: shown })}{' '}
+      <Link to="/inbox" className="underline underline-offset-4">
+        {t('home.openInbox')}
+      </Link>
+    </p>
+  );
+}
+
+/** `/`: the count of the runs that wait for the person, the workflows that the person may run, and their recent runs. */
 export function HomePage() {
   const workflows = useQuery(workflowsQuery);
   const runs = useQuery(recentRunsQuery(RECENT_RUNS));
   return (
     <>
       <PageTitle>{t('home.title')}</PageTitle>
+      <section aria-labelledby="home-waiting">
+        <SectionTitle id="home-waiting">{t('home.waiting')}</SectionTitle>
+        <WaitingCount />
+      </section>
       <section aria-labelledby="home-workflows">
         <SectionTitle id="home-workflows">{t('home.workflows')}</SectionTitle>
         {workflows.isPending ? (

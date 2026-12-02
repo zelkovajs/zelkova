@@ -68,6 +68,22 @@ export function recentRunsQuery(limit: number) {
   });
 }
 
+/** The path of `GET /v1/runs?waiting=mine`: the runs with an open wait that the person may answer. */
+export function waitingRunsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ waiting: 'mine', limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/runs?${query.toString()}`;
+}
+
+/** The first page of the runs that wait for the person. Home shows their count. */
+export function waitingRunsQuery(limit: number) {
+  return queryOptions({
+    queryKey: ['runs', 'waiting', 'first', limit],
+    queryFn: ({ signal }) => api.request<RunPage>(waitingRunsPath(limit), { signal }),
+    refetchInterval: LIST_REFRESH_MS,
+  });
+}
+
 /** With `waitSeconds`, the path long-polls. With `status` as well, the poll ends when the status differs from it. */
 export function runPath(id: string, waitSeconds?: number, status?: RunStatus): string {
   const base = `/v1/runs/${encodeURIComponent(id)}`;

@@ -3,6 +3,9 @@
  * `/auth`, with the session cookie that the browser keeps. It stores no token.
  */
 
+// A type-only import adds no code to the bundle.
+import type { RunView as ContractRunView } from '../../../src/contracts/views.js';
+
 /** The run statuses of the core contracts. */
 export const RUN_STATUSES = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
@@ -27,7 +30,12 @@ export interface RunView {
   result?: unknown;
   error?: { code: string; step: string | null; message: string };
   cancelReason?: string;
+  /** The open wait of a waiting run. A caller who may answer it, and is not the starter, sees no `result`. */
+  wait?: RunWait;
 }
+
+/** The open wait of a run, with its question and the JSON Schema of the answer. The contracts own the type. */
+export type RunWait = NonNullable<ContractRunView['wait']>;
 
 /** One item of `GET /v1/workflows`. */
 export interface StartableWorkflow {
