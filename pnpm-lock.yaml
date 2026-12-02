@@ -107,6 +107,9 @@ importers:
 
   examples/monthly-sales-report:
     dependencies:
+      '@zelkovajs/adapter-gdrive':
+        specifier: workspace:*
+        version: link:../../packages/adapter-gdrive
       '@zelkovajs/adapter-postgres':
         specifier: workspace:*
         version: link:../../packages/adapter-postgres

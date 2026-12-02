@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 import { defineConfig } from '@zelkovajs/core';
 
 // A variable can override each value, for example ZELKOVA__APP__CRM__HOST.
@@ -8,5 +10,8 @@ export default defineConfig({
     crm: { host: 'localhost', port: 5432, database: 'crm', user: 'crm_reader' },
     // The model ID of the vendor.
     model: 'claude-sonnet-5-5',
+    // The directory of the saved reports, with the file system adapter. The path must be
+    // absolute, so it starts at this file. The directory must exist.
+    reports: { mount: fileURLToPath(new URL('.zelkova/reports/', import.meta.url)) },
   },
 });
