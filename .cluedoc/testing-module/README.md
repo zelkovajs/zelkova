@@ -8,6 +8,7 @@ sources:
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
+  - examples/custom-adapter/test/  # the three conformance suites against user adapters
 ---
 
 # Testing module
@@ -59,7 +60,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
 - [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
-- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md).
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an adapter" shows it.
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 
