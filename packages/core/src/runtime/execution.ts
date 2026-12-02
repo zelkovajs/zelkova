@@ -134,6 +134,19 @@ function currentFrame(what: string): RunFrame {
   return frame;
 }
 
+/**
+ * Refuses a step name or a wait name that starts with `$`. The engine names of its own
+ * steps start with `$`, and `runs.steps` hides them. A user name with `$` can then
+ * collide with an engine name, or disappear from the list.
+ */
+function refuseEngineName(kind: 'step' | 'wait', name: string): void {
+  if (name.startsWith('$')) {
+    throw new ZelkovaError('invalid_input', `The ${kind} name "${name}" starts with "$". Zelkova keeps names that start with "$" for its own steps.`, {
+      [kind]: name,
+    });
+  }
+}
+
 function later(what: string): never {
   throw new ZelkovaError('internal', `${what} arrives in a later milestone of Zelkova.`);
 }
@@ -343,6 +356,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     // Each execution starts with no names. A replay after a restart then reserves the same names again.
     const used = new Set<string>();
     const reserve = (name: string): void => {
+      refuseEngineName('step', name);
       if (used.has(name)) throw new ZelkovaError('internal', `The run uses the step name "${name}" twice.`, { step: name });
       used.add(name);
     };
@@ -551,6 +565,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       }
       const name = waitOptions.name ?? `wait-${++unnamedWaits}`;
       if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A wait name must be a text that is not empty.');
+      refuseEngineName('wait', name);
       if (waitNames.has(name)) throw new ZelkovaError('internal', `The run uses the wait name "${name}" twice.`, { wait: name });
       waitNames.add(name);
       let answerSchema: object;

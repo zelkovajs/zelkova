@@ -233,6 +233,29 @@ describe('steps and retries', () => {
     expect((await view(h, twice)).error).toMatchObject({ code: 'internal' });
   });
 
+  it('refuses a step name that starts with $ with invalid_input, in ctx.step and in RunHooks.reserveStep', async () => {
+    const h = await start();
+    script = async (_input, ctx) => ctx.step('$x', async () => 1);
+    const stepped = await submit(h);
+    await waitUntil(async () => (await status(h, stepped)) === 'failed');
+    const error = (await view(h, stepped)).error!;
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toContain('starts with "$"');
+
+    let reserved: unknown;
+    script = async () => {
+      try {
+        runHooks.reserveStep('$sleep');
+      } catch (caught) {
+        reserved = caught;
+      }
+      return null;
+    };
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'succeeded');
+    expect((reserved as ZelkovaError).code).toBe('invalid_input');
+  });
+
   it('refuses a step result over runtime.maxStepResultBytes with internal', async () => {
     const h = await start({ settings: { maxStepResultBytes: 16 } });
     script = async (_input, ctx) => ctx.step('large', async () => 'x'.repeat(32));

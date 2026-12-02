@@ -223,6 +223,18 @@ describe('ctx.waitForInput', () => {
     expect((await view(h, sessionCaller(h.alice), id)).error).toMatchObject({ code: 'internal', step: null });
   });
 
+  it('refuses a wait name that starts with $ with invalid_input, and opens no wait', async () => {
+    const h = await start();
+    script = async (_input, ctx) => ctx.waitForInput({ name: '$x', question: 'Reserved?', schema: z.boolean() });
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'failed');
+    const error = (await view(h, sessionCaller(h.alice), id)).error!;
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toContain('starts with "$"');
+    const { rows } = await h.pg.query('select id from run_waits where run_id = $1', [id]);
+    expect(rows).toEqual([]);
+  });
+
   it('fails the run with invalid_input, naming the wait, when the saved answer fails the zod schema', async () => {
     const h = await start();
     // The JSON Schema cannot hold the refinement, so `runs.answer` accepts the value, and the run refuses it.
