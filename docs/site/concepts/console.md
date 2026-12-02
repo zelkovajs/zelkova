@@ -118,7 +118,7 @@ request with the query values `kind`, `account`, `run`, `since`, `until`, `curso
 
 The page of a run shows the log entries of that run, newest first. The person who
 started the run sees them. An administrator with `zelkova:runs-all` sees them too.
-Each other person gets "Not found or not yours", as for the run itself.
+A person who can only answer the question of the run does not see the logs.
 
 The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
 and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.

@@ -42,6 +42,10 @@ function Field({ label, value }: { label: string; value: string | null }) {
 /**
  * The log entries of the run, newest first, from `GET /v1/runs/<id>/logs`. The list
  * refreshes at the list interval, and at once when the status of the run changes.
+ *
+ * Only the starter and an administrator may read the logs. Each other person gets a
+ * `404`, for example a person who may only answer the wait. That person sees no Logs
+ * section and no error message, and the page stops the refresh.
  */
 function RunLogs({ id, status }: { id: string; status: RunStatus }) {
   const queryClient = useQueryClient();
@@ -50,7 +54,7 @@ function RunLogs({ id, status }: { id: string; status: RunStatus }) {
     queryFn: ({ pageParam, signal }) => api.request<LogPage>(runLogsPath(id, LOGS_PAGE_SIZE, pageParam), { signal }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
-    refetchInterval: LIST_REFRESH_MS,
+    refetchInterval: (query) => (isNotFound(query.state.error) ? false : LIST_REFRESH_MS),
   });
   const shown = useRef(status);
   useEffect(() => {
@@ -59,6 +63,7 @@ function RunLogs({ id, status }: { id: string; status: RunStatus }) {
     void queryClient.invalidateQueries({ queryKey: ['run-logs', id] });
   }, [id, status, queryClient]);
   const items = logs.data?.pages.flatMap((page) => page.items) ?? [];
+  if (logs.isError && isNotFound(logs.error)) return null;
 
   return (
     <section aria-labelledby="run-logs">

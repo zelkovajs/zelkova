@@ -83,7 +83,7 @@ The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:lo
                                                   '-- only with zelkova:logs
 ```
 
-The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets "Not found or not yours." from the run itself.
+The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
 The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
 
