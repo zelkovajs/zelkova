@@ -6,6 +6,7 @@ import { tryHoldAdvisoryLock } from '../store/index.js';
 import type { SystemStore } from '../store/index.js';
 
 import type { Executor } from './executor.js';
+import { waitTopic } from './waits.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import type { RuntimeSettings } from './settings.js';
@@ -144,6 +145,79 @@ export function recoverInstancesTask(options: {
         } finally {
           await lock.release();
         }
+      }
+    },
+  };
+}
+
+/** Sweeper task 3 wakes a run whose wait got its answer at least this time ago. */
+export const MISSED_WAKE_AGE_MS = 30_000;
+/** Sweeper task 3 reads this number of waits in one query. */
+export const MISSED_WAKE_BATCH = 100;
+
+/**
+ * Sweeper task 3: sends the message of step 5 of "Answering a wait" again to each
+ * waiting run that did not take its wait. The wait has no `delivered_at`, and either it
+ * got its answer more than 30 seconds ago, or its `timeout_at` has passed.
+ *
+ * The first case covers an instance that stopped after it recorded an answer and before
+ * it sent the message. The second case covers a run whose `recv` did not end at the
+ * timeout, for example under a different clock. The run then reads its wait again, and
+ * the wait times out.
+ *
+ * The message only wakes the run. The run reads its wait in a step and closes it with a
+ * guarded update. So a second message, from a second sweeper, changes nothing, and the
+ * run resumes once. A cancelled or a closed wait does not match.
+ */
+export function wakeWaitingRunsTask(options: {
+  store: Pick<SystemStore, 'db'>;
+  executor: () => Pick<Executor, 'send'>;
+  clock: Clock;
+  out: OutputLine;
+}): SweeperTask {
+  const { store, clock, out } = options;
+  return {
+    name: '3 wake-waiting-runs',
+    async run() {
+      const executor = options.executor();
+      if (executor.send === undefined) return;
+      const now = clock.now();
+      const answeredBefore = new Date(now.getTime() - MISSED_WAKE_AGE_MS);
+      let after = '';
+      for (;;) {
+        const rows = await store.db
+          .selectFrom('run_waits')
+          .innerJoin('runs', 'runs.id', 'run_waits.run_id')
+          .select(['run_waits.id as waitId', 'run_waits.run_id as runId', 'run_waits.status as status'])
+          .where('runs.status', '=', 'waiting')
+          .where('run_waits.delivered_at', 'is', null)
+          .where('run_waits.id', '>', after)
+          .where((eb) =>
+            eb.or([
+              eb.and([eb('run_waits.status', '=', 'answered'), eb('run_waits.answered_at', '<', answeredBefore)]),
+              eb.and([eb('run_waits.status', '=', 'open'), eb('run_waits.timeout_at', '<=', now)]),
+            ]),
+          )
+          .orderBy('run_waits.id')
+          .limit(MISSED_WAKE_BATCH)
+          .execute();
+        if (rows.length === 0) return;
+        after = rows[rows.length - 1]!.waitId;
+        for (const row of rows) {
+          try {
+            await executor.send(row.runId as RunId, waitTopic(row.waitId));
+            writeLine(out, 'runtime', 'info', 'The sweeper woke a waiting run.', {
+              runId: row.runId,
+              reason: row.status === 'answered' ? 'answered' : 'timeout',
+            });
+          } catch (error) {
+            writeLine(out, 'runtime', 'warn', 'The sweeper did not wake a waiting run. It tries again at its next pass.', {
+              runId: row.runId,
+              error: (error as Error).message,
+            });
+          }
+        }
+        if (rows.length < MISSED_WAKE_BATCH) return;
       }
     },
   };

@@ -20,6 +20,8 @@ export interface RuntimeSettingsInput {
   defaultRunTimeout?: Duration;
   /** `runtime.defaultStepTimeout`. */
   defaultStepTimeout?: Duration;
+  /** `runtime.defaultWaitTimeout`: the timeout of a wait that gives no `timeout`. */
+  defaultWaitTimeout?: Duration;
   /** `runtime.defaultRetry`: the retries of a step that gives no `retry` option. */
   defaultRetry?: { attempts?: number; initial?: Duration; max?: Duration };
   /** `runtime.maxStepResultBytes`: the largest step result, as JSON. */
@@ -41,6 +43,7 @@ export interface RuntimeSettings {
   shutdownGraceMs: number;
   defaultRunTimeoutMs: number;
   defaultStepTimeoutMs: number;
+  defaultWaitTimeoutMs: number;
   defaultRetry: { attempts: number; initialMs: number; maxMs: number };
   maxStepResultBytes: number;
   defaultRetentionMs: number;
@@ -56,6 +59,7 @@ export const RUNTIME_SETTING_DEFAULTS = {
   shutdownGrace: '30s',
   defaultRunTimeout: '1h',
   defaultStepTimeout: '5m',
+  defaultWaitTimeout: '7d',
   defaultRetry: { attempts: 3, initial: '1s', max: '5m' },
   maxStepResultBytes: 4 * 1024 * 1024,
   defaultRetention: '30d',
@@ -99,6 +103,10 @@ export function resolveRuntimeSettings(input: RuntimeSettingsInput = {}): Runtim
     defaultStepTimeoutMs: positiveDuration(
       'runtime.defaultStepTimeout',
       input.defaultStepTimeout ?? RUNTIME_SETTING_DEFAULTS.defaultStepTimeout,
+    ),
+    defaultWaitTimeoutMs: positiveDuration(
+      'runtime.defaultWaitTimeout',
+      input.defaultWaitTimeout ?? RUNTIME_SETTING_DEFAULTS.defaultWaitTimeout,
     ),
     defaultRetry: { attempts: positiveInteger('runtime.defaultRetry.attempts', retry.attempts), initialMs, maxMs },
     maxStepResultBytes: positiveInteger(

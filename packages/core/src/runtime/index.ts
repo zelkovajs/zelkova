@@ -39,13 +39,14 @@ export { APPROVAL_SCHEMA, BACKOFF_JITTER, FINISH_STEP, START_STEP, createRunExec
 export type { AttemptOutcome, Durable, RunExecution, RunExecutionOptions } from './execution.js';
 export { createInstanceLimiter } from './limiter.js';
 export type { InstanceLimiter } from './limiter.js';
-export { DEFAULT_CLOSE_TIMEOUT_MS, memoryExecutor } from './memory-executor.js';
+export { DEFAULT_CLOSE_TIMEOUT_MS, MAX_RECV_MS, memoryExecutor } from './memory-executor.js';
 export type { MemoryExecutor, MemoryExecutorOptions, SavedWorkflow } from './memory-executor.js';
 export {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
   DBOS_ENDED_STATUSES,
   RECV_TIMEOUT_SECONDS,
+  recvTimeoutSeconds,
   dbosDeleteRuns,
   dbosExecutor,
   dbosRuntimeContribution,

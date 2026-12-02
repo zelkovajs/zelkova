@@ -17,6 +17,7 @@ import type { WorkflowDefinition } from './registry.js';
 import { fromNonRetryable } from './workflow.js';
 import type { StepOptions, WaitOptions, WorkflowContext, WorkflowInstance } from './workflow.js';
 import { createWaitStore, waitTopic } from './waits.js';
+import type { WaitState } from './waits.js';
 
 /**
  * The durable calls that an engine gives to one execution of the wrapper. DBOS
@@ -34,10 +35,11 @@ export interface Durable {
   /**
    * Waits for a message on the topic, from `Executor.send`, and saves that it received
    * it. On a replay, returns at once. A message that arrived before the call is not
-   * lost. The engine can also return without a message, for example after a time that
-   * it chooses. So the caller reads its state again after each return.
+   * lost. The engine returns without a message after `timeoutMs`, if given. The engine
+   * can also return earlier without a message, for example after a time that it
+   * chooses. So the caller reads its state again after each return.
    */
-  recv(topic: string): Promise<void>;
+  recv(topic: string, timeoutMs?: number): Promise<void>;
   /**
    * Aborts when the engine abandons this execution, as at a crash. The execution then
    * stops at once and saves nothing more. The engine runs the wrapper again later.
@@ -210,6 +212,18 @@ function durationMs(step: string, field: string, value: string | undefined, fall
   });
 }
 
+/** The timeout of a wait in milliseconds, from its `timeout` option or the default. */
+function waitDurationMs(wait: string, value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  try {
+    const ms = parseDuration(value);
+    if (ms >= 1) return ms;
+  } catch {
+    // The error below names the wait.
+  }
+  throw new ZelkovaError('internal', `The wait "${wait}" has the timeout "${value}", which is not a duration longer than 0ms.`, { wait });
+}
+
 /** The delay that `details.retryAfter` asks for, as a duration such as `30s` or a number of milliseconds. */
 function retryAfterMs(details: Record<string, unknown> | undefined): number | undefined {
   const value = details?.retryAfter;
@@ -295,10 +309,12 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const onCancel = (): void => runController.abort(cancelled.reason);
     if (cancelled.aborted) onCancel();
     else cancelled.addEventListener('abort', onCancel, { once: true });
-    /** After a cancel, no later step or wait starts. The run already has its final status. */
+    /** True after a wait timed out and failed the run. */
+    let failedAtWait = false;
+    /** After a cancel or a failed wait, no later step or wait starts. The run already has its final status. */
     const checkStopped = (): void => {
       checkAbandoned();
-      if (cancelled.aborted) throw new Ended();
+      if (cancelled.aborted || failedAtWait) throw new Ended();
     };
 
     // `active_ms` counts only the time that the run executes.
@@ -546,6 +562,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       if (waitOptions.default !== undefined && jsonText(waitOptions.default) === undefined) {
         throw new ZelkovaError('internal', `The default answer of the wait "${name}" is not JSON.`, { wait: name });
       }
+      const waitTimeoutMs = waitDurationMs(name, waitOptions.timeout, settings.defaultWaitTimeoutMs);
 
       // The time until the wait counts toward the run timeout. The time of the wait does not.
       await boundary();
@@ -560,27 +577,32 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           answerSchema,
           answerableBy: rule,
           ...(waitOptions.default !== undefined ? { defaultAnswer: waitOptions.default } : {}),
+          timeoutAtMs: clock.now().getTime() + waitTimeoutMs,
         }),
       );
       checkStopped();
 
-      // Steps 2 and 3: read the wait in a step. While it is open, wait for a message.
-      let state: string | undefined;
+      // Steps 2 and 3: read the wait in a step. While it is open, wait for a message or
+      // for its timeout. The step decides both, so a replay makes the same calls.
+      let read: WaitState;
       for (let n = 1; ; n += 1) {
-        state = await durable.step(`${prefix}#read-${n}`, async () => (await waits.status(waitId)) ?? 'missing');
+        read = await durable.step(`${prefix}#read-${n}`, () => waits.read(waitId));
         checkAbandoned();
-        if (state !== 'open') break;
-        await durable.recv(waitTopic(waitId));
+        if (read.state !== 'open') break;
+        await durable.recv(waitTopic(waitId), read.leftMs);
         checkStopped();
       }
-      // A cancel or a timeout ended the wait. The issues of those features give the run its status.
-      if (state !== 'answered') throw new Ended();
+      // A cancel ended the wait. The cancel gave the run its status.
+      if (read.state === 'cancelled' || read.state === 'missing') throw new Ended();
 
-      // Step 4: close the wait, and move the run back to `running`.
-      await durable.step(`${prefix}#close`, async () => {
-        await waits.deliver(runId, waitId);
-        return true;
-      });
+      // Step 4: close the wait. An answered wait moves the run back to `running`. A wait
+      // that timed out without a default fails the run.
+      const end = await durable.step(`${prefix}#close`, () => waits.close({ runId, waitId, name, retentionMs }));
+      if (end !== 'answered') {
+        checkAbandoned();
+        if (end === 'timed_out') failedAtWait = true;
+        throw new Ended();
+      }
       checkAbandoned();
       mark = clock.now().getTime();
 
@@ -673,7 +695,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       if (raw instanceof Abandoned || abandoned?.aborted) throw new Abandoned();
       // Something else ended the run, for example a cancel. It already has its final status.
       // The engine can stop a cancelled run before the notification arrives, so the record decides.
-      if (raw instanceof Ended || cancelled.aborted || (await records.read(runId))?.status === 'cancelled') return;
+      if (raw instanceof Ended || cancelled.aborted || failedAtWait || (await records.read(runId))?.status === 'cancelled') return;
       const reason = fromNonRetryable(raw);
       const error = toZelkovaError(reason);
       if (!(reason instanceof ZelkovaError)) {
@@ -694,8 +716,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     }
 
     checkAbandoned();
-    // The workflow code can catch the error of a cancel and return. The run stays cancelled.
-    if (cancelled.aborted) return;
+    // The workflow code can catch the error of a cancel or of a failed wait and return. The run keeps its status.
+    if (cancelled.aborted || failedAtWait) return;
     const final = finish;
     await durable.step(FINISH_STEP, async () => {
       if ('result' in final) {

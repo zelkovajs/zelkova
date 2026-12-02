@@ -92,7 +92,7 @@ flowchart TD
     q -- "no" --> r["Read each run record again"] --> e["Return to the test"]
 ```
 
-In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout or a run timeout fires only when the test advances the clock. The jitter of each backoff is zero, so a test knows each delay.
+In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout, a run timeout or a wait timeout fires only when the test advances the clock. A run at a wait sets a timer of the test clock, not a sleep, so the drive does not move the clock past the wait. The jitter of each backoff is zero, so a test knows each delay.
 
 A step can wait on a promise outside Zelkova, for example a real network call. Such a step never sleeps and never ends, so the drive has a limit of real time with no progress. The default limit is two seconds, and the test can change it. Each start, attempt and end of a step is progress, and so is each change of an execution. When the limit passes, the action of the test fails. The error names each run that made no progress and its current step.
 
