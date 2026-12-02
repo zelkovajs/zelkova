@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes six npm packages:
+Zelkova publishes seven npm packages:
 
 | Package | Holds |
 | --- | --- |
@@ -56,6 +56,7 @@ Zelkova publishes six npm packages:
 | `@zelkovajs/cli` | The `zelkova` command |
 | `create-zelkova` | The starter, for `npm create zelkova` |
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
+| `@zelkovajs/adapter-http` | The HTTP API database adapter |
 | `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
@@ -3565,6 +3566,13 @@ export const crmQueries = {
 - A connection failure or timeout is `source_unavailable` or `timeout`; a rejected password is `source_unavailable` with `details.reason = 'credential_rejected'`; a constraint violation is `conflict`; any other SQL error is `internal`.
 
 **HTTP API.** Config: `baseUrl`, `credentials`, `timeout` (default `30s`), and `operations`, each with a `method`, a `path` template such as `/customers/:id`, an `input` schema, an `effect`, and which input fields go to the path, the query, or the JSON body. The base URL is fixed, and path values are URL-encoded, so an operation cannot be steered to another host. Status `404` is `not_found`, `409` is `conflict`, `429` is `rate_limited` with `Retry-After`, `401` and `403` are `source_unavailable` with `credential_rejected`, and `5xx` and network errors are `source_unavailable`. Write operations send `ctx.idempotencyKey` as an `Idempotency-Key` header.
+
+- Fixed query values (issue #302). An operation can give `fixedQuery`, an object of query fields with a fixed string, number or boolean value, such as a project ID. The adapter adds them to the query of each request, and a caller cannot change them. If the input schema has a field with the name of a fixed query field, the adapter refuses to start with `invalid_input`.
+- The input schema is a `z.object`. Each of its fields goes to exactly one place: a `:name` field in the path, a name in `query`, or a name in `body`. A field that goes nowhere, a field in two places, or a name that the schema lacks is a startup error. A `GET` operation has no body.
+- The base URL holds no query, no fragment and no user. A path template starts with `/`, and holds no `.` or `..` segment, no query and no fragment. A path value that is empty or that a URL reads as `.` or `..` is `invalid_input`. The adapter does not follow a redirect: a `3xx` status is `internal`.
+- The credential is optional. Without it, the adapter sends no credential. `open` sends no request, so the API rejects a wrong token at the first call.
+- The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. `408` and the adapter's own timeout are `timeout`. `400` and `422` are `invalid_input`. Each other status is `internal`.
+- An error holds the operation name and the status only: no URL, no query value, no header and no body.
 
 **S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 

@@ -143,6 +143,16 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/adapter-http:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/adapter-postgres:
     dependencies:
       pg:

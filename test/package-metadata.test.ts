@@ -29,7 +29,7 @@ const packages = readdirSync(`${root}packages`).sort();
 const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : `@zelkovajs/${dir}`);
 
 // Each integration brings its own third-party dependency. The core holds all the other code.
-const integrations = ['adapter-gdrive', 'adapter-postgres', 'model-anthropic'];
+const integrations = ['adapter-gdrive', 'adapter-http', 'adapter-postgres', 'model-anthropic'];
 const zelkovaNames = (deps: Record<string, string> | undefined): string[] =>
   Object.keys(deps ?? {}).filter((name) => name.startsWith('@zelkovajs/'));
 

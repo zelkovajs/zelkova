@@ -1,9 +1,10 @@
 # Write an adapter
 
 An adapter connects Zelkova to an outside system. Zelkova ships adapters for
-PostgreSQL, a local file system, Google Drive and the Anthropic API. For a different
-system, write your own adapter. This guide shows how to write, test, register and
-publish one.
+PostgreSQL, REST APIs, a local file system, Google Drive and the Anthropic API. For a
+different system, write your own adapter. This guide shows how to write, test,
+register and publish one. [Read an HTTP API](./http-api.md) shows the adapter for a
+REST API.
 
 Zelkova has three kinds of adapter:
 
