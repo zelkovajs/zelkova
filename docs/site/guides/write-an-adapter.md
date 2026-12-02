@@ -88,12 +88,14 @@ The example maps each failed reply of the service in one function:
 <<< ../../../examples/custom-adapter/src/service.ts#errors
 
 Do not put a credential or an input value in the message of an error. The instance
-stores each message, and the console shows it. Put the original error in `cause`.
+stores each message with the run. Put the original error in `cause`.
+
+## The call context
 
 Each call receives an `AdapterCallContext` with two fields:
 
-- `signal` aborts when the run stops or the step times out. Give it to each request,
-  and stop the call when it aborts.
+- `signal` aborts when the run stops or the step times out. Give it to each request.
+  When it aborts, stop the call.
 - `idempotencyKey` is the same for each retry of one step. If the system removes
   duplicate requests by a key, send this key with each request that changes data.
 
