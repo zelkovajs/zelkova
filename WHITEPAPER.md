@@ -1054,7 +1054,13 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 - Data: the Google Drive and file system storage adapters, file contexts with routes, action tools with the effect check, and `repeatSafe`.
 - Console: the inbox, answer forms built from JSON Schema, the People page, cancelling, and steps and logs on the run page.
 
-**Leaves out.** Tool calls by models, MCP, chat, schedules, and budgets.
+**Leaves out.** Tool calls by models, MCP, chat, schedules, and budgets. These later milestones also build:
+
+- Milestone 3: client grants, idempotency keys on the web API, and the OpenAPI document.
+- Milestone 4: service accounts and their credentials, and adapter registrations and links.
+- Milestone 5: restricted contexts, changes to the system role of an account, and the second factor for administrators.
+- Milestone 6: upgrades while old and new instances run side by side, and the sweeper tasks for them.
+- Each console page and admin route that one of these features needs, such as the Roles, Administrators, Connections, Contexts, and System pages.
 
 **Settles.** How a waiting run gives up its place on DBOS and resumes.
 
