@@ -46,7 +46,7 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles. The MCP server, the chat endpoint, bearer tokens, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The MCP server, the chat endpoint, bearer tokens, service accounts and the other administration views arrive in later milestones.
 
 ## Related Work
 
@@ -95,10 +95,12 @@ sequenceDiagram
 | --- | --- |
 | GET /v1/workflows | list the workflows that the caller may start |
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
-| GET /v1/runs | list the runs of the caller, one page at a time |
-| GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
+| GET /v1/runs | list the runs of the caller, one page at a time. With `waiting=mine`, list the runs with an open wait that the caller may answer |
+| GET /v1/runs/{id} | read one run with its open wait and `mayAnswer`, with an optional wait of up to 30 seconds. Without `status`, the wait ends when the run starts to wait or finishes. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
 | GET /v1/runs/{id}/steps | the steps of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
+| POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
+| POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
@@ -120,6 +122,8 @@ The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwis
 The log endpoint needs a session. The [logger](../logger/README.md) applies the other read rules: a filter with a run goes to its starter and to administrators, and each other filter needs `zelkova:logs`. `kind` takes one kind, kinds with commas between them, or a repeated parameter.
 
 The log endpoint of a run needs no session. The logger gives the entries to the starter of the run, and to an administrator with `zelkova:runs-all` in a session. Each other caller gets 404 "not found", the same answer as for a run that does not exist.
+
+The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a wait that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
 
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
 
