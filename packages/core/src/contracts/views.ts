@@ -115,3 +115,48 @@ export interface Me {
   access: Explanation;
   console: { links: readonly ConsoleLink[] };
 }
+
+/**
+ * An account as an administrator sees it. `unknownRoles` holds each name of `appRoles`
+ * that the roles file does not define. Access management ignores these roles, and an
+ * administrator can remove them.
+ */
+export interface AdminAccount extends Account {
+  unknownRoles: string[];
+}
+
+/** One page of accounts: the body of `GET /v1/admin/accounts`. `next` is absent on the last page. */
+export interface AdminAccountPage {
+  items: AdminAccount[];
+  next?: string;
+}
+
+/**
+ * The body of `POST /v1/admin/accounts`: the invited account and its invitation URL.
+ * Only this response holds the URL. No later response holds it again.
+ */
+export interface InvitedAccount {
+  account: AdminAccount;
+  inviteUrl: string;
+}
+
+/** The body of `POST /v1/admin/accounts/{id}/invitation`: the URL of the new invitation. */
+export interface ReissuedInvitation {
+  inviteUrl: string;
+}
+
+/** An account that holds a role, in `RoleView.accounts`. */
+export type RoleHolder = Pick<Account, 'id' | 'kind' | 'displayName' | 'email' | 'status'>;
+
+/** One role of the roles file, with its permissions and the accounts that hold it. */
+export interface RoleView {
+  name: string;
+  description: string | null;
+  permissions: Permission[];
+  accounts: RoleHolder[];
+}
+
+/** The body of `GET /v1/admin/roles`: each role of the roles file, in name order. */
+export interface RoleList {
+  items: RoleView[];
+}
