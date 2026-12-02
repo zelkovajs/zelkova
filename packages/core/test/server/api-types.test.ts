@@ -41,6 +41,8 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /runs/:id': true,
   'GET /runs/:id/logs': true,
   'GET /runs/:id/steps': true,
+  'POST /runs/:id/answer': true,
+  'POST /runs/:id/cancel': true,
   'GET /me': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
@@ -64,6 +66,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /runs/:id']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /runs/:id/logs']>().toEqualTypeOf<LogPage>();
     expectTypeOf<ApiResponses['GET /runs/:id/steps']>().toEqualTypeOf<StepList>();
+    expectTypeOf<ApiResponses['POST /runs/:id/answer']>().toEqualTypeOf<RunView>();
+    expectTypeOf<ApiResponses['POST /runs/:id/cancel']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();
     expectTypeOf<ApiResponses['GET /admin/logs']>().toEqualTypeOf<LogPage>();
     expectTypeOf<ApiResponses['GET /admin/accounts']>().toEqualTypeOf<AdminAccountPage>();
@@ -79,6 +83,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<Router['startable']>>>().toEqualTypeOf<StartableWorkflow[]>();
     expectTypeOf<Awaited<ReturnType<Runs['get']>>>().toEqualTypeOf<RunView>();
     expectTypeOf<Awaited<ReturnType<Runs['list']>>>().toExtend<RunPage>();
+    expectTypeOf<Awaited<ReturnType<Runs['answer']>>>().toEqualTypeOf<RunView>();
+    expectTypeOf<Awaited<ReturnType<Runs['cancel']>>>().toEqualTypeOf<RunView>();
     expectTypeOf<Awaited<ReturnType<Runs['steps']>>>().toEqualTypeOf<StepView[]>();
     expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
