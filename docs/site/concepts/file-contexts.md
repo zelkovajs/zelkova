@@ -146,8 +146,17 @@ The adapter obeys these rules:
 
 ## The Google Drive adapter
 
-`GoogleDriveAdapter` from `@zelkovajs/adapter-gdrive` keeps files in a Google shared
-drive. It signs in as a Google Cloud service account. Install the package first:
+`GoogleDriveAdapter` from `@zelkovajs/adapter-gdrive` keeps files in Google Drive. It
+uses one of two locations:
+
+- a shared drive. The adapter signs in as a Google Cloud service account.
+- the My Drive of a person. The adapter signs in as that person, with OAuth.
+
+Only Google Workspace has shared drives. If your organization uses Google Workspace,
+use a shared drive. The drive then belongs to the organization, not to a person. If
+you have a personal Google account, use My Drive.
+
+Install the package first:
 
 ```sh
 npm install @zelkovajs/adapter-gdrive
@@ -155,13 +164,28 @@ npm install @zelkovajs/adapter-gdrive
 
 | Config | What it does |
 | --- | --- |
-| `sharedDrive` | The name or the ID of the shared drive. The service account must be a member of it |
-| `rootFolder` | Optional. The folder in the shared drive that holds the files, for example `zelkova/reports`. The default is the top of the shared drive |
-| `credentials` | The name of the stored secret `connection.<credentials>`. The secret holds the JSON key of the service account |
+| `sharedDrive` | The name or the ID of the shared drive. The account must be a member of it |
+| `myDrive` | Set `true` to keep the files in My Drive. Set exactly one of `sharedDrive` and `myDrive` |
+| `rootFolder` | Optional. The folder that holds the files, for example `zelkova/reports`. The path starts at the top of the shared drive or at the root of My Drive. The default is that top |
+| `credentials` | The name of the stored secret `connection.<credentials>`. The secret holds the JSON key of a service account, or the `authorized_user` JSON of a person |
+
+The secret has one of two kinds of JSON. The adapter reads the `type` of the JSON.
+
+| `type` | Use | How to get it |
+| --- | --- | --- |
+| `service_account` | A shared drive | [Make the service account](#make-the-service-account) |
+| `authorized_user` | My Drive, or a shared drive | [Get the OAuth credential](#get-the-oauth-credential) |
+
+A service account has no storage in My Drive. So with `myDrive`, the adapter refuses
+a service account key.
 
 This application module puts the shared drive "Reports" in its adapters as `drive`:
 
 <<< ../../../packages/adapter-gdrive/test/adapter.test.ts#gdrive-adapter
+
+This application module puts a folder in My Drive in its adapters as `drive`:
+
+<<< ../../../packages/adapter-gdrive/test/adapter.test.ts#gdrive-my-drive
 
 ### Make the service account
 
@@ -184,6 +208,53 @@ Do these steps once for each shared drive.
 If your organization forbids keys for service accounts, an administrator must allow
 them for this project. The adapter cannot sign in without a key.
 
+### Get the OAuth credential
+
+Do these steps once for each person. First, make the OAuth client in the Google Cloud
+console:
+
+1. In the Google Cloud console, select a project or create one.
+2. Enable the Google Drive API for the project.
+3. Open "Google Auth Platform", then "Branding". Set the app name and the email
+   addresses.
+4. Open "Audience". Select the user type "External".
+5. Open "Data Access". Add the scope `https://www.googleapis.com/auth/drive.file`.
+6. Open "Clients". Create a client of the type "Desktop app".
+7. Download the JSON file of the client, for example `client-secret.json`.
+8. Open "Audience" again, and select "Publish app". The state changes to "In
+   production".
+
+If the app stays in the state "Testing", Google expires the refresh token after 7
+days. The adapter then fails with `credential_rejected`. An app for personal use with
+the scope `drive.file` needs no verification by Google. At the login, Google
+shows a warning that it did not verify the app. Select "Advanced", and then go to the
+app.
+
+Then run the login command on a computer with a browser:
+
+```sh
+npx @zelkovajs/adapter-gdrive login --client client-secret.json > gdrive-secret.json
+```
+
+The command prints a URL. Open the URL in a browser, sign in, and allow the access.
+The browser then returns to the command on `127.0.0.1`. The command writes the
+`authorized_user` JSON to its standard output. The JSON holds the client ID, the
+client secret and the refresh token.
+
+1. Store the content of `gdrive-secret.json` as the secret of the connection, for
+   example `connection.gdrive`. [Secrets and connections](./secrets-and-connections.md)
+   states how.
+2. Delete `gdrive-secret.json` and `client-secret.json` from your computer.
+
+The login asks for the scope `drive.file`. With this scope, the adapter sees only
+the files and the folders that it created. It does not see a file that a person made
+in Drive. A `get` of such a file returns `null`, and a `list` does not show it. So
+the adapter creates each folder of `rootFolder` itself. If a person made a folder
+with the same name, the adapter does not see it, and makes its own folder.
+
+If the person removes the access of the app in the Google account, Google rejects the
+refresh token. Run the login command again, and store the new JSON.
+
 ### Rules of the adapter
 
 - A path names folders and a file below `rootFolder`. `put` creates each folder that
@@ -198,10 +269,13 @@ them for this project. The adapter cannot sign in without a key.
   with the size 0. `put` cannot write one, and fails with `invalid_input`.
 - A `list` does not show other Google files, such as a form. A `get` of one fails
   with `invalid_input`.
-- `delete` moves the file to the trash of the shared drive. Drive deletes it from
-  the trash after 30 days.
-- If Google rejects the key, the call fails with `source_unavailable` and the reason
-  `credential_rejected`. A throttle of Drive is `rate_limited`.
+- `delete` moves the file to the trash of the shared drive or of My Drive. Drive
+  deletes it from the trash after 30 days.
+- If Google rejects the credential, the call fails with `source_unavailable` and the
+  reason `credential_rejected`. A revoked or expired refresh token is one such case.
+  A throttle of Drive is `rate_limited`.
+- If the storage of the account is full, the call fails with `source_unavailable` and
+  the reason `storage_quota_exceeded`. Free some space in Drive, or get more storage.
 - If two instances put one new path at the same moment, Drive can get two files.
   One instance does not make two files.
 

@@ -61,6 +61,30 @@ storageAdapterConformance(async () => new GoogleDriveAdapter({ sharedDrive: 'Rep
   ],
 });
 
+// The adapter passes the suite with the `authorized_user` JSON of a person too: in My
+// Drive, and in a shared drive.
+const mine = createFakeDrive();
+mine.maxPageSize = 2;
+storageAdapterConformance(async () => new GoogleDriveAdapter({ myDrive: true, rootFolder: 'zelkova', credentials: 'gdrive' }, { fetch: mine.fetch }), {
+  credential: mine.userCredential,
+  rejectedCredential: mine.otherUserCredential,
+  errors: [
+    {
+      name: 'a full storage quota',
+      call: (adapter, ctx) => {
+        mine.failNext({ status: 403, reason: 'storageQuotaExceeded' });
+        return adapter.get('a.txt', ctx);
+      },
+      code: 'source_unavailable',
+    },
+  ],
+});
+const sharedByPerson = createFakeDrive();
+storageAdapterConformance(
+  async () => new GoogleDriveAdapter({ sharedDrive: 'Reports', rootFolder: 'zelkova', credentials: 'gdrive' }, { fetch: sharedByPerson.fetch }),
+  { credential: sharedByPerson.userCredential, rejectedCredential: sharedByPerson.otherUserCredential },
+);
+
 // #region gdrive-adapter
 // The finished reports go to the shared drive "Reports", below the folder "zelkova".
 // The secret `connection.gdrive` holds the JSON key of the service account.
@@ -68,6 +92,14 @@ const adapters = {
   drive: GoogleDriveAdapter.configure({ sharedDrive: 'Reports', rootFolder: 'zelkova', credentials: 'gdrive' }),
 };
 // #endregion gdrive-adapter
+
+// #region gdrive-my-drive
+// The finished reports go to the My Drive of a person, below the folder "zelkova/reports".
+// The secret `connection.gdrive` holds the `authorized_user` JSON from the login command.
+const personal = {
+  drive: GoogleDriveAdapter.configure({ myDrive: true, rootFolder: 'zelkova/reports', credentials: 'gdrive' }),
+};
+// #endregion gdrive-my-drive
 
 describe('GoogleDriveAdapter', () => {
   let drive: FakeDrive;
@@ -82,6 +114,7 @@ describe('GoogleDriveAdapter', () => {
   it('is a storage adapter that the application module accepts', () => {
     const registry = defineAdapters(adapters);
     expect(registry.get('drive')).toMatchObject({ kind: 'storage', system: 'gdrive', secret: 'connection.gdrive' });
+    expect(defineAdapters(personal).get('drive')).toMatchObject({ kind: 'storage', system: 'gdrive', secret: 'connection.gdrive' });
     expect(() =>
       fileContext('reports', {
         routes: { 'shared/': 'drive' },
@@ -99,6 +132,11 @@ describe('GoogleDriveAdapter', () => {
       { sharedDrive: 'Reports', credentials: 'gdrive', rootFolder: '/abs' },
       { sharedDrive: 'Reports', credentials: 'gdrive', rootFolder: 'a/../b' },
       { sharedDrive: 'Reports', credentials: 'gdrive', folder: 'x' },
+      { myDrive: true, sharedDrive: 'Reports', credentials: 'gdrive' },
+      { myDrive: false, credentials: 'gdrive' },
+      { myDrive: 'yes', credentials: 'gdrive' },
+      { myDrive: true },
+      { myDrive: true, credentials: 'gdrive', rootFolder: '../x' },
     ];
     for (const config of bad) {
       expect(() => new GoogleDriveAdapter(config as never), JSON.stringify(config)).toThrow(ZelkovaError);
@@ -267,6 +305,139 @@ describe('GoogleDriveAdapter', () => {
       for (const request of drive.requests) {
         for (const line of keyLines(drive.key)) expect(request.url).not.toContain(line);
       }
+    });
+  });
+});
+
+describe('GoogleDriveAdapter in My Drive', () => {
+  let drive: FakeDrive;
+  let adapter: GoogleDriveAdapter;
+  const make = (): GoogleDriveAdapter => new GoogleDriveAdapter({ myDrive: true, rootFolder: 'zelkova/out', credentials: 'gdrive' }, { fetch: drive.fetch });
+
+  beforeEach(async () => {
+    drive = createFakeDrive();
+    adapter = make();
+    await adapter.open(drive.userCredential);
+  });
+
+  it('creates each folder of the root folder and of the path below the root of My Drive', async () => {
+    await adapter.put('2026/report.md', text('# Report'), { contentType: 'text/markdown' }, context());
+    const folder = drive.folderAt('zelkova/out/2026', 'my');
+    expect(folder).not.toBeNull();
+    expect([...drive.items.values()].find((item) => item.parent === folder)).toMatchObject({ name: 'report.md', mimeType: 'text/markdown' });
+    expect(drive.folderAt('zelkova', 'shared')).toBeNull();
+    expect(decode((await adapter.get('2026/report.md', context()))!.body)).toBe('# Report');
+  });
+
+  it('fails with conflict on two files with one name, and does not choose one', async () => {
+    await adapter.put('report.md', text('first'), {}, context());
+    drive.add({ name: 'report.md', mimeType: 'text/markdown', parent: drive.folderAt('zelkova/out', 'my')!, body: text('second') });
+    expect((await failure(adapter.get('report.md', context()))).code).toBe('conflict');
+    expect((await failure(adapter.put('report.md', text('third'), {}, context()))).code).toBe('conflict');
+    expect((await failure(adapter.delete('report.md', context()))).code).toBe('conflict');
+  });
+
+  it('exports a Google Doc as PDF', async () => {
+    await adapter.put('x.txt', text('x'), {}, context());
+    drive.add({ name: 'Plan', mimeType: GOOGLE_DOC, parent: drive.folderAt('zelkova/out', 'my')!, pdf: text('%PDF-1.7 fake') });
+    const file = await adapter.get('Plan', context());
+    expect(file).toMatchObject({ path: 'Plan', contentType: 'application/pdf' });
+    expect(decode(file!.body)).toBe('%PDF-1.7 fake');
+  });
+
+  it('does not see a file that a person made in the Drive UI, because of the drive.file scope', async () => {
+    await adapter.put('x.txt', text('x'), {}, context());
+    drive.add({ name: 'Notes', mimeType: GOOGLE_DOC, parent: drive.folderAt('zelkova/out', 'my')!, pdf: text('%PDF'), byPerson: true });
+    expect(await adapter.get('Notes', context())).toBeNull();
+    expect((await adapter.list('', { limit: 10 }, context())).items.map((item) => item.path)).toEqual(['x.txt']);
+  });
+
+  it('moves a deleted file to the trash', async () => {
+    await adapter.put('old.txt', text('old'), {}, context());
+    await adapter.delete('old.txt', context());
+    expect([...drive.items.values()].find((item) => item.name === 'old.txt')?.trashed).toBe(true);
+    expect(await adapter.get('old.txt', context())).toBeNull();
+  });
+
+  it('maps a revoked refresh token to credential_rejected', async () => {
+    drive.revoke();
+    const fresh = make();
+    const error = await failure(fresh.open(drive.userCredential));
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details?.reason).toBe('credential_rejected');
+    expect(error.details?.driveReason).toBe('invalid_grant');
+  });
+
+  it('maps a full storage quota to source_unavailable with storage_quota_exceeded', async () => {
+    drive.failNext({ status: 403, reason: 'storageQuotaExceeded' });
+    const error = await failure(adapter.put('big.bin', text('x'), {}, context()));
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details?.reason).toBe('storage_quota_exceeded');
+  });
+
+  it('refuses a service account key, because a service account has no storage in My Drive', async () => {
+    const error = await failure(make().open(drive.key));
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details?.reason).toBe('credential_rejected');
+  });
+
+  it('rejects an authorized_user JSON that lacks a field', async () => {
+    const value = JSON.parse(drive.userCredential) as Record<string, string>;
+    for (const field of ['client_id', 'client_secret', 'refresh_token']) {
+      const error = await failure(make().open(JSON.stringify({ ...value, [field]: '' })));
+      expect(error.details?.reason).toBe('credential_rejected');
+    }
+  });
+
+  it('opens when the token endpoint is down, and gets the token at the first call', async () => {
+    let failed = false;
+    const failing: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('https://oauth2.googleapis.com/') && !failed) {
+        failed = true;
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      }
+      return drive.fetch(input, init);
+    };
+    const offline = new GoogleDriveAdapter({ myDrive: true, credentials: 'gdrive' }, { fetch: failing });
+    await offline.open(drive.userCredential);
+    await expect(offline.get('missing.txt', context())).resolves.toBeNull();
+    expect(failed).toBe(true);
+  });
+
+  describe('the secrets of the authorized_user JSON', () => {
+    /** The client secret, the refresh token and each access token of the fake. */
+    const secrets = (): string[] => {
+      const value = JSON.parse(drive.userCredential) as Record<string, string>;
+      const other = JSON.parse(drive.otherUserCredential) as Record<string, string>;
+      return [value['client_secret']!, value['refresh_token']!, other['refresh_token']!, ...drive.accessTokens];
+    };
+    const expectNoSecret = (error: ZelkovaError): void => {
+      const dump = `${error.message}\n${JSON.stringify(error.details ?? {})}\n${inspect(error, { depth: 30, showHidden: true })}`;
+      for (const value of secrets()) expect(dump).not.toContain(value);
+    };
+
+    it('keeps each secret out of each error', async () => {
+      const errors: ZelkovaError[] = [];
+      errors.push(await failure(make().open(drive.otherUserCredential)));
+      drive.failNext({ status: 403, reason: 'storageQuotaExceeded' });
+      errors.push(await failure(adapter.put('a.txt', text('x'), {}, context())));
+      drive.failNext({ status: 401, reason: 'authError' });
+      errors.push(await failure(adapter.get('a.txt', context())));
+      drive.failNext({ status: 503, reason: 'backendError' });
+      errors.push(await failure(adapter.list('', { limit: 10 }, context())));
+      drive.revoke();
+      errors.push(await failure(make().open(drive.userCredential)));
+      const value = JSON.parse(drive.userCredential) as Record<string, string>;
+      errors.push(await failure(make().open(JSON.stringify({ ...value, client_id: '' }))));
+      errors.push(await failure(make().open(drive.userCredential.slice(0, -5))));
+      expect(drive.accessTokens.length).toBeGreaterThan(0);
+      for (const error of errors) expectNoSecret(error);
+    });
+
+    it('sends no secret in a URL', async () => {
+      await adapter.put('a.txt', text('x'), {}, context());
+      for (const request of drive.requests) for (const value of secrets()) expect(request.url).not.toContain(value);
     });
   });
 });

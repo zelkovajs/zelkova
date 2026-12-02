@@ -55,7 +55,7 @@ The first milestone builds tools that only expose one operation each. The second
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [PostgreSQL adapter](./postgresql-adapter/README.md) — the child paper: the database adapter that runs named SQL statements, and the database conformance suite.
 - [File system adapter](./file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
-- [Google Drive adapter](./google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive.
+- [Google Drive adapter](./google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive or in My Drive.
 - [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
 - [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.
 - [Logger](../logger/README.md) — records one tool call entry for each call.

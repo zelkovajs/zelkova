@@ -1,6 +1,9 @@
 import { ZelkovaError } from '@zelkovajs/core/contracts';
 
-/** The OAuth error codes of the token endpoint that tell that Google rejected the service account key. */
+/**
+ * The OAuth error codes of the token endpoint that tell that Google rejected the
+ * credential. A revoked or expired refresh token gives `invalid_grant`.
+ */
 const KEY_REJECTED = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'access_denied']);
 
 /** The Drive error reasons that tell that Drive limited the rate of calls. */
@@ -14,6 +17,7 @@ interface HttpFailure {
   name?: string;
   code?: unknown;
   status?: number;
+  config?: unknown;
   response?: { status?: number; headers?: Headers | Record<string, unknown>; data?: unknown };
 }
 
@@ -27,19 +31,25 @@ interface ErrorBody {
  * Turns an error of the Drive client into a contract error, with the rules of SPECS.md,
  * section "Shipped adapters", part "Google Drive".
  *
- * - A rejected key is `source_unavailable` with `details.reason = 'credential_rejected'`.
+ * - A rejected credential is `source_unavailable` with `details.reason = 'credential_rejected'`.
+ *   A revoked refresh token is one.
  * - A throttle is `rate_limited`, with `details.retryAfter` if Drive sends `Retry-After`.
  * - A missing file is `not_found`. The adapter turns it into `null` where the contract asks for that.
  * - An abort of the signal is `cancelled`.
+ * - A full storage quota is `source_unavailable` with `details.reason = 'storage_quota_exceeded'`.
  * - A server error or a network error is `source_unavailable`.
  *
- * The message holds no part of the key.
+ * The message holds no part of the credential. The error does not keep a gaxios error as
+ * its cause: the request of that error can hold the refresh token or the client secret.
  */
 export function toDriveError(error: unknown, signal?: AbortSignal): ZelkovaError {
   if (error instanceof ZelkovaError) return error;
   const failure = (error ?? {}) as HttpFailure;
+  // A gaxios error has a `config` with the request. The default redactor of gaxios does not hide a refresh token.
+  const cause = failure.config !== undefined ? undefined : error;
+  const options = cause !== undefined ? { cause } : undefined;
   if (signal?.aborted === true || failure.name === 'AbortError') {
-    return new ZelkovaError('cancelled', 'The Google Drive call stopped, because its signal aborted.', undefined, { cause: error });
+    return new ZelkovaError('cancelled', 'The Google Drive call stopped, because its signal aborted.', undefined, options);
   }
 
   const status = failure.response?.status ?? failure.status;
@@ -50,10 +60,12 @@ export function toDriveError(error: unknown, signal?: AbortSignal): ZelkovaError
   const text = apiError?.message ?? body.error_description ?? (error instanceof Error ? error.message : String(error));
   const vendor = { status: status ?? null, ...(reason !== undefined ? { driveReason: reason } : oauth !== undefined ? { driveReason: oauth } : {}) };
   const make = (code: ZelkovaError['code'], message: string, details: Record<string, unknown> = {}): ZelkovaError =>
-    new ZelkovaError(code, message, { ...vendor, ...details }, { cause: error });
+    new ZelkovaError(code, message, { ...vendor, ...details }, options);
 
   if ((oauth !== undefined && KEY_REJECTED.has(oauth)) || status === 401) {
-    return make('source_unavailable', 'Google rejected the service account key.', { reason: 'credential_rejected' });
+    return make('source_unavailable', 'Google rejected the credential. Make a new service account key, or run the login command again.', {
+      reason: 'credential_rejected',
+    });
   }
   if (status === 429 || (reason !== undefined && RATE_LIMITED.has(reason))) {
     const seconds = retryAfterSeconds(failure.response?.headers);
@@ -62,6 +74,11 @@ export function toDriveError(error: unknown, signal?: AbortSignal): ZelkovaError
   if (status === 404) return make('not_found', `Google Drive did not find the item: ${text}`);
   if (status === 403 && reason === 'exportSizeLimitExceeded') {
     return make('invalid_input', 'The Google file is too large for an export to PDF.', { reason: 'export_too_large' });
+  }
+  if (status === 403 && reason === 'storageQuotaExceeded') {
+    return make('source_unavailable', 'The Google Drive storage of the account is full. Free some space, or get more storage.', {
+      reason: 'storage_quota_exceeded',
+    });
   }
   if (status === 403) {
     return make('source_unavailable', `Google Drive refused the call: ${text}`, { reason: 'access_refused' });
