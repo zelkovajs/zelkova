@@ -9,6 +9,7 @@ sources:
   - examples/monthly-sales-report/  # the scenario of milestone 1
   - examples/custom-console/  # an example of a custom console
   - examples/custom-adapter/  # an example of three adapters that a user writes
+  - examples/api-client/  # an example of a program that calls workflows through the HTTP API
   - docs/milestones/
 ---
 

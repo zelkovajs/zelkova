@@ -9,6 +9,7 @@ sources:
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
   - examples/custom-adapter/test/  # the three conformance suites against user adapters
+  - examples/api-client/test/  # an HTTP client test that uses the test instance
 ---
 
 # Testing module

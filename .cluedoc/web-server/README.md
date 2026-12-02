@@ -3,6 +3,7 @@ title: Web server
 sources:
   - packages/core/src/server/
   - SPECS.md  # section "Entry points", section "Console"
+  - examples/api-client/  # a program that calls workflows through /v1 with the session cookie
 ---
 
 # Web server
@@ -47,6 +48,8 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
 The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The MCP server, the chat endpoint, bearer tokens, service accounts and the other administration views arrive in later milestones.
+
+Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. In this version, such a program signs in with the session cookie of an account, and it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
 ## Related Work
 

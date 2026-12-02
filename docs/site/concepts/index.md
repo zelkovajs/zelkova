@@ -9,6 +9,7 @@ This section explains the main parts of Zelkova, and how they work together.
 | [Secrets and connections](./secrets-and-connections.md) | The adapters of an application, and their stored secrets |
 | [File contexts](./file-contexts.md) | How tools read and write files through storage adapters |
 | [The console](./console.md) | The web client: its pages, and how it starts and follows a run |
+| [Workflows as APIs](./workflows-as-apis.md) | How a program calls each workflow through the HTTP API, so one instance is the API server for many workflows |
 
 An application declares its workflows, tools, data contexts, adapters and models in
 one application module. Zelkova runs each workflow. It also checks each access to data

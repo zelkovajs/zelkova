@@ -188,6 +188,8 @@ finished run for 30 days by default, and then it deletes the run.
 
 ## Related pages
 
+- [Workflows as APIs](./workflows-as-apis.md) shows how a program starts and
+  follows a run through the HTTP API.
 - [Identity and roles](./identity-and-roles.md) explains the permissions of a
   workflow.
 - [The console](./console.md) shows how a person starts and follows a run.
