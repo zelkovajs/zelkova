@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the inbox and the answer form, the People page, the Logs page and the logs of a run. The cancel action, the steps of a run, the account page and the other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the inbox and the answer form, the cancel action and the steps of a run, the People page, the Logs page and the logs of a run. The account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -68,7 +68,7 @@ This paper describes the pages of the first milestone, the inbox and the answer 
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, result or error, the open wait with its answer form, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `POST /v1/runs/<id>/answer`, `GET /v1/runs/<id>/logs` |
+| `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
@@ -180,7 +180,7 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. When the status changes, the page reads the logs of the run again. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. When the status changes, the page reads the steps and the logs of the run again. The lists refresh every 15 seconds while the tab is visible.
 
 ### The inbox and the answer form
 
@@ -220,6 +220,46 @@ sequenceDiagram
 - The question shows as text. A tag in the question stays text.
 
 The console takes the type of the wait from the core contracts with `import type`, so the bundle gets no code. The approval form of a tool call, with the tool and its input, arrives in milestone 3.
+
+### Steps and cancel on the run page
+
+```
+ Run run_01...
+ Status: Running                  Cancel reason: (only for a cancelled run)
+ [Cancel run]                     <- only for the starter and an administrator
+ Steps
+ Step    | Status    | Attempts | Started | Finished | Result
+ gather  | Completed | 3        | 10:02   | 10:03    | { "rows": 3 }   (text, never HTML)
+ draft   | Failed    | 1        | 10:03   | 10:03    | non_retryable
+```
+
+- The page reads `GET /v1/runs/<id>/steps`. The server gives the steps only to the starter and to an administrator with `zelkova:runs-all` in a session. Each other caller gets a `404`.
+- The page uses that `404` as its sign: a person who may only answer the wait sees no Steps section and no Cancel button. The cancel endpoint has the same rule, so the API still refuses the cancel of such a person.
+- The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
+- A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
+- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended` and `upgrade`. Each other reason shows as text.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant C as Console
+    participant S as Web server
+    P->>C: click Cancel run
+    C->>C: open the dialog that names the run
+    P->>C: click Cancel run <id>
+    C->>S: POST /v1/runs/<id>/cancel with {}
+    alt session ended
+        S-->>C: 401
+        C->>P: go to /sign-in?return=/runs/<id>
+        P->>C: sign in
+        C->>P: the run page, with no dialog open
+    else session valid
+        S-->>C: 200 and the cancelled run
+        C->>C: show Cancelled and the reason
+    end
+```
+
+The dialog lives only in the React state of the run page. The move to sign-in removes the page, so the dialog closes and the console keeps no pending cancel. After the sign-in, the person must click twice again. This is acceptance test 10 of the specs.
 
 ### Errors and safe text
 
@@ -297,7 +337,7 @@ The Vite config of the example also sets a dev server. Its proxy sends `/v1` and
 
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session.
 
 ## Conclusion
 

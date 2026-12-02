@@ -15,7 +15,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, the result or the error, the open question with its answer form, and the logs of the run |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
@@ -137,8 +137,50 @@ key, so only one run starts.
 
 While a run is unfinished, the page of the run asks the server for changes. The server
 answers when the status changes, or after 30 seconds. So the page shows each change
-of the status without a reload. The page also reads the logs of the run again when the
-status changes. The lists refresh every 15 seconds while the browser tab is visible.
+of the status without a reload. The page also reads the steps and the logs of the
+run again when the status changes. The lists refresh every 15 seconds while the
+browser tab is visible.
+
+## The steps of a run
+
+The page of a run shows each step of the run. A row holds the step name, its status,
+its number of attempts and its times. A step has one of three statuses: `completed`,
+`retrying` or `failed`. A completed step shows its saved result. A failed or retrying
+step shows the error code of its last attempt.
+
+The page shows a result as text or as formatted JSON. Only the person who started the
+run and an administrator with `zelkova:runs-all` see the steps. A person who can only
+answer the question of the run does not see them.
+
+The page reads the steps again when the status of the run changes. While the run is
+unfinished, it also reads them every 15 seconds, because a retry does not change the
+status. The page reads `GET /v1/runs/<id>/steps`.
+
+## Cancel a run
+
+The person who started a run can cancel it while it is unfinished. An administrator
+with `zelkova:runs-all` can cancel it too. A person who can only answer the question
+of the run does not see the **Cancel run** button.
+
+1. Click **Cancel run**. A dialog names the run and its workflow.
+2. Click **Cancel run** with the run ID in the dialog. The run stops.
+
+To close the dialog and change nothing, click **Keep the run**. If your session ended,
+the console opens the sign-in page. After the sign-in, the page of the run opens
+again, and the run continues. The console does not send the cancel again. Click
+**Cancel run** again to cancel the run.
+
+The page of a cancelled run shows the cancel reason:
+
+| Reason | The page shows |
+| --- | --- |
+| `user` | The starter cancelled the run. |
+| `admin` | An administrator cancelled the run. |
+| `account-suspended` | An administrator suspended the account of the starter. |
+| `upgrade` | A new version of the application does not have this workflow version. |
+
+A reason of a different value shows as text. The page sends
+`POST /v1/runs/<id>/cancel` with the body `{}`.
 
 ## Answer a question
 

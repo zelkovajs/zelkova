@@ -4,7 +4,10 @@
  */
 
 // A type-only import adds no code to the bundle.
-import type { RunView as ContractRunView } from '../../../src/contracts/views.js';
+import type { RunView as ContractRunView, StepList, StepView } from '../../../src/contracts/views.js';
+
+/** One step of a run, and the body of `GET /v1/runs/{id}/steps`. The contracts own the types. */
+export type { StepList, StepView };
 
 /** The run statuses of the core contracts. */
 export const RUN_STATUSES = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'] as const;
@@ -36,6 +39,13 @@ export interface RunView {
 
 /** The open wait of a run, with its question and the JSON Schema of the answer. The contracts own the type. */
 export type RunWait = NonNullable<ContractRunView['wait']>;
+
+/**
+ * The cancel reasons that the console names in its message catalog. Each other reason
+ * shows as it is, because a starter can give a reason of their own.
+ */
+export const CANCEL_REASONS = ['user', 'admin', 'account-suspended', 'upgrade'] as const;
+export type CancelReason = (typeof CANCEL_REASONS)[number];
 
 /** One item of `GET /v1/workflows`. */
 export interface StartableWorkflow {

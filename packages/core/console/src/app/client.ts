@@ -100,6 +100,16 @@ export function runQuery(id: string) {
   });
 }
 
+/** The path of `GET /v1/runs/<id>/steps`. */
+export function runStepsPath(id: string): string {
+  return `${runPath(id)}/steps`;
+}
+
+/** The path of `POST /v1/runs/<id>/cancel`. */
+export function runCancelPath(id: string): string {
+  return `${runPath(id)}/cancel`;
+}
+
 /** The filters of the Logs page. An empty value is no filter. `since` and `until` are ISO 8601 times. */
 export interface LogFilters {
   kind?: LogKind;

@@ -17,7 +17,7 @@ import { createIdentity, identityContribution } from '../../../src/identity/inde
 import type { IdentityModule } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
+import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
 import { createServer } from '../../../src/server/index.js';
@@ -96,6 +96,11 @@ export interface Instance {
    * moves the run from `waiting` back to `running`.
    */
   resume(id: RunId | string, waitId: WaitId): Promise<void>;
+  /**
+   * Encrypts the result of one attempt as the wrapper saves it, for a test step in
+   * `executor.engineSteps`. Returns the value of `ok` of the attempt.
+   */
+  stepResult(id: RunId | string, engineName: string, value: unknown): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -277,6 +282,9 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
       const run = queued(id);
       const retentionMs = executor.host.workflows.get(run.workflow)?.retentionMs ?? executor.host.settings.defaultRetentionMs;
       await waits.close({ runId: run.runId, waitId, name: 'approve', retentionMs });
+    },
+    async stepResult(id, engineName, value) {
+      return (await store.crypto.encrypt(value, stepEncContext(queued(id).runId, engineName))).toString('base64');
     },
     async close() {
       await server.close();
