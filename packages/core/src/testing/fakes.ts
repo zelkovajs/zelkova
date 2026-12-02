@@ -1,7 +1,10 @@
 import { ZelkovaError } from '../contracts/index.js';
-import type { ErrorCode } from '../contracts/index.js';
-import { DataContext, Operation, contextOf, operationsOf } from '../data/index.js';
-import type { ContextClass, OperationContext } from '../data/index.js';
+import type { ErrorCode, Permission } from '../contracts/index.js';
+import { DataContext, Operation, checkPath, configureAdapter, contextOf, fileContext, operationsOf } from '../data/index.js';
+import type { ConfiguredAdapter, ContextClass, OperationContext } from '../data/index.js';
+
+import { MemoryStorageAdapter } from './memory-storage.js';
+import type { MemoryFiles } from './memory-storage.js';
 
 /** A class that the operation proxy can make. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a context class takes its adapter clients as constructor parameters.
@@ -81,4 +84,73 @@ export function failTimes<F extends (...args: never[]) => unknown>(n: number, co
     return then.apply(this, args);
   };
   return wrapped as F;
+}
+
+/** What `fakeFileContext` returns. The test reads and writes its files directly with `read`, `write` and `list`. */
+export type FakeFileContext = FakeContext & {
+  read(path: string): Promise<string | null>;
+  write(path: string, body: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+};
+
+/** A fake file context under one context name: a real `fileContext` over an in-memory storage adapter. */
+export interface BoundFakeFileContext {
+  context: ContextClass;
+  adapter: string;
+  configured: ConfiguredAdapter;
+}
+
+const FAKE_FILES = new WeakMap<object, (name: string) => BoundFakeFileContext>();
+
+/**
+ * The function that gives a fake file context its name, or `undefined` for each other
+ * value. The testing module calls it with the key of the `contexts` option.
+ */
+export function fakeFileContextOf(value: unknown): ((name: string) => BoundFakeFileContext) | undefined {
+  return typeof value === 'function' ? FAKE_FILES.get(value) : undefined;
+}
+
+/**
+ * An in-memory file context. The testing module gives it the key of the `contexts`
+ * option as its name. It is a real `fileContext` with one route, `''`, to an in-memory
+ * storage adapter named `fake-files-<name>`. So the path checks, the permissions and
+ * the effects apply as in production. The default permissions are `<name>:read` and
+ * `<name>:write`.
+ */
+export function fakeFileContext(options: { permissions?: { read: Permission; write: Permission } } = {}): FakeFileContext {
+  const files: MemoryFiles = new Map();
+  const local = new MemoryStorageAdapter({ files });
+  const ctx = { signal: new AbortController().signal, idempotencyKey: 'fake-file-context' };
+
+  const fake = class {};
+  Object.defineProperty(fake, 'name', { value: 'FakeFileContext' });
+  Object.defineProperty(fake, 'fakeOf', { value: fake });
+  Object.defineProperties(fake, {
+    read: {
+      value: async (path: string): Promise<string | null> => {
+        const file = await local.get(path, ctx);
+        return file === null ? null : new TextDecoder().decode(file.body);
+      },
+    },
+    write: {
+      value: async (path: string, body: string): Promise<void> => {
+        checkPath(path);
+        await local.put(path, new TextEncoder().encode(body), {}, ctx);
+      },
+    },
+    list: {
+      value: async (prefix: string): Promise<string[]> => [...files.keys()].filter((path) => path.startsWith(prefix)).sort(),
+    },
+  });
+  FAKE_FILES.set(fake, (name) => {
+    const adapter = `fake-files-${name}`;
+    const permissions = options.permissions ?? { read: `${name}:read` as Permission, write: `${name}:write` as Permission };
+    return {
+      context: fileContext(name, { routes: { '': adapter }, writeTo: adapter, permissions }),
+      adapter,
+      configured: configureAdapter(MemoryStorageAdapter, { files }),
+    };
+  });
+  FAKES.add(fake);
+  return fake as unknown as FakeFileContext;
 }

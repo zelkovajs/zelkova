@@ -2,11 +2,14 @@ import type { z } from 'zod';
 
 import type { AccountId, Permission, RunId } from '../contracts/index.js';
 
+import type { FileInfo, FileObject } from './adapters.js';
+
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
 // adapters", part "2. Public interface", file `contexts.ts`. Milestone 1 builds the
 // contexts over database adapters. `DataContextOptions.restricted` arrives in
-// milestone 5. `FileAdapterClient` and `fileContext` arrive in milestone 2.
-// `ContextClass`, `contextOf`, `operationsOf` and `dataSourcesOf` are additions.
+// milestone 5. `FileInfo` and `FileObject` are in `adapters.ts`, and `fileContext` is
+// in `files.ts`. `ContextClass`, `contextOf`, `operationsOf` and `dataSourcesOf` are
+// additions.
 
 /** The options of a data context. `restricted` arrives in milestone 5. */
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the spec gives the interface one field, which a later milestone adds.
@@ -33,6 +36,12 @@ export interface PartialResult<T> { value: T; incomplete: boolean; unavailable: 
 
 /** Clients that @DataSource injects. They hold no adapter: each call goes through the current operation. */
 export interface DataAdapterClient { execute<T = unknown>(operation: string, input: unknown): Promise<T> }
+export interface FileAdapterClient {
+  get(path: string): Promise<FileObject | null>;
+  put(path: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<FileInfo>;
+  list(prefix: string, options?: { cursor?: string; limit?: number }): Promise<{ items: FileInfo[]; next?: string }>;
+  delete(path: string): Promise<void>;
+}
 
 /** A class that `@DataContext` decorated. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a context class takes its adapter clients as constructor parameters.

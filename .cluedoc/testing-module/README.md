@@ -59,7 +59,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
 - [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
-- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module.
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md).
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 
@@ -107,6 +107,7 @@ A test caller becomes a real account. The account gets the roles of its permissi
 ### Fakes and scripted models
 
 - A fake context has the name, the schemas, the permissions and the effects of the real context. Only the bodies come from the test. An operation without a body fails as internal, and the error names the operation.
+- A fake file context is a real file context with one route to an in-memory storage adapter. The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
 - A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
 - A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
 

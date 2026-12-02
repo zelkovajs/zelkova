@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { isSecretName, parseDuration } from './contracts/index.js';
+import { resolveDataSettings } from './data/index.js';
 import { resolveIdentitySettings } from './identity/index.js';
 import { resolveLlmSettings } from './llm/index.js';
 import { resolveLogSettings } from './logger/index.js';
@@ -164,6 +165,7 @@ function moduleProblems(config: ZelkovaConfig): string[] {
   check(() => resolveRuntimeSettings({ ...config.runtime, ...config.router }));
   check(() => resolveLlmSettings(config.llm));
   check(() => resolveToolSettings(config.tools));
+  check(() => resolveDataSettings(config.data));
   check(() => resolveServerSettings(config.server));
   check(() => resolveConsoleSettings(config.console));
   check(() => {
