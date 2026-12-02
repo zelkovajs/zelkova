@@ -1,0 +1,129 @@
+---
+title: HTTP API adapter
+sources:
+  - packages/adapter-http/src/
+  - packages/adapter-http/test/  # the conformance run and the in-process fake of a REST API
+  - packages/core/src/testing/database.ts  # the database conformance suite
+  - SPECS.md  # section "Shipped adapters", part "HTTP API"
+---
+
+# HTTP API adapter
+
+```mermaid
+flowchart TB
+    client["Data adapter client: operation name and input"]
+    subgraph adapter["HTTP API adapter"]
+        listed{"A listed operation?"}
+        check{"Input passes the schema?"}
+        url["Make the URL: fixed base URL, encoded path values, query fields, fixed query fields"]
+        send["Send the request: credential header, idempotency key for a write"]
+        reply{"Status 2xx?"}
+        parse["Parse the JSON body, check the output schema"]
+        map["Error map"]
+    end
+    api[("REST API")]
+
+    client --> listed
+    listed -->|"no: internal"| client
+    listed -->|"yes"| check
+    check -->|"no: invalid input"| client
+    check -->|"yes"| url --> send --> api --> reply
+    reply -->|"yes"| parse --> client
+    reply -->|"no"| map --> client
+```
+
+## Abstract
+
+The HTTP API adapter is a database adapter that sends named, reviewed requests to one REST API. A data context reads the API as it reads a database through the PostgreSQL adapter. The adapter is a separate package.
+
+## Introduction
+
+Many systems of an organization have a REST API and no database that Zelkova can read. Before this adapter, each application wrote its own HTTP adapter. The first user reads web analytics data for a dashboard.
+
+A workflow must not send a request of its own, and it must not reach a different host. So the adapter lists each request at startup, and it keeps each URL below one fixed base URL.
+
+## Related Work
+
+- [Tools and data contexts](../README.md) — the parent paper: the data contexts and the data adapter clients that call this adapter.
+- [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: the other database adapter, and the database conformance suite.
+- [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a separate adapter package that also maps HTTP replies to contract errors.
+- [Access management](../../access-management/README.md) — opens the adapter with its stored credential, and holds the instance.
+- [Testing module](../../testing-module/README.md) — the database conformance suite that the adapter passes.
+- [Core contracts](../../core-contracts/README.md) — the error codes that the adapter returns.
+
+## Description
+
+### The configuration
+
+The configuration has four values:
+
+- the fixed base URL;
+- an optional name of the stored secret that holds the credential;
+- an optional timeout of one request, with the default 30 seconds;
+- the operations.
+
+Each operation has a method, a path template, an input schema, an optional output schema and an effect. It also lists the input fields that go to the query and the input fields that go to the JSON body. A field name at the start of a path segment sends that field in the path.
+
+### The startup checks
+
+The constructor checks each operation and reports every problem as invalid input. The instance then does not start.
+
+| Check | Problem |
+| --- | --- |
+| The base URL | Not http or https, or it holds a query, a fragment or a user |
+| The path template | It does not start with a slash, or it holds an empty, "." or ".." segment, a query or a fragment |
+| The input schema | It is not an object schema |
+| The places of the fields | A field goes to no place, or to two places, or the schema does not have it |
+| The fixed query fields | A fixed query field has the name of an input field |
+| The method | A GET request has a body |
+
+### Fixed query values
+
+An operation can give fixed query fields, such as a project ID and a team ID. The adapter adds them to the query of each request. A caller cannot change them, because an input field with the same name is a startup error.
+
+### The URL
+
+The adapter makes each URL from the fixed base URL and the path template. It URL-encodes each path value, so a value cannot add a segment, a query or a host.
+
+```
+ base URL      https://api.example.com/v1
+ path          /customers/:id
+ input         id = "a/b?x"
+               │
+               ▼
+ URL           https://api.example.com/v1/customers/a%2Fb%3Fx
+```
+
+An empty path value, or a value that a URL reads as "." or "..", is invalid input. The adapter then sends no request. A second check refuses a URL outside the base URL. The adapter does not follow a redirect.
+
+### The credential
+
+The open step reads the credential and sends no request. The credential is a bearer token, or a JSON object with a header name and a value. An empty credential or a JSON object that is not valid fails the open step as source unavailable. Without a secret name, the adapter sends no credential.
+
+### The request
+
+A write operation sends the idempotency key of the call in a header, so the API can drop a repeated request. An abort of the signal or the timeout stops the request and the read of the reply. The adapter returns the parsed JSON body, or no value for an empty body.
+
+### The error map
+
+| Reply | Contract error |
+| --- | --- |
+| 400 or 422 | invalid input |
+| 401 or 403 | source unavailable, with the reason "credential rejected" |
+| 404 | not found |
+| 408, or the timeout | timeout |
+| 409 | conflict |
+| 429 | rate limited, with the retry delay when the API sends one |
+| 5xx, or a network error | source unavailable |
+| A redirect, a body that is not JSON, or a body that fails the output schema | internal |
+| The abort signal aborts | cancelled |
+
+An error holds the operation name and the status only. It holds no URL, no query value, no header and no body. So no token goes to a log.
+
+### Tests
+
+The tests use an in-process fake of a REST API on the local host, so no test calls a real API. The adapter passes the database conformance suite against the fake. Its own tests cover each row of the error map, the path encoding, the fixed base URL, the idempotency key and errors that hold no token.
+
+## Conclusion
+
+The HTTP API adapter turns a REST API into a list of named, reviewed requests below one fixed base URL. Read [Tools and data contexts](../README.md) next for the checks that run before a call reaches the adapter.
