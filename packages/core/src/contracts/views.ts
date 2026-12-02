@@ -32,6 +32,36 @@ export interface RunPage {
   next?: string;
 }
 
+/**
+ * The status of a step. `retrying` means that the last attempt failed and that the run
+ * waits for the next attempt.
+ */
+export type StepStatus = 'retrying' | 'completed' | 'failed';
+
+/**
+ * One step of a run, with its attempts grouped under its name. SPECS.md, section
+ * "Router and runs", part "4. Behavior" (Steps of a run).
+ */
+export interface StepView {
+  name: string;
+  status: StepStatus;
+  /** The number of attempts that the engine saved. */
+  attempts: number;
+  /** The start of the first attempt. */
+  startedAt: Timestamp;
+  /** The end of the last attempt. It is `null` while the step retries. */
+  finishedAt: Timestamp | null;
+  /** The decrypted result of a completed step. */
+  result?: unknown;
+  /** The error code of the last attempt of a step that failed or retries. */
+  errorCode?: ErrorCode;
+}
+
+/** The steps of a run in the order of their first attempt: the body of `GET /v1/runs/{id}/steps`. */
+export interface StepList {
+  items: StepView[];
+}
+
 /** A workflow that the caller may start, with its input schema as a JSON Schema. */
 export interface StartableWorkflow {
   name: string;

@@ -8,6 +8,8 @@ import { RUN_STATUSES } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
+import type { EngineStep } from './executor.js';
+import { stepViews } from './steps.js';
 import type { RunView, Runs } from './types.js';
 import { answerRuleOf, checkAnswer, waitEncContext, waitTopic } from './waits.js';
 import type { WaitRow } from './waits.js';
@@ -37,6 +39,8 @@ export interface RunServiceOptions {
    * the answer. Without it, the run reads its wait again only when the engine lets it.
    */
   send?(runId: RunId, topic: string): Promise<void>;
+  /** Reads the steps that the engine saved for a run: `Executor.steps`. Without it, a run has no steps. */
+  steps?(runId: RunId): Promise<EngineStep[]>;
   /** Writes the `wait` entry of each answer. The default writes nothing. */
   logger?: Pick<Logger, 'write'>;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -310,6 +314,17 @@ export function createRunService(options: RunServiceOptions): Runs {
         view = await get(caller, id);
         if (ready(view.status)) return view;
       }
+    },
+
+    async steps(caller, id) {
+      // Only the starter and an administrator in a session see the steps. A caller who may
+      // answer the wait sees the run, but not its steps, so that caller gets not_found too.
+      const row = typeof id === 'string' && hasIdPrefix(id, 'run') ? await records.read(id) : undefined;
+      if (row === undefined || (row.caller_account_id !== caller.accountId && !(await isAdministrator(caller)))) {
+        throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
+      }
+      const engineSteps = (await options.steps?.(row.id as RunId)) ?? [];
+      return stepViews(crypto, row, engineSteps);
     },
 
     onChange(listener) {

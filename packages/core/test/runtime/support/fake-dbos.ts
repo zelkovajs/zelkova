@@ -22,6 +22,8 @@ export class FakeSystemDatabase {
   workflows = new Map<string, SavedWorkflow>();
   /** Each step output, by `<workflow ID>/<step name>`. */
   outputs = new Map<string, unknown>();
+  /** The start and the end of each saved step, by `<workflow ID>/<step name>`, in epoch milliseconds. */
+  times = new Map<string, { startedAtEpochMs: number; completedAtEpochMs: number }>();
 }
 
 /**
@@ -101,6 +103,14 @@ export class FakeDbos implements DbosApi {
       return saved === undefined ? [] : [{ workflowID: id, status: saved.status }];
     });
   }
+  /** As DBOS 5.7 does, lists the saved steps of the workflow in the order that they ran. */
+  async listWorkflowSteps(workflowID: string) {
+    if (!this.system.workflows.has(workflowID)) return undefined;
+    const prefix = `${workflowID}/`;
+    return [...this.system.outputs]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, output]) => ({ name: key.slice(prefix.length), output, ...this.system.times.get(key) }));
+  }
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
     if (this.launched) throw new Error('DBOS registers a workflow only before the launch.');
     this.workflows.set(config.name, fn);
@@ -134,8 +144,10 @@ export class FakeDbos implements DbosApi {
     if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
     const key = `${workflowID}/${config.name}`;
     if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
+    const startedAtEpochMs = Date.now();
     const output = await fn();
     this.system.outputs.set(key, output);
+    this.system.times.set(key, { startedAtEpochMs, completedAtEpochMs: Date.now() });
     this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
     return output;
   }

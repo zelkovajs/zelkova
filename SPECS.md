@@ -90,6 +90,7 @@ type is a change to its route, so the rule covers both together.
 | `POST /v1/workflows/{name}/runs`, `GET /v1/runs/{id}` | `RunView`, with `RunStatus` |
 | `GET /v1/runs` | `RunPage` |
 | `GET /v1/runs/{id}/logs`, `GET /v1/admin/logs` | `LogPage`, with `LogView` |
+| `GET /v1/runs/{id}/steps` | `StepList`, with `StepView` and `StepStatus` |
 
 The core contracts own these types. The runtime, identity, access management and the
 web server export them again under the same names. The web server gives each route

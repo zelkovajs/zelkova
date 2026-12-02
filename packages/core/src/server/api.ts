@@ -15,6 +15,7 @@ import type {
   RunPage,
   RunView,
   StartableWorkflowList,
+  StepList,
 } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
@@ -58,6 +59,7 @@ export interface ApiResponses {
   'GET /runs': RunPage;
   'GET /runs/:id': RunView;
   'GET /runs/:id/logs': LogPage;
+  'GET /runs/:id/steps': StepList;
   'GET /me': Me;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
@@ -225,6 +227,13 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
       ...(query.limit !== undefined ? { limit: query.limit } : {}),
     });
+  });
+
+  route('GET /runs/:id/steps', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    // runs.steps gives the steps to the starter and to an administrator in a session. Each
+    // other caller gets not_found, also a caller who may answer the wait of the run.
+    return { items: await runs.steps(caller, id as RunId) };
   });
 
   route('GET /me', async ({ caller }) => {

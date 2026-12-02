@@ -63,6 +63,10 @@ export interface DbosApi {
   recoverWorkflows(executorIDs: string[]): Promise<unknown[]>;
   /** The status of each workflow of `workflowIDs` that exists. */
   listWorkflows(input: { workflowIDs: string[]; loadInput: false; loadOutput: false }): Promise<Array<{ workflowID: string; status: string }>>;
+  /** The saved steps of the workflow, in the order of their function IDs. `undefined` if the workflow does not exist. */
+  listWorkflowSteps(workflowID: string): Promise<
+    Array<{ name: string; output: unknown; startedAtEpochMs?: number; completedAtEpochMs?: number }> | undefined
+  >;
 }
 
 /**
@@ -93,6 +97,7 @@ export async function loadDbos(): Promise<DbosApi> {
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
     listWorkflows: (input) => DBOS.listWorkflows(input),
+    listWorkflowSteps: (workflowID) => DBOS.listWorkflowSteps(workflowID),
   };
 }
 
@@ -194,6 +199,15 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       running: () => limiter.running(),
       // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.
       send: (runId, topic) => dbos.send(runId, null, topic),
+      async steps(runId) {
+        const steps = (await dbos.listWorkflowSteps(runId)) ?? [];
+        return steps.map((step) => ({
+          name: step.name,
+          output: step.output,
+          ...(step.startedAtEpochMs !== undefined ? { startedAtMs: step.startedAtEpochMs } : {}),
+          ...(step.completedAtEpochMs !== undefined ? { completedAtMs: step.completedAtEpochMs } : {}),
+        }));
+      },
     };
     return executor;
   };

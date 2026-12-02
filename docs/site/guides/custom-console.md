@@ -122,6 +122,7 @@ the body type of each `/v1` route that a console reads:
 | `GET /v1/runs` | `RunPage` |
 | `GET /v1/runs/<id>` | `RunView` |
 | `GET /v1/runs/<id>/logs` | `LogPage` |
+| `GET /v1/runs/<id>/steps` | `StepList`, a list of `StepView` |
 | `GET /v1/admin/logs` | `LogPage` |
 
 Import them with `import type`. Then the build of the console takes no server code.
