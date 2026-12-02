@@ -8,9 +8,6 @@ import { hashToken, newToken } from './tokens.js';
 /** The path of the console page that accepts an invitation. */
 export const INVITE_PATH = '/invite/';
 
-/** An invitation from `admin.invite` or `admin.reissueInvite` is valid for 7 days. */
-export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
-
 /** An invitation that a person can still accept. */
 export interface OpenInvitation {
   id: InvitationId;

@@ -89,7 +89,7 @@ The `accounts create-owner` command of the [application](../application/README.m
 
 ### Invitations
 
-An invitation from `invite` or `reissueInvite` stays valid for 7 days. An invitation of the first owner stays valid for 24 hours. An invitation token is 32 random bytes. Identity stores only the SHA-256 of the token, and the token goes only into the URL.
+An invitation from `invite` or `reissueInvite` stays valid for the time in the setting `identity.invitationTtl`, 7 days by default. An invitation of the first owner stays valid for 24 hours. An invitation token is 32 random bytes. Identity stores only the SHA-256 of the token, and the token goes only into the URL.
 
 ```mermaid
 sequenceDiagram

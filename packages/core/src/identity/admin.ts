@@ -10,7 +10,7 @@ import type { Transaction } from '../store/index.js';
 import { EMAIL, OWNER_LOCK, appRolesOf, normalizeEmail, toAccount } from './accounts.js';
 import type { AccountsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
-import { INVITATION_TTL_MS, issueInvitation } from './invitations.js';
+import { issueInvitation } from './invitations.js';
 import type { Account, AccountStatus, AdminAccess, IdentityAdmin, SystemRole } from './types.js';
 
 /** The permission to invite, list, suspend and reactivate accounts. */
@@ -160,7 +160,7 @@ export function createIdentityAdmin(context: AdminContext): IdentityAdmin {
             .values(roles.map((role) => ({ account_id: accountId, role, assigned_by: actor.accountId, assigned_at: now })))
             .execute();
         }
-        const invitation = await issueInvitation(deps, tx, accountId, actor.accountId, INVITATION_TTL_MS);
+        const invitation = await issueInvitation(deps, tx, accountId, actor.accountId, deps.settings.invitationTtlMs);
         await deps.logger.writeInTx(tx, {
           kind: 'admin',
           accountId: actor.accountId,
@@ -187,7 +187,7 @@ export function createIdentityAdmin(context: AdminContext): IdentityAdmin {
         if (row.status === 'suspended') {
           throw new ZelkovaError('conflict', 'The account is suspended. Reactivate it first.', { reason: 'suspended' });
         }
-        const invitation = await issueInvitation(deps, tx, accountId, actor.accountId, INVITATION_TTL_MS);
+        const invitation = await issueInvitation(deps, tx, accountId, actor.accountId, deps.settings.invitationTtlMs);
         await deps.logger.writeInTx(tx, {
           kind: 'admin',
           accountId: actor.accountId,
