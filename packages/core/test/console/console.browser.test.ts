@@ -571,6 +571,143 @@ describe('console in the browser', () => {
     expect(await row.getByLabel(`Details of ${entry}`).textContent()).toContain('"rows": 3');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('steps: the starter sees a step with three attempts and its result, and the steps refresh when the status changes', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    const steps = page.getByRole('region', { name: 'Steps' });
+    await steps.getByText('The run has no steps yet.').waitFor();
+
+    // Two attempts fail and the third one saves a result. A second step fails.
+    const failed = { error: { code: 'source_unavailable', message: '' } };
+    instance.executor.engineSteps.set(id, [
+      { name: '$start', output: true, startedAtMs: 1_000, completedAtMs: 1_001 },
+      { name: 'gather#1', output: failed, startedAtMs: 1_002, completedAtMs: 1_003 },
+      { name: 'gather#2', output: failed, startedAtMs: 2_000, completedAtMs: 2_001 },
+      {
+        name: 'gather#3',
+        output: { ok: await instance.stepResult(id, 'gather#3', { rows: 3, note: '<img src=x onerror="alert(1)">' }) },
+        startedAtMs: 3_000,
+        completedAtMs: 3_001,
+      },
+      { name: 'draft#1', output: { error: { code: 'non_retryable', message: '' } }, startedAtMs: 4_000, completedAtMs: 4_001 },
+      { name: 'summary#1', output: { ok: await instance.stepResult(id, 'summary#1', 'All good.') }, startedAtMs: 5_000, completedAtMs: 5_001 },
+    ]);
+    // The page read the steps already. They show after the next change of the status.
+    await instance.start(id);
+    const gather = steps.locator('[data-step="gather"]');
+    await gather.waitFor({ timeout: 5_000 });
+    expect(await gather.locator('[data-step-attempts]').textContent()).toBe('3');
+    expect(await gather.locator('[data-step-status]').getAttribute('data-step-status')).toBe('completed');
+    expect(await gather.getByLabel('Result of the step gather').textContent()).toContain('"rows": 3');
+    expect(await steps.locator('img').count()).toBe(0);
+    // A string result shows as it is, and a failed step shows its error code.
+    expect(await steps.getByLabel('Result of the step summary').textContent()).toBe('All good.');
+    const draft = steps.locator('[data-step="draft"]');
+    expect(await draft.locator('[data-step-status]').getAttribute('data-step-status')).toBe('failed');
+    expect(await draft.getByText('non_retryable').count()).toBe(1);
+
+    // An administrator with zelkova:runs-all sees the steps and the Cancel button of a run of a different person.
+    const admin = await signedIn(instance.alice);
+    await admin.page.goto(`/runs/${encodeURIComponent(id)}`);
+    await admin.page.locator('[data-step="gather"] [data-step-attempts]').waitFor();
+    expect(await admin.page.getByRole('button', { name: 'Cancel run' }).count()).toBe(1);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+    expect(admin.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 10: after the session expires, Cancel run goes to sign-in, and nothing is cancelled without a second click', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await instance.start(id);
+    await page.locator('[data-run-status="running"]').waitFor({ timeout: 5_000 });
+    // The run page reads its steps and logs after the run. Without this wait, one of those reads gets the 401 first.
+    await page.getByRole('region', { name: 'Steps' }).getByText('The run has no steps yet.').waitFor();
+    const logs = page.getByRole('region', { name: 'Logs' });
+    await logs.getByRole('table').or(logs.getByText('The run has no log entries yet.')).waitFor();
+    const cancels: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith(`/v1/runs/${id}/cancel`)) cancels.push(request.method());
+    });
+
+    // Keep the run: the dialog closes, and the page sends nothing.
+    await page.getByRole('button', { name: 'Cancel run' }).click();
+    const confirm = page.getByRole('dialog', { name: `Cancel run ${id}?` });
+    await confirm.waitFor();
+    expect(await confirm.getByText('monthly-sales-report', { exact: false }).count()).toBe(1);
+    await confirm.getByRole('button', { name: 'Keep the run' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(cancels).toEqual([]);
+
+    await instance.pg.query('delete from auth_sessions');
+    await page.getByRole('button', { name: 'Cancel run' }).click();
+    await confirm.getByRole('button', { name: `Cancel run ${id}` }).click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    expect(new URL(page.url()).searchParams.get('return')).toBe(`/runs/${id}`);
+    expect(cancels).toEqual(['POST']);
+
+    await signIn(page, instance.bob);
+    await page.waitForURL((url) => url.pathname === `/runs/${id}`);
+    await page.locator('[data-run-status="running"]').waitFor();
+    await page.getByRole('button', { name: 'Cancel run' }).waitFor();
+    // The page does not open the confirmation again, and it sends no cancel by itself.
+    await page.waitForTimeout(500);
+    expect(await page.getByRole('dialog').count()).toBe(0);
+    expect(cancels).toEqual(['POST']);
+    const before = await instance.pg.query<{ status: string }>('select status from runs where id = $1', [id]);
+    expect(before.rows[0]?.status).toBe('running');
+
+    // The second click cancels the run, and the page shows the reason.
+    await page.getByRole('button', { name: 'Cancel run' }).click();
+    await confirm.getByRole('button', { name: `Cancel run ${id}` }).click();
+    await page.locator('[data-run-status="cancelled"]').waitFor({ timeout: 5_000 });
+    expect(await page.locator('[data-cancel-reason]').textContent()).toBe('The starter cancelled the run.');
+    expect(await page.getByRole('button', { name: 'Cancel run' }).count()).toBe(0);
+    const after = await instance.pg.query<{ status: string; cancel_reason: string }>(
+      'select status, cancel_reason from runs where id = $1',
+      [id],
+    );
+    expect(after.rows[0]).toEqual({ status: 'cancelled', cancel_reason: 'user' });
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('cancel: a person who may only answer the wait sees no steps and no Cancel button', async () => {
+    const { id } = await aliceWaitingRun();
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    await page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/steps`));
+    await expect.poll(() => page.getByRole('region', { name: 'Steps' }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: 'Cancel run' }).count()).toBe(0);
+
+    // The starter sees both.
+    const starter = await signedIn(instance.alice);
+    await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
+    await starter.page.getByRole('region', { name: 'Steps' }).waitFor();
+    await starter.page.getByRole('button', { name: 'Cancel run' }).waitFor();
+    expect(problems).toEqual([]);
+    expect(starter.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('cancel reason: the page names a known reason and shows a reason of the starter as text', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const shown: Record<string, string> = {
+      'account-suspended': 'An administrator suspended the account of the starter, so Zelkova cancelled the run.',
+      upgrade: 'A new version of the application does not have this workflow version, so Zelkova cancelled the run.',
+      '<b>Wrong month</b>': '<b>Wrong month</b>',
+    };
+    for (const [reason, text] of Object.entries(shown)) {
+      const id = await startFromForm(page);
+      const runId = instance.queued(id).runId;
+      await instance.executor.host.records.transition({ id: runId, from: 'queued', to: 'cancelled', cancelReason: reason, retentionMs: 60_000 });
+      await page.goto(`/runs/${encodeURIComponent(id)}`);
+      await page.locator('[data-run-status="cancelled"]').waitFor({ timeout: 5_000 });
+      expect(await page.locator('[data-cancel-reason]').textContent()).toBe(text);
+      expect(await page.locator('main b').count()).toBe(0);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('people: an owner invites a person, sees the invitation URL once, and assigns and removes roles', async () => {
     const tab = await newTab();
     const { page } = tab;
