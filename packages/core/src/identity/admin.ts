@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
+import { SYSTEM_ROLES } from '../access/roles.js';
 import { ZelkovaError, hasIdPrefix } from '../contracts/index.js';
 import type { AccountId, Caller, Permission } from '../contracts/index.js';
 import { advisoryLockKey } from '../store/index.js';
@@ -24,7 +25,6 @@ export const ACCOUNT_LIST_LIMIT_MAX = 200;
 /** The most characters of the reason of a suspension. */
 export const SUSPEND_REASON_MAX = 1_000;
 
-const SYSTEM_ROLES: readonly SystemRole[] = ['owner', 'admin', 'member'];
 const STATUSES: readonly AccountStatus[] = ['invited', 'active', 'suspended'];
 const KINDS: readonly Account['kind'][] = ['person', 'service'];
 
