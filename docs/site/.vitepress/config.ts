@@ -38,6 +38,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'The master key', link: '/guides/master-key' },
       { text: 'Build a custom console', link: '/guides/custom-console' },
       { text: 'Write an action tool', link: '/guides/action-tools' },
+      { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },

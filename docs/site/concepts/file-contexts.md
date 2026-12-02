@@ -114,7 +114,8 @@ back a file that a tool wrote:
 A storage adapter implements `FileAdapter`, and the class has the decorator
 `@StorageAdapter`. Each storage adapter must pass `storageAdapterConformance` from
 `@zelkovajs/core/testing/storage`. The suite runs against a local emulator or a fake
-of the system, and never against the real system.
+of the system, and never against the real system. [Write an adapter](../guides/write-an-adapter.md)
+states how to write a storage adapter of your own.
 
 ## The file system adapter
 
@@ -208,4 +209,6 @@ them for this project. The adapter cannot sign in without a key.
 
 - [Secrets and connections](./secrets-and-connections.md) explains the adapters of
   an application and their stored secrets.
+- [Write an adapter](../guides/write-an-adapter.md) states how to write a storage
+  adapter of your own.
 - [Testing](../guides/testing.md) explains the testing module.
