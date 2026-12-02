@@ -6,6 +6,7 @@ sources:
   - packages/adapter-postgres/src/
   - packages/core/src/testing/storage.ts  # the storage conformance suite
   - packages/core/src/testing/memory-storage.ts
+  - packages/core/src/data/fs-storage.ts  # the file system adapter
   - SPECS.md  # section "Tools, data contexts, and adapters"
 ---
 
@@ -46,12 +47,13 @@ Tools and data contexts are the only road from a run to organization data. A wor
 
 A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. Model tool calls and restricted contexts arrive in later milestones. The shipped storage adapters arrive in separate issues.
+The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. Model tool calls and restricted contexts arrive in later milestones. The core holds the file system adapter. The other shipped storage adapters arrive in separate issues.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [PostgreSQL adapter](./postgresql-adapter/README.md) — the child paper: the database adapter that runs named SQL statements, and the database conformance suite.
+- [File system adapter](./file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
 - [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
 - [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.
 - [Logger](../logger/README.md) — records one tool call entry for each call.

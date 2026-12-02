@@ -3537,7 +3537,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
 | Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, as JSON |
-| File system, for NAS mounts | `@zelkovajs/adapter-fs` | Storage | None |
+| File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
 | Slack | `@zelkovajs/adapter-slack` | User adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
@@ -3564,7 +3564,7 @@ export const crmQueries = {
 
 **Google Drive.** Config: `sharedDrive` (its name or ID), `rootFolder`, `credentials`. A path names folders and a file inside the shared drive. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
-**File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`.
+**File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`.
 

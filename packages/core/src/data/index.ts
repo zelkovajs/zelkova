@@ -34,3 +34,5 @@ export { MAX_PATH_BYTES, checkPath, checkPrefix, fileContext, fileContextOf, pat
 export type { FileContextMeta, FileContextOptions, FileRoute } from './files.js';
 export { DATA_SETTING_DEFAULTS, resolveDataSettings } from './settings.js';
 export type { DataSettings, DataSettingsInput } from './settings.js';
+export { FS_TEMP_PREFIX, FileSystemAdapter } from './fs-storage.js';
+export type { FileSystemConfig } from './fs-storage.js';

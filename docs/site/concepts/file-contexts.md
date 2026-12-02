@@ -116,6 +116,33 @@ A storage adapter implements `FileAdapter`, and the class has the decorator
 `@zelkovajs/core/testing/storage`. The suite runs against a local emulator or a fake
 of the system, and never against the real system.
 
+## The file system adapter
+
+`FileSystemAdapter` from `@zelkovajs/core` keeps files in a directory of the local
+file system. Use it for a NAS mount or for local development. It needs no credential.
+
+| Config | What it does |
+| --- | --- |
+| `mount` | The absolute directory that holds the files. Each path maps to a file below it |
+
+This application module puts the NAS in its adapters as `nas`:
+
+<<< ../../../packages/core/test/data/fs-storage.test.ts#fs-adapter
+
+The adapter obeys these rules:
+
+- It resolves the symbolic links of each path. If the path then leaves the mount, the
+  call fails with `invalid_input`.
+- `put` writes a temporary file in the same folder, and then renames it. So a reader
+  gets the old file or the new file, never a part of one.
+- If the mount is missing, is not a directory or is not readable, each call fails
+  with `source_unavailable`. The instance still starts.
+- The file system keeps no content type. So `contentType` is always `null`.
+- The names that start with `.zelkova-tmp-` belong to the temporary files. A `list`
+  does not show them, and a call with such a name fails with `invalid_input`.
+- A `list` shows a symbolic link to a file in the mount. It does not enter a
+  symbolic link to a folder.
+
 ## Related pages
 
 - [Secrets and connections](./secrets-and-connections.md) explains the adapters of
