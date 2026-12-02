@@ -175,10 +175,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       await executor.send(runId, topic);
     },
     steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
-    cancel: async (runId) => {
-      if (executor?.cancel === undefined) return;
-      await executor.cancel(runId);
-    },
+    cancel: (runId) => executor?.cancel?.(runId) ?? Promise.resolve(),
     retentionMs: (run) => workflows.get(run.workflow)?.retentionMs ?? settings.defaultRetentionMs,
   });
 

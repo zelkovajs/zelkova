@@ -13,6 +13,7 @@ import {
   waitTopic,
 } from '../../src/runtime/index.js';
 import type { Durable, Executor, ExecutorHost, MemoryExecutor, RunStatus, RunView, WorkflowContext } from '../../src/runtime/index.js';
+import { rejection } from '../access/support/fakes.js';
 import { FakeDbos } from './support/fake-dbos.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
@@ -105,15 +106,6 @@ function cancel(h: Harness, caller: Caller, id: RunId, reason?: string): Promise
 
 function view(h: Harness, caller: Caller, id: RunId): Promise<RunView> {
   return h.access.scope(() => h.runtime.runs.get(caller, id));
-}
-
-async function rejection(promise: Promise<unknown>): Promise<ZelkovaError> {
-  try {
-    await promise;
-  } catch (error) {
-    return error as ZelkovaError;
-  }
-  throw new Error('The promise did not reject.');
 }
 
 /** Waits until the run waits, and returns the ID of its open wait. */
