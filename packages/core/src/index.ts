@@ -44,6 +44,8 @@ export type { StepOptions, WorkflowContext, WorkflowOptions } from './runtime/in
 export { defineRoles } from './access/index.js';
 export type { RoleDefinition } from './access/index.js';
 export { DataContext, DataSource, DatabaseAdapter, Operation, StorageAdapter, configureAdapter, fileContext } from './data/index.js';
+export { FileSystemAdapter } from './data/index.js';
+export type { FileSystemConfig } from './data/index.js';
 export type {
   AdapterCallContext,
   AdapterLifecycle,
