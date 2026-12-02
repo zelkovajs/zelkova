@@ -12,6 +12,7 @@ import type {
   RoleList,
   SystemRole,
 } from '../../../../src/contracts/views.js';
+import { SYSTEM_ROLES } from '../api.js';
 import { LIST_REFRESH_MS, accountPath, accountRolePath, accountsPath, api } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { t } from '../messages.js';
@@ -27,7 +28,6 @@ import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
 const PAGE_SIZE = 50;
-const SYSTEM_ROLES: readonly SystemRole[] = ['member', 'admin', 'owner'];
 const ACCOUNTS_KEY = ['admin-accounts'] as const;
 const ROLES_KEY = ['admin-roles'] as const;
 
