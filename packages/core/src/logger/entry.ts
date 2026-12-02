@@ -1,15 +1,13 @@
-import { ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
-import type { IdGenerator, LogEntry, LogId, LogKind } from '../contracts/index.js';
+import { LOG_KINDS, ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
+import type { IdGenerator, LogEntry, LogId } from '../contracts/index.js';
 
 import type { LogScope } from './scope.js';
 
 /** `id` and `at` come from the logger. `requestId`, `runId` and `accountId` default to the current scope. */
 export type NewLogEntry = Omit<LogEntry, 'id' | 'at'>;
 
-/** Each log kind of the core contracts. */
-export const LOG_KINDS = [
-  'request', 'run.state', 'step', 'tool.call', 'model.call', 'wait', 'access.denied', 'admin', 'conflict',
-] as const satisfies readonly LogKind[];
+// The core contracts own the list, because the console reads it.
+export { LOG_KINDS };
 
 /** The most keys that `meta` can hold. */
 export const META_MAX_KEYS = 20;

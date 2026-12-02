@@ -1,5 +1,5 @@
 import { standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Clock, OutputLine, RunId } from '../contracts/index.js';
+import type { CancelReason, Clock, OutputLine, RunId } from '../contracts/index.js';
 import { createLogger } from '../logger/index.js';
 import type { StoreContribution, SystemStore } from '../store/index.js';
 
@@ -8,7 +8,7 @@ import { FINISHED_STATUSES, createRunRecords } from './records.js';
 import type { RunRow } from './records.js';
 
 /** The cancel reason of each unfinished run of a workflow version that the new code does not have. */
-export const UPGRADE_REASON = 'upgrade';
+export const UPGRADE_REASON = 'upgrade' satisfies CancelReason;
 
 /** One workflow of the new code, as the upgrade hook needs it. */
 export interface UpgradeWorkflow {

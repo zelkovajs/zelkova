@@ -1,4 +1,4 @@
-import { isPermission, isValidName } from '../contracts/index.js';
+import { SYSTEM_ROLES, isPermission, isValidName } from '../contracts/index.js';
 import type { Permission } from '../contracts/index.js';
 import type { SystemRole } from '../identity/index.js';
 
@@ -9,8 +9,8 @@ export function defineRoles<const R extends Record<string, RoleDefinition>>(role
   return roles;
 }
 
-/** The names of the system roles. An application role cannot use one. */
-export const SYSTEM_ROLES: readonly SystemRole[] = ['owner', 'admin', 'member'];
+// The core contracts own the list, because the console reads it.
+export { SYSTEM_ROLES };
 
 const ADMIN_PERMISSIONS: readonly Permission[] = [
   'zelkova:accounts', 'zelkova:roles', 'zelkova:schedules', 'zelkova:adapters',

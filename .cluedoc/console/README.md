@@ -85,7 +85,7 @@ The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:lo
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
-The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
+The console takes the log view, the log kinds and `zelkova:logs` from the core contracts. It keeps no copy of them.
 
 ### The People page
 
@@ -107,7 +107,7 @@ The header shows People only when the permissions of `GET /v1/me` hold `zelkova:
 - A suspension opens a confirmation dialog that names the account and asks for the reason. A suspended account has a Reactivate button.
 - A failed action shows the message of the error above the page, for example the missing permission of a `403`.
 
-The console imports the account and role types from the core contracts with `import type`. A type-only import adds no code to the bundle. The permission name `zelkova:accounts` is a copy, and the contract test checks it against identity.
+The console imports the account and role types from the core contracts with `import type`. A type-only import adds no code to the bundle. The permission `zelkova:accounts` and the system roles also come from the core contracts.
 
 ### Links of the application in the header
 
@@ -334,6 +334,21 @@ The repository holds an example of a custom console. It has four pages and no fr
 The browser test of the example builds it, starts the example application in a [test instance](../testing-module/README.md#the-test-instance), and drives Chromium. The test uses only the public entry points of the package. The test accepts the invitation, signs in, starts a run and reads the result. It needs no database server and no model.
 
 The Vite config of the example also sets a dev server. Its proxy sends `/v1` and `/auth` to the instance. The instance accepts a write from the dev server only if `server.allowedOrigins` holds its origin. A second browser test starts the dev server and runs the same steps through the proxy. The user guide "Build a custom console" in `docs/site/guides/` imports its code samples from the example.
+
+### Types and values of the API
+
+The console keeps no copy of an API type or an API value. `console/src/app/api.ts` exports each one again from the core contracts, and it keeps only the API client.
+
+```
+ console/src/app/api.ts
+   import type  <-- contracts/views.ts, contracts/log.ts   (no code in the bundle)
+   import       <-- contracts/values.ts                    (constants only)
+   not          <-- contracts/index.ts                     (ids.ts imports ulid)
+```
+
+- `import type` brings each response type: `RunView`, `RunPage`, `Me`, `LogPage` and the others.
+- A value import names `contracts/values.ts` and not the contracts entry point. That module holds only constants, and it imports only types.
+- The test `test/console/bundle.test.ts` builds the console in memory. It fails if the bundle holds a module of `src` other than `contracts/values.ts`. It also fails if the bundle holds `ulid` or a different package of the server.
 
 ### Build and tests
 

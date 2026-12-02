@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { ColumnType } from 'kysely';
 
-import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
+import { MIGRATE_ACTOR, RUN_STATUSES, ZelkovaError } from '../contracts/index.js';
 import type { RunStatus } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
@@ -15,8 +15,8 @@ export const IDEMPOTENCY_SECRET = 'runtime.idempotency-key';
 // The core contracts own the type, because the `/v1` API returns it.
 export type { RunStatus };
 
-/** Each run status, in the order of the check constraint on `runs.status`. */
-export const RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'];
+// The core contracts own the list, because the console reads it.
+export { RUN_STATUSES };
 
 /** A row of the `runs` table of the core contracts. */
 export interface RunsTable {
