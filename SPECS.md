@@ -1592,7 +1592,7 @@ Every time the wrapper starts, whether for the first time, after a crash, or aft
 3. A retryable error with attempts left waits out the backoff with DBOS's durable sleep, then tries attempt `n + 1`. The backoff is exponential from `initial` (default `1s`), doubling, capped at `max` (default `5m`), with ±20% jitter, or the error's `details.retryAfter` when it carries one. The default is 3 attempts in all.
 4. A permanent error, or the last attempt failing, is thrown to the workflow code. If the workflow does not catch it, the run fails with that step as `error_step`.
 
-DBOS's own step retries are turned off; this loop replaces them, because only it knows which error codes may be retried. Using one step name twice in a run throws `internal`. Every attempt writes a `step` log entry.
+DBOS's own step retries are turned off; this loop replaces them, because only it knows which error codes may be retried. Using one step name twice in a run throws `internal`. A step name that starts with `$` throws `invalid_input`, because the engine names of the wrapper's own steps start with `$`. The rule applies to each name that becomes a step name: `ctx.step`, `RunHooks.subStep` and `RunHooks.reserveStep`. A model call name goes through `RunHooks.reserveStep`, so the rule applies to it too. Every attempt writes a `step` log entry.
 
 | Error from `fn` | Treated as |
 | --- | --- |
@@ -1601,7 +1601,7 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | `NonRetryableError`, or a `ZelkovaError` whose code is not retried | Permanent |
 | Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
 
-**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait.
+**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name.
 
 1. In a step, insert the `run_waits` row as `open`, with the encrypted question, the answer schema as JSON Schema, `answerable_by` from `from` or `{ starter: true }`, `humanOnly`, the default answer, and `timeout_at`; add the time since the last update to `active_ms`; and move the run to `waiting`.
 2. In a step, read the wait's row. If it is still `open` and its timeout has not passed, call `DBOS.recv` on the topic `wait:<wait id>`. Its timeout is the time that is left until `timeout_at`. The run waits there. Its DBOS workflow stays `PENDING`, and its code stays in memory. A waiting run holds its place in its queue and in the instance limit, so it counts toward `runtime.maxRunning` and toward its workflow's `concurrency`.
@@ -1686,6 +1686,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | A slow instance is recovered while still working | The run briefly executes twice; saved steps, guarded updates, and the unsafe-call record keep the outcome single |
 | A step result that does not survive JSON | `internal`, not retried |
 | A step name used twice in a run | `internal`, naming the step |
+| A step name or a wait name that starts with `$` | `invalid_input` |
 | `ctx.waitForInput` or `llm.generate` inside a step | `internal` |
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |

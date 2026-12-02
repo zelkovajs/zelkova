@@ -36,6 +36,10 @@ The run executes again from the start, and each finished step returns its saved
 result. The body of a finished step does not run again. So each step name must be
 unique in the run.
 
+Do not start a step name with `$`. Zelkova keeps names that start with `$` for its own
+steps. A step name or a wait name that starts with `$` fails the run with
+`invalid_input`.
+
 A model call through `LlmClient` saves its result as a step too. So do not put a model
 call inside `ctx.step`.
 
