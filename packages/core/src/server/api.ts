@@ -363,12 +363,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('POST /admin/accounts', async ({ request, reply, caller }) => {
     requireSession(caller);
     const body = parse(inviteBody, request.body, 'body');
-    const { account, inviteUrl } = await identity.admin.invite(caller, {
-      email: body.email,
-      displayName: body.displayName,
-      ...(body.systemRole !== undefined ? { systemRole: body.systemRole } : {}),
-      ...(body.appRoles !== undefined ? { appRoles: body.appRoles } : {}),
-    });
+    const { account, inviteUrl } = await identity.admin.invite(caller, body);
     reply.code(201);
     return { account: adminAccount(account), inviteUrl };
   });
