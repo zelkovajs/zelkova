@@ -1,18 +1,32 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { AnswerForm } from '../answer-form.js';
-import { ApiError, defaultSleep, isFinished } from '../api.js';
-import type { LogPage, RunStatus, RunView } from '../api.js';
-import { LIST_REFRESH_MS, api, handleUnauthenticated, runLogsPath, runPath, runQuery } from '../client.js';
+import { ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
+import type { CancelReason, LogPage, RunStatus, RunView, StepList, StepView } from '../api.js';
+import {
+  LIST_REFRESH_MS,
+  api,
+  handleUnauthenticated,
+  runCancelPath,
+  runLogsPath,
+  runPath,
+  runQuery,
+  runStepsPath,
+} from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge, ValueText } from '../components.js';
 import { followRun } from '../follow.js';
 import { formatDuration, formatTime } from '../format.js';
 import { LogTable } from '../log-table.js';
 import { t } from '../messages.js';
+import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
+import { Badge } from '../ui/badge.js';
+import type { BadgeVariant } from '../components.js';
 import { Button } from '../ui/button.js';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
 const LOGS_PAGE_SIZE = 50;
 
@@ -64,6 +78,137 @@ function RunLogs({ id, status }: { id: string; status: RunStatus }) {
         </Button>
       )}
     </section>
+  );
+}
+
+/**
+ * The text of a cancel reason. The catalog names each known reason. A starter can give
+ * a reason of their own, and the page shows such a reason as text.
+ */
+function cancelReasonText(reason: string): string {
+  return (CANCEL_REASONS as readonly string[]).includes(reason)
+    ? t(`run.cancelReason.${reason as CancelReason}` as MessageKey)
+    : reason;
+}
+
+const STEP_VARIANTS: Record<StepView['status'], BadgeVariant> = {
+  completed: 'default',
+  retrying: 'secondary',
+  failed: 'destructive',
+};
+
+/**
+ * The steps of the run from `GET /v1/runs/<id>/steps`: each step with its status, its
+ * attempts, its times, and its saved result or its error code. The result shows as text
+ * or as formatted JSON, never as HTML.
+ */
+function RunSteps({ steps }: { steps: ReturnType<typeof useRunSteps> }) {
+  const items = steps.data ?? [];
+  return (
+    <section aria-labelledby="run-steps">
+      <SectionTitle id="run-steps">{t('run.steps')}</SectionTitle>
+      {steps.isPending ? (
+        <Loading />
+      ) : steps.isError ? (
+        <ErrorMessage error={steps.error} />
+      ) : items.length === 0 ? (
+        <p className="text-muted-foreground">{t('run.noSteps')}</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">{t('run.step.column.name')}</TableHead>
+              <TableHead scope="col">{t('run.step.column.status')}</TableHead>
+              <TableHead scope="col">{t('run.step.column.attempts')}</TableHead>
+              <TableHead scope="col">{t('run.step.column.started')}</TableHead>
+              <TableHead scope="col">{t('run.step.column.finished')}</TableHead>
+              <TableHead scope="col">{t('run.step.column.result')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((step) => (
+              <TableRow key={step.name} data-step={step.name}>
+                <TableCell className="font-mono">{step.name}</TableCell>
+                <TableCell>
+                  <Badge variant={STEP_VARIANTS[step.status]} data-step-status={step.status}>
+                    {t(`run.step.status.${step.status}`)}
+                  </Badge>
+                </TableCell>
+                <TableCell data-step-attempts>{step.attempts}</TableCell>
+                <TableCell>{formatTime(step.startedAt)}</TableCell>
+                <TableCell>{formatTime(step.finishedAt) ?? t('run.notSet')}</TableCell>
+                <TableCell className="max-w-md whitespace-normal">
+                  {step.result !== undefined ? (
+                    <ValueText value={step.result} label={t('run.step.result', { name: step.name })} />
+                  ) : step.errorCode !== undefined ? (
+                    <code className="font-mono">{step.errorCode}</code>
+                  ) : (
+                    t('run.notSet')
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Reads the steps of the run. Only the starter and an administrator may read them. Each
+ * other person gets a `404`, so the same answer also tells the page to show no Cancel
+ * button. The steps refresh at once when the status of the run changes, and at the list
+ * interval while the run is unfinished, because a retry does not change the status.
+ */
+function useRunSteps(id: string, status: RunStatus | undefined) {
+  const queryClient = useQueryClient();
+  const steps = useQuery({
+    queryKey: ['run-steps', id],
+    queryFn: async ({ signal }) => (await api.request<StepList>(runStepsPath(id), { signal })).items,
+    enabled: status !== undefined,
+    refetchInterval: status !== undefined && !isFinished(status) ? LIST_REFRESH_MS : false,
+  });
+  const shown = useRef(status);
+  useEffect(() => {
+    if (shown.current === status) return;
+    shown.current = status;
+    if (status !== undefined) void queryClient.invalidateQueries({ queryKey: ['run-steps', id] });
+  }, [id, status, queryClient]);
+  return steps;
+}
+
+/**
+ * The confirmation of a cancel. It names the run and its workflow. The page keeps it
+ * only in React state, so a sign-in after a `401` does not open it again, and nothing
+ * sends the cancel without a second click.
+ */
+function CancelDialog({
+  view,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  view: RunView;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog aria-labelledby="cancel-title" aria-describedby="cancel-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="cancel-title">{t('run.cancelTitle', { id: view.id })}</DialogTitle>
+        <DialogDescription id="cancel-text">{t('run.cancelText', { id: view.id, workflow: view.workflow })}</DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          {t('run.cancelKeep')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+          {pending ? t('run.cancelPending') : t('run.cancelConfirm', { id: view.id })}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -134,6 +279,17 @@ export function RunPage({ id }: { id: string }) {
   const noticeRef = useRef<AnswerNotice | undefined>(undefined);
   const [hidden, setHidden] = useState(false);
   const unfinished = run.data !== undefined && !isFinished(run.data.status) && !hidden;
+  const steps = useRunSteps(id, hidden ? undefined : run.data?.status);
+  const [confirming, setConfirming] = useState(false);
+
+  const cancel = useMutation({
+    mutationFn: () => api.request<RunView>(runCancelPath(id), { method: 'POST', body: {} }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(['run', id], next);
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
+    },
+    onSettled: () => setConfirming(false),
+  });
 
   const answered = (next: RunView): void => {
     noticeRef.current = 'answered';
@@ -199,6 +355,9 @@ export function RunPage({ id }: { id: string }) {
   }
 
   const view = run.data;
+  // The steps answer `404` to a person who may only answer the wait. That person sees no steps and no Cancel button.
+  const answererOnly = steps.isError && isNotFound(steps.error);
+  const mayCancel = !steps.isPending && !answererOnly;
   return (
     <>
       <PageTitle>{t('run.title', { id: view.id })}</PageTitle>
@@ -213,8 +372,22 @@ export function RunPage({ id }: { id: string }) {
         <Field label={t('run.started')} value={formatTime(view.startedAt)} />
         <Field label={t('run.finished')} value={formatTime(view.finishedAt)} />
         <Field label={t('run.duration')} value={formatDuration(view.startedAt, view.finishedAt)} />
-        {view.cancelReason !== undefined && <Field label={t('run.cancelReason')} value={view.cancelReason} />}
+        {view.cancelReason !== undefined && (
+          <>
+            <dt className="text-muted-foreground">{t('run.cancelReason')}</dt>
+            <dd data-cancel-reason={view.cancelReason}>{cancelReasonText(view.cancelReason)}</dd>
+          </>
+        )}
       </dl>
+      {mayCancel && !isFinished(view.status) && (
+        <Button type="button" variant="destructive" className="mt-4" disabled={cancel.isPending} onClick={() => setConfirming(true)}>
+          {t('run.cancel')}
+        </Button>
+      )}
+      {cancel.isError && <ErrorMessage error={cancel.error} />}
+      {confirming && (
+        <CancelDialog view={view} pending={cancel.isPending} onConfirm={() => cancel.mutate()} onClose={() => setConfirming(false)} />
+      )}
       {!isFinished(view.status) && <p className="mt-4 text-sm text-muted-foreground">{t('run.following')}</p>}
       {followFailed && (
         <ErrorAlert>
@@ -239,6 +412,7 @@ export function RunPage({ id }: { id: string }) {
           {view.result === undefined ? <p>{t('run.noResult')}</p> : <ValueText value={view.result} label={t('run.result')} />}
         </section>
       )}
+      {!answererOnly && <RunSteps steps={steps} />}
       <RunLogs id={view.id} status={view.status} />
     </>
   );
