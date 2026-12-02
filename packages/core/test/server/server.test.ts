@@ -6,10 +6,12 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
-import type { Caller, Clock, HttpRequestRecord, LogPage, RunId } from '../../src/contracts/index.js';
+import type { Caller, Clock, HttpRequestRecord, LogPage, RunId, StepList, WaitId } from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
 import { createIdentity } from '../../src/identity/index.js';
+import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
+import { createWaitStore } from '../../src/runtime/waits.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
@@ -825,6 +827,113 @@ describe('GET /v1/runs/{id}/logs', () => {
     const response = await send(h, `/v1/runs/${run}/logs?${query}`, { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+});
+
+describe('GET /v1/runs/{id}/steps', () => {
+  /** Moves the run to running, and gives the test executor one step with two attempts. */
+  async function withSteps(h: ServerHarness, run: RunId): Promise<void> {
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const ok = await h.store.crypto.encrypt({ rows: 3 }, stepEncContext(run, 'gather#2'));
+    h.executor.engineSteps.set(run, [
+      { name: '$start', output: true, startedAtMs: 1_000, completedAtMs: 1_001 },
+      { name: 'gather#1', output: { error: { code: 'source_unavailable', message: '' } }, startedAtMs: 1_002, completedAtMs: 1_003 },
+      { name: 'DBOS.sleep', output: null, startedAtMs: 1_004, completedAtMs: 2_004 },
+      { name: 'gather#2', output: { ok: ok.toString('base64') }, startedAtMs: 2_005, completedAtMs: 2_006 },
+    ]);
+  }
+
+  const gather = {
+    name: 'gather',
+    status: 'completed',
+    attempts: 2,
+    startedAt: new Date(1_002).toISOString(),
+    finishedAt: new Date(2_006).toISOString(),
+    result: { rows: 3 },
+  };
+
+  it('returns the steps of the run to its starter', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [gather] });
+  });
+
+  it('returns the steps of a run of a different account to an administrator in a session', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [gather] });
+  });
+
+  it('answers 404 to a caller who may answer the wait of the run, but sees the run', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await withSteps(h, run);
+    // Bob holds reports:run, so the rule lets him answer the wait of Alice's run.
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    await waits.open({
+      id: ids('wait') as WaitId,
+      runId: run,
+      name: 'approve',
+      question: 'Approve the report?',
+      answerSchema: { type: 'boolean' },
+      answerableBy: { permission: 'reports:run', excludeStarter: true },
+    });
+
+    const visible = await send(h, `/v1/runs/${run}`, { cookie: h.bob.cookie });
+    expect(visible.statusCode).toBe(200);
+    expect(visible.json()).toMatchObject({ status: 'waiting', wait: { mayAnswer: true } });
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: { code: 'not_found', requestId: response.headers['zelkova-request-id'], runId: run } });
+  });
+
+  it('answers 404 to a different member, the same as for a run that does not exist', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await withSteps(h, run);
+    const missing = ids('run');
+
+    const theirs = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    const nothing = await send(h, `/v1/runs/${missing}/steps`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(nothing.statusCode).toBe(404);
+    expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: run } });
+    expect(nothing.json()).toEqual({ error: { code: 'not_found', requestId: nothing.headers['zelkova-request-id'], runId: missing } });
+  });
+
+  it('without a session, answers 200 to the starter and 404 to an administrator of a different account', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+    const grantOf = (accountId: typeof h.alice.id): Caller => ({
+      accountId,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+
+    const starter = await send(h, `/v1/runs/${run}/steps`, { server: serverOf(grantOf(h.bob.id)) });
+    expect(starter.statusCode).toBe(200);
+    expect(starter.json<StepList>().items).toHaveLength(1);
+    const admin = await send(h, `/v1/runs/${run}/steps`, { server: serverOf(grantOf(h.alice.id)) });
+    expect(admin.statusCode).toBe(404);
+    expect(admin.json()).toMatchObject({ error: { code: 'not_found', runId: run } });
+  });
+
+  it('returns an empty list for a queued run', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [] });
   });
 });
 

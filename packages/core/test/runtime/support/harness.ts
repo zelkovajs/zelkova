@@ -23,6 +23,7 @@ import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
 import { Workflow, createRuntime, defineWorkflows, memoryExecutor, runtimeContribution } from '../../../src/runtime/index.js';
 import type {
+  EngineStep,
   Executor,
   RuntimeOptions,
   ExecutorFactory,
@@ -80,6 +81,8 @@ export interface TestExecutor extends Executor {
   failEnqueue: boolean;
   /** Called after each `enqueue`. */
   onEnqueue?: (run: QueuedRun) => void;
+  /** The engine steps that `steps` returns for each run. A test sets them. */
+  engineSteps: Map<string, EngineStep[]>;
 }
 
 export function testExecutor(): { factory: ExecutorFactory; executor: () => TestExecutor } {
@@ -90,6 +93,10 @@ export function testExecutor(): { factory: ExecutorFactory; executor: () => Test
         host,
         enqueued: [],
         failEnqueue: false,
+        engineSteps: new Map(),
+        async steps(runId) {
+          return executor.engineSteps.get(runId) ?? [];
+        },
         async enqueue(run) {
           if (executor.failEnqueue) throw new Error('The engine is down.');
           executor.enqueued.push(run);

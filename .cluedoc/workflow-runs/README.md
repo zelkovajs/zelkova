@@ -20,7 +20,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, answer, settle"]
+        service["Run service: get, list, answer, settle, steps"]
     end
     caller["Caller"]
 
@@ -29,6 +29,7 @@ flowchart LR
     wrapper -->|"guarded status changes"| record
     caller --> service --> record
     service -->|"wake a waiting run"| exec
+    service -->|"read the saved steps"| exec
 ```
 
 ## Abstract
@@ -235,7 +236,7 @@ A task that fails writes a warning, and the next task still runs. A later task, 
 
 ### Reads of a run
 
-The run service gives three reads.
+The run service gives these reads.
 
 | Read | Result |
 | --- | --- |
@@ -243,8 +244,19 @@ The run service gives three reads.
 | list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
 | answer | the answer to the open wait of a run |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
+| steps | the steps of the run, with their attempts, times and results |
 
 The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+
+**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
+
+| Status | When |
+| --- | --- |
+| completed | the last attempt saved a result |
+| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, wait or end follows |
+| failed | each other failed last attempt. The item holds the error code |
+
+The engine does not save the number of attempts that a step allows. So the status rule above uses the later steps to find the end of the retries. Only the starter and an administrator in a session see the steps. A caller who may answer the wait sees the run, but gets "not_found" for its steps.
 
 ### Retention of a run
 

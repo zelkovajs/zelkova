@@ -71,6 +71,8 @@ interface EngineWorkflow {
   input: { runId: RunId };
   status: SavedWorkflow['status'];
   steps: Map<string, string>;
+  /** The start and the end of each saved step, in epoch milliseconds of the clock of the host. */
+  times: Map<string, { startedAtMs: number; completedAtMs: number }>;
   /** The number of messages on each topic that no `recv` took yet. They stay across a restart, as in DBOS. */
   messages: Map<string, number>;
   /** Called at each message. */
@@ -128,11 +130,13 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
         const saved = wf.steps.get(name);
         if (saved !== undefined) return JSON.parse(saved) as never;
+        const startedAtMs = host!.clock.now().getTime();
         const value = await fn();
         if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
         // DBOS saves the value as JSON. A copy through JSON keeps the two engines alike.
         const text = JSON.stringify(value) ?? 'null';
         wf.steps.set(name, text);
+        wf.times.set(name, { startedAtMs, completedAtMs: host!.clock.now().getTime() });
         return JSON.parse(text) as never;
       },
       async sleep(ms) {
@@ -277,6 +281,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           input: { runId: run.runId },
           status: 'ENQUEUED',
           steps: new Map(),
+          times: new Map(),
           messages: new Map(),
           wake: new Set(),
           generation: 0,
@@ -313,6 +318,15 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         if (wf === undefined) throw new ZelkovaError('internal', 'The engine does not have the run.', { runId });
         wf.messages.set(topic, (wf.messages.get(topic) ?? 0) + 1);
         for (const wake of [...wf.wake]) wake();
+      },
+      async steps(runId) {
+        const wf = workflows.get(runId);
+        if (wf === undefined) return [];
+        return [...wf.steps].map(([name, output]) => ({
+          name,
+          output: JSON.parse(output) as unknown,
+          ...(wf.times.has(name) ? { startedAtMs: wf.times.get(name)!.startedAtMs, completedAtMs: wf.times.get(name)!.completedAtMs } : {}),
+        }));
       },
     };
     return executor;

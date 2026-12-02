@@ -43,6 +43,12 @@ A step has a timeout of 5 minutes by default. If a step fails with an error that
 permits a retry, the step tries again. By default, a step has 3 attempts. To stop the
 retries, throw a `NonRetryableError`.
 
+`GET /v1/runs/<id>/steps` returns the steps of a run in the order of their first
+attempt. Each item holds the name, the status, the number of attempts, the start, the
+end and the saved result. The status is `completed`, `failed` or `retrying`. Only the
+starter of the run and an administrator in a session can read the steps. Each other
+caller gets `not_found`, also a person who may answer a wait of the run.
+
 ## Waits
 
 A run can ask a person a question and wait for the answer. `ctx.waitForInput` opens a
