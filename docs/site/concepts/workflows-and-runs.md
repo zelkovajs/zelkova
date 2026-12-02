@@ -172,8 +172,9 @@ need a new version:
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 1`. If you add a step before `load-sales`,
-change it to `version: 2`.
+The example workflow above has `version: 2`. Version 1 had no wait and no step
+`save-report`, so the wait and the step needed a new version. If you add a step
+before `load-sales`, change it to `version: 3`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new

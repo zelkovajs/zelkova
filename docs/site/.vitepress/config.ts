@@ -15,6 +15,7 @@ const sidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Create a project', link: '/getting-started/create-a-project' },
       { text: 'The first run', link: '/getting-started/first-run' },
+      { text: 'Add an approval', link: '/getting-started/approval' },
     ],
   },
   {

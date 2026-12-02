@@ -6,7 +6,7 @@ sources:
   - WHITEPAPER.md
   - docs/decisions/
   - trials/
-  - examples/monthly-sales-report/  # the scenario of milestone 1
+  - examples/monthly-sales-report/  # the scenarios of milestones 1 and 2
   - examples/custom-console/  # an example of a custom console
   - examples/custom-adapter/  # an example of three adapters that a user writes
   - examples/api-client/  # an example of a program that calls workflows through the HTTP API
@@ -166,11 +166,27 @@ The automated tests use an embedded PostgreSQL in memory. By default, they never
 
 Two opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, and the waits. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
-### The scenario of milestone 1
+### The scenarios of milestones 1 and 2
 
-The example project `monthly-sales-report` is the scenario of the first milestone. It has one data context over a PostgreSQL table of sales, one tool, one role and one workflow. The workflow loads the sales of one month in a step, and a model drafts the summary. The draft is the result of the run.
+The example project `monthly-sales-report` holds the scenarios of the first two milestones. It has the `crm` data context over a PostgreSQL table of sales, the `reports` file context, three tools, two roles and two workflows.
 
-Two tests run the example. The unit test uses a fake context and a scripted model. The scenario test uses the real context and the real PostgreSQL adapter on the embedded database, and it checks that the run goes from queued to succeeded. A checklist in the milestone documentation repeats the scenario by hand, with a PostgreSQL server and a real model.
+```
+ Alice (sales-analyst)                         Bob (report-approver)
+   | start                                          |
+   v                                                |
+ load-sales --> draft-report/turn-1 --> wait "approve" <-- answer { approve }
+   (crm-db)       (model)              excludeStarter, 3d   |
+                                          | approve         | no answer in 3d
+                                          v                 v
+                                    save-report         failed: timeout
+                                  (reports-store)
+```
+
+The workflow `monthly-sales-report` has version 2. It loads the sales of one month in a step, and a model drafts the summary. Then it waits for a person with `reports:approve`, but not the starter. After the approval, the action tool `save_report` saves the draft as `monthly/<region>/<month>.md`. The workflow `read-report` reads the file back.
+
+The `reports` context routes `monthly/` to the adapter `reports-store`. `AppModule` puts the file system adapter there, and `GoogleDriveAppModule` puts the Google Drive adapter there. The script `dev:gdrive` starts the second module.
+
+Two tests run the example. The unit test uses fake contexts and a scripted model: Alice starts, Bob approves, and the file exists. The scenario test uses the real contexts, the real PostgreSQL adapter on the embedded database and the file system adapter on a temporary directory. It checks each sentence of the scenario: the restart while the run waits, the starter who cannot approve, the approver who cannot start, and the timeout after three days. Two checklists in `docs/milestones/` repeat the scenarios by hand, with a PostgreSQL server in Docker, a real model and, for milestone 2, a real Google Drive.
 
 ## Conclusion
 

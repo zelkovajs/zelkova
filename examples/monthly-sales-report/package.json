@@ -2,14 +2,16 @@
   "name": "monthly-sales-report",
   "version": "0.1.0",
   "private": true,
-  "description": "The example project of milestone 1: the monthly-sales-report workflow over a PostgreSQL table of sales.",
+  "description": "The example project of milestones 1 and 2: the monthly-sales-report workflow over a PostgreSQL table of sales, with an approval and a saved report.",
   "type": "module",
   "scripts": {
     "dev": "zelkova dev",
+    "dev:gdrive": "zelkova dev --entry src/main.gdrive.ts",
     "migrate": "zelkova migrate",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@zelkovajs/adapter-gdrive": "workspace:*",
     "@zelkovajs/adapter-postgres": "workspace:*",
     "@zelkovajs/core": "workspace:*",
     "@zelkovajs/model-anthropic": "workspace:*",

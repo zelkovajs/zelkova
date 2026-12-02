@@ -6,6 +6,8 @@ the pages in this order:
 1. [Create a project](./create-a-project.md): write a new project, and run its test.
 2. [The first run](./first-run.md): start an instance, set up the first owner, and
    run the workflow from the console.
+3. [Add an approval](./approval.md): add a second person, who approves each run before
+   the run saves a file.
 
 ## What you need
 
