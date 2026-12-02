@@ -10,6 +10,9 @@ export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(in
 /** Lists refresh at this interval while the tab is visible. SPECS.md, section "Console". */
 export const LIST_REFRESH_MS = 15_000;
 
+/** The page size of the lists of the administration pages. */
+export const LIST_PAGE_SIZE = 50;
+
 let unauthorized: () => void = () => {};
 
 /** Sets the function that sends the person to sign-in. The router sets it at startup. */

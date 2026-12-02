@@ -13,13 +13,13 @@ import type {
   SystemRole,
 } from '../../../../src/contracts/views.js';
 import { SYSTEM_ROLES } from '../api.js';
-import { LIST_REFRESH_MS, accountPath, accountRolePath, accountsPath, api } from '../client.js';
+import { LIST_PAGE_SIZE, LIST_REFRESH_MS, accountPath, accountRolePath, accountsPath, api } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
+import type { BadgeVariant } from '../components.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
-import type { badgeVariants } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
@@ -27,11 +27,8 @@ import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
-const PAGE_SIZE = 50;
 const ACCOUNTS_KEY = ['admin-accounts'] as const;
 const ROLES_KEY = ['admin-roles'] as const;
-
-type BadgeVariant = NonNullable<Parameters<typeof badgeVariants>[0]>['variant'];
 
 const STATUS_VARIANTS: Record<AccountStatus, BadgeVariant> = {
   invited: 'outline',
@@ -223,7 +220,7 @@ export function PeoplePage() {
 
   const accounts = useInfiniteQuery({
     queryKey: ACCOUNTS_KEY,
-    queryFn: ({ pageParam, signal }) => api.request<AdminAccountPage>(accountsPath(PAGE_SIZE, pageParam), { signal }),
+    queryFn: ({ pageParam, signal }) => api.request<AdminAccountPage>(accountsPath(LIST_PAGE_SIZE, pageParam), { signal }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
     refetchInterval: LIST_REFRESH_MS,
