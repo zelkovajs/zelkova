@@ -6,7 +6,7 @@ and a model.
 
 The page "Write an adapter" of the documentation website explains each file. It
 imports its code samples from this directory:
-<https://kontextmachine.github.io/zelkova/guides/write-an-adapter>.
+<https://zelkovajs.com/guides/write-an-adapter>.
 
 ## Files
 

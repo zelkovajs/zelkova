@@ -52,6 +52,10 @@ stays as it was.
 `docs/milestones/1-first-run.md` in the repository gives the full steps with the
 example project.
 
+## Documentation
+
+The documentation website is at <https://zelkovajs.com/>.
+
 ## License
 
 Apache-2.0. See `LICENSE` and `NOTICE`.

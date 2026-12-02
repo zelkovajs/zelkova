@@ -104,7 +104,7 @@ browser.
 
 ## Documentation
 
-The documentation website is at <https://kontextmachine.github.io/zelkova/>. It shows
+The documentation website is at <https://zelkovajs.com/>. It shows
 the released version. Its source is in [`docs/site/`](docs/site).
 
 The files below are for the contributors.

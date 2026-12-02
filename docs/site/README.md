@@ -2,7 +2,7 @@
 
 This directory holds the source of the Zelkova documentation website. The website
 uses [VitePress](https://vitepress.dev). The `docs` workflow publishes it from `main`
-to <https://kontextmachine.github.io/zelkova/>.
+to <https://zelkovajs.com/>.
 
 The package `zelkova-docs` is private. npm does not publish it, and the release
 workflow does not pack it.
@@ -91,6 +91,6 @@ the file extension. To set the language yourself, add it in braces: `{ts}`.
 
 ## Base path
 
-The site lives under `/zelkova/` on GitHub Pages. The `base` constant in
-`.vitepress/config.ts` holds this path. Do not write `/zelkova/` in a page. VitePress
-adds `base` to each internal link.
+GitHub Pages serves the site at the root of the custom domain `zelkovajs.com`. The
+`base` constant in `.vitepress/config.ts` holds this path, `/`. Do not write the base
+path in a page. VitePress adds `base` to each internal link.

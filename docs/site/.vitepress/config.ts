@@ -1,10 +1,9 @@
 import { defineConfig, type DefaultTheme } from 'vitepress';
 
-// The path of the site on its host. GitHub Pages serves the site at
-// kontextmachine.github.io/zelkova, so each URL starts with /zelkova/.
-// Issue #192 moves the site to a custom domain. That change sets `base` to '/'
-// here, and nowhere else.
-const base = '/zelkova/';
+// The path of the site on its host. GitHub Pages serves the site at the root of
+// the custom domain zelkovajs.com (#192), so `base` is '/'. Change the path here,
+// and nowhere else.
+const base = '/';
 
 // The sidebar has one group for each section. Add a page to a section here, in
 // the order that a reader reads the pages. Each link is the path of the Markdown
