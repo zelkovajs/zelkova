@@ -34,6 +34,9 @@ function cancelledError(runId: RunId): ZelkovaError {
 /** The default of `closeTimeoutMs`. */
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2000;
 
+/** The longest timer of one `recv`: the largest delay of a timer of Node.js. A longer wait calls `recv` again. */
+export const MAX_RECV_MS = 2_147_483_647;
+
 /** What the engine saved for one engine workflow, in the form that DBOS saves it: JSON. */
 export interface SavedWorkflow {
   name: string;
@@ -164,40 +167,54 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         if (left > 0) await clock.sleep(left, AbortSignal.any([wf.abandon.signal, wf.cancel.signal])).catch(() => {});
         halt();
       },
-      async recv(topic) {
+      async recv(topic, timeoutMs) {
         const name = `$recv#${++recvs}`;
         halt();
         if (wf.steps.has(name)) return;
+        // A timer of the clock of the host, not a sleep: a test drive does not move the
+        // clock past a wait. A timer of the system cannot hold more than about 24 days.
+        let timedOut = false;
+        const timer =
+          timeoutMs === undefined
+            ? undefined
+            : host!.clock.setTimeout(() => {
+                timedOut = true;
+                for (const wake of [...wf.wake]) wake();
+              }, Math.min(timeoutMs, MAX_RECV_MS));
         // DBOS takes the message and saves the step in one transaction. This engine does both at once.
-        while (!take(wf, topic)) {
-          receiving.add(id);
-          changed();
-          checkIdle();
-          try {
-            await new Promise<void>((resolve) => {
-              // An abandon or a cancel also ends the wait. The check below throws the error.
-              const signal = AbortSignal.any([wf.abandon.signal, wf.cancel.signal]);
-              const onAbort = (): void => {
-                wf.wake.delete(onWake);
-                resolve();
-              };
-              const onWake = (): void => {
-                wf.wake.delete(onWake);
-                signal.removeEventListener('abort', onAbort);
-                resolve();
-              };
-              if (signal.aborted) {
-                onAbort();
-                return;
-              }
-              signal.addEventListener('abort', onAbort, { once: true });
-              wf.wake.add(onWake);
-            });
-          } finally {
-            receiving.delete(id);
+        try {
+          while (!take(wf, topic) && !timedOut) {
+            receiving.add(id);
             changed();
+            checkIdle();
+            try {
+              await new Promise<void>((resolve) => {
+                // An abandon or a cancel also ends the wait. The check below throws the error.
+                const signal = AbortSignal.any([wf.abandon.signal, wf.cancel.signal]);
+                const onAbort = (): void => {
+                  wf.wake.delete(onWake);
+                  resolve();
+                };
+                const onWake = (): void => {
+                  wf.wake.delete(onWake);
+                  signal.removeEventListener('abort', onAbort);
+                  resolve();
+                };
+                if (signal.aborted) {
+                  onAbort();
+                  return;
+                }
+                signal.addEventListener('abort', onAbort, { once: true });
+                wf.wake.add(onWake);
+              });
+            } finally {
+              receiving.delete(id);
+              changed();
+            }
+            halt();
           }
-          halt();
+        } finally {
+          timer?.cancel();
         }
         wf.steps.set(name, 'null');
       },

@@ -81,6 +81,15 @@ export interface DbosApi {
  */
 export const RECV_TIMEOUT_SECONDS = 3_600;
 
+/**
+ * The timeout of one `DBOS.recv`, in whole seconds: the time until the timeout of the
+ * wait, at most `RECV_TIMEOUT_SECONDS`, and at least 1 second.
+ */
+export function recvTimeoutSeconds(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined) return RECV_TIMEOUT_SECONDS;
+  return Math.min(RECV_TIMEOUT_SECONDS, Math.max(1, Math.ceil(timeoutMs / 1_000)));
+}
+
 /** The DBOS statuses of a workflow that ended. Sweeper task 5 fails a run whose workflow has one of them. */
 export const DBOS_ENDED_STATUSES: ReadonlySet<string> = new Set(['ERROR', 'SUCCESS', 'CANCELLED', 'MAX_RECOVERY_ATTEMPTS_EXCEEDED']);
 
@@ -148,8 +157,8 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       // DBOS's own step retries stay off. The wrapper retries by error code.
       step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
       sleep: (ms) => dbos.sleep(ms),
-      recv: async (topic) => {
-        await dbos.recv(topic, RECV_TIMEOUT_SECONDS);
+      recv: async (topic, timeoutMs) => {
+        await dbos.recv(topic, recvTimeoutSeconds(timeoutMs));
       },
     };
 

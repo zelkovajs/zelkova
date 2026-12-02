@@ -138,6 +138,7 @@ export const CONFIG_SCHEMA = z.strictObject({
     shutdownGrace: optional(duration, 'The time that the runs get at shutdown before the instance stops its workflow engine.'),
     defaultRunTimeout: optional(duration, 'The time limit of a run whose workflow gives no timeout.'),
     defaultStepTimeout: optional(duration, 'The time limit of a step that gives no timeout.'),
+    defaultWaitTimeout: optional(duration, 'The time limit of a wait that gives no timeout.'),
     defaultRetry: z
       .strictObject({
         attempts: optional(count, 'The number of attempts of a step that gives no `retry` option. The first attempt counts.'),
@@ -291,6 +292,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['runtime.shutdownGrace', 'string'],
   ['runtime.defaultRunTimeout', 'string'],
   ['runtime.defaultStepTimeout', 'string'],
+  ['runtime.defaultWaitTimeout', 'string'],
   ['runtime.defaultRetry.attempts', 'number'],
   ['runtime.defaultRetry.initial', 'string'],
   ['runtime.defaultRetry.max', 'string'],

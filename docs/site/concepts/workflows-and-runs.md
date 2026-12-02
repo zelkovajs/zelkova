@@ -62,6 +62,8 @@ a step, it fails with `internal`.
 | `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
 | `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
 | `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
+| `timeout` | The time limit of the wait, for example `'3d'`. The default is the setting `runtime.defaultWaitTimeout`, 7 days. |
+| `default` | The answer that the run gets at the timeout. Without it, the timeout fails the run. |
 
 While the run waits, its status is `waiting`. The time of the wait does not count
 toward the timeout of the run. After the answer, the run continues after the wait,
@@ -72,12 +74,17 @@ The instance checks each answer against the schema of the wait. When the run
 continues, it checks the answer again with the zod schema. If that check fails, the
 run fails with `invalid_input`.
 
+A wait times out when nobody answers within its time limit. If the wait has a
+`default`, the run continues with that answer, and the wait has no person who
+answered. If the wait has no `default`, the run fails with `timeout`. If an answer
+arrives at the moment of the timeout, the run continues with that answer.
+
 A waiting run keeps its place. It counts toward `runtime.maxRunning` of its instance
 and toward the `concurrency` of its workflow. So a run that waits for a long time
 blocks one place for that time.
 
-In this version, a wait has no timeout, and the web server has no endpoint that
-answers a wait. Later versions add them.
+In this version, the web server has no endpoint that answers a wait. A later version
+adds it.
 
 ## The statuses of a run
 

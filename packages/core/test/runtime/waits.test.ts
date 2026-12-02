@@ -121,6 +121,7 @@ describe('ctx.waitForInput', () => {
   it('acceptance 28: a waiting run has a PENDING engine workflow, the status waiting, and a place in its queue', async () => {
     const h = await start();
     script = async (_input, ctx) => ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+    const before = Date.now();
     const id = await submit(h);
     const waitId = await waitingAt(h, id);
 
@@ -132,7 +133,13 @@ describe('ctx.waitForInput', () => {
       'select name, status, answer_schema, answerable_by, timeout_at from run_waits where run_id = $1',
       [id],
     );
-    expect(rows).toEqual([{ name: 'wait-1', status: 'open', answer_schema: z.toJSONSchema(z.boolean()), answerable_by: { starter: true }, timeout_at: null }]);
+    expect(rows).toEqual([
+      { name: 'wait-1', status: 'open', answer_schema: z.toJSONSchema(z.boolean()), answerable_by: { starter: true }, timeout_at: expect.any(Date) },
+    ]);
+    // A wait without a timeout option gets runtime.defaultWaitTimeout, 7 days.
+    const timeoutAt = rows[0]!.timeout_at!.getTime();
+    expect(timeoutAt).toBeGreaterThanOrEqual(before + 7 * 86_400_000);
+    expect(timeoutAt).toBeLessThanOrEqual(Date.now() + 7 * 86_400_000);
     // The memory engine is idle: the only run waits for an answer.
     await h.memory!.idle();
 
@@ -384,7 +391,7 @@ describe('reads of a waiting run', () => {
     const waitId = await waitingAt(h, id);
 
     const approverView = await view(h, sessionCaller(h.bob), id);
-    expect(approverView.wait).toMatchObject({ id: waitId, name: 'wait-1', question: 'Approve the draft?', mayAnswer: true, timeoutAt: null });
+    expect(approverView.wait).toMatchObject({ id: waitId, name: 'wait-1', question: 'Approve the draft?', mayAnswer: true, timeoutAt: expect.any(String) });
     expect(approverView.wait!.answerSchema).toEqual(z.toJSONSchema(z.boolean()));
     expect(approverView).not.toHaveProperty('result');
     expect(approverView).not.toHaveProperty('error');

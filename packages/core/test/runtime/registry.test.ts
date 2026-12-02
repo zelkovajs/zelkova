@@ -130,6 +130,7 @@ describe('resolveRuntimeSettings', () => {
       shutdownGraceMs: 30_000,
       defaultRunTimeoutMs: 3_600_000,
       defaultStepTimeoutMs: 300_000,
+      defaultWaitTimeoutMs: 7 * 86_400_000,
       defaultRetry: { attempts: 3, initialMs: 1_000, maxMs: 300_000 },
       maxStepResultBytes: 4 * 1024 * 1024,
       defaultRetentionMs: 30 * 86_400_000,

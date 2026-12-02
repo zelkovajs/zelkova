@@ -158,27 +158,29 @@ sequenceDiagram
     participant P as Person
     C->>W: waitForInput(question, schema, from)
     W->>T: step $wait:name#open: insert the open wait, run to waiting
-    loop while the wait is open
-        W->>T: step $wait:name#read-n: read the status
-        W->>E: recv on wait:<wait id>
+    loop while the wait is open and its timeout has not passed
+        W->>T: step $wait:name#read-n: read the status and the time left
+        W->>E: recv on wait:<wait id>, until the timeout
     end
     P->>S: answer(run, wait ID, value)
     S->>S: open wait? may answer? JSON Schema?
     S->>T: open to answered, guarded, with the encrypted answer
     S->>E: send(run, wait:<wait id>), no content
     E->>W: recv returns
-    W->>T: step $wait:name#close: delivered_at, run to running
+    W->>T: step $wait:name#close: delivered_at, run to running (or the timeout)
     W->>C: the answer, parsed again with the zod schema
 ```
 
 - **Place.** A waiting run stays `PENDING` in DBOS. It keeps its place in its queue and in the instance limit. So it counts toward `runtime.maxRunning` and toward the `concurrency` of its workflow.
 - **Message.** The message holds no answer. The run reads the answer from `run_waits.answer_enc`. A message that arrives before `recv` is not lost.
-- **Time.** On DBOS, one `recv` waits one hour at most. Then the run reads its wait again. So a message that a stopped instance did not send delays the run by one hour at most.
+- **Time.** One `recv` waits until the timeout of the wait. On DBOS, it waits one hour at most. Then the run reads its wait again.
+- **Timeout.** A wait times out at `timeout_at`: the `timeout` option, else `runtime.defaultWaitTimeout` (7 days). The read step finds the timeout, and the close step ends the wait. With a default answer, the wait becomes "answered" with no `answered_by`, and the run continues. Without one, the wait becomes "timed_out", and the run fails with "timeout". The error step is the wait name.
+- **Race.** The close step changes the wait only if it is still open. So an answer at the moment of the timeout wins, and the run continues with it.
+- **Lost message.** Sweeper task 3 sends the message again, as below.
 - **Run timeout.** The wrapper adds the active time to `active_ms` before the wait. After the wait, it counts again from the answer. So the time of the wait does not count.
 - **Answer checks.** `runs.answer` checks, in this order: the wait is the open wait of the run (else "conflict"), the caller may answer (else "permission_denied"), and the value matches the stored JSON Schema (else "invalid_input"). The guarded update lets only one of two answers at once succeed.
 - **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
 - **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
-- **Not yet.** The wait timeout, the default answer at the timeout and the sweeper task that sends a lost message again arrive with issue #225. Until then, `timeout_at` stays empty.
 
 ### Cancellation
 
@@ -251,15 +253,16 @@ sequenceDiagram
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has three tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has four tasks:
 
 | Task | Work |
 | --- | --- |
 | 1 | Recover the stopped and the lost instances, as above |
+| 3 | Send the wake message again to each waiting run whose wait has no `delivered_at`, and that got its answer more than 30 seconds ago or is open past its `timeout_at` |
 | 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
 | 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
-A task that fails writes a warning, and the next task still runs. A later task, such as the resume of an answered wait, joins the same list. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+A task that fails writes a warning, and the next task still runs. A later task joins the same list. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
 
 ### Reads of a run
 

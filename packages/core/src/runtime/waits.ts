@@ -32,7 +32,21 @@ export interface NewWait {
   answerableBy: AnswerRule;
   /** The default answer. `undefined` means that the wait has none. */
   defaultAnswer?: unknown;
+  /** The time in epoch milliseconds after which the wait times out. `undefined` means that the wait never times out. */
+  timeoutAtMs?: number;
 }
+
+/**
+ * What step 2 of "Waits" reads. `expired` is an open wait whose `timeout_at` has passed.
+ * For an open wait, `leftMs` is the time until `timeout_at`, or absent if the wait has
+ * no timeout.
+ */
+export type WaitState =
+  | { state: 'open'; leftMs?: number }
+  | { state: 'expired' | 'answered' | 'timed_out' | 'cancelled' | 'missing' };
+
+/** The result of step 4 of "Waits": how the wait ended. */
+export type WaitEnd = 'answered' | 'timed_out' | 'cancelled';
 
 export interface WaitStore {
   /**
@@ -43,11 +57,20 @@ export interface WaitStore {
   open(wait: NewWait): Promise<WaitId>;
   /** The status of the wait, or `undefined` if the row does not exist. */
   status(waitId: WaitId): Promise<WaitStatus | undefined>;
+  /** Step 2 of "Waits": the state of the wait at the time of the clock. */
+  read(waitId: WaitId): Promise<WaitState>;
   /**
-   * Step 4 of "Waits", for an answered wait: sets `delivered_at` and moves the run from
-   * `waiting` back to `running`. Both updates are guarded, so a replay changes nothing.
+   * Step 4 of "Waits": closes the wait and sets `delivered_at`.
+   *
+   * - An answered wait moves the run from `waiting` back to `running`.
+   * - An open wait timed out. With a default answer, the wait becomes `answered` with the
+   *   default and no `answered_by`, and the run moves back to `running`. Without one, the
+   *   wait becomes `timed_out` and the run moves from `waiting` to `failed` with `timeout`.
+   *
+   * Each update is guarded on the status, so an answer at the moment of the timeout is
+   * not lost, and a replay changes nothing.
    */
-  deliver(runId: RunId, waitId: WaitId): Promise<void>;
+  close(close: { runId: RunId; waitId: WaitId; name: string; retentionMs: number }): Promise<WaitEnd>;
   /** The decrypted answer of an answered wait. */
   answer(waitId: WaitId): Promise<unknown>;
   /** The open wait of the run, or `undefined` if the run has none. */
@@ -81,8 +104,7 @@ export function createWaitStore(options: WaitStoreOptions): WaitStore {
           answer_schema: JSON.stringify(wait.answerSchema),
           answerable_by: JSON.stringify(wait.answerableBy),
           default_answer_enc: defaultEnc,
-          // The wait timeout arrives with issue #225.
-          timeout_at: null,
+          timeout_at: wait.timeoutAtMs === undefined ? null : new Date(wait.timeoutAtMs),
           answer_enc: null,
           answered_by: null,
           answered_at: null,
@@ -113,15 +135,73 @@ export function createWaitStore(options: WaitStoreOptions): WaitStore {
       return row?.status;
     },
 
-    async deliver(runId, waitId) {
-      await db
-        .updateTable('run_waits')
-        .set({ delivered_at: clock.now() })
-        .where('id', '=', waitId)
-        .where('status', '=', 'answered')
-        .where('delivered_at', 'is', null)
-        .execute();
-      await records.transition({ id: runId, from: 'waiting', to: 'running' });
+    async read(waitId) {
+      const row = await db.selectFrom('run_waits').select(['status', 'timeout_at']).where('id', '=', waitId).executeTakeFirst();
+      if (row === undefined) return { state: 'missing' };
+      if (row.status !== 'open') return { state: row.status };
+      if (row.timeout_at === null) return { state: 'open' };
+      const leftMs = new Date(row.timeout_at).getTime() - clock.now().getTime();
+      return leftMs > 0 ? { state: 'open', leftMs } : { state: 'expired' };
+    },
+
+    async close({ runId, waitId, name, retentionMs }) {
+      const row = await db.selectFrom('run_waits').select(['status', 'default_answer_enc']).where('id', '=', waitId).executeTakeFirst();
+      if (row === undefined) throw new ZelkovaError('internal', 'The wait does not exist.', { waitId });
+      const now = clock.now();
+      if (row.status === 'open') {
+        // The caller closes an open wait only after its timeout. The guard keeps an answer
+        // that arrives at the same moment: the update then changes no row.
+        if (row.default_answer_enc !== null) {
+          const value = await crypto.decrypt(row.default_answer_enc, waitEncContext('default_answer_enc', waitId));
+          const answerEnc = await crypto.encrypt(value, waitEncContext('answer_enc', waitId));
+          const defaulted = await db
+            .updateTable('run_waits')
+            .set({ status: 'answered', answer_enc: answerEnc, answered_by: null, answered_at: now })
+            .where('id', '=', waitId)
+            .where('status', '=', 'open')
+            .executeTakeFirst();
+          if (Number(defaulted.numUpdatedRows) > 0) {
+            logger.write({ kind: 'wait', runId, name, outcome: 'ok', meta: { event: 'timed-out', default: true } });
+          }
+        } else {
+          const timedOut = await db
+            .updateTable('run_waits')
+            .set({ status: 'timed_out', delivered_at: now })
+            .where('id', '=', waitId)
+            .where('status', '=', 'open')
+            .executeTakeFirst();
+          if (Number(timedOut.numUpdatedRows) > 0) {
+            logger.write({ kind: 'wait', runId, name, outcome: 'error', errorCode: 'timeout', meta: { event: 'timed-out' } });
+          }
+        }
+      }
+
+      // Read the status again: an answer or a cancel can have won the race.
+      const { status } = await db.selectFrom('run_waits').select('status').where('id', '=', waitId).executeTakeFirstOrThrow();
+      if (status === 'answered') {
+        await db
+          .updateTable('run_waits')
+          .set({ delivered_at: now })
+          .where('id', '=', waitId)
+          .where('status', '=', 'answered')
+          .where('delivered_at', 'is', null)
+          .execute();
+        await records.transition({ id: runId, from: 'waiting', to: 'running' });
+        return 'answered';
+      }
+      if (status === 'timed_out') {
+        // A replay after a crash finds the wait closed and does this change again. The guard keeps it to one change.
+        await records.transition({
+          id: runId,
+          from: 'waiting',
+          to: 'failed',
+          error: { code: 'timeout', step: name, message: `The wait "${name}" timed out without an answer.` },
+          retentionMs,
+        });
+        return 'timed_out';
+      }
+      if (status === 'cancelled') return 'cancelled';
+      throw new ZelkovaError('internal', 'The wait is still open before its timeout.', { waitId });
     },
 
     async answer(waitId) {
