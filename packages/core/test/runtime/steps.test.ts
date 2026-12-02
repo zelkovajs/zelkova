@@ -124,7 +124,7 @@ describe('runs.steps', () => {
         return 'loaded';
       });
       return ctx.step('parse', async () => {
-        throw new NonRetryableError(new ZelkovaError('invalid_input', 'The file is not valid.'));
+        throw new NonRetryableError('The file is not valid.');
       });
     };
     const id = await submit(h);
@@ -197,7 +197,7 @@ describe('runs.steps', () => {
     const approver = await rejection(steps(h, sessionCaller(h.bob), id));
     expect(approver).toMatchObject({ code: 'not_found', details: { runId: id } });
     // An administrator without a session is a stranger to the run.
-    expect((await rejection(steps(h, grantCaller(h.carol), id))).code).toBe('not_found');
+    expect((await rejection(steps(h, grantCaller(h.carol, []), id))).code).toBe('not_found');
     // A run that does not exist and a value that is not a run ID give the same error.
     expect((await rejection(steps(h, sessionCaller(h.alice), 'run_01JAAAAAAAAAAAAAAAAAAAAAAA' as RunId))).code).toBe('not_found');
     expect((await rejection(steps(h, sessionCaller(h.alice), 'nothing' as RunId))).code).toBe('not_found');
