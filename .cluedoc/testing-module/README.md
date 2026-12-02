@@ -28,7 +28,7 @@ flowchart LR
     fakes["Fake contexts"]
     model["Scripted model"]
 
-    test -->|"start, advance, restart"| tm
+    test -->|"start, advance, answer, cancel, restart"| tm
     tm -->|"test caller, request"| router
     router --> access
     router --> engine
@@ -119,9 +119,15 @@ A test caller becomes a real account. The account gets the roles of its permissi
 | Tool calls | Each tool call, with its input and its outcome |
 | Model calls | Each request that a model received |
 | Logs | The log entries in the database, with their data decrypted |
-| Run | The status, the result and the error of each run |
+| Run | The status, the result, the error and the open wait of each run |
 
-A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps.
+A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps. A run at a wait waits again at the same wait.
+
+### Answers and cancels
+
+A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
+
+The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
 
 ### The test instance
 
@@ -149,4 +155,4 @@ The runs execute in the background on the in-memory engine, with the system cloc
 
 ## Conclusion
 
-The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 2 adds the answers to waits, cancellation and the file context.
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 3 adds the approve and decline methods of a test run.

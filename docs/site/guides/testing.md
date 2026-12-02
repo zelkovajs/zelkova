@@ -13,6 +13,53 @@ Both tools need the package `@electric-sql/pglite` in the dev dependencies of th
 project. Both tools run under Vitest with the SWC transform `unplugin-swc`, because
 the default transform drops the decorator metadata of the application classes.
 
+## Test a run that waits
+
+`createTestingModule` starts the application with the workflows of the test. A test
+calls `start`, and `start` returns when each run waits, ends or needs time. Nothing
+runs in the background, so the status of a run is always current.
+
+This workflow waits for an answer from a manager. A test caller gets a permission
+only if a workflow, an operation or a model declares it. So the second workflow
+declares `expenses:approve`:
+
+<<< ../../../packages/core/test/testing/waits.test.ts#approval-workflow
+
+### Answer as a different caller
+
+A `TestCaller` describes an account: its permissions, and how it arrives. Give the
+same `name` again to act as the same account. This test starts the run as Alice, and
+answers it as Bob:
+
+<<< ../../../packages/core/test/testing/waits.test.ts#answer-as-another-caller
+
+These are the members of a test run for a wait:
+
+| Member | What it does |
+| --- | --- |
+| `wait` | The open wait of a waiting run, as the starter sees it: `id`, `name`, `question`, `answerSchema`, `timeoutAt` and `mayAnswer`. `undefined` when the run does not wait |
+| `answer(value, { as })` | Answers the open wait, and then drives the runs. The default caller is the starter of the run |
+| `cancel({ as })` | Cancels the run, and then drives the runs. The default caller is the starter of the run |
+| `restart()` | Acts as a crash of the instance. A waiting run then waits again at the same wait |
+
+`answer` and `cancel` use the real rules of the run service. A caller who may not
+answer gets `permission_denied`, and the run still waits. An answer that does not
+match the schema gets `invalid_input`.
+
+### Cancel a run
+
+The starter or an administrator can cancel a run:
+
+<<< ../../../packages/core/test/testing/waits.test.ts#cancel
+
+### Time out a wait
+
+Time passes only when the test calls `clock.advance`. The advance fires each timeout
+up to the new time, with no real delay. A wait without a `default` then fails the
+run with `timeout`:
+
+<<< ../../../packages/core/test/testing/waits.test.ts#timeout
+
 ## Test a custom console in a browser
 
 `startTestInstance` takes the application module and starts it on a free local port.
