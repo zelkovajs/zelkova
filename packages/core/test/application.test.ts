@@ -293,6 +293,32 @@ describe('the application', () => {
     expect((await Zelkova.create(AppModule, testOptions(db, made.dir, { ZELKOVA_APP_VERSION: '9.9.9' }))).version).toBe('9.9.9');
   });
 
+  it('cancels the runs of an account when identity suspends it', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    await migrated(db, dir);
+    const app = await Zelkova.create(AppModule, testOptions(db, dir));
+    apps.push(app);
+    await app.start();
+    const modules = app.modules()!;
+
+    const [carol, alice] = [ids('acc'), ids('acc')];
+    for (const [id, name, role] of [[carol, 'Carol', 'owner'], [alice, 'Alice', 'member']] as const) {
+      await db.pg.query(
+        `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', $2, $3, 'active', $4)`,
+        [id, name, `${name.toLowerCase()}@example.com`, role],
+      );
+    }
+    const cancelled: string[] = [];
+    // The runtime tests check the cancel itself. This test checks that the application connects the event to it.
+    modules.runtime.cancelRunsOf = async (accountId) => {
+      cancelled.push(accountId);
+      return 0;
+    };
+    const owner = { accountId: carol, accountKind: 'person' as const, via: { kind: 'session' as const } };
+    await modules.access.scope(() => modules.identity.admin.suspend(owner, alice, 'left the team'));
+    expect(cancelled).toEqual([alice]);
+  });
+
   it('stops each module in reverse order, and a second stop does nothing', async () => {
     const { dir } = await project(BASE_CONFIG);
     await migrated(db, dir);

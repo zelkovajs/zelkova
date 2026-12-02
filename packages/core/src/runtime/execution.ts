@@ -118,8 +118,8 @@ const frames = new AsyncLocalStorage<RunFrame>();
 class Abandoned extends Error {}
 
 /**
- * The error of a run that something else ended during a wait, for example a cancel.
- * The wrapper then ends and changes nothing more.
+ * The error of a run that something else ended, for example a cancel during a wait or
+ * a step. The wrapper then ends and changes nothing more.
  */
 class Ended extends Error {}
 
@@ -247,15 +247,22 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return;
     }
 
+    // SPECS.md, "Cancellation": the notification of a cancel reaches each instance. On the
+    // instance that executes the run, it aborts `ctx.signal`, so a step can stop early.
+    const cancel = new AbortController();
+    const unsubscribe = host.subscribe?.((id, status) => {
+      if (id === runId && status === 'cancelled') cancel.abort(new ZelkovaError('cancelled', 'The runtime cancelled the run.', { runId }));
+    });
     const free = await limiter.acquire();
     try {
       await withLogScope({ runId, accountId: row.caller_account_id as AccountId }, () =>
-        access.scope(() => executeWith(runId, durable, workflow, row)),
+        access.scope(() => executeWith(runId, durable, workflow, row, cancel.signal)),
       );
     } catch (error) {
       if (error instanceof Abandoned || durable.abandoned?.aborted) return;
       throw error;
     } finally {
+      unsubscribe?.();
       free();
     }
   }
@@ -265,6 +272,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     durable: Durable,
     workflow: WorkflowDefinition,
     row: NonNullable<Awaited<ReturnType<typeof records.read>>>,
+    cancelled: AbortSignal,
   ): Promise<void> {
     const retentionMs = workflow.retentionMs ?? settings.defaultRetentionMs;
     const timeoutMs = workflow.timeoutMs ?? settings.defaultRunTimeoutMs;
@@ -283,6 +291,14 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const abandoned = durable.abandoned;
     const checkAbandoned = (): void => {
       if (abandoned?.aborted) throw new Abandoned();
+    };
+    const onCancel = (): void => runController.abort(cancelled.reason);
+    if (cancelled.aborted) onCancel();
+    else cancelled.addEventListener('abort', onCancel, { once: true });
+    /** After a cancel, no later step or wait starts. The run already has its final status. */
+    const checkStopped = (): void => {
+      checkAbandoned();
+      if (cancelled.aborted) throw new Ended();
     };
 
     // `active_ms` counts only the time that the run executes.
@@ -317,7 +333,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const errorSteps = new WeakMap<object, string>();
 
     const step = async <T>(name: string, fn: () => Promise<T>, stepOptions: StepOptions = {}): Promise<T> => {
-      checkAbandoned();
+      checkStopped();
       if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A step needs a name.');
       if (frames.getStore()?.current !== undefined) {
         throw new ZelkovaError('internal', `The step "${name}" runs inside another step.`, { step: name });
@@ -338,10 +354,11 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         throw error;
       };
       for (let n = 1; ; n += 1) {
+        checkStopped();
         await boundary().catch(tagged);
         const attemptName = `${name}#${n}`;
         const outcome = await durable.step(attemptName, () => attempt(name, attemptName, n, attempts, fn, stepTimeoutMs));
-        checkAbandoned();
+        checkStopped();
         await boundary().catch((error: unknown) => {
           // A run timeout at this boundary overrides a step error, but not a step result.
           if ('error' in outcome) tagged(error);
@@ -505,7 +522,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
      * step always has `#<attempt>` after its name, so the names never collide.
      */
     const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown> => {
-      checkAbandoned();
+      checkStopped();
       if (frames.getStore()?.current !== undefined) {
         throw new ZelkovaError('internal', 'A wait cannot open inside a step.', { step: frames.getStore()!.current!.name });
       }
@@ -545,7 +562,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           ...(waitOptions.default !== undefined ? { defaultAnswer: waitOptions.default } : {}),
         }),
       );
-      checkAbandoned();
+      checkStopped();
 
       // Steps 2 and 3: read the wait in a step. While it is open, wait for a message.
       let state: string | undefined;
@@ -554,7 +571,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         checkAbandoned();
         if (state !== 'open') break;
         await durable.recv(waitTopic(waitId));
-        checkAbandoned();
+        checkStopped();
       }
       // A cancel or a timeout ended the wait. The issues of those features give the run its status.
       if (state !== 'answered') throw new Ended();
@@ -654,8 +671,9 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       finish = { result: value };
     } catch (raw) {
       if (raw instanceof Abandoned || abandoned?.aborted) throw new Abandoned();
-      // Something else ended the run during a wait. It already has its final status.
-      if (raw instanceof Ended) return;
+      // Something else ended the run, for example a cancel. It already has its final status.
+      // The engine can stop a cancelled run before the notification arrives, so the record decides.
+      if (raw instanceof Ended || cancelled.aborted || (await records.read(runId))?.status === 'cancelled') return;
       const reason = fromNonRetryable(raw);
       const error = toZelkovaError(reason);
       if (!(reason instanceof ZelkovaError)) {
@@ -676,6 +694,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     }
 
     checkAbandoned();
+    // The workflow code can catch the error of a cancel and return. The run stays cancelled.
+    if (cancelled.aborted) return;
     const final = finish;
     await durable.step(FINISH_STEP, async () => {
       if ('result' in final) {

@@ -49,6 +49,8 @@ export class FakeDbos implements DbosApi {
   recvs: Array<{ workflowID: string; topic: string; timeoutSeconds: number }> = [];
   /** Each call of `send`. */
   sends: Array<{ workflowID: string; message: unknown; topic: string }> = [];
+  /** The ID of each call of `cancelWorkflow`. */
+  cancels: string[] = [];
   /** The messages that no `recv` took yet, by `<workflow ID>/<topic>`. */
   private readonly messages = new Map<string, number>();
   private readonly waiters = new Map<string, () => void>();
@@ -139,9 +141,26 @@ export class FakeDbos implements DbosApi {
       return undefined;
     };
   }
+  /** As DBOS 5.7 does, sets the workflow `CANCELLED` unless it ended, and wakes its `recv`. */
+  async cancelWorkflow(workflowID: string): Promise<void> {
+    this.cancels.push(workflowID);
+    const saved = this.system.workflows.get(workflowID);
+    if (saved === undefined || saved.status === 'SUCCESS' || saved.status === 'ERROR') return;
+    saved.status = 'CANCELLED';
+    for (const [key, waiter] of [...this.waiters]) {
+      if (!key.startsWith(`${workflowID}/`)) continue;
+      this.waiters.delete(key);
+      waiter();
+    }
+  }
+  /** As DBOS 5.7 does, a call in a cancelled workflow throws. */
+  private checkCancelled(workflowID: string): void {
+    if (this.system.workflows.get(workflowID)?.status === 'CANCELLED') throw new Error(`Workflow ${workflowID} has been cancelled`);
+  }
   async runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T> {
     const workflowID = this.current.getStore();
     if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
+    this.checkCancelled(workflowID);
     const key = `${workflowID}/${config.name}`;
     if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
     const startedAtEpochMs = Date.now();
@@ -160,7 +179,9 @@ export class FakeDbos implements DbosApi {
     if (workflowID === undefined) throw new Error('DBOS receives only inside a workflow.');
     this.recvs.push({ workflowID, topic, timeoutSeconds });
     const key = `${workflowID}/${topic}`;
+    this.checkCancelled(workflowID);
     if (!this.messages.has(key)) await new Promise<void>((resolve) => this.waiters.set(key, resolve));
+    this.checkCancelled(workflowID);
     const count = this.messages.get(key) ?? 1;
     if (count <= 1) this.messages.delete(key);
     else this.messages.set(key, count - 1);
@@ -196,9 +217,9 @@ export class FakeDbos implements DbosApi {
         await Promise.resolve();
         try {
           await fn(saved.input);
-          saved.status = 'SUCCESS';
+          if (saved.status !== 'CANCELLED') saved.status = 'SUCCESS';
         } catch {
-          saved.status = 'ERROR';
+          if (saved.status !== 'CANCELLED') saved.status = 'ERROR';
         }
       }),
     );

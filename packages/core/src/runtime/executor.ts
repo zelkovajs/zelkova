@@ -3,6 +3,7 @@ import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
+import type { RunStatus } from './migrations.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import type { RuntimeSettings } from './settings.js';
@@ -65,6 +66,14 @@ export interface Executor {
    * method gives no steps.
    */
   steps?(runId: RunId): Promise<EngineStep[]>;
+  /**
+   * Cancels the engine workflow of the run. The workflow stops at its next engine call,
+   * and a later message does not start it again. A queued workflow leaves its queue. A
+   * run that the engine does not have, or that ended, does not change. For DBOS, it is
+   * `DBOS.cancelWorkflow(runId)`. `runs.cancel` calls it after the run record is
+   * `cancelled`.
+   */
+  cancel?(runId: RunId): Promise<void>;
 }
 
 /** One step that the engine saved for a run, in the order of the engine. */
@@ -92,6 +101,12 @@ export interface ExecutorHost {
   settings: RuntimeSettings;
   /** Receives each step retry. The default records nothing. */
   metrics?: Pick<Metrics, 'stepRetried'>;
+  /**
+   * Registers a listener for each committed status change of a run, on every instance.
+   * The wrapper uses it to abort `ctx.signal` after a cancel of the run. Returns the
+   * function that removes the listener. Without it, a step in progress does not stop early.
+   */
+  subscribe?(listener: (id: RunId, status: RunStatus) => void): () => void;
 }
 
 /** Makes the executor. `createRuntime` calls it once, after the run record exists. */

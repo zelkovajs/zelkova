@@ -60,7 +60,8 @@ shows the command.
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each
-of its application roles. A suspended account has no permissions.
+of its application roles. A suspended account has no permissions. The suspension also
+cancels each unfinished run of the account.
 
 If a caller lacks a permission, access management refuses the action with the error
 code `permission_denied`. The error lists the missing permissions. Access management

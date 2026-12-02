@@ -166,6 +166,10 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
           .returning(['caller_account_id', 'workflow'])
           .executeTakeFirst();
         if (row === undefined) return row;
+        // A cancel also cancels the open wait of the run, in the same transaction.
+        if (change.to === 'cancelled') {
+          await tx.updateTable('run_waits').set({ status: 'cancelled' }).where('run_id', '=', change.id).where('status', '=', 'open').execute();
+        }
         // The log entries of the run expire at the time of the run, in the same transaction.
         if (purgeAfter !== null) await logger.expireRun(tx, change.id, purgeAfter.toISOString());
         await sql`select pg_notify(${RUNS_CHANNEL}, ${`${change.id}:${change.to}`})`.execute(tx);

@@ -98,9 +98,27 @@ once. The caller reads the status and the result later.
 | `succeeded` | The `run` method returned. The run holds the result. |
 | `waiting` | The run waits for an answer to a question. |
 | `failed` | A step failed with no retry left, or the run timed out. The run holds the error. |
+| `cancelled` | A person or the instance stopped the run. The run holds the reason. |
 
-The run record also has the status `cancelled`. In this version, no feature puts a run
-in this status. A finished run does not change again.
+A finished run does not change again.
+
+## Cancel a run
+
+The account that started a run can cancel it. An administrator who signed in with a
+session can cancel each run. The instance stops the run at its next step or wait. A
+step in progress sees the abort through `ctx.signal`, so the step can stop early. No
+later step starts.
+
+The run then has the status `cancelled` and a reason. The reason is `user` for the
+starter and `admin` for an administrator, unless the caller gives a different reason.
+If the run waited for an answer, its question closes. A late answer gets `conflict`.
+If the run is already finished, it does not change.
+
+When an administrator suspends an account, the instance cancels each unfinished run of
+that account. The reason of each run is `account-suspended`.
+
+In this version, the web server has no endpoint that cancels a run. A later version
+adds it.
 
 ## Who sees a run
 

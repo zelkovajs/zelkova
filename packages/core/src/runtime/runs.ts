@@ -26,6 +26,10 @@ export const LIST_LIMIT_DEFAULT = 50;
 export const LIST_LIMIT_MAX = 200;
 /** How often `runs.settle` reads the run again, in case it misses a notification. */
 export const SETTLE_POLL_MS = 1_000;
+/** The longest reason of `runs.cancel`, in characters. */
+export const CANCEL_REASON_MAX = 500;
+/** The cancel reason of each unfinished run of an account that identity suspended. */
+export const ACCOUNT_SUSPENDED_REASON = 'account-suspended';
 
 export interface RunServiceOptions {
   store: Pick<SystemStore, 'db' | 'crypto' | 'transaction'>;
@@ -41,6 +45,13 @@ export interface RunServiceOptions {
   send?(runId: RunId, topic: string): Promise<void>;
   /** Reads the steps that the engine saved for a run: `Executor.steps`. Without it, a run has no steps. */
   steps?(runId: RunId): Promise<EngineStep[]>;
+  /**
+   * Cancels the engine workflow of a run: `Executor.cancel`. `runs.cancel` calls it after
+   * the commit of the cancel. Without it, the run stops only at its next status check.
+   */
+  cancel?(runId: RunId): Promise<void>;
+  /** How long a run stays after it ends, in milliseconds. A cancel sets `purge_after` from it. */
+  retentionMs(row: RunRow): number;
   /** Writes the `wait` entry of each answer. The default writes nothing. */
   logger?: Pick<Logger, 'write'>;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -75,8 +86,18 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
 /** The page size of the query behind `runs.list` with `waiting: 'mine'`, before the check of each wait. */
 const WAITING_BATCH = 200;
 
-/** The run service of SPECS.md, section "Router and runs": reads, lists, answers and settles runs. */
-export function createRunService(options: RunServiceOptions): Runs {
+/** The run service, with the cancel of the runs of an account. The runtime keeps that method for itself. */
+export interface RunService extends Runs {
+  /**
+   * Cancels each unfinished run of the account with the reason, as `runs.cancel` does.
+   * The runtime calls it when identity emits `account.suspended`.
+   * @returns the number of runs that this call cancelled.
+   */
+  cancelAccount(accountId: AccountId, reason: string): Promise<number>;
+}
+
+/** The run service of SPECS.md, section "Router and runs": reads, lists, answers, cancels and settles runs. */
+export function createRunService(options: RunServiceOptions): RunService {
   const { store, records, access, clock, subscribe } = options;
   const { db, crypto } = store;
   const out = options.out ?? standardOutput;
@@ -148,6 +169,41 @@ export function createRunService(options: RunServiceOptions): Runs {
   };
 
   const get = async (caller: Caller, id: RunId): Promise<RunView> => render(await visible(caller, id));
+
+  /**
+   * SPECS.md, section "Router and runs", part "4. Behavior" (Cancellation). The guarded
+   * update moves the run to `cancelled` and cancels its open wait in one transaction. If
+   * the status changed first, the update reads the run again and tries again. Then the
+   * engine cancels its workflow.
+   * @returns the row after the cancel, and true if this call cancelled the run.
+   */
+  const cancelRow = async (first: RunRow, reason: string): Promise<{ row: RunRow; cancelled: boolean }> => {
+    let row = first;
+    for (;;) {
+      if (FINISHED_STATUSES.includes(row.status)) return { row, cancelled: false };
+      const changed = await records.transition({
+        id: row.id as RunId,
+        from: row.status,
+        to: 'cancelled',
+        cancelReason: reason,
+        retentionMs: options.retentionMs(row),
+      });
+      const next = await records.read(row.id as RunId);
+      if (next === undefined) return { row, cancelled: false };
+      row = next;
+      if (changed) break;
+    }
+    // The run record is final now. If the engine call fails, the wrapper still stops at
+    // its next status check, and the sweeper fails nothing, because the run is finished.
+    try {
+      await options.cancel?.(row.id as RunId);
+    } catch {
+      writeLine(out, 'runtime', 'warn', 'The engine did not cancel the workflow of a cancelled run. The run stops at its next check.', {
+        runId: row.id,
+      });
+    }
+    return { row, cancelled: true };
+  };
 
   /** The runs with an open wait that the caller may answer, newest first. */
   const waitingFor = async (
@@ -283,6 +339,39 @@ export function createRunService(options: RunServiceOptions): Runs {
       const sight = after === undefined ? undefined : await sightOf(caller, after);
       // The answerer can lose the sight of the run when the wait closes. Then the view holds only what the answer changed.
       return sight !== undefined ? render(sight) : viewOf(records, after ?? row, false);
+    },
+
+    async cancel(caller, id, reason) {
+      if (reason !== undefined && (typeof reason !== 'string' || reason.trim() === '' || reason.length > CANCEL_REASON_MAX)) {
+        throw new ZelkovaError('invalid_input', `The reason must be a text of 1 to ${CANCEL_REASON_MAX} characters.`, { field: 'reason' });
+      }
+      const row = typeof id === 'string' && hasIdPrefix(id, 'run') ? await records.read(id) : undefined;
+      if (row === undefined) throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
+      // The starter, or an administrator in a session with zelkova:runs-all, may cancel.
+      const starter = row.caller_account_id === caller.accountId;
+      if (!starter && !(await isAdministrator(caller))) {
+        // A caller who may answer the wait sees the run, so that caller learns that the cancel needs more.
+        if ((await sightOf(caller, row)) === undefined) throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
+        throw new ZelkovaError('permission_denied', 'Only the starter or an administrator may cancel the run.', { runId: id });
+      }
+      // A finished run does not change, and the caller gets it as it is.
+      const { row: after } = await cancelRow(row, reason ?? (starter ? 'user' : 'admin'));
+      return render({ row: after, wait: await openWait(after), full: true, mayAnswer: false });
+    },
+
+    async cancelAccount(accountId, reason) {
+      const rows = await db
+        .selectFrom('runs')
+        .selectAll()
+        .where('caller_account_id', '=', accountId)
+        .where('status', 'in', ['queued', 'running', 'waiting'])
+        .orderBy('id')
+        .execute();
+      let count = 0;
+      for (const row of rows) {
+        if ((await cancelRow(row, reason)).cancelled) count += 1;
+      }
+      return count;
     },
 
     async settle(caller, id, ms, known) {

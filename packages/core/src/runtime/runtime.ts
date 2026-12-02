@@ -1,5 +1,5 @@
 import { createIdGenerator, hasIdPrefix, standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Clock, IdGenerator, Metrics, OutputLine, RunId, Timer } from '../contracts/index.js';
+import type { AccountId, Clock, IdGenerator, Metrics, OutputLine, RunId, Timer } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { Listener, StoreConnection, SystemStore } from '../store/index.js';
@@ -13,7 +13,7 @@ import { RUNS_CHANNEL, createRunRecords } from './records.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import { createRouter } from './router.js';
-import { createRunService } from './runs.js';
+import { ACCOUNT_SUSPENDED_REASON, createRunService } from './runs.js';
 import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
 import { deleteOldInstancesTask, failEndedRunsTask, recoverInstancesTask, startSweeper } from './sweeper.js';
@@ -73,6 +73,12 @@ export interface RunningRuntime extends RuntimeModule {
   listening(): boolean;
   /** Reads the unfinished runs for the metrics `zelkova.runs` and `zelkova.queue.oldest_seconds`. */
   gauges(): Promise<RunGauges>;
+  /**
+   * Cancels each unfinished run of the account with the reason `account-suspended`. The
+   * application calls it when identity emits `account.suspended`.
+   * @returns the number of runs that this call cancelled.
+   */
+  cancelRunsOf(accountId: AccountId): Promise<number>;
   /** Runs one pass of the sweeper now, for tests. The timer runs a pass every `runtime.sweepInterval`. */
   sweep(): Promise<void>;
   /**
@@ -169,6 +175,11 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       await executor.send(runId, topic);
     },
     steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
+    cancel: async (runId) => {
+      if (executor?.cancel === undefined) return;
+      await executor.cancel(runId);
+    },
+    retentionMs: (run) => workflows.get(run.workflow)?.retentionMs ?? settings.defaultRetentionMs,
   });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.
@@ -194,6 +205,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       store,
       clock,
       settings,
+      subscribe,
       ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     });
   } catch (error) {
@@ -223,6 +235,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     router,
     runs,
     store: runtimeContribution,
+    cancelRunsOf: (accountId) => runs.cancelAccount(accountId, ACCOUNT_SUSPENDED_REASON),
     records,
     listening: () => listener !== null,
     gauges: () => readRunGauges(store, clock),

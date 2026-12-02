@@ -52,6 +52,11 @@ export interface DbosApi {
   recv(topic: string, timeoutSeconds: number): Promise<unknown>;
   /** Sends a message to the workflow from outside it. Throws if the workflow does not exist. */
   send(workflowID: string, message: null, topic: string): Promise<void>;
+  /**
+   * Sets the workflow `CANCELLED`, unless it ended. The workflow stops at its next DBOS
+   * call, and a `DBOS.recv` in progress ends. An ID with no workflow changes nothing.
+   */
+  cancelWorkflow(workflowID: string): Promise<void>;
   migrate(systemDatabaseUrl: string): Promise<void>;
   /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
   deleteWorkflows(workflowIDs: string[]): Promise<void>;
@@ -93,6 +98,9 @@ export async function loadDbos(): Promise<DbosApi> {
     sleep: (ms) => DBOS.sleep(ms),
     recv: (topic, timeoutSeconds) => DBOS.recv(topic, timeoutSeconds),
     send: (workflowID, message, topic) => DBOS.send(workflowID, message, topic),
+    cancelWorkflow: async (workflowID) => {
+      await DBOS.cancelWorkflow(workflowID);
+    },
     migrate: (url) => DBOS.migrate(url),
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
@@ -199,6 +207,8 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       running: () => limiter.running(),
       // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.
       send: (runId, topic) => dbos.send(runId, null, topic),
+      // The run ID is the DBOS workflow ID. The wrapper reads the run record first at each start, so a late recovery ends at once.
+      cancel: (runId) => dbos.cancelWorkflow(runId),
       async steps(runId) {
         const steps = (await dbos.listWorkflowSteps(runId)) ?? [];
         return steps.map((step) => ({
