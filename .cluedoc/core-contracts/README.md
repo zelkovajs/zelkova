@@ -139,7 +139,7 @@ A console reads the body of each `/v1` route. A custom console cannot import the
 | GET /v1/runs/{id}/logs, GET /v1/admin/logs | `LogPage` |
 | GET /v1/runs/{id}/steps | `StepList`: the steps of a run, each a `StepView` |
 | GET /v1/admin/accounts | `AdminAccountPage`: each item is an `AdminAccount`, an `Account` with `unknownRoles` |
-| POST /v1/admin/accounts | `Invitation`: the `AdminAccount` and its invitation URL |
+| POST /v1/admin/accounts | `InvitedAccount`: the `AdminAccount` and its invitation URL |
 | POST /v1/admin/accounts/{id}/invitation | `ReissuedInvitation`: the new invitation URL |
 | GET /v1/admin/roles | `RoleList`: each role is a `RoleView` with its permissions and its holders |
 

@@ -8,7 +8,7 @@ import type {
   AdminAccountPage,
   ConsoleLink,
   Explanation,
-  Invitation,
+  InvitedAccount,
   LogPage,
   Me,
   ReissuedInvitation,
@@ -67,7 +67,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();
     expectTypeOf<ApiResponses['GET /admin/logs']>().toEqualTypeOf<LogPage>();
     expectTypeOf<ApiResponses['GET /admin/accounts']>().toEqualTypeOf<AdminAccountPage>();
-    expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<Invitation>();
+    expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
   });

@@ -135,7 +135,7 @@ export interface AdminAccountPage {
  * The body of `POST /v1/admin/accounts`: the invited account and its invitation URL.
  * Only this response holds the URL. No later response holds it again.
  */
-export interface Invitation {
+export interface InvitedAccount {
   account: AdminAccount;
   inviteUrl: string;
 }

@@ -12,7 +12,7 @@ import type {
   Caller,
   Clock,
   HttpRequestRecord,
-  Invitation,
+  InvitedAccount,
   LogPage,
   ReissuedInvitation,
   RoleList,
@@ -962,7 +962,7 @@ describe('the account administration endpoints', () => {
       body: { email, displayName: `Person ${next}`, ...body },
     });
     expect(response.statusCode).toBe(201);
-    return response.json<Invitation>();
+    return response.json<InvitedAccount>();
   }
 
   /** The account as `GET /v1/admin/accounts` gives it to Alice. */

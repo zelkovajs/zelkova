@@ -10,7 +10,7 @@ import type {
   Caller,
   Clock,
   InternalRequest,
-  Invitation,
+  InvitedAccount,
   LogKind,
   LogPage,
   Me,
@@ -75,7 +75,7 @@ export interface ApiResponses {
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
   'GET /admin/accounts': AdminAccountPage;
-  'POST /admin/accounts': Invitation;
+  'POST /admin/accounts': InvitedAccount;
   'POST /admin/accounts/:id/suspend': null;
   'POST /admin/accounts/:id/reactivate': null;
   'POST /admin/accounts/:id/invitation': ReissuedInvitation;
@@ -356,13 +356,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('GET /admin/accounts', async ({ request, caller }) => {
     requireSession(caller);
     const query = parse(listAccountsQuery, request.query, 'query');
-    const page = await identity.admin.listAccounts(caller, {
-      ...(query.status !== undefined ? { status: query.status } : {}),
-      ...(query.kind !== undefined ? { kind: query.kind } : {}),
-      ...(query.role !== undefined ? { role: query.role } : {}),
-      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
-      ...(query.limit !== undefined ? { limit: query.limit } : {}),
-    });
+    const page = await identity.admin.listAccounts(caller, query);
     return { items: page.items.map(adminAccount), ...(page.next !== undefined ? { next: page.next } : {}) };
   });
 
