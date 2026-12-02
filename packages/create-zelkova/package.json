@@ -1,6 +1,6 @@
 {
   "name": "create-zelkova",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Starts a new Zelkova project with one command: npm create zelkova@latest <dir>.",
   "license": "Apache-2.0",
   "repository": {

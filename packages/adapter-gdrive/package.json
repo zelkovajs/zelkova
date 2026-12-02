@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-gdrive",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The Google Drive storage adapter of Zelkova: files in a shared drive, through a service account.",
   "license": "Apache-2.0",
   "repository": {
