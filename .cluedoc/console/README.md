@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail, Logs"]
+        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail, People, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,13 +45,13 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the Logs page and the logs of a run. The inbox, the answer forms, the cancel action, the steps of a run, the account page and the other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the People page, the Logs page and the logs of a run. The inbox, the answer forms, the cancel action, the steps of a run, the account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
-- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, and keeps the session.
+- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, keeps the session, and owns the account administration of the People page.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
 
@@ -68,6 +68,7 @@ This paper describes the pages of the first milestone, the Logs page and the log
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, result or error, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/logs` |
+| `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
@@ -84,6 +85,28 @@ The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:lo
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets "Not found or not yours." from the run itself.
 
 The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
+
+### The People page
+
+The header shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes before Logs. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
+
+```
+ People
+ +-- Invite a person: Email  Name  System role  [Invite]
+ +-- Accounts
+     Name / email | Status | System role | Application roles         | Actions
+     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]
+                  |        |             | [Choose a role v] [Assign] | [New invitation] [Suspend]
+```
+
+- The list shows only people, page by page. Service accounts arrive in milestone 4.
+- An invitation and a new invitation return a URL. A dialog shows the URL once, with a copy button and a warning. The page keeps the URL only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the URL is not on the page.
+- A new invitation is also the password reset of version 0.
+- The role list comes from `GET /v1/admin/roles`. A role that the roles file no longer defines shows as unknown, from `unknownRoles`. Each role has a remove button.
+- A suspension opens a confirmation dialog that names the account and asks for the reason. A suspended account has a Reactivate button.
+- A failed action shows the message of the error above the page, for example the missing permission of a `403`.
+
+The console imports the account and role types from the core contracts with `import type`. A type-only import adds no code to the bundle. The permission name `zelkova:accounts` is a copy, and the contract test checks it against identity.
 
 ### Links of the application in the header
 
@@ -181,13 +204,15 @@ flowchart LR
     ui --> css["One stylesheet from Tailwind CSS"]
 ```
 
-The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox and native select. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
+The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox, native select and dialog. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
 
 The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
 
 A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
+
+The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
@@ -231,7 +256,7 @@ The Vite config of the example also sets a dev server. Its proxy sends `/v1` and
 
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs.
 
 ## Conclusion
 

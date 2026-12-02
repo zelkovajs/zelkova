@@ -55,7 +55,7 @@ For a model permission without a role, access management gives only a warning.
 
 `zelkova accounts create-owner --role <name>` gives the first owner its application
 roles. [The first run](../getting-started/first-run.md) shows the command. After that,
-an administrator assigns the roles through the API. The next section states the
+an administrator assigns the roles through the API or the console. The next sections state the
 requests.
 
 ## Administer accounts
@@ -84,6 +84,42 @@ it, so give the URL to the person at once. If the URL is lost, issue a new invit
 A deploy can remove a role from the roles file. An account then keeps the role, but
 access management ignores it. `GET /v1/admin/accounts` lists such a role in
 `unknownRoles`. Remove it with the `DELETE` request.
+
+## Invite a person in the console
+
+The People page of the console at `/admin/people` sends the requests above for you.
+You need the permission `zelkova:accounts`. To assign a role, you also need
+`zelkova:roles`. An owner and an administrator hold both.
+
+To invite a person, do these steps:
+
+1. Open **People** in the header of the console.
+2. Under **Invite a person**, type the email and the name of the person.
+3. Select the system role. Keep `member` for a person who only runs workflows.
+4. Click **Invite**.
+5. In the dialog, click **Copy**, and give the URL to the person.
+6. Click **Close**.
+
+The dialog shows the invitation URL only once. After you close the dialog, you cannot
+see the URL again. The person opens the URL, chooses a password and signs in.
+
+If the URL is lost, click **New invitation** in the row of the person. The old URL then
+stops. A person who forgets the password gets a new invitation in the same way.
+
+To assign an application role, do these steps:
+
+1. Find the row of the person in the list.
+2. In the column **Application roles**, select a role from the roles file.
+3. Click **Assign**.
+
+The role applies from the next request of the person. To remove a role, click **×**
+next to its name. A role that the roles file no longer defines shows as `unknown`.
+Access management ignores such a role. Remove it with **×**.
+
+To suspend an account, click **Suspend** in its row. The console asks you to confirm,
+and it names the account. Type the reason, and click the button that names the person.
+The person cannot sign in, and Zelkova cancels the unfinished runs of the person. To undo the
+suspension, click **Reactivate**.
 
 ## Effective permissions
 

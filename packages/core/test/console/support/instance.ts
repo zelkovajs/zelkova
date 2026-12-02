@@ -146,6 +146,8 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     secrets: store.secrets,
     out: () => {},
   });
+  // The admin methods of identity, for the People page, check each permission through access management.
+  identity.attachAccess(access);
   const test = testExecutor();
   const runtime: RunningRuntime = await createRuntime({
     store,

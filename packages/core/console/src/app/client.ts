@@ -108,3 +108,24 @@ export function runLogsPath(id: string, limit: number, cursor?: string): string 
   if (cursor !== undefined) query.set('cursor', cursor);
   return `${runPath(id)}/logs?${query.toString()}`;
 }
+
+/**
+ * The path of `GET /v1/admin/accounts` with the page size and the cursor. The People
+ * page lists only people. Service accounts come in a later milestone.
+ */
+export function accountsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ kind: 'person', limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/accounts?${query.toString()}`;
+}
+
+/** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation'): string {
+  const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `PUT` and `DELETE /v1/admin/accounts/<id>/roles/<role>`. */
+export function accountRolePath(id: string, role: string): string {
+  return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
+}

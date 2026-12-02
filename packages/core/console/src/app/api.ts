@@ -75,6 +75,9 @@ export type LogKind = (typeof LOG_KINDS)[number];
 /** The permission that shows the Logs page. */
 export const LOGS_PERMISSION = 'zelkova:logs';
 
+/** The permission that shows the People page. */
+export const ACCOUNTS_PERMISSION = 'zelkova:accounts';
+
 /** One entry of `GET /v1/admin/logs` and of `GET /v1/runs/<id>/logs`. SPECS.md, section "Core contracts", part "Log entries". */
 export interface LogView {
   id: string;
