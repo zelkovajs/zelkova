@@ -84,8 +84,8 @@ A read tool cannot set `repeatSafe: false`. Startup stops if it does.
 Before a `repeatSafe: false` tool runs, Zelkova records the call for the run and the
 step. The record commits before the handler starts. Then these rules apply:
 
-- The step does not retry, whatever its error. The run fails with the error of the
-  step.
+- The step does not retry, whatever its error. The run fails with `non_retryable`
+  and the name of the step. The message of the step's error stays on the run.
 - If the instance stops during the step, the step runs again on recovery. Zelkova
   finds the record, and does not call the tool again. The run fails with
   `non_retryable` and the name of the step.

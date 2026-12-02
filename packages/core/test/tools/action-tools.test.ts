@@ -256,8 +256,9 @@ describe('a tool with repeatSafe: false', () => {
     const h = await start();
     crm.failure = { error: unavailable(), times: 1 };
     const run = await runScript(h, (ctx) => ctx.step('send', () => ctx.tools.call('probe_note', { note: 'Hello' })));
-    // source_unavailable retries by default. After an unsafe call, the step does not retry.
-    expect(run).toMatchObject({ status: 'failed', error_code: 'source_unavailable', error_step: 'send' });
+    // source_unavailable retries by default. After an unsafe call, the step does not retry,
+    // and the run fails with non_retryable (SPECS.md, "Router and runs", "Errors and edge cases").
+    expect(run).toMatchObject({ status: 'failed', error_code: 'non_retryable', error_step: 'send' });
     expect(probe.calls).toHaveLength(1);
     expect(crm.calls).toHaveLength(1);
   });

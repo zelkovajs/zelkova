@@ -363,6 +363,13 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         const rule = ERROR_RULES[failure.code].retry;
         const retryable = rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step');
         // A step that started a `repeatSafe: false` tool never retries, whatever its error.
+        if (failure.unsafe === true && failure.code !== 'non_retryable') {
+          // SPECS.md, "Router and runs", "Errors and edge cases": the run fails with
+          // `non_retryable`. `details.cause` keeps the code of the step's own error.
+          const error = new ZelkovaError('non_retryable', message, { ...failure.details, step: name, cause: failure.code });
+          errorSteps.set(error, name);
+          throw error;
+        }
         if (!retryable || n >= attempts || failure.unsafe === true) {
           const error = new ZelkovaError(failure.code, message, failure.details);
           errorSteps.set(error, name);
