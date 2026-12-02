@@ -11,7 +11,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../src/contracts/index.js';
-import { LOCAL_HOSTS } from '../src/server/settings.js';
+import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
 // The test of issue #174 on a real PostgreSQL server with the real DBOS. Instance A starts
 // a run and stops during a step. Instance B, with a different ID, finishes the run.
@@ -24,9 +24,7 @@ import { LOCAL_HOSTS } from '../src/server/settings.js';
 //   ZELKOVA_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres \
 //     pnpm vitest run packages/core/test/sweeper-postgres.test.ts
 
-const SERVER_URL = process.env['ZELKOVA_TEST_POSTGRES_URL'];
 const INSTANCE_SCRIPT = fileURLToPath(new URL('./support/postgres-instance.mjs', import.meta.url));
-const BUILD = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
 const children: ChildProcess[] = [];
 let admin: pg.Client;
@@ -52,29 +50,11 @@ function instance(mode: 'migrate' | 'start', env: Record<string, string>, lines:
   return child;
 }
 
-/** Parses one line of standard output. DBOS also writes plain-text lines there, so a line that is not JSON gives `undefined`. */
-function parseLine(line: string): { runId?: string } | undefined {
-  try {
-    return JSON.parse(line) as { runId?: string };
-  } catch {
-    return undefined;
-  }
-}
-
-function exited(child: ChildProcess): Promise<number | null> {
-  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
-  return new Promise((resolve) => child.once('exit', (code) => resolve(code)));
-}
-
 describe.skipIf(SERVER_URL === undefined)('recovery on a real PostgreSQL server', () => {
   const masterKey = randomBytes(32).toString('base64');
 
   beforeAll(async () => {
-    const server = new URL(SERVER_URL!);
-    if (!LOCAL_HOSTS.has(server.hostname)) {
-      throw new Error(`ZELKOVA_TEST_POSTGRES_URL must name a server on this computer, not ${server.hostname}.`);
-    }
-    if (!existsSync(BUILD)) throw new Error('The build of @zelkovajs/core is missing. Run `pnpm build` first.');
+    checkServer();
     database = `zelkova_test_${randomBytes(6).toString('hex')}`;
     admin = new pg.Client({ connectionString: SERVER_URL });
     await admin.connect();
@@ -116,7 +96,7 @@ describe.skipIf(SERVER_URL === undefined)('recovery on a real PostgreSQL server'
       const a = instance('start', { ...base, ZELKOVA_INSTANCE_ID: 'instance-a', BLOCK_STEP_B: '1', RUN_ACCOUNT: alice }, linesA);
       const calls = async (): Promise<string[]> => (existsSync(callsFile) ? (await readFile(callsFile, 'utf8')).trim().split('\n') : []);
       await expect.poll(calls, { timeout: 60_000, interval: 200 }).toEqual(['a instance-a', 'b instance-a']);
-      const runId = linesA.map(parseLine).find((line) => line?.runId !== undefined)?.runId;
+      const runId = linesA.map((line) => parseLine<{ runId: string }>(line)).find((line) => line?.runId !== undefined)?.runId;
       expect(runId).toBeDefined();
 
       // SIGTERM stops instance A during step `b`. After runtime.shutdownGrace, A sets stopped_at.

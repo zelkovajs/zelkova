@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 import type { RunView } from '../src/contracts/index.js';
-import { LOCAL_HOSTS } from '../src/server/settings.js';
+import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
 // The test of issue #275 on a real PostgreSQL server with the real DBOS. A run waits in
 // `ctx.waitForInput`, and `runs.answer` wakes it with `DBOS.send`. A second case runs
@@ -26,9 +25,7 @@ import { LOCAL_HOSTS } from '../src/server/settings.js';
 //   ZELKOVA_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres \
 //     pnpm vitest run packages/core/test/waits-postgres.test.ts
 
-const SERVER_URL = process.env['ZELKOVA_TEST_POSTGRES_URL'];
 const INSTANCE_SCRIPT = fileURLToPath(new URL('./support/postgres-wait-instance.mjs', import.meta.url));
-const BUILD = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
 const children: ChildProcess[] = [];
 let admin: pg.Client;
@@ -42,21 +39,6 @@ interface Line {
   runId?: string;
   view?: RunView;
   error?: { code?: string; message: string };
-}
-
-/** Parses one line of standard output. A line that is not a JSON object gives `undefined`. */
-function parseLine(line: string): Line | undefined {
-  try {
-    const value = JSON.parse(line) as unknown;
-    return typeof value === 'object' && value !== null ? (value as Line) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function exited(child: ChildProcess): Promise<number | null> {
-  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
-  return new Promise((resolve) => child.once('exit', (code) => resolve(code)));
 }
 
 /** A started instance. `send` writes one command to its standard input, and resolves with the reply. */
@@ -100,7 +82,7 @@ function start(env: Record<string, string>): Promise<Instance> {
     child.stdout!.on('data', (chunk: Buffer) => {
       const parts = (rest + chunk.toString('utf8')).split('\n');
       rest = parts.pop() ?? '';
-      for (const line of parts.map(parseLine)) {
+      for (const line of parts.map((part) => parseLine<Line>(part))) {
         if (line?.ready === true) resolve(instance);
         if (typeof line?.reply === 'number') {
           waiters.get(line.reply)?.(line);
@@ -116,11 +98,7 @@ describe.skipIf(SERVER_URL === undefined)('waits on a real PostgreSQL server', (
   const masterKey = randomBytes(32).toString('base64');
 
   beforeAll(async () => {
-    const server = new URL(SERVER_URL!);
-    if (!LOCAL_HOSTS.has(server.hostname)) {
-      throw new Error(`ZELKOVA_TEST_POSTGRES_URL must name a server on this computer, not ${server.hostname}.`);
-    }
-    if (!existsSync(BUILD)) throw new Error('The build of @zelkovajs/core is missing. Run `pnpm build` first.');
+    checkServer();
     admin = new pg.Client({ connectionString: SERVER_URL });
     await admin.connect();
     dir = await mkdtemp(join(tmpdir(), 'zelkova-pg-'));
