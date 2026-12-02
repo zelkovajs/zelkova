@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
+import { problemsOf as problemsOfError } from '../../src/errors.js';
 import type { RunId } from '../../src/contracts/index.js';
 
 import { ALICE, FakeRoles, rejection, sessionCaller, startAccess } from '../access/support/fakes.js';
@@ -106,8 +107,7 @@ function problemsOf(fn: () => unknown): string[] {
   try {
     fn();
   } catch (error) {
-    if (error instanceof ZelkovaError && error.code === 'invalid_input') return error.details?.problems as string[];
-    throw error;
+    return problemsOfError(error);
   }
   throw new Error('No problem was found.');
 }

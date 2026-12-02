@@ -176,6 +176,8 @@ describe('fakeFileContext', () => {
     // #endregion fake-file-context
     modules.push(t);
     expect(await files.list('monthly/')).toEqual(['monthly/2026-10.md']);
+    await expect(files.read('monthly/../secrets.txt')).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(files.list('../')).rejects.toMatchObject({ code: 'invalid_input' });
   });
 
   it('gives a tool the files that the test wrote', async () => {

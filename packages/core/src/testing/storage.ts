@@ -6,6 +6,8 @@ import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import type { AdapterCallContext, FileAdapter, FileInfo } from '../data/index.js';
 
+import { ABORT_LIMIT_MS } from './database.js';
+
 /** A call of the adapter under test. */
 export type StorageCall = (adapter: FileAdapter, ctx: AdapterCallContext) => Promise<unknown>;
 
@@ -26,8 +28,6 @@ export interface StorageConformanceOptions {
   errors?: ReadonlyArray<{ name: string; call: StorageCall; code: ErrorCode }>;
 }
 
-/** The longest time from an abort to the end of a call. */
-const ABORT_LIMIT_MS = 2_000;
 
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const decode = (value: Uint8Array): string => new TextDecoder().decode(value);

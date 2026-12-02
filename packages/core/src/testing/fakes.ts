@@ -1,6 +1,6 @@
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode, Permission } from '../contracts/index.js';
-import { DataContext, Operation, checkPath, configureAdapter, contextOf, fileContext, operationsOf } from '../data/index.js';
+import { DataContext, Operation, checkPath, checkPrefix, configureAdapter, contextOf, fileContext, operationsOf } from '../data/index.js';
 import type { ConfiguredAdapter, ContextClass, OperationContext } from '../data/index.js';
 
 import { MemoryStorageAdapter } from './memory-storage.js';
@@ -114,8 +114,9 @@ export function fakeFileContextOf(value: unknown): ((name: string) => BoundFakeF
  * An in-memory file context. The testing module gives it the key of the `contexts`
  * option as its name. It is a real `fileContext` with one route, `''`, to an in-memory
  * storage adapter named `fake-files-<name>`. So the path checks, the permissions and
- * the effects apply as in production. The default permissions are `<name>:read` and
- * `<name>:write`.
+ * the effects apply as in production. The test helpers `read`, `write` and `list` do
+ * the path checks too, but no permission check. The default permissions are
+ * `<name>:read` and `<name>:write`.
  */
 export function fakeFileContext(options: { permissions?: { read: Permission; write: Permission } } = {}): FakeFileContext {
   const files: MemoryFiles = new Map();
@@ -128,6 +129,7 @@ export function fakeFileContext(options: { permissions?: { read: Permission; wri
   Object.defineProperties(fake, {
     read: {
       value: async (path: string): Promise<string | null> => {
+        checkPath(path);
         const file = await local.get(path, ctx);
         return file === null ? null : new TextDecoder().decode(file.body);
       },
@@ -139,7 +141,10 @@ export function fakeFileContext(options: { permissions?: { read: Permission; wri
       },
     },
     list: {
-      value: async (prefix: string): Promise<string[]> => [...files.keys()].filter((path) => path.startsWith(prefix)).sort(),
+      value: async (prefix: string): Promise<string[]> => {
+        checkPrefix(prefix);
+        return [...files.keys()].filter((path) => path.startsWith(prefix)).sort();
+      },
     },
   });
   FAKE_FILES.set(fake, (name) => {
