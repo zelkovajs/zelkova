@@ -206,7 +206,29 @@ sequenceDiagram
 - **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
 - **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
 - **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
-- **Not yet.** The reason `upgrade` arrives with the workflow versions issue. The cancel of the scheduled runs of a suspended service account arrives in milestone 4.
+- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4. Sweeper task 4, which cancels old runs while old and new instances run side by side, arrives in milestone 6.
+
+### Upgrades
+
+Each run keeps the `workflow@version` that admitted it, and each instance listens only to the queues of its own versions. `zelkova migrate` reads the application, and `readRuntimeUpgrade` returns each workflow with its version. Only the checks of the configuration and of the workflows run there. The upgrade hook of the runtime then cancels each unfinished run whose `workflow@version` is not in the new code, with the reason `upgrade`.
+
+```mermaid
+sequenceDiagram
+    participant M as zelkova migrate
+    participant H as Runtime upgrade hook
+    participant PG as runs, run_waits
+    participant D as DBOS (client)
+    M->>M: read the application, readRuntimeUpgrade: the workflows and versions
+    M->>H: after the migrations (moduleContributions with upgrade)
+    H->>H: idempotency secret, DBOS migrate
+    H->>PG: each unfinished run of an old version: guarded change to cancelled, open wait to cancelled
+    H->>D: cancelWorkflowsAt(the cancelled run IDs)
+```
+
+- **Same change as a cancel.** `cancelOutdatedRuns` in `packages/core/src/runtime/upgrade.ts` uses `records.transition`, so the open wait closes in the same transaction. A late answer gets `conflict`.
+- **No launched DBOS.** The hook cancels the DBOS workflows through a `DBOSClient`. If that call fails, each run stops at its next status check, because its record is final.
+- **Other executors.** A custom executor or no database URL gives no engine at migrate time. The hook then changes only the records.
+- **No application.** If the project has no application, the command prints a line and cancels no run.
 
 ### The engine and the tests
 

@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, checkApplication, exitCodeOf, loadConfig, readApplicationModule } from '@zelkovajs/core';
-import type { ZelkovaModuleOptions } from '@zelkovajs/core';
+import { StartupError, checkApplication, exitCodeOf, loadConfig, readApplicationModule, readRuntimeUpgrade } from '@zelkovajs/core';
+import type { RuntimeUpgrade, ZelkovaModuleOptions } from '@zelkovajs/core';
 
 import { USAGE } from './commands.js';
 import { describeConfig } from './config.js';
@@ -148,8 +148,14 @@ async function configCommand(args: readonly string[], context: CliContext): Prom
   return 0;
 }
 
+/**
+ * `zelkova migrate`: applies the migrations, and runs the upgrade hooks. The command
+ * reads the application module as `readApplication` states. The upgrade hook of the
+ * runtime then cancels each unfinished run of a workflow version that the new code does
+ * not have. If the project has no application, the command cancels no run.
+ */
 async function migrateCommand(args: readonly string[], context: CliContext): Promise<number> {
-  const { values } = parse(args, { status: { type: 'boolean' } });
+  const { values } = parse(args, { status: { type: 'boolean' }, entry: { type: 'string' } });
   const { config, access } = await bootstrap(context);
   if (values.status === true) {
     const status = await readMigrationStatus(config, access);
@@ -159,10 +165,28 @@ async function migrateCommand(args: readonly string[], context: CliContext): Pro
     for (const id of status.pending) context.print(`  ${id}`);
     return 0;
   }
-  const { applied } = await applyMigrations(context, config, access);
+  const upgrade = hasApplication(context, values.entry) ? (await readUpgrade(context, values.entry)) : undefined;
+  const { applied } = await applyMigrations(context, config, access, upgrade);
   context.print(applied.length === 0 ? 'The database has no pending migrations.' : `Applied ${applied.length} migration(s):`);
   for (const id of applied) context.print(`  ${id}`);
+  if (upgrade === undefined) {
+    context.print('The project has no application, so the command cancelled no run of an old workflow version.');
+  }
   return 0;
+}
+
+/** True if `readApplication` finds an application: `--entry`, the built entry file, or `src/main.ts`. */
+function hasApplication(context: CliContext, given: string | undefined): boolean {
+  return given !== undefined || existsSync(entryPath(context, given)) || existsSync(resolve(context.cwd, 'src', 'main.ts'));
+}
+
+/**
+ * Reads the workflows of the application for the upgrade hook, as `readRuntimeUpgrade` states.
+ * @throws {StartupError} with the exit code 2 for a problem of a workflow.
+ */
+async function readUpgrade(context: CliContext, given: string | undefined): Promise<RuntimeUpgrade> {
+  const appModule = await readApplication(context, given);
+  return readRuntimeUpgrade(appModule, { cwd: context.cwd, env: context.env, ...(context.out !== undefined ? { out: context.out } : {}) });
 }
 
 async function accounts(args: readonly string[], context: CliContext): Promise<number> {

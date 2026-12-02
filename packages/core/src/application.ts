@@ -15,8 +15,8 @@ import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
-import { createRuntime, dbosExecutor, defineWorkflows, runHooks, runStarters } from './runtime/index.js';
-import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
+import { createRuntime, dbosExecutor, defineWorkflows, resolveRuntimeSettings, runHooks, runStarters } from './runtime/index.js';
+import type { ExecutorFactory, RuntimeUpgrade, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
@@ -204,6 +204,37 @@ export async function checkApplication(moduleOptions: ZelkovaModuleOptions, opti
       tools: registries.tools.names().size,
       models: Object.keys(registries.models).length,
     },
+  };
+}
+
+/** The options of `readRuntimeUpgrade`. */
+export interface RuntimeUpgradeOptions {
+  /** The project root. The default is the current directory. */
+  cwd?: string;
+  /** The default is `process.env`. */
+  env?: Environment;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+/**
+ * Reads what the upgrade hook of the runtime needs from the new code: each workflow
+ * with its version, and `runtime.defaultRetention`. `zelkova migrate` gives the value
+ * to `moduleContributions`. Only the checks of the configuration and of the workflows
+ * run, so a problem of a role or a tool does not stop the migrations.
+ * @throws {StartupError} with the exit code 2 for a problem of the configuration or of a workflow.
+ */
+export async function readRuntimeUpgrade(moduleOptions: ZelkovaModuleOptions, options: RuntimeUpgradeOptions = {}): Promise<RuntimeUpgrade> {
+  const config = await loadConfig({ cwd: options.cwd ?? process.cwd(), env: options.env ?? process.env });
+  let workflows: WorkflowRegistry;
+  try {
+    workflows = defineWorkflows(moduleOptions.workflows ?? [], { out: options.out ?? standardOutput });
+  } catch (error) {
+    throw new StartupError(2, problemsOf(error), { cause: error });
+  }
+  return {
+    workflows: workflows.all().map(({ name, version, retentionMs }) => ({ name, version, retentionMs })),
+    defaultRetentionMs: resolveRuntimeSettings(config.values.runtime).defaultRetentionMs,
   };
 }
 

@@ -141,6 +141,37 @@ To cancel a run, send `POST /v1/runs/<id>/cancel` with the body `{}` or
 `{ "reason" }`. The reason holds 1 to 500 characters. The server returns the run.
 A caller who may answer the wait, but did not start the run, gets `403`.
 
+## Change a workflow
+
+Each run keeps the `version` of the workflow that it started with. An instance runs
+only the versions that its own code has.
+
+Increase `version` when a change can break a run that already started. These changes
+need a new version:
+
+- a step that you add, remove, rename or move;
+- a wait that you add, remove, rename or move;
+- a change to the answer schema of a wait.
+
+A change inside the body of a step does not need a new version. A finished step does
+not run again, so the saved result stays valid.
+
+The example workflow above has `version: 1`. If you add a step before `load-sales`,
+change it to `version: 2`.
+
+When you deploy the new code, `zelkova migrate` reads the workflows of the
+application. Then it cancels each unfinished run of a workflow version that the new
+code does not have. It also cancels each unfinished run of a workflow that the new code
+does not have. Each run gets the status `cancelled` and the reason `upgrade`.
+
+- A run that waited for an answer loses its question. A late answer gets `conflict`.
+- A run of a version that the new code still has continues after the deploy.
+- A new run gets the version of the instance that accepts it.
+
+If the command finds no application, it cancels no run. Give the built entry file with
+`--entry`, or run the command in the project directory. If you need the result of a
+cancelled run, start the workflow again after the deploy.
+
 ## Who sees a run
 
 Only the account that started a run can see it. An administrator who signed in with a

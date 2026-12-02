@@ -1,5 +1,5 @@
 import { loadConfig, migrateApplication, migrationStatus, moduleContributions, storeAccess } from '@zelkovajs/core';
-import type { Configuration, MigrationStatus, StoreAccess } from '@zelkovajs/core';
+import type { Configuration, RuntimeUpgrade, MigrationStatus, StoreAccess } from '@zelkovajs/core';
 import { createIdentity } from '@zelkovajs/core/internal';
 import type { Account, AccountsTable, CreateOwnerInput } from '@zelkovajs/core/internal';
 import type { Kysely } from 'kysely';
@@ -18,11 +18,21 @@ export async function bootstrap(context: CliContext): Promise<{ config: Configur
   return { config, access: storeAccess(config, context.env, overrideOf(context)) };
 }
 
-export async function applyMigrations(context: CliContext, config: Configuration, access: StoreAccess): Promise<ApplyResult> {
+/**
+ * Applies the migrations and runs the upgrade hooks. With `upgrade`, the hook of the
+ * runtime cancels each unfinished run of a workflow version that the new code does not have.
+ */
+export async function applyMigrations(
+  context: CliContext,
+  config: Configuration,
+  access: StoreAccess,
+  upgrade?: RuntimeUpgrade,
+): Promise<ApplyResult> {
+  const out = context.out ?? silent;
   return migrateApplication({
     config,
     access,
-    contributions: moduleContributions({ databaseUrl: access.databaseUrl }),
+    contributions: moduleContributions({ databaseUrl: access.databaseUrl, ...(upgrade !== undefined ? { upgrade, out } : {}) }),
     env: context.env,
     out: context.out ?? silent,
   });

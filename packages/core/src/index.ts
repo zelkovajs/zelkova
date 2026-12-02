@@ -13,19 +13,21 @@ export type { AppSettingsInput, ZelkovaConfig, ZelkovaConfigInput } from './conf
 export { Container, METADATA_SETTINGS } from './container.js';
 export { EXIT_CODES, ShutdownError, StartupError, exitCodeOf } from './errors.js';
 export type { ExitCode } from './errors.js';
-export { Zelkova, checkApplication } from './application.js';
+export { Zelkova, checkApplication, readRuntimeUpgrade } from './application.js';
 export type {
   CheckOptions,
   CheckResult,
   CreateOptions,
   ExecutorDeps,
   RunningModules,
+  RuntimeUpgradeOptions,
   StartedApplication,
   ZelkovaApplication,
 } from './application.js';
 export { readApplicationModule } from './inspect.js';
 export { METRIC_NAMES, TELEMETRY_SETTING_DEFAULTS, metricsUrl } from './telemetry.js';
 export type { TelemetrySettingsInput } from './telemetry.js';
+export type { RuntimeUpgrade, UpgradeWorkflow } from './runtime/index.js';
 export { migrateApplication, migrationStatus, moduleContributions, rewrapApplication, storeAccess } from './bootstrap.js';
 export type {
   ContributionOptions,
