@@ -143,6 +143,67 @@ The adapter obeys these rules:
 - A `list` shows a symbolic link to a file in the mount. It does not enter a
   symbolic link to a folder.
 
+## The Google Drive adapter
+
+`GoogleDriveAdapter` from `@zelkovajs/adapter-gdrive` keeps files in a Google shared
+drive. It signs in as a Google Cloud service account. Install the package first:
+
+```sh
+npm install @zelkovajs/adapter-gdrive
+```
+
+| Config | What it does |
+| --- | --- |
+| `sharedDrive` | The name or the ID of the shared drive. The service account must be a member of it |
+| `rootFolder` | Optional. The folder in the shared drive that holds the files, for example `zelkova/reports`. The default is the top of the shared drive |
+| `credentials` | The name of the stored secret `connection.<credentials>`. The secret holds the JSON key of the service account |
+
+This application module puts the shared drive "Reports" in its adapters as `drive`:
+
+<<< ../../../packages/adapter-gdrive/test/adapter.test.ts#gdrive-adapter
+
+### Make the service account
+
+Do these steps once for each shared drive.
+
+1. In the Google Cloud console, select a project or create one.
+2. Enable the Google Drive API for the project.
+3. Open "IAM & Admin", then "Service accounts". Create a service account. Give it no
+   project role.
+4. Open the service account, then "Keys". Add a key of the type JSON. The browser
+   downloads the key file.
+5. In Google Drive, open the shared drive, then "Manage members".
+6. Add the email address of the service account, `client_email` in the key file.
+   Give it the role "Content manager".
+7. Store the content of the key file as the secret of the connection, for example
+   `connection.gdrive`. [Secrets and connections](./secrets-and-connections.md)
+   states how.
+8. Delete the key file from your computer.
+
+If your organization forbids keys for service accounts, an administrator must allow
+them for this project. The adapter cannot sign in without a key.
+
+### Rules of the adapter
+
+- A path names folders and a file below `rootFolder`. `put` creates each folder that
+  does not exist.
+- Drive allows two files with one name in a folder. Then `get`, `put` and `delete`
+  fail with `conflict`. The adapter does not choose one of the files. Rename or
+  remove the extra file in Drive.
+- A `put` on a path that has one file replaces the content of that file. It makes
+  no second file.
+- Google Docs, Sheets and Slides have no bytes of their own. `get` exports each one
+  as PDF, and reports the content type `application/pdf`. A `list` shows each one
+  with the size 0. `put` cannot write one, and fails with `invalid_input`.
+- A `list` does not show other Google files, such as a form. A `get` of one fails
+  with `invalid_input`.
+- `delete` moves the file to the trash of the shared drive. Drive deletes it from
+  the trash after 30 days.
+- If Google rejects the key, the call fails with `source_unavailable` and the reason
+  `credential_rejected`. A throttle of Drive is `rate_limited`.
+- If two instances put one new path at the same moment, Drive can get two files.
+  One instance does not make two files.
+
 ## Related pages
 
 - [Secrets and connections](./secrets-and-connections.md) explains the adapters of
