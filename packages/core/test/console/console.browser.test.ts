@@ -3,6 +3,8 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { CONSOLE_LINKS, PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
+import type { TestWait } from './support/instance.js';
+import type { WaitId } from '../../src/contracts/index.js';
 import type { Instance, Person } from './support/instance.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
@@ -82,6 +84,40 @@ async function startFromForm(page: Page): Promise<string> {
   return decodeURIComponent(id);
 }
 
+/** The answer schema of an approval: the same form as the approval of the runtime. */
+const APPROVAL: TestWait = {
+  question: 'Approve the <b>sales report</b> for 2026-10?\nThe total is 42.',
+  answerSchema: {
+    type: 'object',
+    properties: { approve: { type: 'boolean' }, note: { type: 'string' } },
+    required: ['approve'],
+    additionalProperties: false,
+  },
+};
+
+/** Alice starts `monthly-sales-report` through the API. The run starts and opens the approval wait. */
+async function aliceWaitingRun(): Promise<{ id: string; waitId: WaitId }> {
+  const cookie = await instance.sessionCookie(instance.alice);
+  const response = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
+    method: 'POST',
+    headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ input: { month: '2026-10' } }),
+  });
+  expect(response.status).toBe(202);
+  const { id } = (await response.json()) as { id: string };
+  await instance.start(id);
+  const waitId = await instance.openWait(id, APPROVAL);
+  return { id, waitId };
+}
+
+async function waitRow(waitId: string): Promise<{ status: string; answered_by: string | null } | undefined> {
+  const { rows } = await instance.pg.query<{ status: string; answered_by: string | null }>(
+    'select status, answered_by from run_waits where id = $1',
+    [waitId],
+  );
+  return rows[0];
+}
+
 function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
@@ -108,7 +144,7 @@ describe('console in the browser', () => {
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
 
     // The instance sets two `console.links`, and the header shows them after Runs.
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', 'Services', 'Handbook']);
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', 'Services', 'Handbook']);
     const hrefs = await Promise.all((await page.locator('a').all()).map(async (link) => (await link.getAttribute('href')) ?? ''));
     expect(hrefs.filter((href) => href.startsWith('/admin') || href.startsWith('/owner'))).toEqual([]);
 
@@ -129,7 +165,7 @@ describe('console in the browser', () => {
   it('console.links: the header shows each link after Runs, and a link opens with a full page load', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const nav = page.getByRole('navigation', { name: 'Main' });
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Workflows', 'Runs', ...CONSOLE_LINKS.map((l) => l.label)]);
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', ...CONSOLE_LINKS.map((l) => l.label)]);
     for (const link of CONSOLE_LINKS) {
       expect(await nav.getByRole('link', { name: link.label, exact: true }).getAttribute('href')).toBe(link.href);
     }
@@ -343,7 +379,7 @@ describe('console in the browser', () => {
     const { page } = await signedIn(instance.bob);
     await page.goto('/workflows/weekly-digest');
     await page.getByRole('button', { name: 'Start' }).waitFor();
-    await instance.pg.query(`delete from role_assignments where account_id = $1`, [instance.bob.id]);
+    await instance.pg.query(`delete from role_assignments where account_id = $1 and role = 'reporter'`, [instance.bob.id]);
     try {
       await page.getByRole('button', { name: 'Start' }).click();
       await page.getByText('This needs a permission that you do not have: reports:run.').waitFor();
@@ -402,10 +438,13 @@ describe('console in the browser', () => {
     await page.goto('/runs');
     await page.getByRole('link', { name: id }).waitFor();
     await check('/runs');
+    await page.goto('/inbox');
+    await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
+    await check('/inbox');
     await page.goto('/no-such-page');
     await check('not found');
 
-    expect(visited).toHaveLength(8);
+    expect(visited).toHaveLength(9);
     // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -648,6 +687,87 @@ describe('console in the browser', () => {
     await page.goto('/admin/people');
     await page.getByText('This needs a permission that you do not have: zelkova:accounts.').waitFor();
     expect(await page.getByRole('form').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('acceptance 4: an approver opens the inbox and approves, and the run continues, recorded as answered by them', async () => {
+    const { id, waitId } = await aliceWaitingRun();
+
+    // The starter sees the question as text, and no form: the rule of the wait excludes her.
+    const starter = await signedIn(instance.alice);
+    await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
+    const starterQuestion = starter.page.locator('[data-wait-question]');
+    await expect.poll(() => starterQuestion.textContent()).toBe(APPROVAL.question);
+    await starter.page.getByText('You cannot answer this question.', { exact: false }).waitFor();
+    expect(await starter.page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
+    expect(await starter.page.locator('main b').count()).toBe(0);
+
+    // Home shows the count of the runs that wait for Bob.
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    const count = page.locator('[data-waiting-count]');
+    await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0').not.toBe('0');
+
+    await navLinks(page).getByText('Inbox').click();
+    await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
+    const row = page.locator('tr', { has: page.getByRole('link', { name: `Answer the question of run ${id}` }) });
+    await expect.poll(() => row.getByRole('cell').first().textContent()).toBe(APPROVAL.question);
+    expect(await page.locator('main b').count()).toBe(0);
+    await row.getByRole('link', { name: `Answer the question of run ${id}` }).click();
+
+    // The approver sees the question and the form, and not the result.
+    await page.waitForURL((url) => url.pathname === `/runs/${id}`);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    expect(await page.getByRole('region', { name: 'Result' }).count()).toBe(0);
+    await page.getByLabel('approve').check();
+    await page.getByLabel('note').fill('Looks good.');
+    const sent = page.waitForRequest((request) => request.url().endsWith(`/v1/runs/${id}/answer`));
+    await page.getByRole('button', { name: 'Send the answer' }).click();
+    expect((await sent).postDataJSON()).toEqual({ waitId, value: { approve: true, note: 'Looks good.' } });
+    await page.locator('[data-answer-notice="answered"]').waitFor();
+    expect(await waitRow(waitId)).toEqual({ status: 'answered', answered_by: instance.bob.id });
+
+    // The workflow wakes, and the run continues. The starter sees the change without a reload.
+    await instance.resume(id, waitId);
+    await starter.page.locator('[data-run-status="running"]').waitFor({ timeout: 5_000 });
+    await expect.poll(() => starter.page.locator('[data-wait-question]').count()).toBe(0);
+    // Bob cannot see the run after the answer, so his page keeps the notice in place of "Not found or not yours".
+    await page.getByText('Only the starter of the run and an administrator can see the run after the answer.').waitFor();
+    expect(await page.getByText('Not found or not yours.').count()).toBe(0);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+    expect(starter.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('409: a different answer closes the wait first, and the page reloads the run and tells the person', async () => {
+    const { id, waitId } = await aliceWaitingRun();
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await page.getByLabel('approve').check();
+
+    // A different session answers first.
+    const cookie = await instance.sessionCookie(instance.bob);
+    const first = await fetch(`${instance.url}/v1/runs/${id}/answer`, {
+      method: 'POST',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ waitId, value: { approve: false } }),
+    });
+    expect(first.status).toBe(200);
+
+    const conflict = page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/answer`));
+    await page.getByRole('button', { name: 'Send the answer' }).click();
+    expect((await conflict).status()).toBe(409);
+    await page.locator('[data-answer-notice="conflict"]').waitFor();
+    await page.getByText('A different person answered this question first', { exact: false }).waitFor();
+    // The reload removed the form.
+    await expect.poll(() => page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
+    expect(await page.getByText('Not found or not yours.').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('the inbox shows a message when no run waits for the person', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.locator('[data-waiting-count="0"]').waitFor();
+    await navLinks(page).getByText('Inbox').click();
+    await page.getByText('No run waits for your answer.', { exact: true }).first().waitFor();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

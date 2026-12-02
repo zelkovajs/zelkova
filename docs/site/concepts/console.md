@@ -10,16 +10,17 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | --- | --- | --- |
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
-| Home | `/` | The workflows and the recent runs |
+| Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
+| Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, the result or the error, and the logs of the run |
+| A run | `/runs/<id>` | The status, the times, the result or the error, the open question with its answer form, and the logs of the run |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The header shows Home, Workflows and Runs. The application can add more links after
-Runs with the setting `console.links`. The next section states how.
+The header shows Home, Inbox, Workflows and Runs. The application can add more links
+after Runs with the setting `console.links`. The next section states how.
 
 The header shows People and Logs after those links. It shows People only to a person
 with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
@@ -139,9 +140,31 @@ answers when the status changes, or after 30 seconds. So the page shows each cha
 of the status without a reload. The page also reads the logs of the run again when the
 status changes. The lists refresh every 15 seconds while the browser tab is visible.
 
+## Answer a question
+
+A workflow can stop and ask a person a question, for example an approval. The rule of
+the question names who can answer it. The Inbox page lists each run with a question
+that you can answer. The list refreshes every 15 seconds while the browser tab is
+visible. Home shows the count of these runs.
+
+Click **Answer** on a run to open the page of the run. The page shows the question and
+a form from the answer schema of the question. Fill in the form, and click **Send the
+answer**. The run then continues.
+
+- The page shows the form only to a person who can answer the question. The starter of
+  a run sees the question, but the rule of an approval usually excludes the starter.
+- A person who answers a question, and who did not start the run, sees the question.
+  That person does not see the result of the run. After the answer, that person cannot
+  open the run again.
+- If a different person answered first, the server refuses the second answer. The page
+  then reads the run again and tells you.
+
+The page reads `GET /v1/runs?waiting=mine` and sends `POST /v1/runs/<id>/answer`.
+[Workflows and runs](./workflows-and-runs.md#answer-a-wait) states the request.
+
 ## Safe text
 
-The console shows a run result and an error message as text. It does not render HTML
+The console shows a run result, an error message and a question as text. It does not render HTML
 from the API. A run result can hold text from a model or from the data of an
 organization, so the console treats it as text.
 

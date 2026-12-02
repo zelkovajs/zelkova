@@ -43,6 +43,9 @@ export function Layout() {
               </Link>
             </Button>
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+              <Link to="/inbox">{t('nav.inbox')}</Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
               <Link to="/workflows">{t('nav.workflows')}</Link>
             </Button>
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
