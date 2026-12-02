@@ -242,7 +242,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   const engine = memory!;
 
   /**
-   * Resolves when every run that executes waits in a sleep, or when no run executes.
+   * Resolves when every run that executes waits in a sleep or at a wait, or when no run executes.
    * Rejects when the runs make no progress for `stallMs` of real time. A step that waits
    * on a promise outside Zelkova never ends, so without this limit the drive never ends.
    */
@@ -250,7 +250,9 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     for (;;) {
       const version = changes.version;
       await new Promise<void>((resolve) => setImmediate(resolve));
-      const busy = engine.executing().filter((id) => !clock.sleeping(id) && !stalled.has(id));
+      // A run at a wait executes, but it does nothing until an answer.
+      const waiting = new Set(engine.receiving());
+      const busy = engine.executing().filter((id) => !clock.sleeping(id) && !waiting.has(id) && !stalled.has(id));
       if (busy.length === 0) return;
       if (changes.version === version && !(await changes.next(stallMs))) {
         for (const id of busy) stalled.add(id);

@@ -41,7 +41,10 @@ export interface SavedWorkflow {
 export interface MemoryExecutor {
   /** Give this to `createRuntime` as `executor`. */
   factory: ExecutorFactory;
-  /** Resolves when no run executes and no queue holds a run that it can start. */
+  /**
+   * Resolves when each run that executes waits for a message, and no queue holds a run
+   * that it can start. A run at a wait executes, but it does nothing until an answer.
+   */
   idle(): Promise<void>;
   /**
    * Acts as a crash of the instance during the run: abandons the current execution,
@@ -52,8 +55,10 @@ export interface MemoryExecutor {
   saved(runId: RunId): SavedWorkflow | undefined;
   /** Each saved engine workflow, for a test that reads all of the engine's data. */
   all(): SavedWorkflow[];
-  /** The ID of each run that the engine executes now. A run in a durable sleep executes. */
+  /** The ID of each run that the engine executes now. A run in a durable sleep or at a wait executes. */
   executing(): RunId[];
+  /** The ID of each run that waits for a message in `Durable.recv`: a run at a wait. */
+  receiving(): RunId[];
   /**
    * Calls the listener after each execution starts or ends. The testing module uses it
    * to find when every run waits or ends. Returns the function that removes the listener.
@@ -66,6 +71,10 @@ interface EngineWorkflow {
   input: { runId: RunId };
   status: SavedWorkflow['status'];
   steps: Map<string, string>;
+  /** The number of messages on each topic that no `recv` took yet. They stay across a restart, as in DBOS. */
+  messages: Map<string, number>;
+  /** Called at each message. */
+  wake: Set<() => void>;
   /** Grows at each restart. A step of an older execution saves nothing. */
   generation: number;
   abandon: AbortController;
@@ -85,6 +94,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
   const queues = new Map<string, Queue>();
   const idleWaiters: Array<() => void> = [];
   const executing = new Set<RunId>();
+  const receiving = new Set<RunId>();
   const watchers = new Set<() => void>();
   const changed = (): void => {
     for (const watcher of [...watchers]) watcher();
@@ -95,12 +105,22 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
   let active = 0;
 
   const checkIdle = (): void => {
-    if (active > 0) return;
+    if (active > receiving.size) return;
     for (const waiter of idleWaiters.splice(0)) waiter();
   };
 
-  const durableFor = (wf: EngineWorkflow, generation: number): Durable => {
+  /** Takes one message of the topic. Returns false if the topic has none. */
+  const take = (wf: EngineWorkflow, topic: string): boolean => {
+    const count = wf.messages.get(topic) ?? 0;
+    if (count === 0) return false;
+    if (count === 1) wf.messages.delete(topic);
+    else wf.messages.set(topic, count - 1);
+    return true;
+  };
+
+  const durableFor = (id: RunId, wf: EngineWorkflow, generation: number): Durable => {
     let sleeps = 0;
+    let recvs = 0;
     const stale = (): boolean => wf.generation !== generation || closed;
     return {
       abandoned: wf.abandon.signal,
@@ -127,6 +147,42 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         const left = wakeAt - clock.now().getTime();
         if (left > 0) await clock.sleep(left, wf.abandon.signal);
       },
+      async recv(topic) {
+        const name = `$recv#${++recvs}`;
+        if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+        if (wf.steps.has(name)) return;
+        // DBOS takes the message and saves the step in one transaction. This engine does both at once.
+        while (!take(wf, topic)) {
+          receiving.add(id);
+          changed();
+          checkIdle();
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const signal = wf.abandon.signal;
+              const onAbort = (): void => {
+                wf.wake.delete(onWake);
+                reject(new ZelkovaError('internal', 'The engine abandoned this execution.'));
+              };
+              const onWake = (): void => {
+                wf.wake.delete(onWake);
+                signal.removeEventListener('abort', onAbort);
+                resolve();
+              };
+              if (signal.aborted) {
+                onAbort();
+                return;
+              }
+              signal.addEventListener('abort', onAbort, { once: true });
+              wf.wake.add(onWake);
+            });
+          } finally {
+            receiving.delete(id);
+            changed();
+          }
+          if (stale()) throw new ZelkovaError('internal', 'The engine abandoned this execution.');
+        }
+        wf.steps.set(name, 'null');
+      },
     };
   };
 
@@ -138,7 +194,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
     executing.add(id);
     changed();
     wf.done = execution!
-      .execute(id, durableFor(wf, generation))
+      .execute(id, durableFor(id, wf, generation))
       .then(
         () => {
           if (wf.generation === generation) wf.status = 'SUCCESS';
@@ -221,6 +277,8 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
           input: { runId: run.runId },
           status: 'ENQUEUED',
           steps: new Map(),
+          messages: new Map(),
+          wake: new Set(),
           generation: 0,
           abandon: new AbortController(),
           done: Promise.resolve(),
@@ -249,6 +307,13 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         });
       },
       running: () => limiter.running(),
+      async send(runId, topic) {
+        const wf = workflows.get(runId);
+        // DBOS refuses a message to a workflow that does not exist.
+        if (wf === undefined) throw new ZelkovaError('internal', 'The engine does not have the run.', { runId });
+        wf.messages.set(topic, (wf.messages.get(topic) ?? 0) + 1);
+        for (const wake of [...wf.wake]) wake();
+      },
     };
     return executor;
   };
@@ -282,6 +347,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
     },
     all: () => [...workflows.values()].map(view),
     executing: () => [...executing],
+    receiving: () => [...receiving],
     watch(listener) {
       watchers.add(listener);
       return () => watchers.delete(listener);

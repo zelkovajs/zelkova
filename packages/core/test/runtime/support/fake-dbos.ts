@@ -43,6 +43,13 @@ export class FakeDbos implements DbosApi {
   /** Each step that ran and saved its output. A step that returns a saved output does not appear again. */
   steps: Array<{ workflowID: string; name: string; retriesAllowed: boolean; output: unknown }> = [];
   sleeps: number[] = [];
+  /** Each call of `recv`: the workflow, the topic and the timeout in seconds. */
+  recvs: Array<{ workflowID: string; topic: string; timeoutSeconds: number }> = [];
+  /** Each call of `send`. */
+  sends: Array<{ workflowID: string; message: unknown; topic: string }> = [];
+  /** The messages that no `recv` took yet, by `<workflow ID>/<topic>`. */
+  private readonly messages = new Map<string, number>();
+  private readonly waiters = new Map<string, () => void>();
   migrated: string[] = [];
   deleted: string[][] = [];
   /** The ID of each workflow that `launch` or `recoverWorkflows` recovered. */
@@ -134,6 +141,27 @@ export class FakeDbos implements DbosApi {
   }
   async sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
+  }
+  /** Returns at once if a message waits. Else it waits for `send`. The fake has no timeout and does not save the call. */
+  async recv(topic: string, timeoutSeconds: number): Promise<unknown> {
+    const workflowID = this.current.getStore();
+    if (workflowID === undefined) throw new Error('DBOS receives only inside a workflow.');
+    this.recvs.push({ workflowID, topic, timeoutSeconds });
+    const key = `${workflowID}/${topic}`;
+    if (!this.messages.has(key)) await new Promise<void>((resolve) => this.waiters.set(key, resolve));
+    const count = this.messages.get(key) ?? 1;
+    if (count <= 1) this.messages.delete(key);
+    else this.messages.set(key, count - 1);
+    return null;
+  }
+  async send(workflowID: string, message: null, topic: string): Promise<void> {
+    if (!this.system.workflows.has(workflowID)) throw new Error(`Sent to non-existent destination workflow UUID: ${workflowID}`);
+    this.sends.push({ workflowID, message, topic });
+    const key = `${workflowID}/${topic}`;
+    this.messages.set(key, (this.messages.get(key) ?? 0) + 1);
+    const waiter = this.waiters.get(key);
+    this.waiters.delete(key);
+    waiter?.();
   }
   async migrate(url: string): Promise<void> {
     this.migrated.push(url);

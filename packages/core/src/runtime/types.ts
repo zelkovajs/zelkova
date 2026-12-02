@@ -1,12 +1,12 @@
-import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
+import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, WaitId } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
 export type { RunStatus, RunView, StartableWorkflow };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`. Milestone 1 builds a part of `Runs`:
-// `answer`, `cancel` and `steps` arrive in milestone 2, and `stats` in milestone 6.
+// "2. Public interface", file `index.ts`. `Runs` lacks three methods: `cancel` (issue
+// #226), `steps` (issue #228) and `stats` (milestone 6).
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -28,6 +28,7 @@ export interface RunListQuery {
 export interface Runs {
   get(caller: Caller, id: RunId): Promise<RunView>;
   list(caller: Caller, query: RunListQuery): Promise<{ items: RunView[]; next?: string }>;
+  answer(caller: Caller, id: RunId, answer: { waitId: WaitId; value: unknown }): Promise<RunView>;
   /**
    * Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP
    * quick runs. With `known`, the status that the client knows, resolves when the status

@@ -1,6 +1,7 @@
-import { ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, RunId } from '../contracts/index.js';
+import { ZelkovaError, hasIdPrefix, isErrorCode, standardOutput, writeLine } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, OutputLine, RunId, WaitId } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
+import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
 import { RUN_STATUSES } from './migrations.js';
@@ -8,6 +9,8 @@ import type { RunStatus } from './migrations.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
 import type { RunView, Runs } from './types.js';
+import { answerRuleOf, checkAnswer, waitEncContext, waitTopic } from './waits.js';
+import type { WaitRow } from './waits.js';
 
 /** The permission that lets an administrator in a session read any run. */
 export const RUNS_ALL = 'zelkova:runs-all' as const;
@@ -23,12 +26,21 @@ export const LIST_LIMIT_MAX = 200;
 export const SETTLE_POLL_MS = 1_000;
 
 export interface RunServiceOptions {
-  store: Pick<SystemStore, 'db'>;
+  store: Pick<SystemStore, 'db' | 'crypto' | 'transaction'>;
   records: RunRecords;
-  access: Pick<AccessManagement, 'effectivePermissions' | 'require'>;
+  access: Pick<AccessManagement, 'effectivePermissions' | 'require' | 'mayAnswer'>;
   clock: Clock;
   /** Registers a listener for each committed status change. Returns the function that removes it. */
   subscribe(listener: (id: RunId, status: RunStatus) => void): () => void;
+  /**
+   * Wakes a run at a wait: `Executor.send`. `runs.answer` calls it after the commit of
+   * the answer. Without it, the run reads its wait again only when the engine lets it.
+   */
+  send?(runId: RunId, topic: string): Promise<void>;
+  /** Writes the `wait` entry of each answer. The default writes nothing. */
+  logger?: Pick<Logger, 'write'>;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
 }
 
 /**
@@ -56,10 +68,14 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
   return view;
 }
 
-/** The run service of SPECS.md, section "Router and runs": reads, lists and settles runs. */
+/** The page size of the query behind `runs.list` with `waiting: 'mine'`, before the check of each wait. */
+const WAITING_BATCH = 200;
+
+/** The run service of SPECS.md, section "Router and runs": reads, lists, answers and settles runs. */
 export function createRunService(options: RunServiceOptions): Runs {
   const { store, records, access, clock, subscribe } = options;
-  const { db } = store;
+  const { db, crypto } = store;
+  const out = options.out ?? standardOutput;
   const listeners = new Set<(id: RunId, status: RunStatus) => void>();
   subscribe((id, status) => {
     for (const listener of listeners) {
@@ -74,18 +90,98 @@ export function createRunService(options: RunServiceOptions): Runs {
   const isAdministrator = async (caller: Caller): Promise<boolean> =>
     caller.via.kind === 'session' && (await access.effectivePermissions(caller)).has(RUNS_ALL);
 
+  /** The open wait of a waiting run, or `undefined`. */
+  const openWait = async (row: RunRow): Promise<WaitRow | undefined> =>
+    row.status !== 'waiting'
+      ? undefined
+      : db.selectFrom('run_waits').selectAll().where('run_id', '=', row.id).where('status', '=', 'open').executeTakeFirst();
+
+  const mayAnswer = (caller: Caller, row: RunRow, wait: WaitRow): Promise<boolean> =>
+    access.mayAnswer(caller, answerRuleOf(wait), row.caller_account_id as AccountId);
+
+  /** What a caller may see of a run: all of it, only the wait, or nothing. */
+  interface Sight {
+    row: RunRow;
+    wait: WaitRow | undefined;
+    full: boolean;
+    mayAnswer: boolean;
+  }
+
+  const sightOf = async (caller: Caller, row: RunRow): Promise<Sight | undefined> => {
+    const wait = await openWait(row);
+    const answerer = wait !== undefined && (await mayAnswer(caller, row, wait));
+    const full = row.caller_account_id === caller.accountId || (await isAdministrator(caller));
+    return full || answerer ? { row, wait, full, mayAnswer: answerer } : undefined;
+  };
+
   /**
-   * Reads a run that the caller may see. In milestone 1 a run has no waits, so only the
-   * starter and an administrator see it.
+   * Reads a run that the caller may see: the starter, a caller who may answer its open
+   * wait, and an administrator in a session see it.
    * @throws {ZelkovaError} `not_found` if the run does not exist or the caller may not see it.
    */
-  const visible = async (caller: Caller, id: RunId): Promise<RunRow> => {
+  const visible = async (caller: Caller, id: RunId): Promise<Sight> => {
     const row = typeof id === 'string' && hasIdPrefix(id, 'run') ? await records.read(id) : undefined;
-    if (row !== undefined && (row.caller_account_id === caller.accountId || (await isAdministrator(caller)))) return row;
+    const sight = row === undefined ? undefined : await sightOf(caller, row);
+    if (sight !== undefined) return sight;
     throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
   };
 
-  const get = async (caller: Caller, id: RunId): Promise<RunView> => viewOf(records, await visible(caller, id), true);
+  /** The view of the run. An answerer who is not the starter or an administrator sees the question, but not the result or the error message. */
+  const render = async (sight: Sight): Promise<RunView> => {
+    const view = await viewOf(records, sight.row, sight.full);
+    if (sight.wait !== undefined) {
+      const wait = sight.wait;
+      view.wait = {
+        id: wait.id as WaitId,
+        name: wait.name,
+        question: await crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)),
+        answerSchema: wait.answer_schema,
+        timeoutAt: wait.timeout_at?.toISOString() ?? null,
+        mayAnswer: sight.mayAnswer,
+      };
+    }
+    return view;
+  };
+
+  const get = async (caller: Caller, id: RunId): Promise<RunView> => render(await visible(caller, id));
+
+  /** The runs with an open wait that the caller may answer, newest first. */
+  const waitingFor = async (
+    caller: Caller,
+    query: { workflow?: string; status?: RunStatus },
+    after: string | undefined,
+    limit: number,
+  ): Promise<{ items: RunView[]; next?: string }> => {
+    if (query.status !== undefined && query.status !== 'waiting') return { items: [] };
+    const found: Sight[] = [];
+    let cursor = after;
+    // The rule of each wait needs access management, so the query reads batches and checks each wait.
+    for (;;) {
+      let select = db
+        .selectFrom('runs')
+        .innerJoin('run_waits', 'run_waits.run_id', 'runs.id')
+        .selectAll('runs')
+        .where('runs.status', '=', 'waiting')
+        .where('run_waits.status', '=', 'open');
+      if (query.workflow !== undefined) select = select.where('runs.workflow', '=', query.workflow);
+      if (cursor !== undefined) select = select.where('runs.id', '<', cursor);
+      const rows = await select.orderBy('runs.id', 'desc').limit(WAITING_BATCH).execute();
+      for (const row of rows) {
+        const wait = await openWait(row);
+        if (wait === undefined || !(await mayAnswer(caller, row, wait))) continue;
+        const full = row.caller_account_id === caller.accountId || (await isAdministrator(caller));
+        found.push({ row, wait, full, mayAnswer: true });
+        if (found.length > limit) break;
+      }
+      const last = rows[rows.length - 1];
+      if (found.length > limit || rows.length < WAITING_BATCH || last === undefined) break;
+      cursor = last.id;
+    }
+    const page = found.slice(0, limit);
+    const items = await Promise.all(page.map(render));
+    const last = page[page.length - 1];
+    return found.length > limit && last !== undefined ? { items, next: encodeCursor(last.row.id) } : { items };
+  };
 
   return {
     get,
@@ -109,8 +205,7 @@ export function createRunService(options: RunServiceOptions): Runs {
       if (query.all === true || query.account !== undefined) {
         await access.require(caller, [RUNS_ALL], { attempt: 'runs.list' });
       }
-      // Milestone 1 has no waits, so no run has an open wait that the caller may answer.
-      if (query.waiting === 'mine') return { items: [] };
+      if (query.waiting === 'mine') return waitingFor(caller, query, after, limit);
 
       let select = db.selectFrom('runs').selectAll();
       if (query.account !== undefined) select = select.where('caller_account_id', '=', query.account);
@@ -124,6 +219,66 @@ export function createRunService(options: RunServiceOptions): Runs {
       const items = await Promise.all(page.map((row) => viewOf(records, row, true)));
       const last = page[page.length - 1];
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
+    },
+
+    async answer(caller, id, answer) {
+      const row = typeof id === 'string' && hasIdPrefix(id, 'run') ? await records.read(id) : undefined;
+      if (row === undefined) throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
+      const waitId = answer?.waitId;
+      // Step 1: the run waits, and the wait ID names its open wait.
+      const wait = await openWait(row);
+      if (wait === undefined || wait.id !== waitId) {
+        throw new ZelkovaError('conflict', 'The run has no open wait with this ID.', { runId: id, waitId });
+      }
+      // Step 2: the rule of the wait.
+      if (!(await mayAnswer(caller, row, wait))) {
+        throw new ZelkovaError('permission_denied', 'The caller may not answer this wait.', { runId: id, waitId });
+      }
+      // Step 3: the stored JSON Schema.
+      const value = answer.value;
+      checkAnswer(wait.answer_schema, value);
+      let text: string | undefined;
+      try {
+        text = JSON.stringify(value);
+      } catch {
+        text = undefined;
+      }
+      if (text === undefined) throw new ZelkovaError('invalid_input', 'The answer is not JSON.', { field: 'value' });
+
+      // Step 4: the guarded update. Of two answers at once, one changes no row.
+      const answerEnc = await crypto.encrypt(JSON.parse(text) as unknown, waitEncContext('answer_enc', wait.id));
+      const updated = await store.transaction((tx) =>
+        tx
+          .updateTable('run_waits')
+          .set({ status: 'answered', answer_enc: answerEnc, answered_by: caller.accountId, answered_at: clock.now() })
+          .where('id', '=', wait.id)
+          .where('status', '=', 'open')
+          .returning('id')
+          .executeTakeFirst(),
+      );
+      if (updated === undefined) throw new ZelkovaError('conflict', 'The wait is no longer open.', { runId: id, waitId });
+      options.logger?.write({
+        kind: 'wait',
+        runId: row.id as RunId,
+        accountId: row.caller_account_id as AccountId,
+        name: wait.name,
+        outcome: 'ok',
+        meta: { event: 'answered', answeredBy: caller.accountId },
+      });
+
+      // Step 5: wake the run. The answer is already committed. If the message fails, the
+      // run reads its wait again later, so the answer stays valid.
+      try {
+        await options.send?.(row.id as RunId, waitTopic(wait.id));
+      } catch {
+        writeLine(out, 'runtime', 'warn', 'The runtime did not wake a run after an answer. The run reads its wait again later.', {
+          runId: row.id,
+        });
+      }
+      const after = await records.read(row.id as RunId);
+      const sight = after === undefined ? undefined : await sightOf(caller, after);
+      // The answerer can lose the sight of the run when the wait closes. Then the view holds only what the answer changed.
+      return sight !== undefined ? render(sight) : viewOf(records, after ?? row, false);
     },
 
     async settle(caller, id, ms, known) {

@@ -48,6 +48,10 @@ export interface DbosApi {
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
   runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
   sleep(ms: number): Promise<void>;
+  /** Waits in the workflow for a message on the topic. Returns `null` after `timeoutSeconds` without a message. */
+  recv(topic: string, timeoutSeconds: number): Promise<unknown>;
+  /** Sends a message to the workflow from outside it. Throws if the workflow does not exist. */
+  send(workflowID: string, message: null, topic: string): Promise<void>;
   migrate(systemDatabaseUrl: string): Promise<void>;
   /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
   deleteWorkflows(workflowIDs: string[]): Promise<void>;
@@ -60,6 +64,13 @@ export interface DbosApi {
   /** The status of each workflow of `workflowIDs` that exists. */
   listWorkflows(input: { workflowIDs: string[]; loadInput: false; loadOutput: false }): Promise<Array<{ workflowID: string; status: string }>>;
 }
+
+/**
+ * The longest time of one `DBOS.recv` at a wait, in seconds. After it, the run reads its
+ * wait again and calls `DBOS.recv` again. So a message that an instance did not send,
+ * because it stopped after the answer, delays the run by one hour at most.
+ */
+export const RECV_TIMEOUT_SECONDS = 3_600;
 
 /** The DBOS statuses of a workflow that ended. Sweeper task 5 fails a run whose workflow has one of them. */
 export const DBOS_ENDED_STATUSES: ReadonlySet<string> = new Set(['ERROR', 'SUCCESS', 'CANCELLED', 'MAX_RECOVERY_ATTEMPTS_EXCEEDED']);
@@ -76,6 +87,8 @@ export async function loadDbos(): Promise<DbosApi> {
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
     runStep: (fn, config) => DBOS.runStep(fn, config),
     sleep: (ms) => DBOS.sleep(ms),
+    recv: (topic, timeoutSeconds) => DBOS.recv(topic, timeoutSeconds),
+    send: (workflowID, message, topic) => DBOS.send(workflowID, message, topic),
     migrate: (url) => DBOS.migrate(url),
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
@@ -122,6 +135,9 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       // DBOS's own step retries stay off. The wrapper retries by error code.
       step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
       sleep: (ms) => dbos.sleep(ms),
+      recv: async (topic) => {
+        await dbos.recv(topic, RECV_TIMEOUT_SECONDS);
+      },
     };
 
     const registered = new Map<string, DbosWorkflow>();
@@ -176,6 +192,8 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         return runIds.filter((id) => ended.has(id));
       },
       running: () => limiter.running(),
+      // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.
+      send: (runId, topic) => dbos.send(runId, null, topic),
     };
     return executor;
   };
