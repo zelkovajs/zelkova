@@ -3543,7 +3543,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | PostgreSQL | `@zelkovajs/adapter-postgres` | Database | The database user's password |
 | HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
-| Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, as JSON |
+| Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, or the `authorized_user` JSON of a person |
 | File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
@@ -3576,7 +3576,7 @@ export const crmQueries = {
 
 **S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 
-**Google Drive.** Config: `sharedDrive` (its name or ID), `rootFolder`, `credentials`. A path names folders and a file inside the shared drive. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
+**Google Drive.** Config: exactly one of `sharedDrive` (its name or ID) and `myDrive: true`, then `rootFolder`, `credentials`. A path names folders and a file inside the shared drive or below the root of My Drive. The credential is a service account key (a shared drive only, as a service account has no storage in My Drive) or the `authorized_user` JSON of a person with the scope `drive.file`; the package's `login` command runs the OAuth loopback flow and prints that JSON. With `drive.file`, the adapter sees only the files and folders it created. A revoked refresh token is `source_unavailable` with `credential_rejected`; a full storage quota is `source_unavailable` with `storage_quota_exceeded`. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
