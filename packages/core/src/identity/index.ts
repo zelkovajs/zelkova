@@ -1,7 +1,15 @@
 export { createIdentity } from './identity.js';
 export type { IdentityOptions } from './identity.js';
 export { OWNER_INVITATION_TTL_MS, OWNER_LOCK } from './accounts.js';
-export { INVITE_PATH } from './invitations.js';
+export {
+  ACCOUNTS_PERMISSION,
+  ACCOUNT_LIST_LIMIT_DEFAULT,
+  ACCOUNT_LIST_LIMIT_MAX,
+  ADMINS_PERMISSION,
+  ROLES_PERMISSION,
+  SUSPEND_REASON_MAX,
+} from './admin.js';
+export { INVITATION_TTL_MS, INVITE_PATH } from './invitations.js';
 export {
   AUTH_SECRET,
   IDENTITY_MODULE,

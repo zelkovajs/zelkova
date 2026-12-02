@@ -111,7 +111,16 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
         create: {
           // Better Auth reads the system time for a new session. This hook moves the
           // three times to the Clock and keeps the lifetime that Better Auth chose.
-          before: async (session) => ({ data: { ...session, ...clockTimes(session, deps.clock.now()) } }),
+          // A suspended account gets no new session, so a sign-in after the suspension fails.
+          before: async (session) => {
+            const account = await deps.store.db
+              .selectFrom('accounts')
+              .select('status')
+              .where('id', '=', session.userId)
+              .executeTakeFirst();
+            if (account?.status === 'suspended') throw toApiError(suspendedError());
+            return { data: { ...session, ...clockTimes(session, deps.clock.now()) } };
+          },
         },
       },
     },
@@ -188,10 +197,20 @@ function toApiError(error: unknown): unknown {
     invalid_input: 'BAD_REQUEST',
     not_found: 'NOT_FOUND',
     rate_limited: 'TOO_MANY_REQUESTS',
+    permission_denied: 'FORBIDDEN',
   } as const;
   const mapped = status[error.code as keyof typeof status];
   if (mapped === undefined) return error;
-  return new APIError(mapped, { code: error.code, message: error.message });
+  return new APIError(mapped, {
+    code: error.code,
+    message: error.message,
+    ...(error.code === 'permission_denied' && error.details !== undefined ? { details: error.details } : {}),
+  });
+}
+
+/** The error of SPECS.md for a suspended account. */
+export function suspendedError(): ZelkovaError {
+  return new ZelkovaError('permission_denied', 'The account is suspended.', { reason: 'suspended' });
 }
 
 /**

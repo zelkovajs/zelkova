@@ -480,6 +480,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           },
         });
         started.access = accessModule;
+        identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({

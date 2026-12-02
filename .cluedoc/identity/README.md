@@ -17,8 +17,10 @@ flowchart TB
     caller["Caller for each request"]
     roles["Role reader, for access management"]
     reader["Account reader, for GET /v1/me"]
+    admin["Administration: invite, roles, suspend"]
 
     owner --> invite --> accept --> session
+    admin --> invite
     signin --> session
     session -->|"each request"| caller
     caller -.-> roles
@@ -27,7 +29,7 @@ flowchart TB
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session into a caller. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session into a caller. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -35,7 +37,7 @@ Each run in Zelkova acts as an account, so each request needs a caller. Identity
 
 Identity uses a sign-in library for passwords and sessions. Only one small internal port touches that library. A different library needs a new adapter at that port and no other change.
 
-Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The administration of accounts, linked channel accounts, client grants and service credentials arrives in later milestones.
+Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The system-role change, linked channel accounts, client grants and service credentials arrive in later milestones.
 
 ## Related Work
 
@@ -43,7 +45,7 @@ Zelkova has no public sign-up. A person gets an account only through an invitati
 - [Core contracts](../core-contracts/README.md) — defines the caller that identity returns.
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
-- [Access management](../access-management/README.md) — reads the roles of each account through identity.
+- [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
 - [Web server](../web-server/README.md) — sends each sign-in path to identity, and asks identity for the caller of each request.
 
 ## Description
@@ -55,9 +57,12 @@ An account is a person or a service. Each account has a status and a system role
 ```mermaid
 stateDiagram-v2
     [*] --> invited: create the owner
+    [*] --> invited: invite
     invited --> active: accept the invitation
-    active --> suspended: a later milestone
-    suspended --> active: a later milestone
+    invited --> suspended: suspend
+    active --> suspended: suspend
+    suspended --> active: reactivate, with a password
+    suspended --> invited: reactivate, without a password
 ```
 
 | Field | Values |
@@ -84,7 +89,7 @@ The `accounts create-owner` command of the [application](../application/README.m
 
 ### Invitations
 
-An invitation token is 32 random bytes. Identity stores only the SHA-256 of the token, and the token goes only into the URL.
+An invitation from `invite` or `reissueInvite` stays valid for 7 days. An invitation of the first owner stays valid for 24 hours. An invitation token is 32 random bytes. Identity stores only the SHA-256 of the token, and the token goes only into the URL.
 
 ```mermaid
 sequenceDiagram
@@ -97,7 +102,43 @@ sequenceDiagram
     I-->>P: a new session cookie
 ```
 
-If the token is unknown, expired or used, identity answers "not found". The answer does not say which.
+If the token is unknown, expired or used, identity answers "not found". The answer does not say which. A token of a suspended account also gets "not found".
+
+`reissueInvite` ends the open invitations of the account and issues a new one. For an active account, the new invitation is the password reset of this version. Its acceptance replaces the password, and the same transaction deletes each session of the account.
+
+### Administration
+
+The `admin` part of identity changes accounts for an administrator. Identity starts before access management, so the application gives access management to identity after it starts. Each method checks the permissions of the actor first.
+
+| Method | Needs | Change |
+| --- | --- | --- |
+| `invite` | `zelkova:accounts` | An invited person account and an invitation |
+| `reissueInvite` | `zelkova:accounts` | A new invitation; for an active account, a password reset |
+| `suspend` | `zelkova:accounts` | Status suspended; deletes the sessions; emits `account.suspended` after the commit |
+| `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
+| `assignRole`, `removeRole` | `zelkova:roles` | One application role |
+| `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
+
+- A target with the system role admin or owner also needs `zelkova:admins`. An invitation of an admin or an owner needs it too. Only an owner holds it.
+- An invitation with application roles also needs `zelkova:roles`.
+- `assignRole` and `invite` refuse a role that the roles file does not define. `removeRole` accepts it, so an administrator can remove a role that a deploy removed.
+- An email that a different account uses gives "conflict".
+- A suspension of the last active owner gives "conflict". The suspension holds the lock of create-owner, so two changes at once cannot end the last owner.
+- A change that does not change the data, such as a second assignment of the same role, writes no entry.
+
+```mermaid
+sequenceDiagram
+    participant A as Administrator
+    participant I as Identity
+    participant M as Access management
+    participant D as Database
+    A->>I: suspend the account
+    I->>M: check the permissions
+    I->>D: in one transaction: set suspended, delete the sessions, write the admin entry
+    I-->>I: after the commit: emit account.suspended
+```
+
+Each change writes one admin entry in its transaction. The entry holds the actor, the target, and the value before and after. A failed change rolls back its entry too. The reason of a suspension is free text, so it goes into the encrypted data of the entry.
 
 ### Sessions
 
@@ -110,7 +151,7 @@ Identity serves only a few sign-in paths: sign in with an email, sign out, read 
 - When identity extends a session, it gives a new session cookie with the new expiry. The entry point sends that cookie with its response, so the browser cookie lasts as long as the session row.
 - Only the `HttpOnly` session cookie carries the session token. Identity removes the token from each response body of the sign-in paths, because a page script can read a body.
 
-When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied".
+When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied" with the reason "suspended". Identity creates no session for a suspended account, so a sign-in after a suspension also gets "permission denied".
 
 ### The limit of failed sign-ins
 
@@ -142,4 +183,4 @@ SPECS.md also names link challenges, revoked grants, revoked service credentials
 
 ## Conclusion
 
-Identity turns a session cookie into a caller, and it keeps the accounts and their roles. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie into a caller, and it keeps the accounts and their roles. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

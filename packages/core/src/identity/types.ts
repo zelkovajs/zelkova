@@ -1,4 +1,4 @@
-import type { Account, AccountId, AccountStatus, Caller, SystemRole } from '../contracts/index.js';
+import type { Account, AccountId, AccountStatus, Caller, Permission, SystemRole } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Identity", part
@@ -49,13 +49,90 @@ export interface CreateOwnerInput {
 }
 
 /**
- * The identity module of milestone 1. `links`, `grants`, `admin` and the
- * `account.suspended` event arrive in later milestones.
+ * Administration. Every method checks the actor's permissions through access
+ * management and writes an `admin` log entry in the transaction of the change.
+ * Milestone 2 builds the methods below. `setSystemRole`, the service accounts and the
+ * adapter registrations arrive in later milestones.
+ */
+export interface IdentityAdmin {
+  /**
+   * Creates an invited person account and an invitation that is valid for 7 days.
+   * Needs `zelkova:accounts`. An `admin` or `owner` system role also needs
+   * `zelkova:admins`. Application roles also need `zelkova:roles`.
+   * @throws {ZelkovaError} `conflict` if a different account uses the email.
+   *   `invalid_input` for a bad input or a role that the roles file does not define.
+   */
+  invite(actor: Caller, input: { email: string; displayName: string; systemRole?: SystemRole; appRoles?: string[] }):
+    Promise<{ account: Account; inviteUrl: string }>;
+  /**
+   * Ends the open invitations of the account and issues a new one. For an active
+   * account it is the v0 password reset: the acceptance replaces the password and
+   * ends the sessions. Needs `zelkova:accounts`, and `zelkova:admins` for an
+   * `admin` or `owner` target.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `conflict` for a
+   *   suspended account. `invalid_input` for a service account.
+   */
+  reissueInvite(actor: Caller, accountId: AccountId): Promise<{ inviteUrl: string }>;
+  /**
+   * Sets the account `suspended`, deletes its sessions, and emits `account.suspended`
+   * after the commit. Needs `zelkova:accounts`, and `zelkova:admins` for an `admin`
+   * or `owner` target. An account that is already suspended does not change.
+   * @throws {ZelkovaError} `conflict` for the last active owner.
+   */
+  suspend(actor: Caller, accountId: AccountId, reason: string): Promise<void>;
+  /**
+   * Sets a suspended account `active` again, or `invited` if the person never
+   * accepted an invitation. The person must sign in again. The permissions are the
+   * same as for `suspend`.
+   */
+  reactivate(actor: Caller, accountId: AccountId): Promise<void>;
+  /**
+   * Gives the account an application role. Needs `zelkova:roles`. A role that the
+   * account holds already does not change.
+   * @throws {ZelkovaError} `invalid_input` for a role that the roles file does not define.
+   */
+  assignRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
+  /**
+   * Removes an application role. Needs `zelkova:roles`. The roles file need not
+   * define the role, so an administrator can remove a role that a deploy removed.
+   */
+  removeRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
+  /** Needs `zelkova:accounts`. The accounts come in the order of their IDs. */
+  listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
+    Promise<{ items: Account[]; next?: string }>;
+}
+
+/**
+ * What `admin` needs from access management. Identity starts before access
+ * management, so the application gives it with `attachAccess`.
+ */
+export interface AdminAccess {
+  require(caller: Caller, permissions: readonly Permission[], options?: { attempt?: string }): Promise<void>;
+  scope<R>(fn: () => Promise<R>): Promise<R>;
+  /** The roles file. `admin` reads only the names. */
+  roles(): ReadonlyMap<string, unknown>;
+}
+
+/**
+ * The identity module of milestones 1 and 2. `links`, `grants` and the other
+ * credentials arrive in later milestones.
  */
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;
   accounts: AccountReader;
+  admin: IdentityAdmin;
+  /**
+   * Emits after the commit. The router subscribes to cancel or fail the runs of the
+   * account. A listener that throws does not change the suspension.
+   */
+  on(event: 'account.suspended', listener: (accountId: AccountId) => void): void;
+  /**
+   * Gives `admin` access management. Access management starts after identity, so the
+   * application calls this method after it starts access management. The spec does
+   * not name this method, so it is an addition.
+   */
+  attachAccess(access: AdminAccess): void;
   /**
    * `zelkova accounts create-owner`: an invited account with the system role `owner`,
    * and an invitation URL that is valid for 24 hours. It works only while no active

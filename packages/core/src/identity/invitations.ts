@@ -8,12 +8,17 @@ import { hashToken, newToken } from './tokens.js';
 /** The path of the console page that accepts an invitation. */
 export const INVITE_PATH = '/invite/';
 
+/** An invitation from `admin.invite` or `admin.reissueInvite` is valid for 7 days. */
+export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+
 /** An invitation that a person can still accept. */
 export interface OpenInvitation {
   id: InvitationId;
   accountId: AccountId;
   email: string;
   displayName: string;
+  /** `active` for a password reset from `reissueInvite`. */
+  status: 'invited' | 'active';
   expiresAt: Timestamp;
 }
 
@@ -55,7 +60,8 @@ export async function issueInvitation(
 
 /**
  * Finds the invitation of a token. An unknown, expired or used token, or an account
- * that is not invited, gives `not_found`. The error does not say which.
+ * that is suspended, gives `not_found`. The error does not say which. An invitation
+ * of an active account is a password reset.
  */
 export async function findOpenInvitation(deps: IdentityDeps, token: string): Promise<OpenInvitation> {
   const notFound = new ZelkovaError('not_found', 'The invitation does not exist or has expired. Ask for a new invitation.');
@@ -80,7 +86,7 @@ export async function findOpenInvitation(deps: IdentityDeps, token: string): Pro
     row === undefined ||
     row.used_at !== null ||
     new Date(row.expires_at).getTime() <= now ||
-    row.status !== 'invited' ||
+    row.status === 'suspended' ||
     row.kind !== 'person' ||
     row.email === null
   ) {
@@ -91,6 +97,7 @@ export async function findOpenInvitation(deps: IdentityDeps, token: string): Pro
     accountId: row.account_id as AccountId,
     email: row.email,
     displayName: row.display_name,
+    status: row.status,
     expiresAt: new Date(row.expires_at).toISOString(),
   };
 }
@@ -98,7 +105,8 @@ export async function findOpenInvitation(deps: IdentityDeps, token: string): Pro
 /**
  * Step 3 of the invitation flow, after Better Auth has the user row and the password:
  * in one transaction, marks the invitation used, sets the account `active`, and writes
- * the admin entry.
+ * the admin entry. For a password reset of an active account, the transaction
+ * deletes the sessions of the account instead. The caller then starts a new session.
  *
  * @throws {ZelkovaError} `not_found` if a second request used the invitation first.
  */
@@ -116,11 +124,15 @@ export async function completeInvitation(deps: IdentityDeps, invitation: OpenInv
       .updateTable('accounts')
       .set({ status: 'active', updated_at: now })
       .where('id', '=', invitation.accountId)
-      .where('status', '=', 'invited')
+      .where('status', '=', invitation.status)
       .returning('id')
       .executeTakeFirst();
     if (used === undefined || activated === undefined) {
       throw new ZelkovaError('not_found', 'The invitation does not exist or has expired. Ask for a new invitation.');
+    }
+    // A password reset ends each existing session.
+    if (invitation.status === 'active') {
+      await tx.deleteFrom('auth_sessions').where('user_id', '=', invitation.accountId).execute();
     }
     await deps.logger.writeInTx(tx, {
       kind: 'admin',
@@ -130,7 +142,7 @@ export async function completeInvitation(deps: IdentityDeps, invitation: OpenInv
         action: 'invitation.accept',
         target: invitation.accountId,
         invitation: invitation.id,
-        before: 'invited',
+        before: invitation.status,
         after: 'active',
       },
     });

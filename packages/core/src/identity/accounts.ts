@@ -17,7 +17,8 @@ export const OWNER_LOCK = 'zelkova.identity.owner';
 /** An invitation of the first owner is valid for 24 hours. */
 export const OWNER_INVITATION_TTL_MS = 24 * 60 * 60 * 1_000;
 
-const EMAIL = /^[^\s@]+@[^\s@]+$/;
+/** The minimal form of an email: one `@` with text on each side, and no space. */
+export const EMAIL = /^[^\s@]+@[^\s@]+$/;
 
 export function toAccount(row: Selectable<AccountsTable>, appRoles: readonly string[]): Account {
   return {
@@ -135,7 +136,8 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
   });
 }
 
-async function appRolesOf(db: Transaction | IdentityDeps['store']['db'], accountId: AccountId): Promise<string[]> {
+/** The application roles of the account, in name order. */
+export async function appRolesOf(db: Transaction | IdentityDeps['store']['db'], accountId: AccountId): Promise<string[]> {
   const rows = await db
     .selectFrom('role_assignments')
     .select('role')
