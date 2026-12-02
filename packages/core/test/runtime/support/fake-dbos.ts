@@ -22,6 +22,8 @@ export class FakeSystemDatabase {
   workflows = new Map<string, SavedWorkflow>();
   /** Each step output, by `<workflow ID>/<step name>`. */
   outputs = new Map<string, unknown>();
+  /** The start and the end of each saved step, by `<workflow ID>/<step name>`, in epoch milliseconds. */
+  times = new Map<string, { startedAtEpochMs: number; completedAtEpochMs: number }>();
 }
 
 /**
@@ -43,6 +45,15 @@ export class FakeDbos implements DbosApi {
   /** Each step that ran and saved its output. A step that returns a saved output does not appear again. */
   steps: Array<{ workflowID: string; name: string; retriesAllowed: boolean; output: unknown }> = [];
   sleeps: number[] = [];
+  /** Each call of `recv`: the workflow, the topic and the timeout in seconds. */
+  recvs: Array<{ workflowID: string; topic: string; timeoutSeconds: number }> = [];
+  /** Each call of `send`. */
+  sends: Array<{ workflowID: string; message: unknown; topic: string }> = [];
+  /** The ID of each call of `cancelWorkflow`. */
+  cancels: string[] = [];
+  /** The messages that no `recv` took yet, by `<workflow ID>/<topic>`. */
+  private readonly messages = new Map<string, number>();
+  private readonly waiters = new Map<string, () => void>();
   migrated: string[] = [];
   deleted: string[][] = [];
   /** The ID of each workflow that `launch` or `recoverWorkflows` recovered. */
@@ -94,6 +105,14 @@ export class FakeDbos implements DbosApi {
       return saved === undefined ? [] : [{ workflowID: id, status: saved.status }];
     });
   }
+  /** As DBOS 5.7 does, lists the saved steps of the workflow in the order that they ran. */
+  async listWorkflowSteps(workflowID: string) {
+    if (!this.system.workflows.has(workflowID)) return undefined;
+    const prefix = `${workflowID}/`;
+    return [...this.system.outputs]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, output]) => ({ name: key.slice(prefix.length), output, ...this.system.times.get(key) }));
+  }
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow {
     if (this.launched) throw new Error('DBOS registers a workflow only before the launch.');
     this.workflows.set(config.name, fn);
@@ -122,21 +141,69 @@ export class FakeDbos implements DbosApi {
       return undefined;
     };
   }
+  /** As DBOS 5.7 does, sets the workflow `CANCELLED` unless it ended, and wakes its `recv`. */
+  async cancelWorkflow(workflowID: string): Promise<void> {
+    this.cancels.push(workflowID);
+    const saved = this.system.workflows.get(workflowID);
+    if (saved === undefined || saved.status === 'SUCCESS' || saved.status === 'ERROR') return;
+    saved.status = 'CANCELLED';
+    for (const [key, waiter] of [...this.waiters]) {
+      if (!key.startsWith(`${workflowID}/`)) continue;
+      this.waiters.delete(key);
+      waiter();
+    }
+  }
+  /** As DBOS 5.7 does, a call in a cancelled workflow throws. */
+  private checkCancelled(workflowID: string): void {
+    if (this.system.workflows.get(workflowID)?.status === 'CANCELLED') throw new Error(`Workflow ${workflowID} has been cancelled`);
+  }
   async runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T> {
     const workflowID = this.current.getStore();
     if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
+    this.checkCancelled(workflowID);
     const key = `${workflowID}/${config.name}`;
     if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
+    const startedAtEpochMs = Date.now();
     const output = await fn();
     this.system.outputs.set(key, output);
+    this.system.times.set(key, { startedAtEpochMs, completedAtEpochMs: Date.now() });
     this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
     return output;
   }
   async sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
   }
+  /** Returns at once if a message waits. Else it waits for `send`. The fake has no timeout and does not save the call. */
+  async recv(topic: string, timeoutSeconds: number): Promise<unknown> {
+    const workflowID = this.current.getStore();
+    if (workflowID === undefined) throw new Error('DBOS receives only inside a workflow.');
+    this.recvs.push({ workflowID, topic, timeoutSeconds });
+    const key = `${workflowID}/${topic}`;
+    this.checkCancelled(workflowID);
+    if (!this.messages.has(key)) await new Promise<void>((resolve) => this.waiters.set(key, resolve));
+    this.checkCancelled(workflowID);
+    const count = this.messages.get(key) ?? 1;
+    if (count <= 1) this.messages.delete(key);
+    else this.messages.set(key, count - 1);
+    return null;
+  }
+  async send(workflowID: string, message: null, topic: string): Promise<void> {
+    if (!this.system.workflows.has(workflowID)) throw new Error(`Sent to non-existent destination workflow UUID: ${workflowID}`);
+    this.sends.push({ workflowID, message, topic });
+    const key = `${workflowID}/${topic}`;
+    this.messages.set(key, (this.messages.get(key) ?? 0) + 1);
+    const waiter = this.waiters.get(key);
+    this.waiters.delete(key);
+    waiter?.();
+  }
   async migrate(url: string): Promise<void> {
     this.migrated.push(url);
+  }
+  /** Each call of `cancelWorkflowsAt`: the URL and the IDs. */
+  clientCancels: Array<{ url: string; ids: string[] }> = [];
+  async cancelWorkflowsAt(url: string, ids: string[]): Promise<void> {
+    this.clientCancels.push({ url, ids: [...ids] });
+    for (const id of ids) await this.cancelWorkflow(id);
   }
   async deleteWorkflows(ids: string[]): Promise<void> {
     this.deleted.push([...ids]);
@@ -156,9 +223,9 @@ export class FakeDbos implements DbosApi {
         await Promise.resolve();
         try {
           await fn(saved.input);
-          saved.status = 'SUCCESS';
+          if (saved.status !== 'CANCELLED') saved.status = 'SUCCESS';
         } catch {
-          saved.status = 'ERROR';
+          if (saved.status !== 'CANCELLED') saved.status = 'ERROR';
         }
       }),
     );

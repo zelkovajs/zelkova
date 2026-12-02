@@ -1,6 +1,6 @@
 name: Release
 
-# A push of a `v*` tag packs the 5 packages and stages them on npm. A person then
+# A push of a `v*` tag packs the 6 packages and stages them on npm. A person then
 # approves the staged versions on npmjs.com with 2FA. `docs/releasing.md` states
 # the steps, and the first publish of a new package.
 #
@@ -86,12 +86,19 @@ jobs:
     # before this job can stage it. Set the repository variable
     # NPM_TRUSTED_PUBLISHING to `true` after the first publish. Without it, the
     # job does not run, and the tarballs stay in the artifact of the pack job.
+    # If npm does not have a package, the job skips it with a warning. A person
+    # then publishes its first version from the artifact.
     if: github.event_name == 'push' && vars.NPM_TRUSTED_PUBLISHING == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
+      # The checkout gives the job scripts/release-stage.sh at the tag commit.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -106,14 +113,8 @@ jobs:
           name: npm-tarballs
           path: tarballs
 
-      # `npm stage publish` packs the current folder. So unpack each tarball and
-      # stage it from its folder. The folder holds the package.json that pnpm
-      # wrote, with real versions in place of `workspace:*`.
+      # scripts/release-stage.sh asks npm for each package first. It skips a
+      # package that npm does not have, and it states the skip in the log and in
+      # the job summary. It fails if a package that npm has fails to stage.
       - name: Stage each package
-        run: |
-          for tarball in tarballs/*.tgz; do
-            dir="$RUNNER_TEMP/unpacked/$(basename "$tarball" .tgz)"
-            mkdir -p "$dir"
-            tar -xzf "$tarball" -C "$dir"
-            (cd "$dir/package" && npm stage publish --access public)
-          done
+        run: bash scripts/release-stage.sh tarballs

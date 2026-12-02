@@ -2,7 +2,27 @@ import { z } from 'zod';
 
 import { Workflow } from '../../../src/runtime/index.js';
 
-// A workflow of the console tests only. Its input has a list of strings and a
+/** The permission that answers the approval waits of the console tests. The role `approver` grants it. */
+export const APPROVE_PERMISSION = 'reports:approve';
+
+// The console tests open an approval wait on a run of this workflow. So the workflow
+// declares the permission of that wait. Its name and its input are the same as in the
+// server tests.
+@Workflow({
+  name: 'monthly-sales-report',
+  description: 'Drafts the sales report.',
+  input: z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }),
+  version: 1,
+  permissions: ['reports:run'],
+  answerPermissions: [APPROVE_PERMISSION],
+})
+export class MonthlySalesReport {
+  async run(): Promise<unknown> {
+    return null;
+  }
+}
+
+// A second workflow of the console tests only. Its input has a list of strings and a
 // multi-select enum, so its form shows the array field and the checkbox group.
 // `uniqueItems` makes the enum list a multi-select for react-jsonschema-form.
 const input = z.object({

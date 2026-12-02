@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
-import { ZelkovaError, noMetrics } from '../contracts/index.js';
+import { FINISHED_STATUSES, ZelkovaError, noMetrics } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, ErrorCode, Metrics, Permission, RunId, RunOutcome } from '../contracts/index.js';
 import type { Logger } from '../logger/index.js';
 import type { EncContext, SystemStore } from '../store/index.js';
@@ -11,8 +11,8 @@ import type { RunStatus, RunsTable } from './migrations.js';
 /** The channel of the `<run id>:<status>` notification after each committed status change. */
 export const RUNS_CHANNEL = 'zelkova_runs_changed';
 
-/** The statuses after which a run does not change again. */
-export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+// The core contracts own the list, because the console reads it.
+export { FINISHED_STATUSES };
 
 /** The status changes of the table "Transitions" in the core contracts: from each status, the statuses it can go to. */
 export const TRANSITIONS: { readonly [S in RunStatus]: readonly RunStatus[] } = {
@@ -166,6 +166,10 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
           .returning(['caller_account_id', 'workflow'])
           .executeTakeFirst();
         if (row === undefined) return row;
+        // A cancel also cancels the open wait of the run, in the same transaction.
+        if (change.to === 'cancelled') {
+          await tx.updateTable('run_waits').set({ status: 'cancelled' }).where('run_id', '=', change.id).where('status', '=', 'open').execute();
+        }
         // The log entries of the run expire at the time of the run, in the same transaction.
         if (purgeAfter !== null) await logger.expireRun(tx, change.id, purgeAfter.toISOString());
         await sql`select pg_notify(${RUNS_CHANNEL}, ${`${change.id}:${change.to}`})`.execute(tx);

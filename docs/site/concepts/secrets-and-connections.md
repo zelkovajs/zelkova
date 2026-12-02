@@ -19,6 +19,9 @@ A model adapter connects the LLM provider to a model vendor:
 
 <<< ../../../examples/monthly-sales-report/src/app.module.ts#models
 
+For a different system, write your own adapter. [Write an adapter](../guides/write-an-adapter.md)
+states how.
+
 ## The name of a secret
 
 The `credentials` value of a connection gives the name of its stored secret:
@@ -78,3 +81,5 @@ environment, and it is for development and tests only. If `NODE_ENV` is
   permissions.
 - [The first run](../getting-started/first-run.md) stores the two secrets of a new
   project.
+- [Write an adapter](../guides/write-an-adapter.md) states how an adapter receives
+  its secret in `open`.

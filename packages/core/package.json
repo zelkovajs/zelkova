@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/core",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The Zelkova framework: the application module, the workflow runtime, the system store, the web server, the console and the testing module.",
   "license": "Apache-2.0",
   "repository": {
@@ -38,6 +38,10 @@
     "./testing/database": {
       "types": "./dist/testing/database.d.ts",
       "default": "./dist/testing/database.js"
+    },
+    "./testing/storage": {
+      "types": "./dist/testing/storage.d.ts",
+      "default": "./dist/testing/storage.js"
     },
     "./testing/model": {
       "types": "./dist/testing/model.d.ts",

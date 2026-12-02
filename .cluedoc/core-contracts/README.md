@@ -20,6 +20,7 @@ flowchart LR
         log["Log entry"]
         output["Operational output line"]
         views["API response types"]
+        values["API values"]
     end
     store["System store"] --> contracts
     logger["Logger"] --> contracts
@@ -27,6 +28,7 @@ flowchart LR
     access["Access management"] --> contracts
     runs["Workflow runs"] --> contracts
     server["Web server"] --> contracts
+    console["Default console"] -->|"types, and values.ts only"| contracts
 ```
 
 ## Abstract
@@ -137,8 +139,28 @@ A console reads the body of each `/v1` route. A custom console cannot import the
 | POST /v1/workflows/{name}/runs, GET /v1/runs/{id} | `RunView` |
 | GET /v1/runs | `RunPage` |
 | GET /v1/runs/{id}/logs, GET /v1/admin/logs | `LogPage` |
+| GET /v1/runs/{id}/steps | `StepList`: the steps of a run, each a `StepView` |
+| GET /v1/admin/accounts | `AdminAccountPage`: each item is an `AdminAccount`, an `Account` with `unknownRoles` |
+| POST /v1/admin/accounts | `InvitedAccount`: the `AdminAccount` and its invitation URL |
+| POST /v1/admin/accounts/{id}/invitation | `ReissuedInvitation`: the new invitation URL |
+| GET /v1/admin/roles | `RoleList`: each role is a `RoleView` with its permissions and its holders |
 
 The contracts own these types. The runtime, identity, access management and the web server export them again under the same names. The compatibility rule of the public interfaces covers each type.
+
+### The values of the API
+
+A console also needs some values of the API. `values.ts` holds them, and `@zelkovajs/core/contracts` exports them.
+
+| Value | Module that exports it again |
+| --- | --- |
+| `RUN_STATUSES`, `FINISHED_STATUSES` | runtime |
+| `CANCEL_REASONS` and the type `CancelReason` | none: the runtime checks its reasons against the list |
+| `LOG_KINDS`, `LOGS_PERMISSION` | logger |
+| `ACCOUNTS_PERMISSION` | identity |
+| `SYSTEM_ROLES`, from `member` to `owner` | access management |
+| `REQUEST_ID_HEADER` | web server |
+
+The default console bundles `values.ts`. So `values.ts` imports only types, and it imports no server module and no package. The other files of the contracts can import a package: `ids.ts` imports `ulid`. A console must not import a value from the entry point for that reason. The typecheck fails if `RUN_STATUSES` or `LOG_KINDS` misses a member of its type.
 
 ### The operational output line
 

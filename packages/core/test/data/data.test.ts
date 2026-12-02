@@ -129,7 +129,7 @@ describe('defineAdapters', () => {
       ),
     ).toEqual([
       'The adapter name "Bad Name" does not match ^[a-z][a-z0-9_-]{0,62}$.',
-      'The adapter "plain" has a class with no @DatabaseAdapter decorator.',
+      'The adapter "plain" has a class with no @DatabaseAdapter or @StorageAdapter decorator.',
       'The adapter "bad" has credentials that are not a valid secret name.',
     ]);
   });

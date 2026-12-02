@@ -8,6 +8,8 @@ sources:
   - trials/
   - examples/monthly-sales-report/  # the scenario of milestone 1
   - examples/custom-console/  # an example of a custom console
+  - examples/custom-adapter/  # an example of three adapters that a user writes
+  - examples/api-client/  # an example of a program that calls workflows through the HTTP API
   - docs/milestones/
 ---
 
@@ -111,7 +113,8 @@ One npm package holds every part of the core in the table above. It also holds t
 @zelkovajs/cli                   the command line
 create-zelkova                   the starter of a new project
 @zelkovajs/adapter-postgres  ─┐  one package for each integration;
-@zelkovajs/model-anthropic   ─┘  each one has the core as a peer dependency
+@zelkovajs/adapter-gdrive    ─┤  each one has the core as a peer dependency
+@zelkovajs/model-anthropic   ─┘
 ```
 
 An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
@@ -158,7 +161,9 @@ The [application module](./application/README.md) starts each part in the order 
 
 ### Tests
 
-The automated tests use an embedded PostgreSQL in memory. They never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
+The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
+
+Two opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, and the waits. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
 ### The scenario of milestone 1
 

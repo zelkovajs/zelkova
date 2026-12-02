@@ -7,5 +7,6 @@ export * from './permissions.js';
 export * from './errors.js';
 export * from './log.js';
 export * from './views.js';
+export * from './values.js';
 export * from './output.js';
 export * from './metrics.js';

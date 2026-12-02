@@ -10,19 +10,22 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | --- | --- | --- |
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
-| Home | `/` | The workflows and the recent runs |
+| Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
+| Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, the result or the error, and the logs of the run |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The header shows Home, Workflows and Runs. The application can add more links after
-Runs with the setting `console.links`. The next section states how.
+The header shows Home, Inbox, Workflows and Runs. The application can add more links
+after Runs with the setting `console.links`. The next section states how.
 
-The header shows Logs after those links, but only to a person with the permission
-`zelkova:logs`. The Workflows page shows only the workflows that the person may start. The console has
-no page for accounts, roles or secrets. The `zelkova` command and the API do these
+The header shows People and Logs after those links. It shows People only to a person
+with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
+The Workflows page shows only the workflows that the person may start. The console has
+no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
 
 ## Links in the header
@@ -78,6 +81,15 @@ Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 `frame-ancestors 'none'` and `base-uri 'none'`, so no other site can frame the console.
 [Configuration](../reference/configuration.md#console) lists each variable.
 
+## People
+
+The People page lists the people of the instance with their status, their system role
+and their application roles. An owner and an administrator have the permission
+`zelkova:accounts`, so they see the page. If a person without the permission opens
+`/admin/people`, the page names the missing permission.
+[Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
+to invite a person and assign a role.
+
 ## Logs
 
 The Logs page shows the log entries of the instance, newest first. An owner and an
@@ -106,7 +118,7 @@ request with the query values `kind`, `account`, `run`, `since`, `until`, `curso
 
 The page of a run shows the log entries of that run, newest first. The person who
 started the run sees them. An administrator with `zelkova:runs-all` sees them too.
-Each other person gets "Not found or not yours", as for the run itself.
+A person who can only answer the question of the run does not see the logs.
 
 The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
 and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
@@ -125,12 +137,76 @@ key, so only one run starts.
 
 While a run is unfinished, the page of the run asks the server for changes. The server
 answers when the status changes, or after 30 seconds. So the page shows each change
-of the status without a reload. The page also reads the logs of the run again when the
-status changes. The lists refresh every 15 seconds while the browser tab is visible.
+of the status without a reload. The page also reads the steps and the logs of the
+run again when the status changes. The lists refresh every 15 seconds while the
+browser tab is visible.
+
+## The steps of a run
+
+The page of a run shows each step of the run. A row holds the step name, its status,
+its number of attempts and its times. A step has one of three statuses: `completed`,
+`retrying` or `failed`. A completed step shows its saved result. A failed or retrying
+step shows the error code of its last attempt.
+
+The page shows a result as text or as formatted JSON. Only the person who started the
+run and an administrator with `zelkova:runs-all` see the steps. A person who can only
+answer the question of the run does not see them.
+
+The page reads the steps again when the status of the run changes. While the run is
+unfinished, it also reads them every 15 seconds, because a retry does not change the
+status. The page reads `GET /v1/runs/<id>/steps`.
+
+## Cancel a run
+
+The person who started a run can cancel it while it is unfinished. An administrator
+with `zelkova:runs-all` can cancel it too. A person who can only answer the question
+of the run does not see the **Cancel run** button.
+
+1. Click **Cancel run**. A dialog names the run and its workflow.
+2. Click **Cancel run** with the run ID in the dialog. The run stops.
+
+To close the dialog and change nothing, click **Keep the run**. If your session ended,
+the console opens the sign-in page. After the sign-in, the page of the run opens
+again, and the run continues. The console does not send the cancel again. Click
+**Cancel run** again to cancel the run.
+
+The page of a cancelled run shows the cancel reason:
+
+| Reason | The page shows |
+| --- | --- |
+| `user` | The starter cancelled the run. |
+| `admin` | An administrator cancelled the run. |
+| `account-suspended` | An administrator suspended the account of the starter. |
+| `upgrade` | A new version of the application does not have this workflow version. |
+
+A reason of a different value shows as text. The page sends
+`POST /v1/runs/<id>/cancel` with the body `{}`.
+
+## Answer a question
+
+A workflow can stop and ask a person a question, for example an approval. The rule of
+the question names who can answer it. The Inbox page lists each run with a question
+that you can answer. The list refreshes every 15 seconds while the browser tab is
+visible. Home shows the count of these runs.
+
+Click **Answer** on a run to open the page of the run. The page shows the question and
+a form from the answer schema of the question. Fill in the form, and click **Send the
+answer**. The run then continues.
+
+- The page shows the form only to a person who can answer the question. The starter of
+  a run sees the question, but the rule of an approval usually excludes the starter.
+- A person who answers a question, and who did not start the run, sees the question.
+  That person does not see the result of the run. After the answer, that person cannot
+  open the run again.
+- If a different person answered first, the server refuses the second answer. The page
+  then reads the run again and tells you.
+
+The page reads `GET /v1/runs?waiting=mine` and sends `POST /v1/runs/<id>/answer`.
+[Workflows and runs](./workflows-and-runs.md#answer-a-wait) states the request.
 
 ## Safe text
 
-The console shows a run result and an error message as text. It does not render HTML
+The console shows a run result, an error message and a question as text. It does not render HTML
 from the API. A run result can hold text from a model or from the data of an
 organization, so the console treats it as text.
 

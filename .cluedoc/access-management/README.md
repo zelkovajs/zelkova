@@ -70,7 +70,7 @@ An admin gets the administrative permissions for accounts, roles, schedules, ada
 Access management checks the roles file at startup. It reports each problem that it finds, not only the first.
 
 1. Each role name is valid and is not a system role name. Each grant is a valid permission outside the administrative namespace.
-2. Each granted permission has a declaration in a workflow, tool, operation or model. This check finds typos.
+2. Each granted permission has a declaration in a workflow, tool, operation or model. This check finds typos. A workflow declares the permissions to start it, and the answer permissions that only its waits use.
 3. At least one role grants each declared permission. A model permission without a role is only a warning.
 4. If an account holds a role that the roles file does not define, access management logs a warning and ignores the role.
 5. Each adapter reads its credential and opens. If this step fails, the adapter is unavailable, but the instance still starts.

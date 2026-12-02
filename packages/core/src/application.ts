@@ -15,8 +15,8 @@ import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
-import { createRuntime, dbosExecutor, defineWorkflows, runHooks, runStarters } from './runtime/index.js';
-import type { ExecutorFactory, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
+import { createRuntime, dbosExecutor, defineWorkflows, resolveRuntimeSettings, runHooks, runStarters } from './runtime/index.js';
+import type { ExecutorFactory, RuntimeUpgrade, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
@@ -207,6 +207,37 @@ export async function checkApplication(moduleOptions: ZelkovaModuleOptions, opti
   };
 }
 
+/** The options of `readRuntimeUpgrade`. */
+export interface RuntimeUpgradeOptions {
+  /** The project root. The default is the current directory. */
+  cwd?: string;
+  /** The default is `process.env`. */
+  env?: Environment;
+  /** Receives each line for standard output. The default writes to standard output. */
+  out?: OutputLine;
+}
+
+/**
+ * Reads what the upgrade hook of the runtime needs from the new code: each workflow
+ * with its version, and `runtime.defaultRetention`. `zelkova migrate` gives the value
+ * to `moduleContributions`. Only the checks of the configuration and of the workflows
+ * run, so a problem of a role or a tool does not stop the migrations.
+ * @throws {StartupError} with the exit code 2 for a problem of the configuration or of a workflow.
+ */
+export async function readRuntimeUpgrade(moduleOptions: ZelkovaModuleOptions, options: RuntimeUpgradeOptions = {}): Promise<RuntimeUpgrade> {
+  const config = await loadConfig({ cwd: options.cwd ?? process.cwd(), env: options.env ?? process.env });
+  let workflows: WorkflowRegistry;
+  try {
+    workflows = defineWorkflows(moduleOptions.workflows ?? [], { out: options.out ?? standardOutput });
+  } catch (error) {
+    throw new StartupError(2, problemsOf(error), { cause: error });
+  }
+  return {
+    workflows: workflows.all().map(({ name, version, retentionMs }) => ({ name, version, retentionMs })),
+    defaultRetentionMs: resolveRuntimeSettings(config.values.runtime).defaultRetentionMs,
+  };
+}
+
 /** The options of the application module class. */
 function optionsOfModule(appModule: Constructor | object): ZelkovaModuleOptions {
   const options = moduleOptionsOf(appModule);
@@ -236,6 +267,8 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     models[name] = { ...configured, config: resolveSettingRefs(configured?.config, read, `The model "${name}"`, problems) as object };
   }
 
+  // A class tool may not use @DataSource, so the placement check of the contexts reads them too.
+  const toolClasses = (options.tools ?? []).filter((tool) => typeof tool === 'function');
   const attempt = <T>(fn: () => T): T | null => {
     try {
       return fn();
@@ -245,8 +278,8 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     }
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
-  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers] }));
-  const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts }));
+  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses] }));
+  const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts, others: [...workflowClasses, ...providers, ...contextClasses] }));
   const workflows = attempt(() =>
     defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), out }),
   );
@@ -480,6 +513,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           },
         });
         started.access = accessModule;
+        identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({
@@ -508,7 +542,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // Step 7: the data contexts, the tools and the runtime with its executor.
         // The scheduler and the chat session manager arrive in milestone 4.
         step = 7;
-        const data = createData({ contexts: registries.contexts, access: accessModule });
+        const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
         const tools = createTools({
           tools: registries.tools,
           data,
@@ -541,12 +575,25 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         started.runtime = runtime;
+        // A suspension cancels each unfinished run of the account (SPECS.md, "Cancellation").
+        // Identity emits the event after the commit, on the instance that suspended the account.
+        let runtimeOpen = true;
+        identity.on('account.suspended', (accountId) => {
+          if (!runtimeOpen) return;
+          runtime.cancelRunsOf(accountId).catch((error: unknown) => {
+            writeLine(out, 'runtime', 'error', 'The runtime did not cancel the runs of a suspended account.', {
+              accountId,
+              error: (error as Error).message,
+            });
+          });
+        });
         // The logger's query needs access management and the starters of the runs.
         logger.attachReader({ access: accessModule, runStarters: (ids) => runStarters(store, ids) });
         // The runtime hands back its runs. Then the logger flushes, before the adapters close.
         stoppers.push({
           name: 'runtime',
           stop: async () => {
+            runtimeOpen = false;
             await runtime.close();
             await closeLogger();
           },

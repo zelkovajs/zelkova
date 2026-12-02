@@ -1,0 +1,47 @@
+{
+  "name": "@zelkovajs/adapter-gdrive",
+  "version": "0.5.0",
+  "description": "The Google Drive storage adapter of Zelkova: files in a shared drive, through a service account.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "directory": "packages/adapter-gdrive"
+  },
+  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/adapter-gdrive#readme",
+  "bugs": {
+    "url": "https://github.com/KontextMachine/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@googleapis/drive": "27.1.0",
+    "google-auth-library": "11.3.4"
+  },
+  "peerDependencies": {
+    "@zelkovajs/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

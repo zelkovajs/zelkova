@@ -97,6 +97,7 @@ describe('identity acceptance tests', () => {
         sessionExtendAfterMs: DAY_MS,
         passwordMinLength: 12,
         signInMaxFailures: 10,
+        invitationTtlMs: 7 * DAY_MS,
       },
     };
     const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps) }));

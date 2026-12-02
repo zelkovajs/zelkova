@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { DATA_SETTING_DEFAULTS } from './data/index.js';
+import type { DataSettingsInput } from './data/index.js';
 import { IDENTITY_SETTING_DEFAULTS } from './identity/index.js';
 import type { IdentitySettingsInput } from './identity/index.js';
 import { LLM_SETTING_DEFAULTS } from './llm/index.js';
@@ -43,6 +45,7 @@ export interface ZelkovaConfigInput {
   router?: { startRate?: number };
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
+  data?: DataSettingsInput;
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
   telemetry?: TelemetrySettingsInput;
@@ -123,6 +126,10 @@ export const CONFIG_SCHEMA = z.strictObject({
         ),
       })
       .optional(),
+    invitationTtl: optional(
+      duration,
+      'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
+    ),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -135,6 +142,7 @@ export const CONFIG_SCHEMA = z.strictObject({
     shutdownGrace: optional(duration, 'The time that the runs get at shutdown before the instance stops its workflow engine.'),
     defaultRunTimeout: optional(duration, 'The time limit of a run whose workflow gives no timeout.'),
     defaultStepTimeout: optional(duration, 'The time limit of a step that gives no timeout.'),
+    defaultWaitTimeout: optional(duration, 'The time limit of a wait that gives no timeout.'),
     defaultRetry: z
       .strictObject({
         attempts: optional(count, 'The number of attempts of a step that gives no `retry` option. The first attempt counts.'),
@@ -164,6 +172,15 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   tools: z.strictObject({
     maxResultBytes: optional(count, 'The most bytes of the JSON text of a tool result.'),
+  }),
+  data: z.strictObject({
+    maxFileBytes: optional(count, 'The largest file body that a file context puts, in bytes.'),
+    list: z
+      .strictObject({
+        defaultLimit: optional(count, 'The number of files on one page of a file list when the call gives no limit.'),
+        maxLimit: optional(count, 'The most files on one page of a file list. A larger limit becomes this value.'),
+      })
+      .optional(),
   }),
   server: z.strictObject({
     publicUrl: z.string().describe('The public URL of the application. Use `https`, except for `localhost`.'),
@@ -272,6 +289,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.session.extendAfter', 'string'],
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
+  ['identity.invitationTtl', 'string'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],
@@ -279,6 +297,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['runtime.shutdownGrace', 'string'],
   ['runtime.defaultRunTimeout', 'string'],
   ['runtime.defaultStepTimeout', 'string'],
+  ['runtime.defaultWaitTimeout', 'string'],
   ['runtime.defaultRetry.attempts', 'number'],
   ['runtime.defaultRetry.initial', 'string'],
   ['runtime.defaultRetry.max', 'string'],
@@ -293,6 +312,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.retry.attempts', 'number'],
   ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
+  ['data.maxFileBytes', 'number'],
+  ['data.list.defaultLimit', 'number'],
+  ['data.list.maxLimit', 'number'],
   ['server.publicUrl', 'string'],
   ['server.port', 'number'],
   ['server.allowedOrigins', 'list'],
@@ -324,6 +346,7 @@ export function moduleDefaults(): Record<string, unknown> {
     router: { startRate },
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
+    data: DATA_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,

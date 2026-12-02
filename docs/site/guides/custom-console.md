@@ -11,6 +11,9 @@ A browser test drives that console, so each sample works with this version. The
 example uses Vite and TypeScript, and no framework. Any tool that writes static files
 works too.
 
+A console is one client of the HTTP API. [Workflows as APIs](../concepts/workflows-as-apis.md)
+explains the API in general, and shows a client program on a server.
+
 ::: warning
 The `/v1` API can change in a minor version before 1.0. The release notes name each
 such change. Read them before you update Zelkova.
@@ -122,7 +125,14 @@ the body type of each `/v1` route that a console reads:
 | `GET /v1/runs` | `RunPage` |
 | `GET /v1/runs/<id>` | `RunView` |
 | `GET /v1/runs/<id>/logs` | `LogPage` |
+| `GET /v1/runs/<id>/steps` | `StepList`, a list of `StepView` |
+| `POST /v1/runs/<id>/answer` | `RunView` |
+| `POST /v1/runs/<id>/cancel` | `RunView` |
 | `GET /v1/admin/logs` | `LogPage` |
+| `GET /v1/admin/accounts` | `AdminAccountPage`, a list of `AdminAccount` |
+| `POST /v1/admin/accounts` | `InvitedAccount` |
+| `POST /v1/admin/accounts/<id>/invitation` | `ReissuedInvitation` |
+| `GET /v1/admin/roles` | `RoleList`, a list of `RoleView` |
 
 Import them with `import type`. Then the build of the console takes no server code.
 The example console keeps no copy of these types:
@@ -252,6 +262,8 @@ Milestone 3 plans bearer tokens for such a console, and CORS for the origins in
 
 ## Related pages
 
+- [Workflows as APIs](../concepts/workflows-as-apis.md) explains how a program calls
+  each workflow through the same API.
 - [Testing](./testing.md) states how a test starts an instance with a custom console.
 - [The console](../concepts/console.md) explains the built-in console and the
   settings of a custom console.

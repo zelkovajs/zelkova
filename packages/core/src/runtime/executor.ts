@@ -3,6 +3,7 @@ import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
+import type { RunStatus } from './migrations.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import type { RuntimeSettings } from './settings.js';
@@ -50,6 +51,41 @@ export interface Executor {
    * An engine without this method gives 0.
    */
   running?(): number;
+  /**
+   * Sends a message with no content to the run on `topic`. The run receives it in
+   * `Durable.recv`. A message that arrives before the run calls `recv` is not lost. For
+   * DBOS, it is `DBOS.send(runId, null, topic)`. `runs.answer` calls it to wake a run at
+   * a wait. An engine without this method cannot wake a run, and the run reads its wait
+   * again only after `recv` returns by itself.
+   */
+  send?(runId: RunId, topic: string): Promise<void>;
+  /**
+   * Returns each step that the engine saved for the run, in the order of the engine. A
+   * run that the engine does not have gives an empty list. For DBOS, it is
+   * `DBOS.listWorkflowSteps(runId)`. `runs.steps` calls it. An engine without this
+   * method gives no steps.
+   */
+  steps?(runId: RunId): Promise<EngineStep[]>;
+  /**
+   * Cancels the engine workflow of the run. The workflow stops at its next engine call,
+   * and a later message does not start it again. A queued workflow leaves its queue. A
+   * run that the engine does not have, or that ended, does not change. For DBOS, it is
+   * `DBOS.cancelWorkflow(runId)`. `runs.cancel` calls it after the run record is
+   * `cancelled`.
+   */
+  cancel?(runId: RunId): Promise<void>;
+}
+
+/** One step that the engine saved for a run, in the order of the engine. */
+export interface EngineStep {
+  /** The engine name of the step, for example `draft#2` or `$start`. */
+  name: string;
+  /** The saved value of the step. For an attempt of a user step, it is an `AttemptOutcome`. */
+  output: unknown;
+  /** The start of the step in epoch milliseconds, if the engine saved it. */
+  startedAtMs?: number;
+  /** The end of the step in epoch milliseconds, if the engine saved it. */
+  completedAtMs?: number;
 }
 
 /** What the runtime gives to the factory of the executor. */
@@ -65,6 +101,12 @@ export interface ExecutorHost {
   settings: RuntimeSettings;
   /** Receives each step retry. The default records nothing. */
   metrics?: Pick<Metrics, 'stepRetried'>;
+  /**
+   * Registers a listener for each committed status change of a run, on every instance.
+   * The wrapper uses it to abort `ctx.signal` after a cancel of the run. Returns the
+   * function that removes the listener. Without it, a step in progress does not stop early.
+   */
+  subscribe?(listener: (id: RunId, status: RunStatus) => void): () => void;
 }
 
 /** Makes the executor. `createRuntime` calls it once, after the run record exists. */

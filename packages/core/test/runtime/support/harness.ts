@@ -4,7 +4,7 @@ import { Kysely } from 'kysely';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
-import type { AccountId, Caller, Clock, InternalRequest, RequestId } from '../../../src/contracts/index.js';
+import type { AccountId, Caller, Clock, InternalRequest, Permission, RequestId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { identityContribution } from '../../../src/identity/index.js';
@@ -23,6 +23,7 @@ import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
 import { Workflow, createRuntime, defineWorkflows, memoryExecutor, runtimeContribution } from '../../../src/runtime/index.js';
 import type {
+  EngineStep,
   Executor,
   RuntimeOptions,
   ExecutorFactory,
@@ -80,6 +81,8 @@ export interface TestExecutor extends Executor {
   failEnqueue: boolean;
   /** Called after each `enqueue`. */
   onEnqueue?: (run: QueuedRun) => void;
+  /** The engine steps that `steps` returns for each run. A test sets them. */
+  engineSteps: Map<string, EngineStep[]>;
 }
 
 export function testExecutor(): { factory: ExecutorFactory; executor: () => TestExecutor } {
@@ -90,6 +93,10 @@ export function testExecutor(): { factory: ExecutorFactory; executor: () => Test
         host,
         enqueued: [],
         failEnqueue: false,
+        engineSteps: new Map(),
+        async steps(runId) {
+          return executor.engineSteps.get(runId) ?? [];
+        },
         async enqueue(run) {
           if (executor.failEnqueue) throw new Error('The engine is down.');
           executor.enqueued.push(run);
@@ -154,6 +161,8 @@ export interface HarnessOptions {
   executor?: ExecutorFactory;
   /** More workflow classes, beside the two of this file. */
   workflows?: readonly WorkflowClass[];
+  /** More roles, beside `reporter` and `analyst`. A workflow of the test must declare each permission of them. */
+  roles?: Readonly<Record<string, readonly Permission[]>>;
   metrics?: RuntimeOptions['metrics'];
 }
 
@@ -201,7 +210,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
   };
   const workflows = defineWorkflows([MonthlySalesReport, CrmExport, ...(options.workflows ?? [])], { out });
   const access = await createAccess({
-    roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'] }),
+    roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'], ...options.roles }),
     declared: workflows.declared(),
     identity: roles,
     logger,

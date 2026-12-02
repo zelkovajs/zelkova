@@ -131,6 +131,10 @@ prints `The database has no pending migrations.` The command needs
   the first one.
 - If a migration is pending, an instance does not start. It stops at step 4 of the
   startup.
+- The command reads the workflows of the application. It cancels each unfinished run
+  of a workflow version that the new code does not have.
+  [Change a workflow](../concepts/workflows-and-runs.md#change-a-workflow) states when
+  to increase `version`.
 
 [`zelkova migrate`](../reference/cli.md#zelkova-migrate) in the reference lists its
 options.

@@ -1,8 +1,9 @@
 export * from './database.js';
+export * from './storage.js';
 export * from './model.js';
 export { TestClock } from './clock.js';
-export { failTimes, fakeContext, isFakeContext } from './fakes.js';
-export type { FakeContext } from './fakes.js';
+export { failTimes, fakeContext, fakeFileContext, isFakeContext } from './fakes.js';
+export type { FakeContext, FakeFileContext } from './fakes.js';
 export { pgliteConnection } from './pglite.js';
 export { scriptedLlm } from './scripted.js';
 export type { ScriptedTurn } from './scripted.js';

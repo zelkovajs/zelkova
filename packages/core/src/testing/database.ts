@@ -29,7 +29,7 @@ export interface DatabaseConformanceSample {
 }
 
 /** The longest time from an abort to the end of a call. */
-const ABORT_LIMIT_MS = 2_000;
+export const ABORT_LIMIT_MS = 2_000;
 
 const INVALID_CANDIDATES: readonly unknown[] = [Symbol('not an input'), undefined, null, 42, 'text', [], {}];
 

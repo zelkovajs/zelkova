@@ -8,6 +8,8 @@ sources:
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
+  - examples/custom-adapter/test/  # the three conformance suites against user adapters
+  - examples/api-client/test/  # an HTTP client test that uses the test instance
 ---
 
 # Testing module
@@ -28,7 +30,7 @@ flowchart LR
     fakes["Fake contexts"]
     model["Scripted model"]
 
-    test -->|"start, advance, restart"| tm
+    test -->|"start, advance, answer, cancel, restart"| tm
     tm -->|"test caller, request"| router
     router --> access
     router --> engine
@@ -59,7 +61,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
 - [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
-- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module.
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an adapter" shows it.
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 
@@ -70,7 +72,7 @@ A decision record states that the durable engine does not run on the embedded da
 The testing module does these steps for each new module:
 
 1. It makes an application module from the workflows, tools, contexts and models of the test.
-2. It makes one role for each declared permission. If the test gives roles, the real startup checks run on those roles first.
+2. It makes one role for each declared permission. The answer permissions of each workflow are declared permissions too. If the test gives roles, the real startup checks run on those roles first.
 3. It creates a new embedded PostgreSQL, and applies every migration.
 4. It starts the application with the test clock, the in-memory engine and no console.
 
@@ -92,7 +94,7 @@ flowchart TD
     q -- "no" --> r["Read each run record again"] --> e["Return to the test"]
 ```
 
-In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout or a run timeout fires only when the test advances the clock. The jitter of each backoff is zero, so a test knows each delay.
+In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout, a run timeout or a wait timeout fires only when the test advances the clock. A run at a wait sets a timer of the test clock, not a sleep, so the drive does not move the clock past the wait. The jitter of each backoff is zero, so a test knows each delay.
 
 A step can wait on a promise outside Zelkova, for example a real network call. Such a step never sleeps and never ends, so the drive has a limit of real time with no progress. The default limit is two seconds, and the test can change it. Each start, attempt and end of a step is progress, and so is each change of an execution. When the limit passes, the action of the test fails. The error names each run that made no progress and its current step.
 
@@ -107,6 +109,7 @@ A test caller becomes a real account. The account gets the roles of its permissi
 ### Fakes and scripted models
 
 - A fake context has the name, the schemas, the permissions and the effects of the real context. Only the bodies come from the test. An operation without a body fails as internal, and the error names the operation.
+- A fake file context is a real file context with one route to an in-memory storage adapter. The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
 - A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
 - A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
 
@@ -118,9 +121,15 @@ A test caller becomes a real account. The account gets the roles of its permissi
 | Tool calls | Each tool call, with its input and its outcome |
 | Model calls | Each request that a model received |
 | Logs | The log entries in the database, with their data decrypted |
-| Run | The status, the result and the error of each run |
+| Run | The status, the result, the error and the open wait of each run |
 
-A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps.
+A restart of a run acts as a crash of the instance. The engine abandons the execution, and then recovers the run from its saved steps. A run at a wait waits again at the same wait.
+
+### Answers and cancels
+
+A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
+
+The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
 
 ### The test instance
 
@@ -148,4 +157,4 @@ The runs execute in the background on the in-memory engine, with the system cloc
 
 ## Conclusion
 
-The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 2 adds the answers to waits, cancellation and the file context.
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 3 adds the approve and decline methods of a test run.

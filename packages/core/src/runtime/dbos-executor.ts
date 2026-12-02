@@ -7,6 +7,8 @@ import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
 import { RUNS_RETENTION, createIdempotencySecret, runtimeContribution } from './migrations.js';
+import { withUpgradeCancel } from './upgrade.js';
+import type { RuntimeUpgrade } from './upgrade.js';
 
 /** The DBOS application name of Zelkova. */
 export const DBOS_APPLICATION_NAME = 'zelkova';
@@ -48,7 +50,22 @@ export interface DbosApi {
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
   runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
   sleep(ms: number): Promise<void>;
+  /** Waits in the workflow for a message on the topic. Returns `null` after `timeoutSeconds` without a message. */
+  recv(topic: string, timeoutSeconds: number): Promise<unknown>;
+  /** Sends a message to the workflow from outside it. Throws if the workflow does not exist. */
+  send(workflowID: string, message: null, topic: string): Promise<void>;
+  /**
+   * Sets the workflow `CANCELLED`, unless it ended. The workflow stops at its next DBOS
+   * call, and a `DBOS.recv` in progress ends. An ID with no workflow changes nothing.
+   */
+  cancelWorkflow(workflowID: string): Promise<void>;
   migrate(systemDatabaseUrl: string): Promise<void>;
+  /**
+   * Sets each workflow `CANCELLED` through a `DBOSClient`, as `cancelWorkflow` does. It
+   * needs no launched DBOS, so `zelkova migrate` can call it. An ID with no workflow
+   * changes nothing.
+   */
+  cancelWorkflowsAt(systemDatabaseUrl: string, workflowIDs: string[]): Promise<void>;
   /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
   deleteWorkflows(workflowIDs: string[]): Promise<void>;
   /**
@@ -59,6 +76,26 @@ export interface DbosApi {
   recoverWorkflows(executorIDs: string[]): Promise<unknown[]>;
   /** The status of each workflow of `workflowIDs` that exists. */
   listWorkflows(input: { workflowIDs: string[]; loadInput: false; loadOutput: false }): Promise<Array<{ workflowID: string; status: string }>>;
+  /** The saved steps of the workflow, in the order of their function IDs. `undefined` if the workflow does not exist. */
+  listWorkflowSteps(workflowID: string): Promise<
+    Array<{ name: string; output: unknown; startedAtEpochMs?: number; completedAtEpochMs?: number }> | undefined
+  >;
+}
+
+/**
+ * The longest time of one `DBOS.recv` at a wait, in seconds. After it, the run reads its
+ * wait again and calls `DBOS.recv` again. So a message that an instance did not send,
+ * because it stopped after the answer, delays the run by one hour at most.
+ */
+export const RECV_TIMEOUT_SECONDS = 3_600;
+
+/**
+ * The timeout of one `DBOS.recv`, in whole seconds: the time until the timeout of the
+ * wait, at most `RECV_TIMEOUT_SECONDS`, and at least 1 second.
+ */
+export function recvTimeoutSeconds(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined) return RECV_TIMEOUT_SECONDS;
+  return Math.min(RECV_TIMEOUT_SECONDS, Math.max(1, Math.ceil(timeoutMs / 1_000)));
 }
 
 /** The DBOS statuses of a workflow that ended. Sweeper task 5 fails a run whose workflow has one of them. */
@@ -76,10 +113,25 @@ export async function loadDbos(): Promise<DbosApi> {
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
     runStep: (fn, config) => DBOS.runStep(fn, config),
     sleep: (ms) => DBOS.sleep(ms),
+    recv: (topic, timeoutSeconds) => DBOS.recv(topic, timeoutSeconds),
+    send: (workflowID, message, topic) => DBOS.send(workflowID, message, topic),
+    cancelWorkflow: async (workflowID) => {
+      await DBOS.cancelWorkflow(workflowID);
+    },
     migrate: (url) => DBOS.migrate(url),
+    cancelWorkflowsAt: async (url, ids) => {
+      const { DBOSClient } = await import('@dbos-inc/dbos-sdk');
+      const client = await DBOSClient.create({ systemDatabaseUrl: url });
+      try {
+        await client.cancelWorkflows(ids);
+      } finally {
+        await client.destroy();
+      }
+    },
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
     listWorkflows: (input) => DBOS.listWorkflows(input),
+    listWorkflowSteps: (workflowID) => DBOS.listWorkflowSteps(workflowID),
   };
 }
 
@@ -122,6 +174,9 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       // DBOS's own step retries stay off. The wrapper retries by error code.
       step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
       sleep: (ms) => dbos.sleep(ms),
+      recv: async (topic, timeoutMs) => {
+        await dbos.recv(topic, recvTimeoutSeconds(timeoutMs));
+      },
     };
 
     const registered = new Map<string, DbosWorkflow>();
@@ -176,6 +231,19 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         return runIds.filter((id) => ended.has(id));
       },
       running: () => limiter.running(),
+      // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.
+      send: (runId, topic) => dbos.send(runId, null, topic),
+      // The run ID is the DBOS workflow ID. The wrapper reads the run record first at each start, so a late recovery ends at once.
+      cancel: (runId) => dbos.cancelWorkflow(runId),
+      async steps(runId) {
+        const steps = (await dbos.listWorkflowSteps(runId)) ?? [];
+        return steps.map((step) => ({
+          name: step.name,
+          output: step.output,
+          ...(step.startedAtEpochMs !== undefined ? { startedAtMs: step.startedAtEpochMs } : {}),
+          ...(step.completedAtEpochMs !== undefined ? { completedAtMs: step.completedAtEpochMs } : {}),
+        }));
+      },
     };
     return executor;
   };
@@ -204,12 +272,19 @@ export function dbosDeleteRuns(options: { dbos?: DbosApi }): NonNullable<Retenti
 
 /**
  * The contribution of the runtime to the system store, for the DBOS executor. The upgrade
- * hook creates the idempotency secret first, and then it migrates the DBOS tables. The
- * `runs` target deletes the DBOS workflow of each run before it deletes the run.
+ * hook creates the idempotency secret first, and then it migrates the DBOS tables. With
+ * `upgrade`, the hook then cancels each unfinished run of an old workflow version, and
+ * its DBOS workflow. The `runs` target deletes the DBOS workflow of each run before it
+ * deletes the run.
  */
-export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: DbosApi }): StoreContribution {
+export function dbosRuntimeContribution(options: {
+  databaseUrl: string;
+  dbos?: DbosApi;
+  upgrade?: RuntimeUpgrade;
+  out?: OutputLine;
+}): StoreContribution {
   const migrateDbos = dbosUpgrade(options);
-  return {
+  const contribution: StoreContribution = {
     ...runtimeContribution,
     retention: [{ ...RUNS_RETENTION, beforeDelete: dbosDeleteRuns(options) }],
     async upgrade(store) {
@@ -217,4 +292,13 @@ export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: D
       await migrateDbos(store);
     },
   };
+  if (options.upgrade === undefined) return contribution;
+  return withUpgradeCancel(contribution, {
+    ...options.upgrade,
+    async cancelEngine(runIds) {
+      const dbos = options.dbos ?? (await loadDbos());
+      await dbos.cancelWorkflowsAt(options.databaseUrl, [...runIds]);
+    },
+    ...(options.out !== undefined ? { out: options.out } : {}),
+  });
 }

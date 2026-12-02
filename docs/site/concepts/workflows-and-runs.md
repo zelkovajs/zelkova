@@ -20,6 +20,7 @@ The decorator gives these options:
 | `input` | The zod schema of the input. The console builds its form from this schema. |
 | `version` | A positive whole number. Increase it when the steps change. |
 | `permissions` | The permissions that a caller needs to start the workflow |
+| `answerPermissions` | The permissions that the waits of the workflow name in `from`. The section [Waits](#waits) states the rule. |
 | `timeout` | The longest active time of one run. The default is 1 hour. |
 
 At startup, the instance checks each workflow. If a check fails, the instance does not
@@ -36,12 +37,83 @@ The run executes again from the start, and each finished step returns its saved
 result. The body of a finished step does not run again. So each step name must be
 unique in the run.
 
+Do not start a step name with `$`. Zelkova keeps names that start with `$` for its own
+steps. A step name or a wait name that starts with `$` fails the run with
+`invalid_input`.
+
 A model call through `LlmClient` saves its result as a step too. So do not put a model
 call inside `ctx.step`.
 
 A step has a timeout of 5 minutes by default. If a step fails with an error that
 permits a retry, the step tries again. By default, a step has 3 attempts. To stop the
 retries, throw a `NonRetryableError`.
+
+`GET /v1/runs/<id>/steps` returns the steps of a run in the order of their first
+attempt. Each item holds the name, the status, the number of attempts, the start, the
+end and the saved result. The status is `completed`, `failed` or `retrying`. Only the
+starter of the run and an administrator in a session can read the steps. Each other
+caller gets `not_found`, also a person who may answer a wait of the run.
+
+## Waits
+
+A run can ask a person a question and wait for the answer. `ctx.waitForInput` opens a
+wait, and it returns the answer. Call it in the `run` method, not inside a step. Inside
+a step, it fails with `internal`.
+
+| Option | What it sets |
+| --- | --- |
+| `question` | The text that the person reads |
+| `schema` | The zod schema of the answer |
+| `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
+| `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
+| `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
+| `timeout` | The time limit of the wait, for example `'3d'`. The default is the setting `runtime.defaultWaitTimeout`, 7 days. |
+| `default` | The answer that the run gets at the timeout. Without it, the timeout fails the run. |
+
+A role can grant only a permission that the application declares. So the workflow
+declares each permission of `from` in `answerPermissions`. A permission in
+`permissions` needs no second declaration. This workflow from the example project
+[`examples/api-client`](https://github.com/KontextMachine/zelkova/tree/staging/examples/api-client)
+lets an approver answer:
+
+<<< ../../../examples/api-client/src/workflows/expense-approval.workflow.ts#workflow
+
+If the workflow does not declare the permission of `from`, `ctx.waitForInput` fails
+the run with `internal`. The wait does not open.
+
+While the run waits, its status is `waiting`. The time of the wait does not count
+toward the timeout of the run. After the answer, the run continues after the wait,
+and the finished steps do not run again. The run continues with the permissions of its
+starter, not with the permissions of the person who answered.
+
+The instance checks each answer against the schema of the wait. When the run
+continues, it checks the answer again with the zod schema. If that check fails, the
+run fails with `invalid_input`.
+
+A wait times out when nobody answers within its time limit. If the wait has a
+`default`, the run continues with that answer, and the wait has no person who
+answered. If the wait has no `default`, the run fails with `timeout`. If an answer
+arrives at the moment of the timeout, the run continues with that answer.
+
+A waiting run keeps its place. It counts toward `runtime.maxRunning` of its instance
+and toward the `concurrency` of its workflow. So a run that waits for a long time
+blocks one place for that time.
+
+### Answer a wait
+
+`GET /v1/runs?waiting=mine` lists the runs with an open wait that the caller may
+answer. `GET /v1/runs/<id>` holds the open wait in `wait`, with its ID, its question
+and its answer schema. `wait.mayAnswer` is true if the caller may answer it. With
+`?wait=<seconds>`, the request ends when the run starts to wait.
+
+To answer, send `POST /v1/runs/<id>/answer` with the body `{ "waitId", "value" }`.
+The server returns the run.
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `invalid_input` | The value does not match the answer schema of the wait. |
+| `403` | `permission_denied` | The rule of the wait does not let the caller answer. |
+| `409` | `conflict` | The run has no open wait with this ID. A different answer closed it, or the run ended. |
 
 ## The statuses of a run
 
@@ -60,21 +132,76 @@ once. The caller reads the status and the result later.
 | `queued` | The run waits for its turn. |
 | `running` | The workflow code executes. |
 | `succeeded` | The `run` method returned. The run holds the result. |
+| `waiting` | The run waits for an answer to a question. |
 | `failed` | A step failed with no retry left, or the run timed out. The run holds the error. |
+| `cancelled` | A person or the instance stopped the run. The run holds the reason. |
 
-The run record also has the statuses `waiting` and `cancelled`. In this version, no
-feature puts a run in these statuses. A finished run does not change again.
+A finished run does not change again.
+
+## Cancel a run
+
+The account that started a run can cancel it. An administrator who signed in with a
+session can cancel each run. The instance stops the run at its next step or wait. A
+step in progress sees the abort through `ctx.signal`, so the step can stop early. No
+later step starts.
+
+The run then has the status `cancelled` and a reason. The reason is `user` for the
+starter and `admin` for an administrator, unless the caller gives a different reason.
+If the run waited for an answer, its question closes. A late answer gets `conflict`.
+If the run is already finished, it does not change.
+
+When an administrator suspends an account, the instance cancels each unfinished run of
+that account. The reason of each run is `account-suspended`.
+
+To cancel a run, send `POST /v1/runs/<id>/cancel` with the body `{}` or
+`{ "reason" }`. The reason holds 1 to 500 characters. The server returns the run.
+A caller who may answer the wait, but did not start the run, gets `403`.
+
+## Change a workflow
+
+Each run keeps the `version` of the workflow that it started with. An instance runs
+only the versions that its own code has.
+
+Increase `version` when a change can break a run that already started. These changes
+need a new version:
+
+- a step that you add, remove, rename or move;
+- a wait that you add, remove, rename or move;
+- a change to the answer schema of a wait.
+
+A change inside the body of a step does not need a new version. A finished step does
+not run again, so the saved result stays valid.
+
+The example workflow above has `version: 1`. If you add a step before `load-sales`,
+change it to `version: 2`.
+
+When you deploy the new code, `zelkova migrate` reads the workflows of the
+application. Then it cancels each unfinished run of a workflow version that the new
+code does not have. It also cancels each unfinished run of a workflow that the new code
+does not have. Each run gets the status `cancelled` and the reason `upgrade`.
+
+- A run that waited for an answer loses its question. A late answer gets `conflict`.
+- A run of a version that the new code still has continues after the deploy.
+- A new run gets the version of the instance that accepts it.
+
+If the command finds no application, it cancels no run. Give the built entry file with
+`--entry`, or run the command in the project directory. If you need the result of a
+cancelled run, start the workflow again after the deploy.
 
 ## Who sees a run
 
 Only the account that started a run can see it. An administrator who signed in with a
-session can also see each run. For each other caller, the run does not exist.
+session can also see each run. A caller who may answer the open wait of a run can see
+the run and its question, but not its result or its error message. For each other
+caller, the run does not exist.
 
 The instance encrypts the input, the result and each saved step result. It keeps a
 finished run for 30 days by default, and then it deletes the run.
 
 ## Related pages
 
+- [Workflows as APIs](./workflows-as-apis.md) shows how a program starts and
+  follows a run through the HTTP API.
 - [Identity and roles](./identity-and-roles.md) explains the permissions of a
   workflow.
 - [The console](./console.md) shows how a person starts and follows a run.

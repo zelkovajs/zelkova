@@ -1,0 +1,33 @@
+{
+  "name": "custom-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An example package with three adapters of its own: a data adapter, a storage adapter and a model adapter.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@zelkovajs/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/core": "workspace:*",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

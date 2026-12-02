@@ -10,6 +10,9 @@ export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(in
 /** Lists refresh at this interval while the tab is visible. SPECS.md, section "Console". */
 export const LIST_REFRESH_MS = 15_000;
 
+/** The page size of the lists of the administration pages. */
+export const LIST_PAGE_SIZE = 50;
+
 let unauthorized: () => void = () => {};
 
 /** Sets the function that sends the person to sign-in. The router sets it at startup. */
@@ -65,6 +68,22 @@ export function recentRunsQuery(limit: number) {
   });
 }
 
+/** The path of `GET /v1/runs?waiting=mine`: the runs with an open wait that the person may answer. */
+export function waitingRunsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ waiting: 'mine', limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/runs?${query.toString()}`;
+}
+
+/** The first page of the runs that wait for the person. Home shows their count. */
+export function waitingRunsQuery(limit: number) {
+  return queryOptions({
+    queryKey: ['runs', 'waiting', 'first', limit],
+    queryFn: ({ signal }) => api.request<RunPage>(waitingRunsPath(limit), { signal }),
+    refetchInterval: LIST_REFRESH_MS,
+  });
+}
+
 /** With `waitSeconds`, the path long-polls. With `status` as well, the poll ends when the status differs from it. */
 export function runPath(id: string, waitSeconds?: number, status?: RunStatus): string {
   const base = `/v1/runs/${encodeURIComponent(id)}`;
@@ -79,6 +98,16 @@ export function runQuery(id: string) {
     queryKey: ['run', id],
     queryFn: ({ signal }) => api.request<RunView>(runPath(id), { signal }),
   });
+}
+
+/** The path of `GET /v1/runs/<id>/steps`. */
+export function runStepsPath(id: string): string {
+  return `${runPath(id)}/steps`;
+}
+
+/** The path of `POST /v1/runs/<id>/cancel`. */
+export function runCancelPath(id: string): string {
+  return `${runPath(id)}/cancel`;
 }
 
 /** The filters of the Logs page. An empty value is no filter. `since` and `until` are ISO 8601 times. */
@@ -107,4 +136,25 @@ export function runLogsPath(id: string, limit: number, cursor?: string): string 
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor !== undefined) query.set('cursor', cursor);
   return `${runPath(id)}/logs?${query.toString()}`;
+}
+
+/**
+ * The path of `GET /v1/admin/accounts` with the page size and the cursor. The People
+ * page lists only people. Service accounts come in a later milestone.
+ */
+export function accountsPath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ kind: 'person', limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/accounts?${query.toString()}`;
+}
+
+/** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation'): string {
+  const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `PUT` and `DELETE /v1/admin/accounts/<id>/roles/<role>`. */
+export function accountRolePath(id: string, role: string): string {
+  return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
 }

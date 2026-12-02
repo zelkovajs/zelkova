@@ -5,6 +5,7 @@ sources:
   - packages/core/src/application.ts  # the lock on the instance ID
   - packages/core/src/contracts/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
+  - docs/decisions/0002-dbos-cancel-and-resume.md
   - trials/0001-dbos-on-pglite/
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
@@ -19,7 +20,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, settle"]
+        service["Run service: get, list, answer, cancel, settle, steps"]
     end
     caller["Caller"]
 
@@ -27,17 +28,20 @@ flowchart LR
     router -->|"enqueue the run ID"| exec --> wrapper
     wrapper -->|"guarded status changes"| record
     caller --> service --> record
+    service -->|"wake a waiting run"| exec
+    service -->|"read the saved steps"| exec
+    service -->|"cancel the engine workflow"| exec
 ```
 
 ## Abstract
 
-The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result.
+The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result, answer the question of a waiting run, and cancel the run.
 
 ## Introduction
 
 An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
 
-A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. Approvals and waits for input arrive in later milestones.
+A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. It also lists its answer permissions: each permission that a wait names as the rule of who may answer. Its code calls named steps. A step can call a tool. The code can also open a wait: the run asks a person a question and continues with the answer.
 
 ## Related Work
 
@@ -106,7 +110,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Each status change is a guarded update: it succeeds only if the run still has the expected status. After each committed change, the store sends a notification. Each instance receives it and tells its listeners. A finished run never changes again. Now no run enters the "waiting" status, because waits arrive in a later milestone.
+Each status change is a guarded update: it succeeds only if the run still has the expected status. After each committed change, the store sends a notification. Each instance receives it and tells its listeners. A finished run never changes again. A run enters the "waiting" status at a wait, and it goes back to "running" after the answer.
 
 ### Execution of steps
 
@@ -131,17 +135,106 @@ sequenceDiagram
 ```
 
 - **Replay.** After a restart, the engine executes the run again from the start. Each finished step returns its saved result, and its body does not run again.
-- **Names.** Each step name is unique in the run. A model call reserves its name through the run hooks, so a step and a model call cannot share a name. A second use of a name fails with "internal". Each execution starts with no names, so a replay uses the same names again.
+- **Names.** Each step name is unique in the run. A model call reserves its name through the run hooks, so a step and a model call cannot share a name. A second use of a name fails with "internal". A step name or a wait name that starts with `$` fails with "invalid_input", because the engine steps use that prefix. The check is in `reserve`, so it covers `ctx.step`, `RunHooks.subStep` and `RunHooks.reserveStep`. Each execution starts with no names, so a replay uses the same names again.
 - **Retries.** A step retries an error only if the retry rule of its error code allows it. By default, a step has 3 attempts with an exponential backoff from 1 second to 5 minutes and a jitter of ±20%. A "retry after" detail on the error sets the delay.
 - **Non-retryable errors.** Workflow code can throw a non-retryable error to stop the retries of a step.
+- **Tools that must never repeat.** Before a `repeatSafe: false` tool runs, `RunHooks.markUnsafe` inserts a row for the run and the step into `run_unsafe_calls`. The row commits before the handler starts. A step that started such a tool does not retry, whatever its error, and the run fails with "non_retryable". If the row exists already, an earlier attempt started the tool. The tool does not run again, and the run fails with "non_retryable" and the step name.
 - **Metrics.** Each retry adds 1 to the step retry metric of the workflow. Each finished run adds 1 to the metric of its outcome. A replay does not count a retry again, because the count happens inside the saved attempt.
 - **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it.
 - **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once.
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
 
+### Waits
+
+`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
+
+```mermaid
+sequenceDiagram
+    participant C as Workflow code
+    participant W as Run wrapper
+    participant T as run_waits
+    participant E as Engine
+    participant S as Run service
+    participant P as Person
+    C->>W: waitForInput(question, schema, from)
+    W->>T: step $wait:name#open: insert the open wait, run to waiting
+    loop while the wait is open and its timeout has not passed
+        W->>T: step $wait:name#read-n: read the status and the time left
+        W->>E: recv on wait:<wait id>, until the timeout
+    end
+    P->>S: answer(run, wait ID, value)
+    S->>S: open wait? may answer? JSON Schema?
+    S->>T: open to answered, guarded, with the encrypted answer
+    S->>E: send(run, wait:<wait id>), no content
+    E->>W: recv returns
+    W->>T: step $wait:name#close: delivered_at, run to running (or the timeout)
+    W->>C: the answer, parsed again with the zod schema
+```
+
+- **Answer permission.** If a wait names a permission, the workflow must declare it as a start permission or as an answer permission. Otherwise the wait fails with "internal" and does not open. A role can grant only a declared permission, so the check keeps each wait answerable. The approval wait of a tool call does not have this check.
+- **Place.** A waiting run stays `PENDING` in DBOS. It keeps its place in its queue and in the instance limit. So it counts toward `runtime.maxRunning` and toward the `concurrency` of its workflow.
+- **Message.** The message holds no answer. The run reads the answer from `run_waits.answer_enc`. A message that arrives before `recv` is not lost.
+- **Time.** One `recv` waits until the timeout of the wait. On DBOS, it waits one hour at most. Then the run reads its wait again.
+- **Timeout.** A wait times out at `timeout_at`: the `timeout` option, else `runtime.defaultWaitTimeout` (7 days). The read step finds the timeout, and the close step ends the wait. With a default answer, the wait becomes "answered" with no `answered_by`, and the run continues. Without one, the wait becomes "timed_out", and the run fails with "timeout". The error step is the wait name.
+- **Race.** The close step changes the wait only if it is still open. So an answer at the moment of the timeout wins, and the run continues with it.
+- **Lost message.** Sweeper task 3 sends the message again, as below.
+- **Run timeout.** The wrapper adds the active time to `active_ms` before the wait. After the wait, it counts again from the answer. So the time of the wait does not count.
+- **Answer checks.** `runs.answer` checks, in this order: the wait is the open wait of the run (else "conflict"), the caller may answer (else "permission_denied"), and the value matches the stored JSON Schema (else "invalid_input"). The guarded update lets only one of two answers at once succeed.
+- **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
+- **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
+- **Real DBOS.** The unit tests run the wait on a fake DBOS. The opt-in test `waits-postgres.test.ts` runs it on the real DBOS and a local PostgreSQL server. It covers the place in `runtime.maxRunning`, the answer, a restart during a wait, and the upgrade cancel of `zelkova migrate`.
+
+### Cancellation
+
+The starter, or an administrator in a session with `zelkova:runs-all`, cancels a run with `runs.cancel`. A caller who may answer the wait sees the run, but gets "permission_denied". Each other caller gets "not_found". The default reason is `user` for the starter and `admin` for an administrator.
+
+```mermaid
+sequenceDiagram
+    participant A as Caller
+    participant S as Run service
+    participant R as Run record
+    participant E as Engine
+    participant W as Run wrapper
+    A->>S: cancel(run, reason)
+    S->>R: one transaction: run to cancelled (guarded), open wait to cancelled, notify
+    R-->>W: zelkova_runs_changed: <run id>:cancelled
+    W->>W: abort ctx.signal
+    S->>E: cancel the workflow (DBOS.cancelWorkflow)
+    E-->>W: the next engine call stops, and recv ends
+```
+
+- **Guarded update.** If the status changed first, for example from `queued` to `running`, the service reads the run again and tries again. A finished run comes back unchanged.
+- **Signal.** Each instance gets the notification. The instance that executes the run aborts `ctx.signal`, so a step in progress can stop early.
+- **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
+- **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
+- **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
+- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4. Sweeper task 4, which cancels old runs while old and new instances run side by side, arrives in milestone 6.
+
+### Upgrades
+
+Each run keeps the `workflow@version` that admitted it, and each instance listens only to the queues of its own versions. `zelkova migrate` reads the application, and `readRuntimeUpgrade` returns each workflow with its version. Only the checks of the configuration and of the workflows run there. The upgrade hook of the runtime then cancels each unfinished run whose `workflow@version` is not in the new code, with the reason `upgrade`.
+
+```mermaid
+sequenceDiagram
+    participant M as zelkova migrate
+    participant H as Runtime upgrade hook
+    participant PG as runs, run_waits
+    participant D as DBOS (client)
+    M->>M: read the application, readRuntimeUpgrade: the workflows and versions
+    M->>H: after the migrations (moduleContributions with upgrade)
+    H->>H: idempotency secret, DBOS migrate
+    H->>PG: each unfinished run of an old version: guarded change to cancelled, open wait to cancelled
+    H->>D: cancelWorkflowsAt(the cancelled run IDs)
+```
+
+- **Same change as a cancel.** `cancelOutdatedRuns` in `packages/core/src/runtime/upgrade.ts` uses `records.transition`, so the open wait closes in the same transaction. A late answer gets `conflict`.
+- **No launched DBOS.** The hook cancels the DBOS workflows through a `DBOSClient`. If that call fails, each run stops at its next status check, because its record is final.
+- **Other executors.** A custom executor or no database URL gives no engine at migrate time. The hook then changes only the records.
+- **No application.** If the project has no application, the command prints a line and cancels no run.
+
 ### The engine and the tests
 
-The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
+The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now and which of them wait at a wait, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
 
 ```
  run wrapper (all of Zelkova's run rules)
@@ -184,27 +277,41 @@ sequenceDiagram
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has three tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has four tasks:
 
 | Task | Work |
 | --- | --- |
 | 1 | Recover the stopped and the lost instances, as above |
+| 3 | Send the wake message again to each waiting run whose wait has no `delivered_at`, and that got its answer more than 30 seconds ago or is open past its `timeout_at` |
 | 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
 | 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
-A task that fails writes a warning, and the next task still runs. A later task, such as the resume of an answered wait, joins the same list. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+A task that fails writes a warning, and the next task still runs. A later task joins the same list. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
 
 ### Reads of a run
 
-The run service gives three reads.
+The run service gives these reads.
 
 | Read | Result |
 | --- | --- |
 | get | the view of one run |
-| list | a page of runs, with an opaque cursor |
+| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
+| answer | the answer to the open wait of a run |
+| cancel | the cancel of a run, as the section "Cancellation" above states |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
+| steps | the steps of the run, with their attempts, times and results |
 
-Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+
+**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
+
+| Status | When |
+| --- | --- |
+| completed | the last attempt saved a result |
+| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, wait or end follows |
+| failed | each other failed last attempt. The item holds the error code |
+
+The engine does not save the number of attempts that a step allows. So the status rule above uses the later steps to find the end of the retries. Only the starter and an administrator in a session see the steps. A caller who may answer the wait sees the run, but gets "not_found" for its steps.
 
 ### Retention of a run
 

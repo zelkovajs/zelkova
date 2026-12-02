@@ -11,7 +11,7 @@ import type { RunHooks } from '../runtime/index.js';
 import type { ToolRegistry } from './registry.js';
 import { resolveToolSettings } from './settings.js';
 import type { ToolSettingsInput } from './settings.js';
-import type { RuntimeToolCaller, ToolCaller, ToolsModule } from './types.js';
+import type { RuntimeToolCaller, ToolCaller, ToolContext, ToolHandler, ToolsModule } from './types.js';
 
 /** The most characters of an unknown tool name in a `tool.call` entry. */
 const NAME_MAX = 256;
@@ -22,8 +22,11 @@ export interface ToolsOptions {
   data: DataModule;
   /** Access management, for the permission check of each call. */
   access: Pick<AccessManagement, 'require'>;
-  /** The hooks of the runtime. The tools module reads the current run and step through them. */
-  hooks: Pick<RunHooks, 'current'>;
+  /**
+   * The hooks of the runtime. The tools module reads the current run and step through
+   * them, and records each call of a `repeatSafe: false` tool.
+   */
+  hooks: Pick<RunHooks, 'current' | 'markUnsafe'>;
   /** The logger, for the `tool.call` entries. */
   logger: Pick<Logger, 'write'>;
   settings?: ToolSettingsInput;
@@ -35,6 +38,15 @@ export function createTools(options: ToolsOptions): ToolsModule {
   const { tools, data, access, hooks, logger } = options;
   const settings = resolveToolSettings(options.settings);
   const clock = options.clock ?? systemClock;
+
+  // Tools are singletons, as contexts are. Each @Context parameter gets the proxy of its context.
+  const handlers = new Map<string, ToolHandler>();
+  for (const tool of tools.all()) {
+    if (tool.target === undefined) continue;
+    const args: unknown[] = [];
+    for (const [index, context] of tool.target.contexts) args[index] = data.context(context);
+    handlers.set(tool.name, new (tool.target.cls as unknown as new (...a: unknown[]) => ToolHandler)(...args));
+  }
 
   async function call(name: string, input: unknown): Promise<unknown> {
     const startedAt = clock.now().getTime();
@@ -63,6 +75,8 @@ export function createTools(options: ToolsOptions): ToolsModule {
       }
       // 3. The permissions of the tool.
       await access.require(run.caller, tool.permissions, { attempt: `tool:${name}` });
+      // 4. A tool that must never run twice: the record commits before anything else happens.
+      if (!tool.repeatSafe) await hooks.markUnsafe(name);
       // 5. The handler, in a call scope that records the effect of the tool.
       const scope: CallScope = {
         tool: name,
@@ -73,7 +87,16 @@ export function createTools(options: ToolsOptions): ToolsModule {
         signal: run.signal,
         idempotencyKey: `${run.runId}:${step}:${name}`,
       };
-      const value = await withCallScope(scope, () => data.call(tool.operation, parsed.data));
+      const handler = handlers.get(name);
+      const value = await withCallScope(scope, () => {
+        if (handler === undefined) return data.call(tool.operation!, parsed.data);
+        const ctx: ToolContext = { runId: scope.runId, accountId: scope.accountId, signal: scope.signal, idempotencyKey: scope.idempotencyKey };
+        return Promise.resolve((handler.handle as (input: unknown, ctx: ToolContext) => unknown).call(handler, parsed.data, ctx));
+      });
+      // The operation of a `fromOperation` tool checks its own output.
+      if (handler !== undefined && tool.output !== undefined && !tool.output.safeParse(value).success) {
+        throw new ZelkovaError('internal', `The result of the tool "${name}" does not match its output schema.`, { tool: name });
+      }
       checkSize(name, value, settings.maxResultBytes);
       return value;
     } catch (error) {

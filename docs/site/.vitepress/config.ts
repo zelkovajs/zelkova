@@ -1,10 +1,9 @@
 import { defineConfig, type DefaultTheme } from 'vitepress';
 
-// The path of the site on its host. GitHub Pages serves the site at
-// kontextmachine.github.io/zelkova, so each URL starts with /zelkova/.
-// Issue #192 moves the site to a custom domain. That change sets `base` to '/'
-// here, and nowhere else.
-const base = '/zelkova/';
+// The path of the site on its host. GitHub Pages serves the site at the root of
+// the custom domain zelkovajs.com (#192), so `base` is '/'. Change the path here,
+// and nowhere else.
+const base = '/';
 
 // The sidebar has one group for each section. Add a page to a section here, in
 // the order that a reader reads the pages. Each link is the path of the Markdown
@@ -25,7 +24,9 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Workflows and runs', link: '/concepts/workflows-and-runs' },
       { text: 'Identity and roles', link: '/concepts/identity-and-roles' },
       { text: 'Secrets and connections', link: '/concepts/secrets-and-connections' },
+      { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'The console', link: '/concepts/console' },
+      { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
     ],
   },
   {
@@ -36,6 +37,8 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Deploy an instance', link: '/guides/deploy' },
       { text: 'The master key', link: '/guides/master-key' },
       { text: 'Build a custom console', link: '/guides/custom-console' },
+      { text: 'Write an action tool', link: '/guides/action-tools' },
+      { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },

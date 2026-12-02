@@ -9,15 +9,17 @@ import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
 
-import type { AccountId, RunId } from '../../../src/contracts/index.js';
+import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
+import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
+import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
+import { createWaitStore } from '../../../src/runtime/waits.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
@@ -29,12 +31,23 @@ import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store
 // with the helpers of the store and runtime tests, and the web server on a real local port.
 import { testExecutor } from '../../runtime/support/harness.js';
 import type { TestExecutor } from '../../runtime/support/harness.js';
-import { MonthlySalesReport, Payroll, WeeklyDigest } from '../../server/support/harness.js';
+import { Payroll, WeeklyDigest } from '../../server/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
-import { TeamDigest } from './workflows.js';
+import { APPROVE_PERMISSION, MonthlySalesReport, TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
+
+export { APPROVE_PERMISSION } from './workflows.js';
+
+/** A wait that a test opens on a running run. */
+export interface TestWait {
+  question: string;
+  /** The JSON Schema of the answer. */
+  answerSchema: object;
+  /** The holders of this permission may answer, except the starter. */
+  permission?: string;
+}
 
 /** The `console.links` of the instance: a path on its origin and an `https` URL. */
 export const CONSOLE_LINKS = [
@@ -62,7 +75,7 @@ export interface Instance {
   executor: TestExecutor;
   /** The owner Alice, with the role `reporter`. Her invitation is open. */
   alice: Person;
-  /** The member Bob, with the role `reporter`. His invitation is open. */
+  /** The member Bob, with the roles `reporter` and `approver`. He accepted his invitation. */
   bob: Person;
   /** Accepts the invitation of a person through the API, so that the person can sign in with `PASSWORD`. */
   activate(person: Person): Promise<void>;
@@ -74,6 +87,18 @@ export interface Instance {
   start(id: RunId | string): Promise<void>;
   /** Moves a running run to `succeeded` with the result. */
   succeed(id: RunId | string, result: unknown): Promise<void>;
+  /** Opens a wait on a running run. The run moves to `waiting`. Returns the ID of the wait. */
+  openWait(id: RunId | string, wait: TestWait): Promise<WaitId>;
+  /**
+   * Does what the workflow does when it wakes after an answer: closes the wait, and
+   * moves the run from `waiting` back to `running`.
+   */
+  resume(id: RunId | string, waitId: WaitId): Promise<void>;
+  /**
+   * Encrypts the result of one attempt as the wrapper saves it, for a test step in
+   * `executor.engineSteps`. Returns the value of `ok` of the attempt.
+   */
+  stepResult(id: RunId | string, engineName: string, value: unknown): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -139,13 +164,15 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const identity = await createIdentity({ store, logger, settings: { publicUrl: url } });
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
   const access: RunningAccess = await createAccess({
-    roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'] }),
+    roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'], approver: [APPROVE_PERMISSION] }),
     declared: workflows.declared(),
     identity: identity.roles,
     logger,
     secrets: store.secrets,
     out: () => {},
   });
+  // The admin methods of identity, for the People page, check each permission through access management.
+  identity.attachAccess(access);
   const test = testExecutor();
   const runtime: RunningRuntime = await createRuntime({
     store,
@@ -208,12 +235,16 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   for (const id of [alice.id, bob.id]) {
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
+  await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
 
   const queued = (id: RunId | string): QueuedRun => {
     const run = executor.enqueued.find((item) => item.runId === id);
     if (run === undefined) throw new Error(`The run ${id} is not in the test executor.`);
     return run;
   };
+
+  const ids = createIdGenerator(systemClock);
+  const waits = createWaitStore({ store, records: executor.host.records, logger, clock: systemClock });
 
   return {
     url,
@@ -233,6 +264,24 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
       const run = queued(id);
       const retentionMs = executor.host.workflows.get(run.workflow)?.retentionMs ?? executor.host.settings.defaultRetentionMs;
       await executor.host.records.transition({ id: run.runId, from: 'running', to: 'succeeded', result, retentionMs });
+    },
+    async openWait(id, wait) {
+      return waits.open({
+        id: ids('wait'),
+        runId: queued(id).runId,
+        name: 'approve',
+        question: wait.question,
+        answerSchema: wait.answerSchema,
+        answerableBy: { permission: (wait.permission ?? APPROVE_PERMISSION) as `${string}:${string}`, excludeStarter: true },
+      });
+    },
+    async resume(id, waitId) {
+      const run = queued(id);
+      const retentionMs = executor.host.workflows.get(run.workflow)?.retentionMs ?? executor.host.settings.defaultRetentionMs;
+      await waits.close({ runId: run.runId, waitId, name: 'approve', retentionMs });
+    },
+    async stepResult(id, engineName, value) {
+      return (await store.crypto.encrypt(value, stepEncContext(queued(id).runId, engineName))).toString('base64');
     },
     async close() {
       await server.close();

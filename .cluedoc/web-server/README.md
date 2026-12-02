@@ -3,6 +3,7 @@ title: Web server
 sources:
   - packages/core/src/server/
   - SPECS.md  # section "Entry points", section "Console"
+  - examples/api-client/  # a program that calls workflows through /v1 with the session cookie
 ---
 
 # Web server
@@ -30,6 +31,7 @@ flowchart TB
     hooks --> console
     auth --> identity
     api -->|"caller of the session"| identity
+    api -->|"account administration"| identity
     api -->|"permission scope"| access
     api --> runtime
     api -->|"secrets"| store
@@ -45,13 +47,15 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The MCP server, the chat endpoint, bearer tokens and the administration of accounts arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The MCP server, the chat endpoint, bearer tokens, service accounts and the other administration views arrive in later milestones.
+
+Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. In this version, such a program signs in with the session cookie of an account, and it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the HTTP status of each error code and the internal request.
-- [Identity](../identity/README.md) — serves the sign-in paths, and finds the caller of each session cookie.
+- [Identity](../identity/README.md) — serves the sign-in paths, finds the caller of each session cookie, and does each change of the account administration.
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
@@ -94,14 +98,25 @@ sequenceDiagram
 | --- | --- |
 | GET /v1/workflows | list the workflows that the caller may start |
 | POST /v1/workflows/{name}/runs | start a run, answer 202 and the run view, or 200 and the existing run when the `Idempotency-Key` header matched one |
-| GET /v1/runs | list the runs of the caller, one page at a time |
-| GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
+| GET /v1/runs | list the runs of the caller, one page at a time. With `waiting=mine`, list the runs with an open wait that the caller may answer |
+| GET /v1/runs/{id} | read one run with its open wait and `mayAnswer`, with an optional wait of up to 30 seconds. Without `status`, the wait ends when the run starts to wait or finishes. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
+| GET /v1/runs/{id}/steps | the steps of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
+| POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
+| POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
 | GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
+| GET /v1/admin/accounts | identity's `admin.listAccounts`, with the filters `status`, `kind`, `role`, `cursor` and `limit`. Each account also has `unknownRoles` |
+| POST /v1/admin/accounts | identity's `admin.invite`. It answers 201 with the account and the invitation URL |
+| POST /v1/admin/accounts/{id}/suspend | identity's `admin.suspend`, with the body `{ reason }`. It answers 204 |
+| POST /v1/admin/accounts/{id}/reactivate | identity's `admin.reactivate`. It answers 204 |
+| POST /v1/admin/accounts/{id}/invitation | identity's `admin.reissueInvite`. It answers with the new invitation URL |
+| PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
+| DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
+| GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
 
@@ -111,7 +126,25 @@ The log endpoint needs a session. The [logger](../logger/README.md) applies the 
 
 The log endpoint of a run needs no session. The logger gives the entries to the starter of the run, and to an administrator with `zelkova:runs-all` in a session. Each other caller gets 404 "not found", the same answer as for a run that does not exist.
 
+The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a wait that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
+
 The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
+
+The account endpoints need a session. The server does not check the other permissions. Each admin method of [identity](../identity/README.md) checks them through access management, and writes its admin log entry in the transaction of the change.
+
+```mermaid
+flowchart LR
+    req["/v1/admin/accounts..."] --> session{"Session?"}
+    session -->|no| refuse["403, reason session_required"]
+    session -->|yes| admin["identity.admin method"]
+    admin -->|"checks zelkova:accounts, zelkova:roles, zelkova:admins"| access["Access management"]
+    admin --> result["account, invitation URL, or 204"]
+    result --> unknown["server adds unknownRoles from the roles file"]
+```
+
+- Only the response of an invitation holds the invitation URL. The list never holds it, and the access log never holds a body.
+- A role that a deploy removed from the roles file stays on the account. The server compares each role of the account with the roles file, and lists each missing name in `unknownRoles`. An administrator can then remove it.
+- The roles endpoint has no module method with a permission check. So the server checks `zelkova:roles` itself. It then reads the holders of each role through `admin.listAccounts`, which checks `zelkova:accounts`.
 
 ### Errors
 

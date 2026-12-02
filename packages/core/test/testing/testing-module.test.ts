@@ -121,6 +121,25 @@ describe('the testing module', () => {
     ]);
   });
 
+  it("acceptance 5: clock.advance('3d') times out a wait with timeout: '3d' and no default, and the run fails with timeout", async () => {
+    @Workflow({ name: 'approval', description: 'Waits for an approval.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+    class Approval {
+      async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+        return ctx.waitForInput({ question: 'Approve the report?', schema: z.boolean(), timeout: '3d' });
+      }
+    }
+    const t = await testing({ workflows: [Approval] });
+
+    const run = await t.start('approval', {});
+    expect(run.status).toBe('waiting');
+    await t.clock.advance('2d');
+    expect(run.status).toBe('waiting');
+
+    await t.clock.advance('1d');
+    expect(run.status).toBe('failed');
+    expect(run.error?.code).toBe('timeout');
+  });
+
   it('acceptance 7: a scripted model with two turns fails the third call with internal', async () => {
     @Workflow({ name: 'three-calls', description: 'Three model calls.', input: z.object({}), version: 1, permissions: ['reports:run'] })
     class ThreeCalls {

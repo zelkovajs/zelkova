@@ -9,8 +9,8 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 5 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
-| `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 6 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
 then npm publishes it. The workflow cannot publish a package without that approval.
@@ -63,7 +63,8 @@ each package that it published before.
 
 The `Stage on npm` job cannot stage a package that npm does not have. So publish the
 first version of each new package from a computer before the next release. Then the
-release stages all the packages as normal.
+release stages all the packages as normal. If the new package needs the next version
+of `@zelkovajs/core`, use the steps of the next section instead.
 
 The condition: the new package must use only the `@zelkovajs/*` API of the version on
 npm. Each new package gets the version of the root `package.json`, and its
@@ -97,6 +98,54 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 
 `create-zelkova@0.1.0` used these steps. It came from `staging` at `0792645`, after
 `v0.1.0`. So the GitHub release `v0.1.0` does not list it.
+
+## A new package that needs the same release of the core
+
+Some new packages use API of `@zelkovajs/core` that the version on npm does not have.
+The steps of the previous section cannot publish such a package before the release.
+`@zelkovajs/adapter-gdrive` (issue #232) is such a package. It uses `StorageAdapter`
+of `@zelkovajs/core/contracts`, and `0.4.0` does not have it.
+
+The `Stage on npm` job asks npm for each package before it stages it. If npm answers
+404, the job skips the package and stages the other packages. The job log then shows
+a warning, and the job summary shows the package as "Skipped: not on npm". The skip
+does not fail the job. The `npm-tarballs` artifact of the `Pack` job keeps the tarball
+of the skipped package.
+
+The user does these steps, in this order. Steps 3, 7, 8 and 9 need npm 2FA, so an
+agent cannot do them.
+
+1. Push the tag of the release, as normal.
+2. Wait for the `Pack` and `Stage on npm` jobs to pass. In the summary of
+   `Stage on npm`, find the skipped package.
+3. Approve the staged versions of the release on npmjs.com, with
+   `@zelkovajs/core` first. The section "A later release" states how.
+4. Check that npm has the new core: `npm view @zelkovajs/core version`.
+5. Download the tarballs of the `Pack` job of the tag into an empty folder:
+
+       gh run download <run-id> --repo KontextMachine/zelkova --name npm-tarballs --dir tarballs
+
+6. Sign in to npm: `npm login`.
+7. Publish only the tarball of the skipped package. npm asks for 2FA:
+
+       npm publish ./tarballs/zelkovajs-adapter-gdrive-<version>.tgz --access public
+
+8. Turn on 2FA for the new package. Step 4 of "Set up the trusted publishers" states
+   how.
+9. Before the tag push of the next release, add the trusted publisher of the new
+   package. Step 1 of "Set up the trusted publishers" states how. Do it for that
+   package only.
+
+Approve the core before step 7. The new package depends on the same version of the
+core. If you publish it first, `npm install` of the new package fails until npm has
+that core.
+
+After step 7, npm has the package. So the next release does not skip it, and the
+job stages it with trusted publishing. Without a trusted publisher, that stage fails
+with `E401`, and the job fails.
+
+Do step 9 only when the next release is ready. npm expires a new trusted publisher
+after about 48 hours without a publish from the workflow.
 
 ## Set up the trusted publishers
 
@@ -253,8 +302,9 @@ steps:
    with `npm stage reject <stage-id>`.
 6. Run the failed job again with the same tag: `gh run rerun <run-id> --failed`.
 
-The loop of the job stops at the first error. The packages before that error are
-already staged. Step 5 removes them, so the new run stages all the packages again.
+The job tries each package, also after an error. So the job can stage the other
+packages. Step 5 removes them, so the new run stages all the packages again. The job
+summary lists each package as staged, skipped or failed.
 
 The `E401` of `v0.2.1` had this cause. The trusted publishers came after `v0.1.0`. The
 `Pack` job of `v0.2.0` failed, so no publish came before the deadline. Attempt 3 of the

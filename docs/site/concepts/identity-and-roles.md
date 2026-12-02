@@ -51,16 +51,87 @@ list of permissions. This roles file comes from the example project:
 At startup, access management checks the roles file. Each granted permission must
 have a declaration in a workflow, a tool, an operation or a model. At least one role
 must grant each declared permission. If a check fails, the instance does not start.
+A workflow declares a permission in `permissions` or in `answerPermissions`. The
+second list holds each permission that only a wait of the workflow uses.
 For a model permission without a role, access management gives only a warning.
 
-In this version, `zelkova accounts create-owner --role <name>` is the only way to give
-an account an application role. [The first run](../getting-started/first-run.md)
-shows the command.
+`zelkova accounts create-owner --role <name>` gives the first owner its application
+roles. [The first run](../getting-started/first-run.md) shows the command. After that,
+an administrator assigns the roles through the API or the console. The next sections state the
+requests.
+
+## Administer accounts
+
+An administrator manages the accounts through the API. Each request needs a session.
+A caller with an OAuth token gets `403` with `details.reason = 'session_required'`.
+
+| Request | What it does | Permission |
+| --- | --- | --- |
+| `GET /v1/admin/accounts` | Lists the accounts, one page at a time. The query takes `status`, `kind`, `role`, `cursor` and `limit`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts` | Invites a person. The body holds `email`, `displayName`, and optionally `systemRole` and `appRoles`. The answer is `201` with the account and `inviteUrl`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/suspend` | Suspends an account and ends its sessions. The body holds `reason`. | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/reactivate` | Makes a suspended account active again, or invited if the person never accepted the invitation | `zelkova:accounts` |
+| `POST /v1/admin/accounts/<id>/invitation` | Ends the open invitations and issues a new one. The answer holds `inviteUrl`. | `zelkova:accounts` |
+| `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
+| `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
+| `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
+
+A change to an account with the system role `admin` or `owner` also needs the
+permission `zelkova:admins`. An invitation with the system role `admin` or `owner`
+needs it too. Only an owner holds it.
+
+Only the response of an invitation holds the invitation URL. No later response holds
+it, so give the URL to the person at once. If the URL is lost, issue a new invitation.
+
+An invitation URL stays valid for 7 days. The setting `identity.invitationTtl` changes
+this time. [Configuration](../reference/configuration.md#identity) lists the setting.
+The invitation of the first owner stays valid for 24 hours.
+
+A deploy can remove a role from the roles file. An account then keeps the role, but
+access management ignores it. `GET /v1/admin/accounts` lists such a role in
+`unknownRoles`. Remove it with the `DELETE` request.
+
+## Invite a person in the console
+
+The People page of the console at `/admin/people` sends the requests above for you.
+You need the permission `zelkova:accounts`. To assign a role, you also need
+`zelkova:roles`. An owner and an administrator hold both.
+
+To invite a person, do these steps:
+
+1. Open **People** in the header of the console.
+2. Under **Invite a person**, type the email and the name of the person.
+3. Select the system role. Keep `member` for a person who only runs workflows.
+4. Click **Invite**.
+5. In the dialog, click **Copy**, and give the URL to the person.
+6. Click **Close**.
+
+The dialog shows the invitation URL only once. After you close the dialog, you cannot
+see the URL again. The person opens the URL, chooses a password and signs in.
+
+If the URL is lost, click **New invitation** in the row of the person. The old URL then
+stops. A person who forgets the password gets a new invitation in the same way.
+
+To assign an application role, do these steps:
+
+1. Find the row of the person in the list.
+2. In the column **Application roles**, select a role from the roles file.
+3. Click **Assign**.
+
+The role applies from the next request of the person. To remove a role, click **×**
+next to its name. A role that the roles file no longer defines shows as `unknown`.
+Access management ignores such a role. Remove it with **×**.
+
+To suspend an account, click **Suspend** in its row. The console asks you to confirm,
+and it names the account. Type the reason, and click the button that names the person.
+The person cannot sign in, and Zelkova cancels the unfinished runs of the person. To undo the
+suspension, click **Reactivate**.
 
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each
-of its application roles. A suspended account has no permissions.
+of its application roles. A suspended account has no permissions. The suspension also
+cancels each unfinished run of the account.
 
 If a caller lacks a permission, access management refuses the action with the error
 code `permission_denied`. The error lists the missing permissions. Access management

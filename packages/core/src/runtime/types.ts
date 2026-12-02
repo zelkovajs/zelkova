@@ -1,12 +1,11 @@
-import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
+import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
-export type { RunStatus, RunView, StartableWorkflow };
+export type { RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`. Milestone 1 builds a part of `Runs`:
-// `answer`, `cancel` and `steps` arrive in milestone 2, and `stats` in milestone 6.
+// "2. Public interface", file `index.ts`. `Runs` lacks one method: `stats` (milestone 6).
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -28,6 +27,23 @@ export interface RunListQuery {
 export interface Runs {
   get(caller: Caller, id: RunId): Promise<RunView>;
   list(caller: Caller, query: RunListQuery): Promise<{ items: RunView[]; next?: string }>;
+  answer(caller: Caller, id: RunId, answer: { waitId: WaitId; value: unknown }): Promise<RunView>;
+  /**
+   * Moves the run to `cancelled` with the reason, cancels its open wait, and stops its
+   * engine workflow. The default reason is `user` for the starter and `admin` for an
+   * administrator. A finished run comes back unchanged.
+   * @throws {ZelkovaError} `not_found` if the caller may not see the run.
+   * @throws {ZelkovaError} `permission_denied` if the caller sees the run, but is not the
+   *   starter or an administrator in a session with `zelkova:runs-all`.
+   * @throws {ZelkovaError} `invalid_input` if the reason is empty or longer than 500 characters.
+   */
+  cancel(caller: Caller, id: RunId, reason?: string): Promise<RunView>;
+  /**
+   * Each step of the run: its name, status, attempts, times and saved result. The core
+   * contracts define `StepView`. Only the starter and an administrator in a session see the steps.
+   * @throws {ZelkovaError} `not_found` for each other caller, also for a caller who may answer the wait.
+   */
+  steps(caller: Caller, id: RunId): Promise<StepView[]>;
   /**
    * Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP
    * quick runs. With `known`, the status that the client knows, resolves when the status

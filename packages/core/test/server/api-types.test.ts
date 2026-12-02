@@ -5,18 +5,24 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { systemClock } from '../../src/contracts/index.js';
 import type {
   Account,
+  AdminAccountPage,
   ConsoleLink,
   Explanation,
+  InvitedAccount,
   LogPage,
   Me,
+  ReissuedInvitation,
+  RoleList,
   RunPage,
   RunStatus,
   RunView,
   StartableWorkflow,
   StartableWorkflowList,
+  StepList,
+  StepView,
 } from '../../src/contracts/index.js';
 import type { Explanation as AccessExplanation } from '../../src/access/index.js';
-import type { Account as IdentityAccount } from '../../src/identity/index.js';
+import type { Account as IdentityAccount, IdentityAdmin } from '../../src/identity/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
@@ -34,11 +40,22 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /runs': true,
   'GET /runs/:id': true,
   'GET /runs/:id/logs': true,
+  'GET /runs/:id/steps': true,
+  'POST /runs/:id/answer': true,
+  'POST /runs/:id/cancel': true,
   'GET /me': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
   'PUT /admin/secrets/:name': true,
   'DELETE /admin/secrets/:name': true,
+  'GET /admin/accounts': true,
+  'POST /admin/accounts': true,
+  'POST /admin/accounts/:id/suspend': true,
+  'POST /admin/accounts/:id/reactivate': true,
+  'POST /admin/accounts/:id/invitation': true,
+  'PUT /admin/accounts/:id/roles/:role': true,
+  'DELETE /admin/accounts/:id/roles/:role': true,
+  'GET /admin/roles': true,
 };
 
 describe('the response types of the /v1 routes', () => {
@@ -48,8 +65,15 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /runs']>().toEqualTypeOf<RunPage>();
     expectTypeOf<ApiResponses['GET /runs/:id']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /runs/:id/logs']>().toEqualTypeOf<LogPage>();
+    expectTypeOf<ApiResponses['GET /runs/:id/steps']>().toEqualTypeOf<StepList>();
+    expectTypeOf<ApiResponses['POST /runs/:id/answer']>().toEqualTypeOf<RunView>();
+    expectTypeOf<ApiResponses['POST /runs/:id/cancel']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();
     expectTypeOf<ApiResponses['GET /admin/logs']>().toEqualTypeOf<LogPage>();
+    expectTypeOf<ApiResponses['GET /admin/accounts']>().toEqualTypeOf<AdminAccountPage>();
+    expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
+    expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
+    expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
   });
 
   it('are the types that the modules return', () => {
@@ -59,8 +83,12 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<Router['startable']>>>().toEqualTypeOf<StartableWorkflow[]>();
     expectTypeOf<Awaited<ReturnType<Runs['get']>>>().toEqualTypeOf<RunView>();
     expectTypeOf<Awaited<ReturnType<Runs['list']>>>().toExtend<RunPage>();
+    expectTypeOf<Awaited<ReturnType<Runs['answer']>>>().toEqualTypeOf<RunView>();
+    expectTypeOf<Awaited<ReturnType<Runs['cancel']>>>().toEqualTypeOf<RunView>();
+    expectTypeOf<Awaited<ReturnType<Runs['steps']>>>().toEqualTypeOf<StepView[]>();
     expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
+    expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
   });

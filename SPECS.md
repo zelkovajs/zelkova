@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes five npm packages:
+Zelkova publishes six npm packages:
 
 | Package | Holds |
 | --- | --- |
@@ -56,6 +56,7 @@ Zelkova publishes five npm packages:
 | `@zelkovajs/cli` | The `zelkova` command |
 | `create-zelkova` | The starter, for `npm create zelkova` |
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
+| `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
 ### Compatibility of the public interfaces
@@ -90,6 +91,7 @@ type is a change to its route, so the rule covers both together.
 | `POST /v1/workflows/{name}/runs`, `GET /v1/runs/{id}` | `RunView`, with `RunStatus` |
 | `GET /v1/runs` | `RunPage` |
 | `GET /v1/runs/{id}/logs`, `GET /v1/admin/logs` | `LogPage`, with `LogView` |
+| `GET /v1/runs/{id}/steps` | `StepList`, with `StepView` and `StepStatus` |
 
 The core contracts own these types. The runtime, identity, access management and the
 web server export them again under the same names. The web server gives each route
@@ -101,7 +103,7 @@ Application code imports from these entry points of `@zelkovajs/core`:
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
 | `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
-| `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database` and `@zelkovajs/core/testing/model` hold the conformance suites. |
+| `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database`, `@zelkovajs/core/testing/storage` and `@zelkovajs/core/testing/model` hold the conformance suites. |
 
 `@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
 
@@ -1304,7 +1306,7 @@ Access management has no tables. Role assignments belong to identity, and the ro
 **Startup.** The checks below run in order, and the instance refuses to start if any of the first three fails. It reports every problem it finds, not only the first.
 
 1. Each role name matches the name pattern and is not `owner`, `admin`, or `member`. Each grant is a valid permission and is not in the `zelkova:` namespace, which only system roles grant.
-2. Every permission a role grants is declared somewhere in `DeclaredPermissions`. This catches typos such as `crm:raed`.
+2. Every permission a role grants is declared somewhere in `DeclaredPermissions`. This catches typos such as `crm:raed`. A workflow declares a permission in `permissions`, or in `answerPermissions` for a permission that only its waits use.
 3. Every declared permission is granted by at least one role, so nothing is unreachable by accident. A model permission that no role grants is only a warning, so a model can be registered before anyone decides who may use it.
 4. Roles assigned in the store but missing from the roles file are logged as one warning each, with the number of accounts holding them, and ignored.
 5. Each `ConnectionBinding` reads its secret and opens its adapter. A missing secret or a failed open marks that adapter unavailable and logs an error; the instance still starts, because administrators set credentials through the console of a running instance.
@@ -1426,6 +1428,7 @@ export interface WorkflowOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny 
   output?: O;
   version: number;                    // a positive integer; bump it whenever steps or waits change
   permissions: readonly Permission[]; // needed to start the workflow
+  answerPermissions?: readonly Permission[]; // each permission that a wait names in from: { permission }
   timeout?: Duration;                 // active time for the whole run; default runtime.defaultRunTimeout
   retention?: Duration;               // how long results are kept after the run ends; default 30d
   concurrency?: number;               // most runs of this workflow running at once, across all instances
@@ -1558,7 +1561,7 @@ create table instances (
 
 ### 4. Behavior
 
-**Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
+**Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It hands each permission in `permissions` and in `answerPermissions` to access management for its startup check. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
 
 **The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time DBOS runs it again after a crash; it gives the place back when it finishes. A waiting run keeps its place (decision 0002). At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
 
@@ -1590,7 +1593,7 @@ Every time the wrapper starts, whether for the first time, after a crash, or aft
 3. A retryable error with attempts left waits out the backoff with DBOS's durable sleep, then tries attempt `n + 1`. The backoff is exponential from `initial` (default `1s`), doubling, capped at `max` (default `5m`), with ±20% jitter, or the error's `details.retryAfter` when it carries one. The default is 3 attempts in all.
 4. A permanent error, or the last attempt failing, is thrown to the workflow code. If the workflow does not catch it, the run fails with that step as `error_step`.
 
-DBOS's own step retries are turned off; this loop replaces them, because only it knows which error codes may be retried. Using one step name twice in a run throws `internal`. Every attempt writes a `step` log entry.
+DBOS's own step retries are turned off; this loop replaces them, because only it knows which error codes may be retried. Using one step name twice in a run throws `internal`. A step name that starts with `$` throws `invalid_input`, because the engine names of the wrapper's own steps start with `$`. The rule applies to each name that becomes a step name: `ctx.step`, `RunHooks.subStep` and `RunHooks.reserveStep`. A model call name goes through `RunHooks.reserveStep`, so the rule applies to it too. Every attempt writes a `step` log entry.
 
 | Error from `fn` | Treated as |
 | --- | --- |
@@ -1599,7 +1602,9 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | `NonRetryableError`, or a `ZelkovaError` whose code is not retried | Permanent |
 | Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
 
-**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait.
+**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name.
+
+The workflow declares each permission that a wait names in `from: { permission }`. The permission must be in `permissions` or in `answerPermissions`. Otherwise `ctx.waitForInput` throws `internal`, the message names `answerPermissions`, and the wait does not open. A role can grant only a declared permission, so a wait with an undeclared permission has no person who can answer it. An approval wait that the runtime opens for a tool does not have this check.
 
 1. In a step, insert the `run_waits` row as `open`, with the encrypted question, the answer schema as JSON Schema, `answerable_by` from `from` or `{ starter: true }`, `humanOnly`, the default answer, and `timeout_at`; add the time since the last update to `active_ms`; and move the run to `waiting`.
 2. In a step, read the wait's row. If it is still `open` and its timeout has not passed, call `DBOS.recv` on the topic `wait:<wait id>`. Its timeout is the time that is left until `timeout_at`. The run waits there. Its DBOS workflow stays `PENDING`, and its code stays in memory. A waiting run holds its place in its queue and in the instance limit, so it counts toward `runtime.maxRunning` and toward its workflow's `concurrency`.
@@ -1651,7 +1656,7 @@ A slow instance can be judged lost while it is still working, and its run then e
 
 1. Recovers lost and stopped instances, as above.
 2. Enqueues runs that have been `queued` for more than 30 seconds without a DBOS workflow.
-3. Sends the message of step 5 of "Answering a wait" again to each waiting run whose wait has no `delivered_at` and was `answered` more than 30 seconds ago. The timeout of `DBOS.recv` makes a wait time out, not the sweeper.
+3. Sends the message of step 5 of "Answering a wait" again to each waiting run whose wait has no `delivered_at`, and that was `answered` more than 30 seconds ago or is still `open` past its `timeout_at`. Normally the timeout of `DBOS.recv` makes a wait time out. The message only makes the run read its wait again, so a late `DBOS.recv` cannot keep a wait open past its timeout. A second message, from a second sweeper, changes nothing, so the run resumes once.
 4. Cancels unfinished runs of a workflow version older than this instance's, or of a workflow this instance no longer has, with reason `upgrade`. Runs of newer versions are left for newer instances.
 5. Fails, with `internal`, any run that has been `queued` or `running` in Zelkova's table for more than 30 seconds while its DBOS workflow has ended: its DBOS status, read with `DBOS.listWorkflows`, is `ERROR`, `SUCCESS`, `CANCELLED`, or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. This catches a bug in the wrapper itself, and a workflow that DBOS has stopped recovering, which it does after 100 recovery attempts.
 6. Deletes the row of each other instance whose `recovered_at` is more than one day old. If the engine cannot recover runs, it also deletes each row whose `stopped_at` is more than one day old. With an engine that can recover runs, a stopped row stays until task 1 sets `recovered_at`, because without the row no sweeper finds the runs of that instance.
@@ -1684,7 +1689,9 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | A slow instance is recovered while still working | The run briefly executes twice; saved steps, guarded updates, and the unsafe-call record keep the outcome single |
 | A step result that does not survive JSON | `internal`, not retried |
 | A step name used twice in a run | `internal`, naming the step |
+| A step name or a wait name that starts with `$` | `invalid_input` |
 | `ctx.waitForInput` or `llm.generate` inside a step | `internal` |
+| A wait names in `from: { permission }` a permission that the workflow does not declare in `permissions` or `answerPermissions` | `internal`, naming `answerPermissions`; the wait does not open |
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |
 | An answer from someone the wait's rule does not allow, or from an OAuth client for a `humanOnly` wait | `permission_denied` |
@@ -3371,7 +3378,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
 
-**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. It never uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
+**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Neither test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
 ### 5. Errors and edge cases
 
@@ -3536,7 +3543,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
 | Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, as JSON |
-| File system, for NAS mounts | `@zelkovajs/adapter-fs` | Storage | None |
+| File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
 | Slack | `@zelkovajs/adapter-slack` | User adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
@@ -3563,7 +3570,7 @@ export const crmQueries = {
 
 **Google Drive.** Config: `sharedDrive` (its name or ID), `rootFolder`, `credentials`. A path names folders and a file inside the shared drive. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
-**File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`.
+**File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`.
 

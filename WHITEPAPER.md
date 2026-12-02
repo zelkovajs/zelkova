@@ -525,6 +525,7 @@ const Input = z.object({
   input: Input,
   version: 1,
   permissions: ['reports:run'],
+  answerPermissions: ['reports:approve'],
   timeout: '2h',
 })
 export class MonthlySalesReport {
@@ -616,7 +617,7 @@ const rows = await ctx.step(
 
 **Who may answer a wait.** By default, only the account that started the run can answer `ctx.waitForInput`. A wait can open this up with `from`:
 
-- `from: { permission: 'reports:approve' }` lets any account holding that permission answer.
+- `from: { permission: 'reports:approve' }` lets any account holding that permission answer. The workflow declares that permission in `answerPermissions`, so a role can grant it.
 - Adding `excludeStarter: true` stops the person who started the run from approving their own request.
 
 An answer from any other account is refused, whether it arrives through the API or a chat thread. Every answer is recorded with the account that gave it. The run keeps acting with the permissions of the account that started it, not the approver's.

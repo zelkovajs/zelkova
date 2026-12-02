@@ -9,4 +9,6 @@ migration or a key rotation.
 | [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown and the metrics |
 | [The master key](./master-key.md) | The `env` provider, the rules for production and `zelkova keys rewrap` |
 | [Build a custom console](./custom-console.md) | The sign-in flow, the Origin check, a Vite dev proxy, the errors, run polling, the CSP and the deployment |
+| [Write an action tool](./action-tools.md) | Class tools with `@Tool` and `@Context`, the effect check and `repeatSafe` |
+| [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
 | [Testing](./testing.md) | `createTestingModule`, and `startTestInstance` for a browser test of a custom console |

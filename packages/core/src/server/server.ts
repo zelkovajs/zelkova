@@ -2,7 +2,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
+import { REQUEST_ID_HEADER, ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { Caller, RequestId } from '../contracts/index.js';
 import { findPendingMigrations } from '../store/index.js';
 
@@ -12,8 +12,8 @@ import { classify, errorBody, retryAfterSeconds } from './errors.js';
 import { DEFAULT_CONTENT_SECURITY_POLICY, resolveConsoleSettings, resolveServerSettings } from './settings.js';
 import type { RunningServer, ServerOptions } from './types.js';
 
-/** The response header that carries the request ID. */
-export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
+// The core contracts own the header name, because the console reads it.
+export { REQUEST_ID_HEADER };
 
 /**
  * The default security headers of SPECS.md, section "Console". The server sends them on

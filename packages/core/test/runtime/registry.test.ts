@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
+import { checkRoles, defineRoles } from '../../src/access/index.js';
 
 import {
   NonRetryableError,
@@ -103,6 +104,32 @@ describe('@Workflow and defineWorkflows', () => {
     ]);
   });
 
+  it('declares each answer permission once, so a role can grant a permission that only a wait uses', () => {
+    const registry = defineWorkflows([workflow({ answerPermissions: ['reports:approve', 'reports:run'] })], { out: () => {} });
+    expect(registry.get('report')?.answerPermissions).toEqual(['reports:approve', 'reports:run']);
+    expect([...registry.declared().all()]).toEqual([
+      ['reports:run', ['workflow:report']],
+      ['reports:approve', ['workflow:report']],
+    ]);
+    const roles = defineRoles({ reporter: ['reports:run'], approver: ['reports:approve'] });
+    expect(checkRoles(roles, registry.declared()).problems).toEqual([]);
+
+    // Without the declaration, startup check 2 refuses the role that grants it.
+    const plain = defineWorkflows([workflow()], { out: () => {} });
+    expect(checkRoles(roles, plain.declared()).problems).toEqual([
+      'The role "approver" grants "reports:approve", but no workflow, tool, operation or model declares it.',
+    ]);
+  });
+
+  it('refuses an answer permission that is not <namespace>:<action>, and answerPermissions that is not a list', () => {
+    expect(problemsOf([workflow({ answerPermissions: ['approve'] as unknown as Options['answerPermissions'] })])).toEqual([
+      expect.stringContaining('declares the answer permission "approve"'),
+    ]);
+    expect(problemsOf([workflow({ answerPermissions: 'reports:approve' as unknown as Options['answerPermissions'] })])).toEqual([
+      expect.stringContaining('has an answerPermissions value that is not a list'),
+    ]);
+  });
+
   it('refuses an autoApprove entry for a tool that the registry does not have', () => {
     expect(problemsOf([workflow({ autoApprove: ['delete-all'] })], { tools: new Set(['save-report']) })).toEqual([
       expect.stringContaining('auto-approves the tool "delete-all"'),
@@ -130,6 +157,7 @@ describe('resolveRuntimeSettings', () => {
       shutdownGraceMs: 30_000,
       defaultRunTimeoutMs: 3_600_000,
       defaultStepTimeoutMs: 300_000,
+      defaultWaitTimeoutMs: 7 * 86_400_000,
       defaultRetry: { attempts: 3, initialMs: 1_000, maxMs: 300_000 },
       maxStepResultBytes: 4 * 1024 * 1024,
       defaultRetentionMs: 30 * 86_400_000,

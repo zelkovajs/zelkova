@@ -6,10 +6,26 @@ import inject from 'light-my-request';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
-import type { Caller, Clock, HttpRequestRecord, LogPage, RunId } from '../../src/contracts/index.js';
+import type {
+  AdminAccount,
+  AdminAccountPage,
+  Caller,
+  Clock,
+  HttpRequestRecord,
+  InvitedAccount,
+  LogPage,
+  ReissuedInvitation,
+  RoleList,
+  RunId,
+  RunPage,
+  StepList,
+  WaitId,
+} from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
 import { createIdentity } from '../../src/identity/index.js';
+import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
+import { createWaitStore } from '../../src/runtime/waits.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
@@ -825,6 +841,517 @@ describe('GET /v1/runs/{id}/logs', () => {
     const response = await send(h, `/v1/runs/${run}/logs?${query}`, { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+});
+
+describe('GET /v1/runs/{id}/steps', () => {
+  /** Moves the run to running, and gives the test executor one step with two attempts. */
+  async function withSteps(h: ServerHarness, run: RunId): Promise<void> {
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const ok = await h.store.crypto.encrypt({ rows: 3 }, stepEncContext(run, 'gather#2'));
+    h.executor.engineSteps.set(run, [
+      { name: '$start', output: true, startedAtMs: 1_000, completedAtMs: 1_001 },
+      { name: 'gather#1', output: { error: { code: 'source_unavailable', message: '' } }, startedAtMs: 1_002, completedAtMs: 1_003 },
+      { name: 'DBOS.sleep', output: null, startedAtMs: 1_004, completedAtMs: 2_004 },
+      { name: 'gather#2', output: { ok: ok.toString('base64') }, startedAtMs: 2_005, completedAtMs: 2_006 },
+    ]);
+  }
+
+  const gather = {
+    name: 'gather',
+    status: 'completed',
+    attempts: 2,
+    startedAt: new Date(1_002).toISOString(),
+    finishedAt: new Date(2_006).toISOString(),
+    result: { rows: 3 },
+  };
+
+  it('returns the steps of the run to its starter', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [gather] });
+  });
+
+  it('returns the steps of a run of a different account to an administrator in a session', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [gather] });
+  });
+
+  it('answers 404 to a caller who may answer the wait of the run, but sees the run', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await withSteps(h, run);
+    // Bob holds reports:run, so the rule lets him answer the wait of Alice's run.
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    await waits.open({
+      id: ids('wait') as WaitId,
+      runId: run,
+      name: 'approve',
+      question: 'Approve the report?',
+      answerSchema: { type: 'boolean' },
+      answerableBy: { permission: 'reports:run', excludeStarter: true },
+    });
+
+    const visible = await send(h, `/v1/runs/${run}`, { cookie: h.bob.cookie });
+    expect(visible.statusCode).toBe(200);
+    expect(visible.json()).toMatchObject({ status: 'waiting', wait: { mayAnswer: true } });
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: { code: 'not_found', requestId: response.headers['zelkova-request-id'], runId: run } });
+  });
+
+  it('answers 404 to a different member, the same as for a run that does not exist', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await withSteps(h, run);
+    const missing = ids('run');
+
+    const theirs = await send(h, `/v1/runs/${run}/steps`, { cookie: h.bob.cookie });
+    const nothing = await send(h, `/v1/runs/${missing}/steps`, { cookie: h.bob.cookie });
+    expect(theirs.statusCode).toBe(404);
+    expect(nothing.statusCode).toBe(404);
+    expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: run } });
+    expect(nothing.json()).toEqual({ error: { code: 'not_found', requestId: nothing.headers['zelkova-request-id'], runId: missing } });
+  });
+
+  it('without a session, answers 200 to the starter and 404 to an administrator of a different account', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    await withSteps(h, run);
+    const grantOf = (accountId: typeof h.alice.id): Caller => ({
+      accountId,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+
+    const starter = await send(h, `/v1/runs/${run}/steps`, { server: serverOf(grantOf(h.bob.id)) });
+    expect(starter.statusCode).toBe(200);
+    expect(starter.json<StepList>().items).toHaveLength(1);
+    const admin = await send(h, `/v1/runs/${run}/steps`, { server: serverOf(grantOf(h.alice.id)) });
+    expect(admin.statusCode).toBe(404);
+    expect(admin.json()).toMatchObject({ error: { code: 'not_found', runId: run } });
+  });
+
+  it('returns an empty list for a queued run', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<StepList>()).toEqual({ items: [] });
+  });
+});
+
+describe('the answer and cancel endpoints', () => {
+  /** Starts a run as Alice, moves it to running, and opens a wait that only a different holder of reports:run may answer. */
+  async function waitingRun(h: ServerHarness): Promise<{ run: RunId; waitId: WaitId }> {
+    const run = await startRun(h);
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    const waitId = await waits.open({
+      id: ids('wait') as WaitId,
+      runId: run,
+      name: 'approve',
+      question: 'Approve the report?',
+      answerSchema: { type: 'boolean' },
+      answerableBy: { permission: 'reports:run', excludeStarter: true },
+    });
+    return { run, waitId };
+  }
+
+  const answer = (h: ServerHarness, run: RunId, body: unknown, options: Send = {}) =>
+    send(h, `/v1/runs/${run}/answer`, { method: 'POST', cookie: h.bob.cookie, body, ...options });
+  const cancel = (h: ServerHarness, run: RunId, body: unknown = {}, options: Send = {}) =>
+    send(h, `/v1/runs/${run}/cancel`, { method: 'POST', cookie: h.alice.cookie, body, ...options });
+  const waitStatus = async (h: ServerHarness, waitId: WaitId): Promise<string | undefined> => {
+    const { rows } = await h.pg.query<{ status: string }>('select status from run_waits where id = $1', [waitId]);
+    return rows[0]?.status;
+  };
+
+  it('lists the run under ?waiting=mine with mayAnswer for the answerer, and not for the starter', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const mine = await send(h, '/v1/runs?waiting=mine', { cookie: h.bob.cookie });
+    expect(mine.statusCode).toBe(200);
+    const item = mine.json<RunPage>().items.find((view) => view.id === run);
+    expect(item).toMatchObject({ status: 'waiting', wait: { id: waitId, question: 'Approve the report?', mayAnswer: true } });
+
+    const starter = await send(h, '/v1/runs?waiting=mine', { cookie: h.alice.cookie });
+    expect(starter.json<RunPage>().items.map((view) => view.id)).not.toContain(run);
+    const read = await send(h, `/v1/runs/${run}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'waiting', wait: { id: waitId, mayAnswer: false } });
+  });
+
+  it('GET /v1/runs/{id}?wait=30 answers when the run starts to wait', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    const before = Date.now();
+    const timer = setTimeout(
+      () =>
+        void waits.open({
+          id: ids('wait') as WaitId,
+          runId: run,
+          name: 'approve',
+          question: 'Approve the report?',
+          answerSchema: { type: 'boolean' },
+          answerableBy: { permission: 'reports:run', excludeStarter: true },
+        }),
+      1_000,
+    );
+    try {
+      const response = await send(h, `/v1/runs/${run}?wait=30`, { cookie: h.alice.cookie });
+      const elapsed = Date.now() - before;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id: run, status: 'waiting', wait: { name: 'approve', mayAnswer: false } });
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(4_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('answers 200 with the run after an answer, and closes the wait', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const response = await answer(h, run, { waitId, value: true });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ id: run });
+    expect(await waitStatus(h, waitId)).toBe('answered');
+  });
+
+  it('answers 409 conflict to an answer for a wait that is not open', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const unknown = await answer(h, run, { waitId: ids('wait'), value: true });
+    expect(unknown.statusCode).toBe(409);
+    expect(unknown.json()).toMatchObject({ error: { code: 'conflict', runId: run } });
+
+    expect((await answer(h, run, { waitId, value: true })).statusCode).toBe(200);
+    const again = await answer(h, run, { waitId, value: false });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('answers 403 permission_denied to a caller that the rule of the wait does not allow', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    // The rule excludes the starter, so Alice may not answer the wait of her own run.
+    const response = await answer(h, run, { waitId, value: true }, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    expect(await waitStatus(h, waitId)).toBe('open');
+  });
+
+  it('answers 400 invalid_input to a value that fails the schema, and to a body that is not valid', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const wrong = await answer(h, run, { waitId, value: 'yes' });
+    expect(wrong.statusCode).toBe(400);
+    expect(wrong.json()).toMatchObject({ error: { code: 'invalid_input' } });
+
+    for (const body of [{ value: true }, { waitId, value: true, extra: 1 }, { waitId: '', value: true }]) {
+      const response = await answer(h, run, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    }
+    expect(await waitStatus(h, waitId)).toBe('open');
+  });
+
+  it('cancels a run of the starter with the reason user, and a late answer then gets 409', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const response = await cancel(h, run);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ id: run, status: 'cancelled', cancelReason: 'user' });
+    expect(await waitStatus(h, waitId)).toBe('cancelled');
+
+    const late = await answer(h, run, { waitId, value: true });
+    expect(late.statusCode).toBe(409);
+
+    // A finished run does not change.
+    const again = await cancel(h, run, { reason: 'twice' });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ status: 'cancelled', cancelReason: 'user' });
+  });
+
+  it('cancels with the reason from the body, and answers 400 to a reason that is not valid', async () => {
+    const h = await open();
+    const run = await startRun(h);
+
+    for (const body of [{ reason: '' }, { reason: 7 }, { reason: 'x'.repeat(1_001) }, { why: 'no' }]) {
+      const response = await cancel(h, run, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    }
+    const response = await cancel(h, run, { reason: 'wrong month' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'cancelled', cancelReason: 'wrong month' });
+  });
+
+  it('answers 403 to a cancel from the answerer of the wait, and 404 to a different member', async () => {
+    const h = await open();
+    const { run } = await waitingRun(h);
+
+    const answerer = await cancel(h, run, {}, { cookie: h.bob.cookie });
+    expect(answerer.statusCode).toBe(403);
+    expect(answerer.json()).toMatchObject({ error: { code: 'permission_denied' } });
+
+    const other = await startRun(h);
+    const member = await cancel(h, other, {}, { cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(404);
+    expect(member.json()).toMatchObject({ error: { code: 'not_found', runId: other } });
+    const read = await send(h, `/v1/runs/${other}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'queued' });
+  });
+
+  it('lets an administrator in a session cancel a run of a different account with the reason admin', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const response = await cancel(h, run);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'cancelled', cancelReason: 'admin' });
+  });
+
+  it('answers 403 origin to each new route for a request from a different origin with the session cookie', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    for (const origin of ['https://evil.example', null]) {
+      const answered = await answer(h, run, { waitId, value: true }, { origin });
+      expect(answered.statusCode).toBe(403);
+      expect(answered.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'origin' } } });
+      const cancelled = await cancel(h, run, {}, { origin });
+      expect(cancelled.statusCode).toBe(403);
+      expect(cancelled.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'origin' } } });
+    }
+    expect(await waitStatus(h, waitId)).toBe('open');
+    const read = await send(h, `/v1/runs/${run}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'waiting' });
+  });
+});
+
+describe('the account administration endpoints', () => {
+  let next = 0;
+  /** Invites a new person through the API as Alice, with a unique email. */
+  async function invite(h: ServerHarness, body: Record<string, unknown> = {}) {
+    next += 1;
+    const email = `person-${next}-${Date.now()}@example.com`;
+    const response = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { email, displayName: `Person ${next}`, ...body },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json<InvitedAccount>();
+  }
+
+  /** The account as `GET /v1/admin/accounts` gives it to Alice. */
+  async function listed(h: ServerHarness, id: string): Promise<AdminAccount | undefined> {
+    const items: AdminAccount[] = [];
+    let cursor: string | undefined;
+    do {
+      const response = await send(h, `/v1/admin/accounts?limit=200${cursor !== undefined ? `&cursor=${cursor}` : ''}`, {
+        cookie: h.alice.cookie,
+      });
+      expect(response.statusCode).toBe(200);
+      const page = response.json<AdminAccountPage>();
+      items.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return items.find((item) => item.id === id);
+  }
+
+  function expectDenied(response: { statusCode: number; json: () => unknown }, missing: string[]): void {
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing } } });
+  }
+
+  it('GET /v1/admin/accounts lists the accounts for an administrator and refuses a member', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/accounts?status=active&kind=person&role=reporter', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const ids = response.json<AdminAccountPage>().items.map((item) => item.id);
+    expect(ids).toEqual(expect.arrayContaining([h.alice.id, h.bob.id]));
+    expect(await listed(h, h.alice.id)).toMatchObject({ systemRole: 'owner', appRoles: ['reporter'], unknownRoles: [] });
+
+    expectDenied(await send(h, '/v1/admin/accounts', { cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const bad = await send(h, '/v1/admin/accounts?status=gone', { cookie: h.alice.cookie });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('GET /v1/admin/accounts shows a role that a deploy removed from the roles file as unknown', async () => {
+    const h = await open();
+    const { account } = await invite(h, { appRoles: ['analyst'] });
+    await h.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'retired', $2)`, [account.id, h.alice.id]);
+
+    const response = await send(h, '/v1/admin/accounts?role=retired', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<AdminAccountPage>().items).toEqual([
+      expect.objectContaining({ id: account.id, appRoles: ['analyst', 'retired'], unknownRoles: ['retired'] }),
+    ]);
+
+    // An administrator can remove the unknown role.
+    const removed = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'], unknownRoles: [] });
+  });
+
+  it('POST /v1/admin/accounts invites a person, and only its response holds the URL', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await invite(h, { appRoles: ['analyst'] });
+    expect(account).toMatchObject({ kind: 'person', status: 'invited', systemRole: 'member', appRoles: ['analyst'], unknownRoles: [] });
+    expect(inviteUrl).toMatch(new RegExp(`^${PUBLIC_URL}/invite/`));
+
+    const list = await send(h, '/v1/admin/accounts?limit=200&status=invited', { cookie: h.alice.cookie });
+    expect(list.body).not.toContain(inviteUrl);
+    expect(list.body).not.toContain('inviteUrl');
+    expect(h.lines.some((line) => JSON.stringify(line).includes(inviteUrl))).toBe(false);
+  });
+
+  it('POST /v1/admin/accounts refuses a member, a bad body and an email in use', async () => {
+    const h = await open();
+    const denied = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.bob.cookie,
+      body: { email: 'mallory@example.com', displayName: 'Mallory' },
+    });
+    expectDenied(denied, ['zelkova:accounts']);
+    const bad = await send(h, '/v1/admin/accounts', { method: 'POST', cookie: h.alice.cookie, body: { email: 'x@example.com' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    const used = await send(h, '/v1/admin/accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { email: 'bob@example.com', displayName: 'Bob' },
+    });
+    expect(used.statusCode).toBe(409);
+    expect(used.json()).toMatchObject({ error: { code: 'conflict', details: { reason: 'email_in_use' } } });
+  });
+
+  it('suspends and reactivates an account for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}`;
+
+    expectDenied(await send(h, `${url}/suspend`, { method: 'POST', cookie: h.bob.cookie, body: { reason: 'Left.' } }), [
+      'zelkova:accounts',
+    ]);
+    const noReason = await send(h, `${url}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: {} });
+    expect(noReason.statusCode).toBe(400);
+
+    const suspended = await send(h, `${url}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: { reason: 'Left the team.' } });
+    expect(suspended.statusCode).toBe(204);
+    expect(suspended.body).toBe('');
+    expect(await listed(h, account.id)).toMatchObject({ status: 'suspended' });
+
+    expectDenied(await send(h, `${url}/reactivate`, { method: 'POST', cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const reactivated = await send(h, `${url}/reactivate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(reactivated.statusCode).toBe(204);
+    // The person never accepted the invitation, so the account is invited again.
+    expect(await listed(h, account.id)).toMatchObject({ status: 'invited' });
+
+    const missing = await send(h, `/v1/admin/accounts/${ids('acc')}/reactivate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it('POST /v1/admin/accounts/{id}/invitation issues a new URL for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/invitation`;
+
+    expectDenied(await send(h, url, { method: 'POST', cookie: h.bob.cookie }), ['zelkova:accounts']);
+    const response = await send(h, url, { method: 'POST', cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<ReissuedInvitation>();
+    expect(Object.keys(body)).toEqual(['inviteUrl']);
+    expect(body.inviteUrl).toMatch(new RegExp(`^${PUBLIC_URL}/invite/`));
+    expect(body.inviteUrl).not.toBe(inviteUrl);
+  });
+
+  it('assigns and removes a role for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/roles/analyst`;
+
+    expectDenied(await send(h, url, { method: 'PUT', cookie: h.bob.cookie }), ['zelkova:roles']);
+    const assigned = await send(h, url, { method: 'PUT', cookie: h.alice.cookie });
+    expect(assigned.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'] });
+
+    const unknown = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'PUT', cookie: h.alice.cookie });
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'role' } } });
+
+    expectDenied(await send(h, url, { method: 'DELETE', cookie: h.bob.cookie }), ['zelkova:roles']);
+    const removed = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect(await listed(h, account.id)).toMatchObject({ appRoles: [] });
+  });
+
+  it('GET /v1/admin/roles lists each role of the roles file with its accounts for an administrator and refuses a member', async () => {
+    const h = await open();
+    const { account } = await invite(h, { appRoles: ['payroll'] });
+
+    const response = await send(h, '/v1/admin/roles', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const items = response.json<RoleList>().items;
+    expect(items.map((item) => item.name)).toEqual(['analyst', 'payroll', 'reporter']);
+    const reporter = items.find((item) => item.name === 'reporter');
+    expect(reporter).toMatchObject({ description: null, permissions: ['reports:run'] });
+    expect(reporter?.accounts.map((holder) => holder.id)).toEqual(expect.arrayContaining([h.alice.id, h.bob.id]));
+    expect(items.find((item) => item.name === 'payroll')?.accounts).toContainEqual({
+      id: account.id,
+      kind: 'person',
+      displayName: account.displayName,
+      email: account.email,
+      status: 'invited',
+    });
+
+    expectDenied(await send(h, '/v1/admin/roles', { cookie: h.bob.cookie }), ['zelkova:roles']);
+  });
+
+  it('refuses each route to a caller without a session with details.reason session_required', async () => {
+    const h = await open();
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const id = h.bob.id;
+    const routes: [NonNullable<Parameters<typeof send>[2]>['method'], string, unknown?][] = [
+      ['GET', '/v1/admin/accounts'],
+      ['POST', '/v1/admin/accounts', { email: 'eve@example.com', displayName: 'Eve' }],
+      ['POST', `/v1/admin/accounts/${id}/suspend`, { reason: 'No.' }],
+      ['POST', `/v1/admin/accounts/${id}/reactivate`],
+      ['POST', `/v1/admin/accounts/${id}/invitation`],
+      ['PUT', `/v1/admin/accounts/${id}/roles/analyst`],
+      ['DELETE', `/v1/admin/accounts/${id}/roles/reporter`],
+      ['GET', '/v1/admin/roles'],
+    ];
+    for (const [method, url, body] of routes) {
+      const response = await send(h, url, { server, method, ...(body !== undefined ? { body } : {}) });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+    expect(await listed(h, h.bob.id)).toMatchObject({ status: 'active', appRoles: ['reporter'] });
   });
 });
 

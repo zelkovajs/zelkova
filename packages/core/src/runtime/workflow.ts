@@ -17,6 +17,7 @@ export interface WorkflowOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny 
   output?: O;
   version: number;                    // a positive integer; bump it whenever steps or waits change
   permissions: readonly Permission[]; // needed to start the workflow
+  answerPermissions?: readonly Permission[]; // each permission that a wait names in from: { permission }
   timeout?: Duration;                 // active time for the whole run; default runtime.defaultRunTimeout
   retention?: Duration;               // how long results are kept after the run ends; default 30d
   concurrency?: number;               // most runs of this workflow running at once, across all instances

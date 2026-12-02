@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, Home, Workflows, Runs, Run detail, Logs"]
+        pages["Pages: sign-in, invitation, Home, Inbox, Workflows, Runs, Run detail, People, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,13 +45,13 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the Logs page and the logs of a run. The inbox, the answer forms, the cancel action, the steps of a run, the account page and the other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the inbox and the answer form, the cancel action and the steps of a run, the People page, the Logs page and the logs of a run. The account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
-- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, and keeps the session.
+- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, keeps the session, and owns the account administration of the People page.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
 
@@ -63,35 +63,59 @@ This paper describes the pages of the first milestone, the Logs page and the log
 | --- | --- | --- |
 | `/sign-in` | email and password | `POST /auth/sign-in/email` |
 | `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
-| `/` | Home: the workflows and the recent runs | `GET /v1/workflows`, `GET /v1/runs` |
+| `/` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
+| `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, result or error, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/logs` |
+| `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
-Each page after sign-in first reads `GET /v1/me`. The header shows Home, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
 ### The Logs page
 
 The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
 
 ```
- Zelkova | Home  Workflows  Runs  <links>  Logs |  Alice  [Sign out]
-                                           '-- only with zelkova:logs
+ Zelkova | Home  Inbox  Workflows  Runs  <links>  Logs |  Alice  [Sign out]
+                                                  '-- only with zelkova:logs
 ```
 
-The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets "Not found or not yours." from the run itself.
+The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
-The console keeps its own copy of the log view and the log kinds. The contract test checks the copy against the logger and the core contracts. It also checks the copies of `Me`, `RunView`, `RunPage` and `StartableWorkflow`.
+The console takes the log view, the log kinds and `zelkova:logs` from the core contracts. It keeps no copy of them.
+
+### The People page
+
+The header shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes before Logs. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
+
+```
+ People
+ +-- Invite a person: Email  Name  System role  [Invite]
+ +-- Accounts
+     Name / email | Status | System role | Application roles         | Actions
+     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]
+                  |        |             | [Choose a role v] [Assign] | [New invitation] [Suspend]
+```
+
+- The list shows only people, page by page. Service accounts arrive in milestone 4.
+- An invitation and a new invitation return a URL. A dialog shows the URL once, with a copy button and a warning. The page keeps the URL only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the URL is not on the page.
+- A new invitation is also the password reset of version 0.
+- The role list comes from `GET /v1/admin/roles`. A role that the roles file no longer defines shows as unknown, from `unknownRoles`. Each role has a remove button.
+- A suspension opens a confirmation dialog that names the account and asks for the reason. A suspended account has a Reactivate button.
+- A failed action shows the message of the error above the page, for example the missing permission of a `403`.
+
+The console imports the account and role types from the core contracts with `import type`. A type-only import adds no code to the bundle. The permission `zelkova:accounts` and the system roles also come from the core contracts.
 
 ### Links of the application in the header
 
 An application can serve its own pages beside the console. The configuration can add a link to each such page. The header then shows the links after Runs.
 
 ```
- Zelkova | Home  Workflows  Runs  Services  Handbook |  Bob  [Sign out]
-         '------ console routes -----'  '- links of the application -'
+ Zelkova | Home  Inbox  Workflows  Runs  Services  Handbook |  Bob  [Sign out]
+         '--------- console routes ---------'  '- links of the application -'
 ```
 
 - The console reads the links from the answer of `GET /v1/me`, so it needs no request of its own.
@@ -156,7 +180,86 @@ stateDiagram-v2
     Poll --> SignIn: 401
 ```
 
-The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. When the status changes, the page reads the logs of the run again. The lists refresh every 15 seconds while the tab is visible.
+The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again while the run is unfinished. `status` is the status that the page read last. The server answers when the status differs from it, or after 30 seconds. So each change shows within a moment, also the start of a queued run, without a reload. When the status changes, the page reads the steps and the logs of the run again. The lists refresh every 15 seconds while the tab is visible.
+
+### The inbox and the answer form
+
+A workflow can stop and wait for a person to answer a question. The rule of the wait names who may answer. The inbox lists each run with an open wait that the person may answer, from `GET /v1/runs?waiting=mine`. The list refreshes every 15 seconds while the tab is visible. Home shows the count of these runs, with a link to the inbox.
+
+```
+ Inbox
+ Question                         | Workflow             | Created | Run
+ Approve the sales report? ...    | monthly-sales-report | 10:02   | [Answer]
+                                                                       |
+ Run run_01...                                                          v
+ Question:  Approve the sales report? ...        (text, never HTML)
+ Answer:    [x] approve   note [..........]   [Send the answer]   <- only if wait.mayAnswer
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Console
+    participant S as Web server
+    C->>S: GET /v1/runs/<id>
+    S-->>C: the run with wait: question, answerSchema, mayAnswer
+    C->>S: POST /v1/runs/<id>/answer with waitId and value
+    alt the wait is open
+        S-->>C: 200 and the run
+        C->>C: show "You answered the question"
+    else a different answer closed it first
+        S-->>C: 409
+        C->>S: GET /v1/runs/<id> again
+        C->>C: show "A different person answered this question first"
+    end
+```
+
+- The run page builds the form from the JSON Schema of the wait. A boolean without a default starts as `false`, so an empty checkbox sends "no".
+- The page shows the form only when `wait.mayAnswer` is true. The starter of a run can see the question, but the rule of an approval excludes the starter. So the starter sees a note and no form.
+- An answerer who did not start the run sees the question and not the result.
+- After the answer, such an answerer cannot see the run. The next read gets a `404`. The page then stops the long poll and keeps its notice, in place of "Not found or not yours".
+- The question shows as text. A tag in the question stays text.
+
+The console takes the type of the wait from the core contracts with `import type`, so the bundle gets no code. The approval form of a tool call, with the tool and its input, arrives in milestone 3.
+
+### Steps and cancel on the run page
+
+```
+ Run run_01...
+ Status: Running                  Cancel reason: (only for a cancelled run)
+ [Cancel run]                     <- only for the starter and an administrator
+ Steps
+ Step    | Status    | Attempts | Started | Finished | Result
+ gather  | Completed | 3        | 10:02   | 10:03    | { "rows": 3 }   (text, never HTML)
+ draft   | Failed    | 1        | 10:03   | 10:03    | non_retryable
+```
+
+- The page reads `GET /v1/runs/<id>/steps`. The server gives the steps only to the starter and to an administrator with `zelkova:runs-all` in a session. Each other caller gets a `404`.
+- The page uses that `404` as its sign: a person who may only answer the wait sees no Steps section and no Cancel button. The cancel endpoint has the same rule, so the API still refuses the cancel of such a person.
+- The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
+- A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
+- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended` and `upgrade`. Each other reason shows as text.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant C as Console
+    participant S as Web server
+    P->>C: click Cancel run
+    C->>C: open the dialog that names the run
+    P->>C: click Cancel run <id>
+    C->>S: POST /v1/runs/<id>/cancel with {}
+    alt session ended
+        S-->>C: 401
+        C->>P: go to /sign-in?return=/runs/<id>
+        P->>C: sign in
+        C->>P: the run page, with no dialog open
+    else session valid
+        S-->>C: 200 and the cancelled run
+        C->>C: show Cancelled and the reason
+    end
+```
+
+The dialog lives only in the React state of the run page. The move to sign-in removes the page, so the dialog closes and the console keeps no pending cancel. After the sign-in, the person must click twice again. This is acceptance test 10 of the specs.
 
 ### Errors and safe text
 
@@ -165,6 +268,7 @@ The run page sends `GET /v1/runs/<id>?wait=30&status=<status>` again and again w
 | `401` | the sign-in page, with the current page as the return path |
 | `403` | the names of the missing permissions from `details.missing` |
 | `404` | "Not found or not yours.", for each run |
+| `409` on an answer | the run again, and a notice that a different person answered first |
 | `429` | one retry after `Retry-After`, then a message |
 | `5xx` | a message with the request ID |
 
@@ -181,13 +285,15 @@ flowchart LR
     ui --> css["One stylesheet from Tailwind CSS"]
 ```
 
-The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox and native select. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
+The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox, native select and dialog. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
 
 The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
 
 A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
+
+The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
@@ -229,9 +335,24 @@ The browser test of the example builds it, starts the example application in a [
 
 The Vite config of the example also sets a dev server. Its proxy sends `/v1` and `/auth` to the instance. The instance accepts a write from the dev server only if `server.allowedOrigins` holds its origin. A second browser test starts the dev server and runs the same steps through the proxy. The user guide "Build a custom console" in `docs/site/guides/` imports its code samples from the example.
 
+### Types and values of the API
+
+The console keeps no copy of an API type or an API value. `console/src/app/api.ts` exports each one again from the core contracts, and it keeps only the API client.
+
+```
+ console/src/app/api.ts
+   import type  <-- contracts/views.ts, contracts/log.ts   (no code in the bundle)
+   import       <-- contracts/values.ts                    (constants only)
+   not          <-- contracts/index.ts                     (ids.ts imports ulid)
+```
+
+- `import type` brings each response type: `RunView`, `RunPage`, `Me`, `LogPage` and the others.
+- A value import names `contracts/values.ts` and not the contracts entry point. That module holds only constants, and it imports only types.
+- The test `test/console/bundle.test.ts` builds the console in memory. It fails if the bundle holds a module of `src` other than `contracts/values.ts`. It also fails if the bundle holds `ulid` or a different package of the server.
+
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session.
 
 ## Conclusion
 
