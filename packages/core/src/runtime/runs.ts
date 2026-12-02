@@ -1,5 +1,5 @@
 import { ZelkovaError, hasIdPrefix, isErrorCode, standardOutput, writeLine } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, OutputLine, RunId, WaitId } from '../contracts/index.js';
+import type { AccountId, CancelReason, Caller, Clock, OutputLine, RunId, WaitId } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
@@ -29,7 +29,7 @@ export const SETTLE_POLL_MS = 1_000;
 /** The longest reason of `runs.cancel`, in characters. */
 export const CANCEL_REASON_MAX = 500;
 /** The cancel reason of each unfinished run of an account that identity suspended. */
-export const ACCOUNT_SUSPENDED_REASON = 'account-suspended';
+export const ACCOUNT_SUSPENDED_REASON = 'account-suspended' satisfies CancelReason;
 
 export interface RunServiceOptions {
   store: Pick<SystemStore, 'db' | 'crypto' | 'transaction'>;
@@ -355,7 +355,7 @@ export function createRunService(options: RunServiceOptions): RunService {
         throw new ZelkovaError('permission_denied', 'Only the starter or an administrator may cancel the run.', { runId: id });
       }
       // A finished run does not change, and the caller gets it as it is.
-      const { row: after } = await cancelRow(row, reason ?? (starter ? 'user' : 'admin'));
+      const { row: after } = await cancelRow(row, reason ?? (starter ? ('user' satisfies CancelReason) : ('admin' satisfies CancelReason)));
       return render({ row: after, wait: await openWait(after), full: true, mayAnswer: false });
     },
 

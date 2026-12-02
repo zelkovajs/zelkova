@@ -1,14 +1,14 @@
 import type { Kysely, Selectable } from 'kysely';
 
-import { ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
+import { LOGS_PERMISSION, ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
 import type { AccountId, Caller, LogId, LogKind, LogPage, LogView, Permission, RequestId, RunId, Timestamp } from '../contracts/index.js';
 import type { Crypto, Database, EncContext } from '../store/index.js';
 
 import { LOG_KINDS } from './entry.js';
 import type { LogsTable } from './migrations.js';
 
-/** The permission that lets a caller in a session read each log entry. */
-export const LOGS_PERMISSION = 'zelkova:logs' as const;
+// The core contracts own the permission, because the console reads it.
+export { LOGS_PERMISSION };
 /** The permission that lets an administrator in a session read each run, and the logs of each run. */
 export const RUNS_ALL_PERMISSION = 'zelkova:runs-all' as const;
 /** The page size of `query` without a `limit`. */

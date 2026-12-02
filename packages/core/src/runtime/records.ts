@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
-import { ZelkovaError, noMetrics } from '../contracts/index.js';
+import { FINISHED_STATUSES, ZelkovaError, noMetrics } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, ErrorCode, Metrics, Permission, RunId, RunOutcome } from '../contracts/index.js';
 import type { Logger } from '../logger/index.js';
 import type { EncContext, SystemStore } from '../store/index.js';
@@ -11,8 +11,8 @@ import type { RunStatus, RunsTable } from './migrations.js';
 /** The channel of the `<run id>:<status>` notification after each committed status change. */
 export const RUNS_CHANNEL = 'zelkova_runs_changed';
 
-/** The statuses after which a run does not change again. */
-export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+// The core contracts own the list, because the console reads it.
+export { FINISHED_STATUSES };
 
 /** The status changes of the table "Transitions" in the core contracts: from each status, the statuses it can go to. */
 export const TRANSITIONS: { readonly [S in RunStatus]: readonly RunStatus[] } = {

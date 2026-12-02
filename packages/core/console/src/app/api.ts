@@ -3,132 +3,33 @@
  * `/auth`, with the session cookie that the browser keeps. It stores no token.
  */
 
-// A type-only import adds no code to the bundle.
-import type { RunView as ContractRunView, StepList, StepView } from '../../../src/contracts/views.js';
+// The core contracts own each type and value of the API. A type-only import adds no
+// code to the bundle. The value import names `values.ts`, not the contracts entry point,
+// because the entry point also holds modules that import packages such as `ulid`. The
+// test `test/console/bundle.test.ts` checks that the bundle holds no server module.
+import type { RunStatus, RunView } from '../../../src/contracts/views.js';
+import { FINISHED_STATUSES, REQUEST_ID_HEADER } from '../../../src/contracts/values.js';
 
-/** One step of a run, and the body of `GET /v1/runs/{id}/steps`. The contracts own the types. */
-export type { StepList, StepView };
+export type { LogPage, LogView, LogKind } from '../../../src/contracts/log.js';
+export type { ConsoleLink, Me, RunPage, RunStatus, RunView, StartableWorkflow, StepList, StepView } from '../../../src/contracts/views.js';
+export type { CancelReason } from '../../../src/contracts/values.js';
+export {
+  ACCOUNTS_PERMISSION,
+  CANCEL_REASONS,
+  FINISHED_STATUSES,
+  LOGS_PERMISSION,
+  LOG_KINDS,
+  REQUEST_ID_HEADER,
+  RUN_STATUSES,
+  SYSTEM_ROLES,
+} from '../../../src/contracts/values.js';
 
-/** The run statuses of the core contracts. */
-export const RUN_STATUSES = ['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled'] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
-
-/** The statuses after which a run does not change. */
-export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+/** The open wait of a run, with its question and the JSON Schema of the answer. */
+export type RunWait = NonNullable<RunView['wait']>;
 
 export function isFinished(status: RunStatus): boolean {
   return FINISHED_STATUSES.includes(status);
 }
-
-/** The run view of `GET /v1/runs/{id}`. SPECS.md, section "Router and runs". */
-export interface RunView {
-  id: string;
-  workflow: string;
-  workflowVersion: number;
-  status: RunStatus;
-  trigger: string;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-  result?: unknown;
-  error?: { code: string; step: string | null; message: string };
-  cancelReason?: string;
-  /** The open wait of a waiting run. A caller who may answer it, and is not the starter, sees no `result`. */
-  wait?: RunWait;
-}
-
-/** The open wait of a run, with its question and the JSON Schema of the answer. The contracts own the type. */
-export type RunWait = NonNullable<ContractRunView['wait']>;
-
-/**
- * The cancel reasons that the console names in its message catalog. Each other reason
- * shows as it is, because a starter can give a reason of their own.
- */
-export const CANCEL_REASONS = ['user', 'admin', 'account-suspended', 'upgrade'] as const;
-export type CancelReason = (typeof CANCEL_REASONS)[number];
-
-/** One item of `GET /v1/workflows`. */
-export interface StartableWorkflow {
-  name: string;
-  description: string;
-  version: number;
-  inputSchema: Record<string, unknown>;
-}
-
-/** The body of `GET /v1/me`. */
-export interface Me {
-  account: {
-    id: string;
-    kind: string;
-    displayName: string;
-    /** A person has an email. A service account has `null`. */
-    email: string | null;
-    status: string;
-    systemRole: string;
-    appRoles: readonly string[];
-  };
-  via: string;
-  access: { permissions: string[] };
-  /** The `console` settings of the instance. */
-  console: { links: readonly ConsoleLink[] };
-}
-
-/** One link of `console.links`, which the header shows after Runs. */
-export interface ConsoleLink {
-  label: string;
-  /** A path on the origin of the console, or an `https` URL. The server checked it at startup. */
-  href: string;
-}
-
-/** One page of `GET /v1/runs`. */
-export interface RunPage {
-  items: RunView[];
-  next?: string;
-}
-
-/** The log kinds of the core contracts. */
-export const LOG_KINDS = ['request', 'run.state', 'step', 'tool.call', 'model.call', 'wait', 'access.denied', 'admin', 'conflict'] as const;
-export type LogKind = (typeof LOG_KINDS)[number];
-
-/** The permission that shows the Logs page. */
-export const LOGS_PERMISSION = 'zelkova:logs';
-
-/** The permission that shows the People page. */
-export const ACCOUNTS_PERMISSION = 'zelkova:accounts';
-
-/**
- * The system roles, in the order of the invite form: the default `member` first. The
- * console cannot import the list of access management, because that module imports
- * code that the bundle must not hold. The contract test checks this copy.
- */
-export const SYSTEM_ROLES = ['member', 'admin', 'owner'] as const;
-
-/** One entry of `GET /v1/admin/logs` and of `GET /v1/runs/<id>/logs`. SPECS.md, section "Core contracts", part "Log entries". */
-export interface LogView {
-  id: string;
-  at: string;
-  kind: LogKind;
-  requestId?: string;
-  runId?: string;
-  accountId?: string;
-  name?: string;
-  outcome: 'ok' | 'error';
-  errorCode?: string;
-  durationMs?: number;
-  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
-  meta?: Record<string, string | number | boolean>;
-  /** Present only when the reader may see it. */
-  data?: unknown;
-}
-
-/** One page of `GET /v1/admin/logs` and of `GET /v1/runs/<id>/logs`. */
-export interface LogPage {
-  items: LogView[];
-  next?: string;
-}
-
-/** The header that carries the request ID on each response of the web server. */
-export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
 
 /** The longest time that the console waits for `Retry-After` before it sends a request again. */
 export const MAX_RETRY_AFTER_MS = 60_000;
