@@ -1,0 +1,21 @@
+{
+  "name": "api-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An example program that calls the workflows of an instance through the HTTP API.",
+  "type": "module",
+  "scripts": {
+    "dev": "zelkova dev",
+    "migrate": "zelkova migrate",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@zelkovajs/core": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/cli": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}
