@@ -50,6 +50,14 @@ export interface Executor {
    * An engine without this method gives 0.
    */
   running?(): number;
+  /**
+   * Sends a message with no content to the run on `topic`. The run receives it in
+   * `Durable.recv`. A message that arrives before the run calls `recv` is not lost. For
+   * DBOS, it is `DBOS.send(runId, null, topic)`. `runs.answer` calls it to wake a run at
+   * a wait. An engine without this method cannot wake a run, and the run reads its wait
+   * again only after `recv` returns by itself.
+   */
+  send?(runId: RunId, topic: string): Promise<void>;
 }
 
 /** What the runtime gives to the factory of the executor. */

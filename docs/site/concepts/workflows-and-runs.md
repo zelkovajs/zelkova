@@ -43,6 +43,36 @@ A step has a timeout of 5 minutes by default. If a step fails with an error that
 permits a retry, the step tries again. By default, a step has 3 attempts. To stop the
 retries, throw a `NonRetryableError`.
 
+## Waits
+
+A run can ask a person a question and wait for the answer. `ctx.waitForInput` opens a
+wait, and it returns the answer. Call it in the `run` method, not inside a step. Inside
+a step, it fails with `internal`.
+
+| Option | What it sets |
+| --- | --- |
+| `question` | The text that the person reads |
+| `schema` | The zod schema of the answer |
+| `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
+| `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
+| `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
+
+While the run waits, its status is `waiting`. The time of the wait does not count
+toward the timeout of the run. After the answer, the run continues after the wait,
+and the finished steps do not run again. The run continues with the permissions of its
+starter, not with the permissions of the person who answered.
+
+The instance checks each answer against the schema of the wait. When the run
+continues, it checks the answer again with the zod schema. If that check fails, the
+run fails with `invalid_input`.
+
+A waiting run keeps its place. It counts toward `runtime.maxRunning` of its instance
+and toward the `concurrency` of its workflow. So a run that waits for a long time
+blocks one place for that time.
+
+In this version, a wait has no timeout, and the web server has no endpoint that
+answers a wait. Later versions add them.
+
 ## The statuses of a run
 
 When a caller starts a workflow, the instance checks the request first:
@@ -60,15 +90,18 @@ once. The caller reads the status and the result later.
 | `queued` | The run waits for its turn. |
 | `running` | The workflow code executes. |
 | `succeeded` | The `run` method returned. The run holds the result. |
+| `waiting` | The run waits for an answer to a question. |
 | `failed` | A step failed with no retry left, or the run timed out. The run holds the error. |
 
-The run record also has the statuses `waiting` and `cancelled`. In this version, no
-feature puts a run in these statuses. A finished run does not change again.
+The run record also has the status `cancelled`. In this version, no feature puts a run
+in this status. A finished run does not change again.
 
 ## Who sees a run
 
 Only the account that started a run can see it. An administrator who signed in with a
-session can also see each run. For each other caller, the run does not exist.
+session can also see each run. A caller who may answer the open wait of a run can see
+the run and its question, but not its result or its error message. For each other
+caller, the run does not exist.
 
 The instance encrypts the input, the result and each saved step result. It keeps a
 finished run for 30 days by default, and then it deletes the run.

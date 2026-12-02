@@ -60,17 +60,39 @@ export interface InstancesTable {
   logger: ColumnType<unknown, string | null | undefined, string | null>;
 }
 
+/** Each status of a wait, in the order of the check constraint on `run_waits.status`. */
+export type WaitStatus = 'open' | 'answered' | 'timed_out' | 'cancelled';
+
+/** A row of the `run_waits` table of the core contracts. */
+export interface RunWaitsTable {
+  id: string;
+  run_id: string;
+  name: string;
+  status: WaitStatus;
+  question_enc: Buffer;
+  answer_schema: ColumnType<object, string, string>;
+  answerable_by: ColumnType<unknown, string, string>;
+  default_answer_enc: Buffer | null;
+  timeout_at: Date | null;
+  answer_enc: Buffer | null;
+  answered_by: string | null;
+  answered_at: Date | null;
+  delivered_at: Date | null;
+  created_at: ColumnType<Date, Date | undefined, never>;
+}
+
 declare module '../store/index.js' {
   interface Database {
     runs: RunsTable;
     instances: InstancesTable;
+    run_waits: RunWaitsTable;
   }
 }
 
 /**
  * The migrations of the runtime. The Application spec orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each identity migration.
- * `run_waits` and `run_unsafe_calls` arrive in milestone 2.
+ * `run_unsafe_calls` arrives with the action tools (issue #229).
  */
 export const runtimeMigrations: Migration[] = [
   {
@@ -124,6 +146,33 @@ export const runtimeMigrations: Migration[] = [
         running       integer not null default 0,
         logger        jsonb
       )`,
+    ],
+  },
+  {
+    // The waits of issue #224. The migration only adds a table, so an older instance
+    // runs on the new schema during a rolling restart.
+    id: '202612020300_runtime_run-waits',
+    sql: [
+      `create table run_waits (
+        id                  text primary key,
+        run_id              text not null references runs(id) on delete cascade,
+        name                text not null,
+        status              text not null check (status in ('open','answered','timed_out','cancelled')),
+        question_enc        bytea not null,
+        answer_schema       jsonb not null,
+        answerable_by       jsonb not null,
+        default_answer_enc  bytea,
+        timeout_at          timestamptz,
+        answer_enc          bytea,
+        answered_by         text references accounts(id),
+        answered_at         timestamptz,
+        delivered_at        timestamptz,
+        created_at          timestamptz not null default now(),
+        unique (run_id, name)
+      )`,
+      `create unique index run_waits_one_open on run_waits (run_id) where status = 'open'`,
+      `create index run_waits_undelivered on run_waits (timeout_at)
+        where delivered_at is null and status in ('open','answered')`,
     ],
   },
 ];

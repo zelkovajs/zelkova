@@ -156,7 +156,19 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     ids,
     out,
   });
-  const runs = createRunService({ store, records, access, clock, subscribe });
+  const runs = createRunService({
+    store,
+    records,
+    access,
+    clock,
+    subscribe,
+    logger,
+    out,
+    send: async (runId, topic) => {
+      if (executor?.send === undefined) return;
+      await executor.send(runId, topic);
+    },
+  });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.
   const instanceClock = options.instanceClock ?? clock;

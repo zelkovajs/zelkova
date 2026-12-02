@@ -22,7 +22,8 @@ export {
   runtimeContribution,
   runtimeMigrations,
 } from './migrations.js';
-export type { InstancesTable, RunsTable } from './migrations.js';
+export type { InstancesTable, RunWaitsTable, RunsTable, WaitStatus } from './migrations.js';
+export { checkAnswer, waitEncContext, waitTopic } from './waits.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';
 export type { Executor, ExecutorFactory, ExecutorHost, QueuedRun } from './executor.js';
@@ -33,7 +34,7 @@ export type { RuntimeSettings, RuntimeSettingsInput } from './settings.js';
 export { createRuntime } from './runtime.js';
 export type { RunGauges, RunningRuntime, RuntimeOptions } from './runtime.js';
 export type * from './types.js';
-export { BACKOFF_JITTER, FINISH_STEP, START_STEP, createRunExecution, queueName, runHooks, stepEncContext } from './execution.js';
+export { APPROVAL_SCHEMA, BACKOFF_JITTER, FINISH_STEP, START_STEP, createRunExecution, queueName, runHooks, stepEncContext } from './execution.js';
 export type { AttemptOutcome, Durable, RunExecution, RunExecutionOptions } from './execution.js';
 export { createInstanceLimiter } from './limiter.js';
 export type { InstanceLimiter } from './limiter.js';
@@ -43,6 +44,7 @@ export {
   DBOS_APPLICATION_NAME,
   DBOS_APPLICATION_VERSION,
   DBOS_ENDED_STATUSES,
+  RECV_TIMEOUT_SECONDS,
   dbosDeleteRuns,
   dbosExecutor,
   dbosRuntimeContribution,

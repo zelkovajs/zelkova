@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 
-import { ERROR_RULES, ZelkovaError, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { AccountId, Caller, ErrorCode, OutputLine, RunId } from '../contracts/index.js';
+import { z } from 'zod';
+
+import { ERROR_RULES, ZelkovaError, createIdGenerator, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '../contracts/index.js';
+import type { AccountId, Caller, ErrorCode, OutputLine, RunId, WaitId } from '../contracts/index.js';
+import type { AnswerRule } from '../access/index.js';
 import { withLogScope } from '../logger/index.js';
 import type { EncContext } from '../store/index.js';
 
@@ -12,7 +15,8 @@ import type { InstanceLimiter } from './limiter.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { WorkflowDefinition } from './registry.js';
 import { fromNonRetryable } from './workflow.js';
-import type { StepOptions, WorkflowContext, WorkflowInstance } from './workflow.js';
+import type { StepOptions, WaitOptions, WorkflowContext, WorkflowInstance } from './workflow.js';
+import { createWaitStore, waitTopic } from './waits.js';
 
 /**
  * The durable calls that an engine gives to one execution of the wrapper. DBOS
@@ -27,6 +31,13 @@ export interface Durable {
   step<T>(name: string, fn: () => Promise<T>): Promise<T>;
   /** A sleep that keeps its end time across a restart. */
   sleep(ms: number): Promise<void>;
+  /**
+   * Waits for a message on the topic, from `Executor.send`, and saves that it received
+   * it. On a replay, returns at once. A message that arrived before the call is not
+   * lost. The engine can also return without a message, for example after a time that
+   * it chooses. So the caller reads its state again after each return.
+   */
+  recv(topic: string): Promise<void>;
   /**
    * Aborts when the engine abandons this execution, as at a crash. The execution then
    * stops at once and saves nothing more. The engine runs the wrapper again later.
@@ -84,6 +95,8 @@ interface RunFrame {
   step(name: string, fn: () => Promise<unknown>, options?: StepOptions): Promise<unknown>;
   /** Reserves a name in this execution of the run. A step and a model call share these names. */
   reserve(name: string): void;
+  /** Opens a wait with this answer rule, and returns the answer. `ctx.waitForInput` and `RunHooks.approval` use it. */
+  wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown>;
   /** Set inside a step. */
   current?: { name: string; signal: AbortSignal };
 }
@@ -92,6 +105,15 @@ const frames = new AsyncLocalStorage<RunFrame>();
 
 /** The error of an abandoned execution. It never reaches the run record. */
 class Abandoned extends Error {}
+
+/**
+ * The error of a run that something else ended during a wait, for example a cancel.
+ * The wrapper then ends and changes nothing more.
+ */
+class Ended extends Error {}
+
+/** The answer schema of an approval: `RunHooks.approval` returns this value. */
+export const APPROVAL_SCHEMA = z.object({ approve: z.boolean(), note: z.string().optional() });
 
 function currentFrame(what: string): RunFrame {
   const frame = frames.getStore();
@@ -105,7 +127,8 @@ function later(what: string): never {
 
 /**
  * The `RunHooks` of the runtime, for the tools module and the LLM provider. `current`,
- * `subStep`, `reserveStep` and `autoApproved` work in this version. The other hooks arrive in milestone 2.
+ * `subStep`, `reserveStep`, `autoApproved` and `approval` work in this version. The
+ * other hooks arrive with later issues of milestone 2.
  */
 export const runHooks: RunHooks = {
   current() {
@@ -126,7 +149,12 @@ export const runHooks: RunHooks = {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
   },
   markUnsafe: () => later('RunHooks.markUnsafe'),
-  approval: () => later('RunHooks.approval'),
+  async approval(question, answerable) {
+    const frame = currentFrame('RunHooks.approval');
+    // An approval of an action tool always comes from a person.
+    const value = await frame.wait({ question, schema: APPROVAL_SCHEMA }, { ...answerable, humanOnly: true });
+    return value as z.infer<typeof APPROVAL_SCHEMA>;
+  },
   restrictModels: () => later('RunHooks.restrictModels'),
   restrictedModels: () => later('RunHooks.restrictedModels'),
 };
@@ -194,6 +222,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
   const instantiate =
     options.instantiate ??
     ((workflow: WorkflowDefinition) => new (workflow.target as unknown as new () => WorkflowInstance)());
+  const waits = createWaitStore({ store, records, logger, clock });
+  const ids = createIdGenerator(clock);
 
   async function execute(runId: RunId, durable: Durable): Promise<void> {
     // Each start reads the status outside any step. A finished run stays finished.
@@ -441,6 +471,93 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return Math.max(0, Math.round(base * jitter));
     };
 
+    // Each execution starts with no wait names, as with the step names. So a replay gives
+    // each unnamed wait the same name again.
+    const waitNames = new Set<string>();
+    let unnamedWaits = 0;
+
+    /**
+     * A wait: SPECS.md, section "Router and runs", part "4. Behavior" (Waits). The run
+     * waits in `Durable.recv`, and it keeps its place in its queue and in the instance
+     * limit (decision 0002). The engine names of its steps start with `$wait:`. A user
+     * step always has `#<attempt>` after its name, so the names never collide.
+     */
+    const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown> => {
+      checkAbandoned();
+      if (frames.getStore()?.current !== undefined) {
+        throw new ZelkovaError('internal', 'A wait cannot open inside a step.', { step: frames.getStore()!.current!.name });
+      }
+      if (typeof waitOptions?.question !== 'string' || waitOptions.question === '') {
+        throw new ZelkovaError('internal', 'A wait needs a question.');
+      }
+      const schema = waitOptions.schema;
+      if (schema === undefined || typeof (schema as { safeParse?: unknown }).safeParse !== 'function') {
+        throw new ZelkovaError('internal', 'A wait needs a zod schema for its answer.');
+      }
+      const name = waitOptions.name ?? `wait-${++unnamedWaits}`;
+      if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A wait name must be a text that is not empty.');
+      if (waitNames.has(name)) throw new ZelkovaError('internal', `The run uses the wait name "${name}" twice.`, { wait: name });
+      waitNames.add(name);
+      let answerSchema: object;
+      try {
+        answerSchema = z.toJSONSchema(schema, { io: 'input' }) as object;
+      } catch {
+        throw new ZelkovaError('internal', `The answer schema of the wait "${name}" cannot become a JSON Schema.`, { wait: name });
+      }
+      if (waitOptions.default !== undefined && jsonText(waitOptions.default) === undefined) {
+        throw new ZelkovaError('internal', `The default answer of the wait "${name}" is not JSON.`, { wait: name });
+      }
+
+      // The time until the wait counts toward the run timeout. The time of the wait does not.
+      await boundary();
+      const prefix = `$wait:${name}`;
+      // Step 1: open the wait, and move the run to `waiting`.
+      const waitId = await durable.step(`${prefix}#open`, () =>
+        waits.open({
+          id: ids('wait'),
+          runId,
+          name,
+          question: waitOptions.question,
+          answerSchema,
+          answerableBy: rule,
+          ...(waitOptions.default !== undefined ? { defaultAnswer: waitOptions.default } : {}),
+        }),
+      );
+      checkAbandoned();
+
+      // Steps 2 and 3: read the wait in a step. While it is open, wait for a message.
+      let state: string | undefined;
+      for (let n = 1; ; n += 1) {
+        state = await durable.step(`${prefix}#read-${n}`, async () => (await waits.status(waitId)) ?? 'missing');
+        checkAbandoned();
+        if (state !== 'open') break;
+        await durable.recv(waitTopic(waitId));
+        checkAbandoned();
+      }
+      // A cancel or a timeout ended the wait. The issues of those features give the run its status.
+      if (state !== 'answered') throw new Ended();
+
+      // Step 4: close the wait, and move the run back to `running`.
+      await durable.step(`${prefix}#close`, async () => {
+        await waits.deliver(runId, waitId);
+        return true;
+      });
+      checkAbandoned();
+      mark = clock.now().getTime();
+
+      // Step 5: parse the saved answer again with the zod schema of the code.
+      const parsed = schema.safeParse(await waits.answer(waitId as WaitId));
+      if (!parsed.success) {
+        const error = new ZelkovaError('invalid_input', `The answer of the wait "${name}" does not match its schema.`, {
+          wait: name,
+          issues: parsed.error.issues.map((issue) => ({ code: issue.code, path: issue.path.map(String), message: issue.message })),
+        });
+        errorSteps.set(error, name);
+        throw error;
+      }
+      return parsed.data;
+    };
+
     const ctx: WorkflowContext = {
       runId,
       get signal() {
@@ -452,7 +569,11 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         return `${runId}:${current.name}`;
       },
       step,
-      waitForInput: () => later('ctx.waitForInput'),
+      waitForInput<S extends z.ZodTypeAny>(waitOptions: WaitOptions<S>): Promise<z.infer<S>> {
+        const { from, humanOnly } = waitOptions ?? {};
+        const rule: AnswerRule = { ...(from ?? { starter: true as const }), ...(humanOnly === true ? { humanOnly: true } : {}) };
+        return wait(waitOptions, rule) as Promise<z.infer<S>>;
+      },
       tools: options.tools?.(runId) ?? noTools,
     };
 
@@ -464,6 +585,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       signal: runController.signal,
       step: (name, fn, stepOptions) => step(name, fn, stepOptions),
       reserve,
+      wait,
     };
 
     let finish: { result: unknown } | { error: { code: ErrorCode; step: string | null; message: string } };
@@ -481,6 +603,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       finish = { result: value };
     } catch (raw) {
       if (raw instanceof Abandoned || abandoned?.aborted) throw new Abandoned();
+      // Something else ended the run during a wait. It already has its final status.
+      if (raw instanceof Ended) return;
       const reason = fromNonRetryable(raw);
       const error = toZelkovaError(reason);
       if (!(reason instanceof ZelkovaError)) {

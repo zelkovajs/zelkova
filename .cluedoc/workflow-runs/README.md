@@ -5,6 +5,7 @@ sources:
   - packages/core/src/application.ts  # the lock on the instance ID
   - packages/core/src/contracts/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
+  - docs/decisions/0002-dbos-cancel-and-resume.md
   - trials/0001-dbos-on-pglite/
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
@@ -19,7 +20,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, settle"]
+        service["Run service: get, list, answer, settle"]
     end
     caller["Caller"]
 
@@ -27,17 +28,18 @@ flowchart LR
     router -->|"enqueue the run ID"| exec --> wrapper
     wrapper -->|"guarded status changes"| record
     caller --> service --> record
+    service -->|"wake a waiting run"| exec
 ```
 
 ## Abstract
 
-The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result.
+The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result, and answer the question of a waiting run.
 
 ## Introduction
 
 An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
 
-A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. Approvals and waits for input arrive in later milestones.
+A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. The code can also open a wait: the run asks a person a question and continues with the answer.
 
 ## Related Work
 
@@ -106,7 +108,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Each status change is a guarded update: it succeeds only if the run still has the expected status. After each committed change, the store sends a notification. Each instance receives it and tells its listeners. A finished run never changes again. Now no run enters the "waiting" status, because waits arrive in a later milestone.
+Each status change is a guarded update: it succeeds only if the run still has the expected status. After each committed change, the store sends a notification. Each instance receives it and tells its listeners. A finished run never changes again. A run enters the "waiting" status at a wait, and it goes back to "running" after the answer.
 
 ### Execution of steps
 
@@ -139,9 +141,45 @@ sequenceDiagram
 - **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once.
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
 
+### Waits
+
+`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
+
+```mermaid
+sequenceDiagram
+    participant C as Workflow code
+    participant W as Run wrapper
+    participant T as run_waits
+    participant E as Engine
+    participant S as Run service
+    participant P as Person
+    C->>W: waitForInput(question, schema, from)
+    W->>T: step $wait:name#open: insert the open wait, run to waiting
+    loop while the wait is open
+        W->>T: step $wait:name#read-n: read the status
+        W->>E: recv on wait:<wait id>
+    end
+    P->>S: answer(run, wait ID, value)
+    S->>S: open wait? may answer? JSON Schema?
+    S->>T: open to answered, guarded, with the encrypted answer
+    S->>E: send(run, wait:<wait id>), no content
+    E->>W: recv returns
+    W->>T: step $wait:name#close: delivered_at, run to running
+    W->>C: the answer, parsed again with the zod schema
+```
+
+- **Place.** A waiting run stays `PENDING` in DBOS. It keeps its place in its queue and in the instance limit. So it counts toward `runtime.maxRunning` and toward the `concurrency` of its workflow.
+- **Message.** The message holds no answer. The run reads the answer from `run_waits.answer_enc`. A message that arrives before `recv` is not lost.
+- **Time.** On DBOS, one `recv` waits one hour at most. Then the run reads its wait again. So a message that a stopped instance did not send delays the run by one hour at most.
+- **Run timeout.** The wrapper adds the active time to `active_ms` before the wait. After the wait, it counts again from the answer. So the time of the wait does not count.
+- **Answer checks.** `runs.answer` checks, in this order: the wait is the open wait of the run (else "conflict"), the caller may answer (else "permission_denied"), and the value matches the stored JSON Schema (else "invalid_input"). The guarded update lets only one of two answers at once succeed.
+- **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
+- **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
+- **Not yet.** The wait timeout, the default answer at the timeout and the sweeper task that sends a lost message again arrive with issue #225. The cancel of a waiting run arrives with issue #226. Until then, `timeout_at` stays empty.
+
 ### The engine and the tests
 
-The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
+The production executor uses DBOS Transact. Its tables live in a separate schema of the same database, and the migrate command creates them. A decision record states that DBOS does not run on the embedded PostgreSQL of the tests. So the tests run the same run wrapper on a small engine in memory. That engine saves what DBOS saves, in the same JSON form. It also reports which runs execute now and which of them wait at a wait, so the [testing module](../testing-module/README.md) can find when each run waits or ends.
 
 ```
  run wrapper (all of Zelkova's run rules)
@@ -201,10 +239,11 @@ The run service gives three reads.
 | Read | Result |
 | --- | --- |
 | get | the view of one run |
-| list | a page of runs, with an opaque cursor |
+| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
+| answer | the answer to the open wait of a run |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
 
-Only the starter of the run and an administrator in a session can see a run. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
 
 ### Retention of a run
 
