@@ -41,6 +41,10 @@ The project allows the postinstall of `@swc/core`: `allowScripts` in `package.js
 for npm, and `allowBuilds` in `pnpm-workspace.yaml` for pnpm. The `README.md` of the
 project states the reason.
 
+## Documentation
+
+The documentation website is at <https://zelkovajs.com/>.
+
 ## License
 
 Apache-2.0. See `LICENSE` and `NOTICE`.

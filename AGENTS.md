@@ -491,7 +491,7 @@ Change the version in the table above in the same commit.
 The documentation website holds the documentation for the users of Zelkova. Its
 Markdown source is in `docs/site/`, and `docs/site/README.md` states how to add a
 page. The `docs` workflow publishes the site from `main` to
-<https://kontextmachine.github.io/zelkova/>.
+<https://zelkovajs.com/>.
 
 - If a pull request changes user-visible behaviour, update the site in that pull
   request. User-visible behaviour includes the API, the configuration, the
