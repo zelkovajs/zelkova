@@ -281,15 +281,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('POST /runs/:id/answer', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
     const body = parse(answerBody, request.body, 'body');
-    // runs.answer gives 409 for a wait that is not open, 403 for a caller that the rule
-    // does not allow, and 400 for a value that fails the schema of the wait.
     return runs.answer(caller, id as RunId, { waitId: body.waitId as WaitId, value: body.value });
   });
 
   route('POST /runs/:id/cancel', async ({ request, caller }) => {
     const { id } = parse(runParams, request.params, 'path');
     const { reason } = parse(cancelBody, request.body, 'body');
-    // runs.cancel lets the starter and an administrator in a session cancel. A finished run does not change.
     return runs.cancel(caller, id as RunId, reason);
   });
 
