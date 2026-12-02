@@ -168,6 +168,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       if (executor?.send === undefined) return;
       await executor.send(runId, topic);
     },
+    steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
   });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.

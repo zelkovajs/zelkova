@@ -97,6 +97,7 @@ sequenceDiagram
 | GET /v1/runs | list the runs of the caller, one page at a time |
 | GET /v1/runs/{id} | read one run, with an optional wait of up to 30 seconds. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
+| GET /v1/runs/{id}/steps | the steps of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |

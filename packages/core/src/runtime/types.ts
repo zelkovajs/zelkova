@@ -1,12 +1,12 @@
-import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, WaitId } from '../contracts/index.js';
+import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
-export type { RunStatus, RunView, StartableWorkflow };
+export type { RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`. `Runs` lacks three methods: `cancel` (issue
-// #226), `steps` (issue #228) and `stats` (milestone 6).
+// "2. Public interface", file `index.ts`. `Runs` lacks two methods: `cancel` (issue
+// #226) and `stats` (milestone 6).
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -29,6 +29,12 @@ export interface Runs {
   get(caller: Caller, id: RunId): Promise<RunView>;
   list(caller: Caller, query: RunListQuery): Promise<{ items: RunView[]; next?: string }>;
   answer(caller: Caller, id: RunId, answer: { waitId: WaitId; value: unknown }): Promise<RunView>;
+  /**
+   * Each step of the run: its name, status, attempts, times and saved result. The core
+   * contracts define `StepView`. Only the starter and an administrator in a session see the steps.
+   * @throws {ZelkovaError} `not_found` for each other caller, also for a caller who may answer the wait.
+   */
+  steps(caller: Caller, id: RunId): Promise<StepView[]>;
   /**
    * Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP
    * quick runs. With `known`, the status that the client knows, resolves when the status
