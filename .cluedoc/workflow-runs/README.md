@@ -41,7 +41,7 @@ The runtime runs the workflows of the application. The router admits each reques
 
 An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
 
-A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. Its code calls named steps. A step can call a tool. The code can also open a wait: the run asks a person a question and continues with the answer.
+A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. It also lists its answer permissions: each permission that a wait names as the rule of who may answer. Its code calls named steps. A step can call a tool. The code can also open a wait: the run asks a person a question and continues with the answer.
 
 ## Related Work
 
@@ -171,6 +171,7 @@ sequenceDiagram
     W->>C: the answer, parsed again with the zod schema
 ```
 
+- **Answer permission.** If a wait names a permission, the workflow must declare it as a start permission or as an answer permission. Otherwise the wait fails with "internal" and does not open. A role can grant only a declared permission, so the check keeps each wait answerable. The approval wait of a tool call does not have this check.
 - **Place.** A waiting run stays `PENDING` in DBOS. It keeps its place in its queue and in the instance limit. So it counts toward `runtime.maxRunning` and toward the `concurrency` of its workflow.
 - **Message.** The message holds no answer. The run reads the answer from `run_waits.answer_enc`. A message that arrives before `recv` is not lost.
 - **Time.** One `recv` waits until the timeout of the wait. On DBOS, it waits one hour at most. Then the run reads its wait again.

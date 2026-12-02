@@ -648,10 +648,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Each permission that a workflow, an operation or a model declares. A tool declares the permissions of its operation. */
+/** Each permission that a workflow (to start it or to answer its waits), an operation or a model declares. A tool declares the permissions of its operation. */
 function declaredPermissions(workflows: readonly WorkflowClass[], contexts: readonly ContextClass[], models: readonly string[]): Permission[] {
   const declared = new Set<Permission>();
-  for (const workflow of workflows) for (const p of workflowOptionsOf(workflow)?.permissions ?? []) declared.add(p);
+  for (const workflow of workflows) {
+    const options = workflowOptionsOf(workflow);
+    for (const p of options?.permissions ?? []) declared.add(p);
+    for (const p of Array.isArray(options?.answerPermissions) ? options.answerPermissions : []) declared.add(p);
+  }
   for (const context of contexts) {
     for (const operation of operationsOf(context as unknown as { prototype: object }).values()) {
       for (const p of Array.isArray(operation.permissions) ? operation.permissions : []) declared.add(p);

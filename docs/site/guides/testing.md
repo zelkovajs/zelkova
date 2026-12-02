@@ -20,8 +20,8 @@ calls `start`, and `start` returns when each run waits, ends or needs time. Noth
 runs in the background, so the status of a run is always current.
 
 This workflow waits for an answer from a manager. A test caller gets a permission
-only if a workflow, an operation or a model declares it. So the second workflow
-declares `expenses:approve`:
+only if a workflow, an operation or a model declares it. So the workflow declares
+`expenses:approve` in `answerPermissions`:
 
 <<< ../../../packages/core/test/testing/waits.test.ts#approval-workflow
 

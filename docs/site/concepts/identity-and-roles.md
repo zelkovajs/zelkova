@@ -51,6 +51,8 @@ list of permissions. This roles file comes from the example project:
 At startup, access management checks the roles file. Each granted permission must
 have a declaration in a workflow, a tool, an operation or a model. At least one role
 must grant each declared permission. If a check fails, the instance does not start.
+A workflow declares a permission in `permissions` or in `answerPermissions`. The
+second list holds each permission that only a wait of the workflow uses.
 For a model permission without a role, access management gives only a warning.
 
 `zelkova accounts create-owner --role <name>` gives the first owner its application

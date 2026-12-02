@@ -26,7 +26,7 @@ let script: Script = async () => null;
 
 const scriptedInput = z.object({ marker: z.string().optional() });
 
-@Workflow({ name: 'cancelable', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'] })
+@Workflow({ name: 'cancelable', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'], answerPermissions: ['reports:approve'] })
 class Cancelable {
   run(input: { marker?: string }, ctx: WorkflowContext): Promise<unknown> {
     return script(input, ctx);
@@ -39,6 +39,7 @@ class Cancelable {
   input: scriptedInput,
   version: 1,
   permissions: ['reports:run'],
+  answerPermissions: ['reports:approve'],
   concurrency: 1,
 })
 class CancelableSingle {
@@ -47,8 +48,8 @@ class CancelableSingle {
   }
 }
 
-/** The answer rule of an approver wait. `crm:read` stands for an approver permission, because the harness declares it. */
-const APPROVERS = { permission: 'crm:read', excludeStarter: true } as const;
+/** The answer rule of an approver wait. The workflows of this file declare `reports:approve` in `answerPermissions`. */
+const APPROVERS = { permission: 'reports:approve', excludeStarter: true } as const;
 
 let harness: Harness | undefined;
 let memory: MemoryExecutor;
@@ -67,6 +68,7 @@ async function start(options: HarnessOptions = {}): Promise<Harness> {
   memory = memoryExecutor({ out: () => {}, random: () => 0.5 });
   harness = await newHarness({
     workflows: [Cancelable, CancelableSingle],
+    roles: { approver: ['reports:approve'] },
     executor: async (given) => {
       host = given;
       engine = await memory.factory(given);
@@ -76,7 +78,7 @@ async function start(options: HarnessOptions = {}): Promise<Harness> {
   });
   // Alice starts the runs. Bob is an approver. Carol is an administrator.
   harness.roles.set(harness.alice, { appRoles: ['reporter'] });
-  harness.roles.set(harness.bob, { appRoles: ['analyst'] });
+  harness.roles.set(harness.bob, { appRoles: ['approver'] });
   return harness;
 }
 

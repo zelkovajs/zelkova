@@ -20,7 +20,7 @@ let script: Script = async () => null;
 
 const scriptedInput = z.object({ marker: z.string().optional() });
 
-@Workflow({ name: 'asking', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'] })
+@Workflow({ name: 'asking', description: 'Runs the script of the test.', input: scriptedInput, version: 1, permissions: ['reports:run'], answerPermissions: ['reports:approve'] })
 class Asking {
   run(input: { marker?: string }, ctx: WorkflowContext): Promise<unknown> {
     return script(input, ctx);
@@ -33,6 +33,7 @@ class Asking {
   input: scriptedInput,
   version: 1,
   permissions: ['reports:run'],
+  answerPermissions: ['reports:approve'],
   timeout: '1h',
 })
 class AskingHour {
@@ -47,6 +48,7 @@ class AskingHour {
   input: scriptedInput,
   version: 1,
   permissions: ['reports:run'],
+  answerPermissions: ['reports:approve'],
   concurrency: 1,
 })
 class AskingSingle {
@@ -55,8 +57,8 @@ class AskingSingle {
   }
 }
 
-/** The rule of acceptance test 9. `crm:read` stands for `reports:approve`, because the harness declares it. */
-const APPROVERS = { permission: 'crm:read', excludeStarter: true } as const;
+/** The answer rule of an approver wait. The workflows of this file declare `reports:approve` in `answerPermissions`. */
+const APPROVERS = { permission: 'reports:approve', excludeStarter: true } as const;
 
 let harness: Harness | undefined;
 
@@ -67,10 +69,10 @@ afterEach(async () => {
 });
 
 async function start(options: HarnessOptions = {}): Promise<Harness> {
-  harness = await newHarness({ memory: { random: () => 0.5 }, workflows: [Asking, AskingHour, AskingSingle], ...options });
+  harness = await newHarness({ memory: { random: () => 0.5 }, workflows: [Asking, AskingHour, AskingSingle], roles: { approver: ['reports:approve'] }, ...options });
   // Alice starts the runs and also holds the permission of the approvers. Bob is an approver.
-  harness.roles.set(harness.alice, { appRoles: ['reporter', 'analyst'] });
-  harness.roles.set(harness.bob, { appRoles: ['analyst'] });
+  harness.roles.set(harness.alice, { appRoles: ['reporter', 'approver'] });
+  harness.roles.set(harness.bob, { appRoles: ['approver'] });
   return harness;
 }
 
@@ -221,6 +223,20 @@ describe('ctx.waitForInput', () => {
     await answer(h, sessionCaller(h.alice), id, waitId, true);
     await waitUntil(async () => (await status(h, id)) === 'failed');
     expect((await view(h, sessionCaller(h.alice), id)).error).toMatchObject({ code: 'internal', step: null });
+  });
+
+  it('refuses a wait whose answer permission the workflow does not declare with internal, and opens no wait', async () => {
+    const h = await start();
+    // The harness declares crm:read for a different workflow. The workflow of the run does not declare it.
+    script = async (_input, ctx) => ctx.waitForInput({ question: 'Approve?', schema: z.boolean(), from: { permission: 'crm:read' } });
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'failed');
+    expect((await view(h, sessionCaller(h.alice), id)).error).toMatchObject({ code: 'internal', step: null });
+    // A caller never sees the message of an internal error. The record keeps it.
+    const row = await h.runtime.records.read(id);
+    expect(await h.runtime.records.errorMessage(row!)).toContain('Add it to answerPermissions');
+    const { rows } = await h.pg.query('select id from run_waits where run_id = $1', [id]);
+    expect(rows).toEqual([]);
   });
 
   it('refuses a wait name that starts with $ with invalid_input, and opens no wait', async () => {
@@ -385,7 +401,7 @@ describe('runs.answer', () => {
     const { rows } = await h.pg.query<{ answerable_by: object }>('select answerable_by from run_waits where id = $1', [waitId]);
     expect(rows).toEqual([{ answerable_by: { ...APPROVERS, humanOnly: true } }]);
 
-    expect((await rejection(answer(h, grantCaller(h.bob, ['crm:read']), id, waitId, { approve: true }))).code).toBe('permission_denied');
+    expect((await rejection(answer(h, grantCaller(h.bob, ['reports:approve']), id, waitId, { approve: true }))).code).toBe('permission_denied');
     await answer(h, sessionCaller(h.bob), id, waitId, { approve: false, note: 'Not now.' });
     await waitUntil(async () => (await status(h, id)) === 'succeeded');
     expect((await view(h, sessionCaller(h.alice), id)).result).toEqual({ approve: false, note: 'Not now.' });

@@ -20,6 +20,7 @@ The decorator gives these options:
 | `input` | The zod schema of the input. The console builds its form from this schema. |
 | `version` | A positive whole number. Increase it when the steps change. |
 | `permissions` | The permissions that a caller needs to start the workflow |
+| `answerPermissions` | The permissions that the waits of the workflow name in `from`. The section [Waits](#waits) states the rule. |
 | `timeout` | The longest active time of one run. The default is 1 hour. |
 
 At startup, the instance checks each workflow. If a check fails, the instance does not
@@ -68,6 +69,17 @@ a step, it fails with `internal`.
 | `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
 | `timeout` | The time limit of the wait, for example `'3d'`. The default is the setting `runtime.defaultWaitTimeout`, 7 days. |
 | `default` | The answer that the run gets at the timeout. Without it, the timeout fails the run. |
+
+A role can grant only a permission that the application declares. So the workflow
+declares each permission of `from` in `answerPermissions`. A permission in
+`permissions` needs no second declaration. This workflow from the example project
+[`examples/api-client`](https://github.com/KontextMachine/zelkova/tree/staging/examples/api-client)
+lets an approver answer:
+
+<<< ../../../examples/api-client/src/workflows/expense-approval.workflow.ts#workflow
+
+If the workflow does not declare the permission of `from`, `ctx.waitForInput` fails
+the run with `internal`. The wait does not open.
 
 While the run waits, its status is `waiting`. The time of the wait does not count
 toward the timeout of the run. After the answer, the run continues after the wait,

@@ -13,6 +13,8 @@ export interface WorkflowDefinition {
   description: string;
   version: number;
   permissions: readonly Permission[];
+  /** Each permission that a wait of the workflow names in `from: { permission }`. */
+  answerPermissions: readonly Permission[];
   input: z.ZodType;
   output: z.ZodType | undefined;
   /** The input schema as JSON Schema, made once at startup. */
@@ -83,6 +85,15 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
         problems.push(`${label} declares the permission "${String(permission)}", which is not <namespace>:<action>.`);
       }
     }
+    const answerPermissions = Array.isArray(opts.answerPermissions) ? opts.answerPermissions : [];
+    if (opts.answerPermissions !== undefined && !Array.isArray(opts.answerPermissions)) {
+      problems.push(`${label} has an answerPermissions value that is not a list.`);
+    }
+    for (const permission of answerPermissions) {
+      if (typeof permission !== 'string' || !isPermission(permission)) {
+        problems.push(`${label} declares the answer permission "${String(permission)}", which is not <namespace>:<action>.`);
+      }
+    }
 
     let inputSchema: object = {};
     if (!isZodSchema(opts.input)) {
@@ -116,6 +127,7 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
       description: opts.description,
       version: opts.version,
       permissions: [...permissions],
+      answerPermissions: [...answerPermissions],
       input: opts.input,
       output: opts.output,
       inputSchema,
@@ -139,7 +151,8 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
   const all = [...byName.values()];
   const declared = new Map<Permission, string[]>();
   for (const workflow of all) {
-    for (const permission of workflow.permissions) {
+    // A permission that only a wait uses needs a declaration too. Then a role can grant it.
+    for (const permission of new Set([...workflow.permissions, ...workflow.answerPermissions])) {
       const users = declared.get(permission) ?? [];
       users.push(`workflow:${workflow.name}`);
       declared.set(permission, users);

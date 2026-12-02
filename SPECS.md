@@ -1306,7 +1306,7 @@ Access management has no tables. Role assignments belong to identity, and the ro
 **Startup.** The checks below run in order, and the instance refuses to start if any of the first three fails. It reports every problem it finds, not only the first.
 
 1. Each role name matches the name pattern and is not `owner`, `admin`, or `member`. Each grant is a valid permission and is not in the `zelkova:` namespace, which only system roles grant.
-2. Every permission a role grants is declared somewhere in `DeclaredPermissions`. This catches typos such as `crm:raed`.
+2. Every permission a role grants is declared somewhere in `DeclaredPermissions`. This catches typos such as `crm:raed`. A workflow declares a permission in `permissions`, or in `answerPermissions` for a permission that only its waits use.
 3. Every declared permission is granted by at least one role, so nothing is unreachable by accident. A model permission that no role grants is only a warning, so a model can be registered before anyone decides who may use it.
 4. Roles assigned in the store but missing from the roles file are logged as one warning each, with the number of accounts holding them, and ignored.
 5. Each `ConnectionBinding` reads its secret and opens its adapter. A missing secret or a failed open marks that adapter unavailable and logs an error; the instance still starts, because administrators set credentials through the console of a running instance.
@@ -1428,6 +1428,7 @@ export interface WorkflowOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny 
   output?: O;
   version: number;                    // a positive integer; bump it whenever steps or waits change
   permissions: readonly Permission[]; // needed to start the workflow
+  answerPermissions?: readonly Permission[]; // each permission that a wait names in from: { permission }
   timeout?: Duration;                 // active time for the whole run; default runtime.defaultRunTimeout
   retention?: Duration;               // how long results are kept after the run ends; default 30d
   concurrency?: number;               // most runs of this workflow running at once, across all instances
@@ -1560,7 +1561,7 @@ create table instances (
 
 ### 4. Behavior
 
-**Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
+**Startup.** The runtime collects every `@Workflow` class from the application module and refuses to start if two share a name, a version is not a positive integer, an input schema cannot be turned into JSON Schema, or an `autoApprove` entry names a tool that is not in the registry. It logs every `autoApprove` exemption. It hands each permission in `permissions` and in `answerPermissions` to access management for its startup check. It then starts DBOS with this instance's ID as the executor ID and a fixed application version, so that DBOS's own version check never blocks a run; Zelkova's workflow versions do that job. For each workflow it registers one DBOS workflow and one queue, both named `<workflow>@<version>`, and listens only to those queues. Each queue's `workerConcurrency` is `runtime.maxRunning`, and its `globalConcurrency` is the workflow's `concurrency`, if set.
 
 **The instance limit.** DBOS limits each queue separately, so the runtime keeps one in-memory limiter shared by all of the instance's queues. A run takes a place in it before its first step, and again each time DBOS runs it again after a crash; it gives the place back when it finishes. A waiting run keeps its place (decision 0002). At most `runtime.maxRunning` runs therefore execute on an instance at once, whatever their workflows. A run that DBOS has handed over but that has no place yet simply waits in memory.
 
@@ -1602,6 +1603,8 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
 
 **Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name.
+
+The workflow declares each permission that a wait names in `from: { permission }`. The permission must be in `permissions` or in `answerPermissions`. Otherwise `ctx.waitForInput` throws `internal`, the message names `answerPermissions`, and the wait does not open. A role can grant only a declared permission, so a wait with an undeclared permission has no person who can answer it. An approval wait that the runtime opens for a tool does not have this check.
 
 1. In a step, insert the `run_waits` row as `open`, with the encrypted question, the answer schema as JSON Schema, `answerable_by` from `from` or `{ starter: true }`, `humanOnly`, the default answer, and `timeout_at`; add the time since the last update to `active_ms`; and move the run to `waiting`.
 2. In a step, read the wait's row. If it is still `open` and its timeout has not passed, call `DBOS.recv` on the topic `wait:<wait id>`. Its timeout is the time that is left until `timeout_at`. The run waits there. Its DBOS workflow stays `PENDING`, and its code stays in memory. A waiting run holds its place in its queue and in the instance limit, so it counts toward `runtime.maxRunning` and toward its workflow's `concurrency`.
@@ -1688,6 +1691,7 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | A step name used twice in a run | `internal`, naming the step |
 | A step name or a wait name that starts with `$` | `invalid_input` |
 | `ctx.waitForInput` or `llm.generate` inside a step | `internal` |
+| A wait names in `from: { permission }` a permission that the workflow does not declare in `permissions` or `answerPermissions` | `internal`, naming `answerPermissions`; the wait does not open |
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |
 | An answer from someone the wait's rule does not allow, or from an OAuth client for a `humanOnly` wait | `permission_denied` |

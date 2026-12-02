@@ -10,7 +10,6 @@ answers the wait as a second person and reads the result.
 | File | What it holds |
 | --- | --- |
 | `src/workflows/expense-approval.workflow.ts` | A workflow that asks an approver to approve an expense |
-| `src/workflows/expense-policy.workflow.ts` | A workflow for approvers. It declares the permission `expenses:approve` |
 | `src/roles.ts` | The roles `requester` and `approver` |
 | `src/client.ts` | The client. It uses the session cookie and the types from `@zelkovajs/core/contracts` |
 | `test/client.test.ts` | The test. It starts the application with `startTestInstance` from `@zelkovajs/core/testing`, and calls it with the client |
