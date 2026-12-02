@@ -68,6 +68,7 @@ describe('login', () => {
     };
     await expect(login({ clientSecret: JSON.stringify({ web: installed }), open })).rejects.toThrow('Desktop app');
     await expect(login({ clientSecret: '{', open })).rejects.toThrow('not JSON');
+    for (const text of ['{"installed":null}', 'null', '"text"']) await expect(login({ clientSecret: text, open })).rejects.toThrow('Desktop app');
     await expect(login({ clientSecret: JSON.stringify({ installed: { ...installed, client_secret: '' } }), open })).rejects.toThrow('client_secret');
   });
 

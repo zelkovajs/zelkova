@@ -129,8 +129,8 @@ function readClient(text: string): { id: string; secret: string } {
   } catch {
     throw new Error('The client secret file is not JSON.');
   }
-  const value = (parsed ?? {}) as { installed?: { client_id?: unknown; client_secret?: unknown }; web?: unknown };
-  if (value.installed === undefined) {
+  const value = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as { installed?: { client_id?: unknown; client_secret?: unknown } | null; web?: unknown };
+  if (typeof value.installed !== 'object' || value.installed === null) {
     throw new Error(
       value.web !== undefined
         ? 'The client secret file is for a "Web application". Make an OAuth client of the type "Desktop app".'
