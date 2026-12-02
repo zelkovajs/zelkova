@@ -71,7 +71,7 @@ bootstrap variable is set, the provider must be known, and the key must be set a
 valid:
 
 ```sh
-ZELKOVA_DATABASE_URL=postgres://db/zelkova ZELKOVA_MASTER_KEY=abc npx zelkova check
+ZELKOVA_DATABASE_URL=postgres://zelkova@db/zelkova ZELKOVA_MASTER_KEY=abc npx zelkova check
 ```
 
 ```text
