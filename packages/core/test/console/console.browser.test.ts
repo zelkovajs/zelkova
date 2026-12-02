@@ -689,6 +689,24 @@ describe('console in the browser', () => {
     expect(starter.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('run logs: a person who may only answer the wait sees no Logs section and no error message', async () => {
+    const { id } = await aliceWaitingRun();
+    const { page, problems } = await signedIn(instance.bob);
+    const logsRead = page.waitForResponse((response) => response.url().includes(`/v1/runs/${id}/logs`));
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    expect((await logsRead).status()).toBe(404);
+    await expect.poll(() => page.getByRole('region', { name: 'Logs' }).count()).toBe(0);
+    expect(await page.getByText('Not found or not yours', { exact: false }).count()).toBe(0);
+
+    // The starter sees the logs.
+    const starter = await signedIn(instance.alice);
+    await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
+    await starter.page.getByRole('region', { name: 'Logs' }).waitFor();
+    expect(problems).toEqual([]);
+    expect(starter.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('cancel reason: the page names a known reason and shows a reason of the starter as text', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const shown: Record<string, string> = {
