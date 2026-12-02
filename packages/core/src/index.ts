@@ -60,8 +60,8 @@ export type {
   OperationOptions,
   PartialResult,
 } from './data/index.js';
-export { fromOperation } from './tools/index.js';
-export type { OperationTool, Registry, ToolDefinition } from './tools/index.js';
+export { Context, Tool, fromOperation } from './tools/index.js';
+export type { Effect, OperationTool, Registry, ToolClass, ToolContext, ToolDefinition, ToolOptions } from './tools/index.js';
 export { LlmClient, ModelAdapterKind } from './llm/index.js';
 export type {
   ConfigurableModel,

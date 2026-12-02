@@ -39,7 +39,7 @@ export interface TestCaller {
 
 export interface TestingOptions {
   workflows: readonly WorkflowClass[];
-  /** Milestone 1 has `fromOperation` tools only. */
+  /** The tool registry: `fromOperation` tools and `@Tool` classes. */
   tools: readonly ToolDefinition[];
   /** Context name to a fake from `fakeContext` or `fakeFileContext`, or to a real `@DataContext` class. */
   contexts?: Record<string, FakeContext | ContextClass>;
