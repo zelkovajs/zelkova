@@ -14,10 +14,12 @@ export interface ToolCaller {
  * What the tools module and the LLM provider need from the runtime. Copied from
  * SPECS.md, section "Tools, data contexts, and adapters", part "2. Public interface".
  * Only those two modules may use it. The executor (issue #15) implements it.
+ * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`. The
+ * spec gives it no parameter, so the parameter is an addition.
  */
 export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
-  markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
+  markUnsafe(tool: string): Promise<void>;                                 // records the call in run_unsafe_calls and commits, before the tool runs
   approval(question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string }>;
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider

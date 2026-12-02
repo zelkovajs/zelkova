@@ -1,14 +1,42 @@
-import type { Permission } from '../contracts/index.js';
+import type { z } from 'zod';
+
+import type { AccountId, Permission, RunId } from '../contracts/index.js';
 import type { ToolCaller as RuntimeToolCaller } from '../runtime/index.js';
 
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface", file `@zelkovajs/tools`. Milestone 1 builds
-// the tools that `fromOperation` makes. `@Tool`, `@Context`, `ToolContext` and
-// `repeatSafe` arrive in milestone 2. `forModel` and `ModelToolSet` arrive in
-// milestone 3. `ModelToolOptions` is here already, because `@zelkovajs/llm` uses it. `Registry.contexts`, `ToolName`,
-// `ToolInput`, `ToolOutput` and `OperationTool` are additions.
+// adapters", part "2. Public interface", file `@zelkovajs/tools`. `forModel` and
+// `ModelToolSet` arrive in milestone 3. `ModelToolOptions` is here already, because
+// `@zelkovajs/llm` uses it. `Registry.contexts`, `ToolName`, `ToolInput`, `ToolOutput`,
+// `OperationTool`, `ToolClass` and `ToolHandler` are additions.
 
 export type Effect = 'read' | 'action';
+
+export interface ToolOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny = z.ZodTypeAny> {
+  name: string;                       // ^[a-z][a-z0-9_]{0,62}$, unique in the registry
+  description: string;                // shown to models; at most 1,024 characters
+  input: I;
+  output?: O;
+  permissions: readonly Permission[];
+  effect: Effect;                     // required: there is no default
+  repeatSafe?: boolean;               // default true; false only for action tools
+}
+
+/** What a tool's handle method receives besides its input. */
+export interface ToolContext {
+  readonly runId: RunId;
+  readonly accountId: AccountId;      // the run's starter, for row-level rules
+  readonly signal: AbortSignal;
+  readonly idempotencyKey: string;    // the enclosing step's key, plus ':' and the tool name
+}
+
+/** The instance side of a class tool. The tools module calls `handle` for each call. */
+export interface ToolHandler {
+  handle(input: never, ctx: ToolContext): unknown;
+}
+
+/** A class that `@Tool` decorated. Its constructor takes only `@Context` parameters. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tool class takes its data contexts as constructor parameters.
+export type ToolClass = abstract new (...args: any[]) => ToolHandler;
 
 export interface ModelToolOptions {
   /** Who may approve this model call's action calls. Default: the run's starter. humanOnly is always set. */
@@ -22,10 +50,12 @@ export interface OperationTool<N extends string = string, O extends string = str
   readonly operation: O;
   readonly name: N;
   readonly description: string;
+  /** Default true. Set false only on an action tool that must never run twice. */
+  readonly repeatSafe?: boolean;
 }
 
-/** One entry of the tool registry. Class tools arrive in milestone 2. */
-export type ToolDefinition = OperationTool;
+/** One entry of the tool registry: a `fromOperation` tool or a `@Tool` class. */
+export type ToolDefinition = OperationTool | ToolClass;
 
 /**
  * Filled in by the application, so ctx.tools.call is typed:
@@ -39,7 +69,11 @@ export interface Registry {}
 type RegisteredTools = Registry extends { tools: infer T extends readonly unknown[] } ? T[number] : never;
 type RegisteredContexts = Registry extends { contexts: infer C } ? C : object;
 
-/** The name of each registered tool, or `string` while the application has not filled in `Registry`. */
+/**
+ * The name of each registered tool, or `string` while the application has not filled in
+ * `Registry`. The type of a class tool does not hold its name. So a registry with a
+ * class tool makes this type `string`, and the input of a class tool is `unknown`.
+ */
 export type ToolName = [RegisteredTools] extends [never]
   ? string
   : RegisteredTools extends { name: infer N extends string } ? N : never;

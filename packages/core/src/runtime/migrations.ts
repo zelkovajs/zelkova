@@ -81,18 +81,26 @@ export interface RunWaitsTable {
   created_at: ColumnType<Date, Date | undefined, never>;
 }
 
+/** A row of the `run_unsafe_calls` table of the core contracts: a tool that must never run twice. */
+export interface RunUnsafeCallsTable {
+  run_id: string;
+  step: string;
+  tool: string;
+  started_at: Date;
+}
+
 declare module '../store/index.js' {
   interface Database {
     runs: RunsTable;
     instances: InstancesTable;
     run_waits: RunWaitsTable;
+    run_unsafe_calls: RunUnsafeCallsTable;
   }
 }
 
 /**
  * The migrations of the runtime. The Application spec orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each identity migration.
- * `run_unsafe_calls` arrives with the action tools (issue #229).
  */
 export const runtimeMigrations: Migration[] = [
   {
@@ -173,6 +181,20 @@ export const runtimeMigrations: Migration[] = [
       `create unique index run_waits_one_open on run_waits (run_id) where status = 'open'`,
       `create index run_waits_undelivered on run_waits (timeout_at)
         where delivered_at is null and status in ('open','answered')`,
+    ],
+  },
+  {
+    // The action tools of issue #229. The migration only adds a table, so an older
+    // instance runs on the new schema during a rolling restart.
+    id: '202612020400_runtime_run-unsafe-calls',
+    sql: [
+      `create table run_unsafe_calls (
+        run_id      text not null references runs(id) on delete cascade,
+        step        text not null,
+        tool        text not null,
+        started_at  timestamptz not null,
+        primary key (run_id, step)
+      )`,
     ],
   },
 ];

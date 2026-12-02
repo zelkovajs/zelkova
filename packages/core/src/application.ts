@@ -236,6 +236,8 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     models[name] = { ...configured, config: resolveSettingRefs(configured?.config, read, `The model "${name}"`, problems) as object };
   }
 
+  // A class tool may not use @DataSource, so the placement check of the contexts reads them too.
+  const toolClasses = (options.tools ?? []).filter((tool) => typeof tool === 'function');
   const attempt = <T>(fn: () => T): T | null => {
     try {
       return fn();
@@ -245,8 +247,8 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     }
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
-  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers] }));
-  const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts }));
+  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses] }));
+  const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts, others: [...workflowClasses, ...providers, ...contextClasses] }));
   const workflows = attempt(() =>
     defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), out }),
   );

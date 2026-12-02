@@ -125,7 +125,7 @@ describe('the tool registry', () => {
     ]);
   });
 
-  it('refuses an invalid name, a missing or long description, repeatSafe and a class tool', () => {
+  it('refuses an invalid name, a missing or long description, a class without @Tool and an entry that is not a tool', () => {
     class SendInvoice {}
     const problems = problemsOf(() =>
       defineTools(
@@ -133,7 +133,6 @@ describe('the tool registry', () => {
           fromOperation('crm.customerByEmail', { name: 'Lookup-Customer', description: 'x' }),
           fromOperation('crm.customerByEmail', { name: 'no_description', description: ' ' }),
           fromOperation('crm.customerByEmail', { name: 'long_description', description: 'x'.repeat(1_025) }),
-          fromOperation('crm.customerByEmail', { name: 'unsafe', description: 'x', repeatSafe: false } as never),
           SendInvoice as never,
           { kind: 'operation', operation: 'crm.customerByEmail', name: 'fake', description: 'x' },
         ],
@@ -144,9 +143,8 @@ describe('the tool registry', () => {
       'The tool "Lookup-Customer" has a name that does not match ^[a-z][a-z0-9_]{0,62}$.',
       'The tool "no_description" has no description.',
       'The tool "long_description" has a description of 1025 characters. The limit is 1024.',
-      'The tool "unsafe" sets "repeatSafe". repeatSafe arrives in milestone 2 of Zelkova.',
-      'The tool registry lists the class "SendInvoice". Class tools arrive in milestone 2 of Zelkova.',
-      'The tool registry entry 5 is not a tool. Make each entry with fromOperation.',
+      'The tool registry lists the class "SendInvoice", which has no @Tool decorator.',
+      'The tool registry entry 4 is not a tool. Make each entry with fromOperation or a @Tool class.',
     ]);
   });
 

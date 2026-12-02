@@ -48,7 +48,16 @@ export interface Durable {
 /** The value that DBOS saves for one attempt of a step. It holds only ciphertext and safe metadata. */
 export type AttemptOutcome =
   | { ok: string }
-  | { error: { code: ErrorCode; message: string; details?: Record<string, unknown>; scope?: 'step' | 'run' } };
+  | {
+      error: {
+        code: ErrorCode;
+        message: string;
+        details?: Record<string, unknown>;
+        scope?: 'step' | 'run';
+        /** True if the attempt started a `repeatSafe: false` tool. The step then does not retry. */
+        unsafe?: true;
+      };
+    };
 
 /** The bookkeeping steps of the wrapper. A user step always has `#<attempt>` in its engine name, so the names never collide. */
 export const START_STEP = '$start';
@@ -97,8 +106,10 @@ interface RunFrame {
   reserve(name: string): void;
   /** Opens a wait with this answer rule, and returns the answer. `ctx.waitForInput` and `RunHooks.approval` use it. */
   wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown>;
-  /** Set inside a step. */
-  current?: { name: string; signal: AbortSignal };
+  /** Records a `repeatSafe: false` tool of the current step in `run_unsafe_calls`. */
+  markUnsafe(tool: string): Promise<void>;
+  /** Set inside a step. `unsafe` becomes true when the attempt starts a `repeatSafe: false` tool. */
+  current?: { name: string; signal: AbortSignal; unsafe: boolean };
 }
 
 const frames = new AsyncLocalStorage<RunFrame>();
@@ -127,8 +138,8 @@ function later(what: string): never {
 
 /**
  * The `RunHooks` of the runtime, for the tools module and the LLM provider. `current`,
- * `subStep`, `reserveStep`, `autoApproved` and `approval` work in this version. The
- * other hooks arrive with later issues of milestone 2.
+ * `subStep`, `reserveStep`, `autoApproved`, `approval` and `markUnsafe` work in this
+ * version. The other hooks arrive with later milestones.
  */
 export const runHooks: RunHooks = {
   current() {
@@ -148,7 +159,7 @@ export const runHooks: RunHooks = {
   autoApproved(tool) {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
   },
-  markUnsafe: () => later('RunHooks.markUnsafe'),
+  markUnsafe: (tool) => currentFrame('RunHooks.markUnsafe').markUnsafe(tool),
   async approval(question, answerable) {
     const frame = currentFrame('RunHooks.approval');
     // An approval of an action tool always comes from a person.
@@ -351,7 +362,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         );
         const rule = ERROR_RULES[failure.code].retry;
         const retryable = rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step');
-        if (!retryable || n >= attempts) {
+        // A step that started a `repeatSafe: false` tool never retries, whatever its error.
+        if (!retryable || n >= attempts || failure.unsafe === true) {
           const error = new ZelkovaError(failure.code, message, failure.details);
           errorSteps.set(error, name);
           throw error;
@@ -388,9 +400,10 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
 
       let outcome: AttemptOutcome;
       let stack: string | undefined;
+      const current = { name, signal: controller.signal, unsafe: false };
       try {
         const frame = frames.getStore();
-        const body = frames.run({ ...frame!, current: { name, signal: controller.signal } }, fn);
+        const body = frames.run({ ...frame!, current }, fn);
         body.catch(() => {});
         const aborted = new Promise<never>((_, reject) => {
           if (controller.signal.aborted) reject(controller.signal.reason);
@@ -426,6 +439,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
             message: message.toString('base64'),
             ...(details !== undefined ? { details } : {}),
             ...(isRunTimeout ? { scope: 'run' as const } : isStepTimeout ? { scope: 'step' as const } : {}),
+            ...(current.unsafe ? { unsafe: true as const } : {}),
           },
         };
       } finally {
@@ -441,6 +455,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         failure !== undefined &&
         failure.scope !== 'run' &&
         n < attempts &&
+        failure.unsafe !== true &&
         (rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step'));
       // The attempt runs inside the engine step, so a replay does not count the retry again.
       if (willRetry) metrics.stepRetried(workflow.name);
@@ -577,6 +592,34 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       tools: options.tools?.(runId) ?? noTools,
     };
 
+    /**
+     * SPECS.md, section "Router and runs", part "4. Behavior" (Tools that must never
+     * repeat). The insert commits before the tool runs. If the row exists already, an
+     * earlier attempt started the tool, so the tool does not run again.
+     */
+    const markUnsafe = async (tool: string): Promise<void> => {
+      const current = frames.getStore()?.current;
+      if (current === undefined) {
+        throw new ZelkovaError('internal', `The tool "${tool}" must never run twice, so it runs only inside a step.`, { tool });
+      }
+      // The attempt holds the row already. A second such call in the same attempt needs no new row.
+      if (current.unsafe) return;
+      const inserted = await store.db
+        .insertInto('run_unsafe_calls')
+        .values({ run_id: runId, step: current.name, tool, started_at: clock.now() })
+        .onConflict((oc) => oc.columns(['run_id', 'step']).doNothing())
+        .executeTakeFirst();
+      if (Number(inserted.numInsertedOrUpdatedRows ?? 0n) === 0) {
+        throw new ZelkovaError(
+          'non_retryable',
+          `An earlier attempt of the step "${current.name}" started a tool that must never run twice, and did not finish. ` +
+            'Check whether its action happened.',
+          { step: current.name, tool },
+        );
+      }
+      current.unsafe = true;
+    };
+
     const frame: RunFrame = {
       runId,
       accountId: caller.accountId,
@@ -586,6 +629,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       step: (name, fn, stepOptions) => step(name, fn, stepOptions),
       reserve,
       wait,
+      markUnsafe,
     };
 
     let finish: { result: unknown } | { error: { code: ErrorCode; step: string | null; message: string } };

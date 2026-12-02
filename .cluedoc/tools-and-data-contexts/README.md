@@ -14,7 +14,9 @@ flowchart TB
     wf["Workflow step"]
     subgraph tools["Tools"]
         call["Tool call: step check, input check, permission check, log entry"]
+        unsafe["Unsafe-call record, for a repeatSafe: false tool"]
         scope["Call scope: tool, effect, caller"]
+        handler["Class tool handler, or one operation"]
     end
     subgraph data["Data contexts"]
         proxy["Operation proxy: scope check, input check, effect check"]
@@ -25,7 +27,7 @@ flowchart TB
     adapter["Database adapter"]
     system[("Organization system")]
 
-    wf -->|"call a tool by name"| call --> scope --> proxy
+    wf -->|"call a tool by name"| call --> unsafe --> scope --> handler --> proxy
     proxy -->|"permission check"| access
     access -->|"the declared adapters only"| op
     op --> client -->|"listed operation, checked input"| adapter --> system
@@ -33,13 +35,13 @@ flowchart TB
 
 ## Abstract
 
-Tools and data contexts are the only road from a run to organization data. A workflow calls a tool by name. The tool calls one operation of a data context, and the operation reaches its systems through database adapters. Each layer checks the call before it gives the call to the layer below.
+Tools and data contexts are the only road from a run to organization data. A workflow calls a tool by name. A tool calls one operation of a data context, or a class tool calls operations from its own code. Each operation reaches its systems through database adapters. Each layer checks the call before it gives the call to the layer below.
 
 ## Introduction
 
 A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. Class tools with their own logic, file contexts, storage adapters, model tool calls and restricted contexts arrive in later milestones.
+A tool is a `fromOperation` tool, which exposes one operation, or a `@Tool` class with its own logic. File contexts, storage adapters, model tool calls and restricted contexts arrive in later issues.
 
 ## Related Work
 
@@ -60,8 +62,8 @@ The application builds the three layers in order. Each layer checks all its entr
 | --- | --- |
 | Adapters | each name is valid; each class carries the database adapter decorator |
 | Contexts | names are unique; each data source names a registered database adapter; each operation has an input schema |
-| Tools | names are unique and valid; each tool names an existing operation; each schema converts to JSON Schema |
-| Placement | a data source outside a context constructor fails startup |
+| Tools | names are unique and valid; each `fromOperation` names an existing operation; each class has `@Tool`, an effect and a `handle` method; each `@Context` names a registered context; a read tool declares `repeatSafe` only as true; each schema converts to JSON Schema |
+| Placement | a data source outside a context constructor fails startup; a `@Context` outside a tool constructor fails startup |
 
 Each adapter becomes a connection binding for access management. If its configuration names credentials, the binding reads the secret "connection." plus that name. Each permission that an operation or a tool declares goes to the startup check of the roles file.
 
@@ -75,16 +77,26 @@ A workflow calls a tool only inside a step, because a tool call is a side effect
  1. refuse a call outside a step          1. refuse a call outside a call scope
  2. find the tool, check the input        2. refuse a write operation in a read scope
  3. check the tool permissions            3. check the input
- 4. open the call scope of the tool       4. access management checks the permissions
- 5. call the operation, check the size    5. run the body with the declared adapters
- 6. write one tool call entry             6. check the output
+ 4. record a repeatSafe: false call       4. access management checks the permissions
+ 5. open the call scope, run the handler  5. run the body with the declared adapters
+    or the operation, check the output    6. check the output
+    and the size
+ 6. write one tool call entry
 ```
 
 The tool call entry records the tool, the effect, the caller, the duration and the outcome. It records a refused call too. The input goes into the encrypted part of the entry.
 
 ### Effects
 
-A tool has an effect: read or action. A tool on a read operation is a read tool, and a tool on a write operation is an action tool. The call scope keeps the effect of the tool. If a read tool reaches a write operation, or a write operation of an adapter, the call fails as an internal error.
+A tool has an effect: read or action. A tool on a read operation is a read tool, and a tool on a write operation is an action tool. A class tool declares its effect. The call scope keeps the effect of the tool. If a read tool reaches a write operation, or a write operation of an adapter, the call fails as an internal error. The check runs before the operation, so the operation writes nothing.
+
+### Class tools
+
+The tools module makes one instance of each `@Tool` class at start. Each constructor parameter carries `@Context`, and it gets the proxy of that data context. The `handle` method receives the checked input and a tool context: the run, the starter, the signal and the idempotency key. If the class declares an output schema, the module checks the result against it.
+
+### Tools that must never repeat
+
+An action tool can declare `repeatSafe: false`. Before its handler runs, the tools module calls `RunHooks.markUnsafe`. The runtime then commits a row in `run_unsafe_calls`. A step that started such a tool does not retry. A second attempt of the step finds the row, and the run fails with "non_retryable". [Workflow runs](../workflow-runs/README.md) states the rule of the runtime.
 
 ### Data clients
 
