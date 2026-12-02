@@ -4,10 +4,12 @@ import type { LogPage as ContractLogPage, Me as ContractMe, RunPage as ContractR
 import { LOGS_PERMISSION as LOGGER_LOGS_PERMISSION, LOG_KINDS as LOGGER_LOG_KINDS } from '../../src/logger/index.js';
 import { FINISHED_STATUSES as RUNTIME_FINISHED, RUN_STATUSES as RUNTIME_STATUSES } from '../../src/runtime/index.js';
 import type { RunView as RuntimeRunView, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
+import { SYSTEM_ROLES as ACCESS_SYSTEM_ROLES } from '../../src/access/index.js';
+import { ACCOUNTS_PERMISSION as IDENTITY_ACCOUNTS_PERMISSION } from '../../src/identity/index.js';
 import { REQUEST_ID_HEADER as SERVER_REQUEST_ID_HEADER } from '../../src/server/index.js';
 import type { ConsoleLink as ServerConsoleLink } from '../../src/server/index.js';
 
-import { FINISHED_STATUSES, LOGS_PERMISSION, LOG_KINDS, REQUEST_ID_HEADER, RUN_STATUSES } from '../../console/src/app/api.js';
+import { ACCOUNTS_PERMISSION, FINISHED_STATUSES, LOGS_PERMISSION, SYSTEM_ROLES, LOG_KINDS, REQUEST_ID_HEADER, RUN_STATUSES } from '../../console/src/app/api.js';
 import type { ConsoleLink, LogPage, Me, RunPage, RunView, StartableWorkflow } from '../../console/src/app/api.js';
 
 // The console reaches Zelkova only through the API, and its bundle cannot hold the
@@ -37,6 +39,11 @@ describe('the API types of the console', () => {
     expect([...LOG_KINDS]).toEqual([...LOGGER_LOG_KINDS]);
     expect(LOGS_PERMISSION).toBe(LOGGER_LOGS_PERMISSION);
     expect(typeof logPage).toBe('function');
+  });
+
+  it('have the permission of the People page and the system roles of access management', () => {
+    expect(ACCOUNTS_PERMISSION).toBe(IDENTITY_ACCOUNTS_PERMISSION);
+    expect([...SYSTEM_ROLES].sort()).toEqual([...ACCESS_SYSTEM_ROLES].sort());
   });
 
   it('read the request ID from the header that the server sends', () => {

@@ -531,4 +531,123 @@ describe('console in the browser', () => {
     expect(await row.getByLabel(`Details of ${entry}`).textContent()).toContain('"rows": 3');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('people: an owner invites a person, sees the invitation URL once, and assigns and removes roles', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    const items = await navLinks(page).allTextContents();
+    expect(items.slice(-2)).toEqual(['People', 'Logs']);
+    await navLinks(page).getByText('People').click();
+    await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
+    await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
+
+    // The invitation URL shows once in a dialog, with a warning and a copy button.
+    await page.getByLabel('Email').fill('carol@example.com');
+    await page.getByLabel('Name', { exact: true }).fill('Carol');
+    await page.getByRole('button', { name: 'Invite', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The invitation URL of Carol' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console shows this URL only once.').count()).toBe(1);
+    const url = await dialog.getByLabel('Invitation URL').inputValue();
+    expect(url).toMatch(new RegExp(`^${instance.url}/invite/[A-Za-z0-9_-]+$`));
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await dialog.getByRole('button', { name: 'Copied' }).waitFor();
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe(url);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    const token = url.slice(url.lastIndexOf('/') + 1);
+    expect(await page.content()).not.toContain(token);
+
+    // The URL opens the invitation of Carol.
+    const carolTab = await newTab();
+    await carolTab.page.goto(`/invite/${token}`);
+    await carolTab.page.getByText('carol@example.com').waitFor();
+
+    const row = page.locator('tr', { hasText: 'carol@example.com' });
+    await row.locator('[data-account-status="invited"]').waitFor();
+    const { rows } = await instance.pg.query<{ id: string }>(`select id from accounts where email = 'carol@example.com'`);
+    const carol = rows[0]?.id;
+    expect(carol).toBeDefined();
+
+    // An administrator assigns a role from the roles of GET /v1/admin/roles.
+    await row.getByLabel('Role for Carol').selectOption('payroll');
+    await row.getByRole('button', { name: 'Assign' }).click();
+    await row.locator('[data-role="payroll"]').waitFor();
+    const assigned = await instance.pg.query<{ role: string }>(`select role from role_assignments where account_id = $1`, [carol]);
+    expect(assigned.rows.map((item) => item.role)).toEqual(['payroll']);
+
+    // A role that the roles file does not define shows as unknown, and the administrator removes it.
+    await instance.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'retired', $2)`, [
+      carol,
+      instance.alice.id,
+    ]);
+    await page.reload();
+    const retired = row.locator('[data-role="retired"]');
+    await retired.waitFor();
+    expect(await retired.textContent()).toContain('(unknown)');
+    await row.getByRole('button', { name: 'Remove the role retired from Carol' }).click();
+    await expect.poll(() => retired.count()).toBe(0);
+    expect(await row.locator('[data-role="payroll"]').count()).toBe(1);
+
+    // A new invitation ends the old one and shows the new URL once.
+    await row.getByRole('button', { name: 'New invitation' }).click();
+    const again = page.getByRole('dialog', { name: 'The invitation URL of Carol' });
+    await again.waitFor();
+    const second = await again.getByLabel('Invitation URL').inputValue();
+    expect(second).not.toBe(url);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await page.content()).not.toContain(second.slice(second.lastIndexOf('/') + 1));
+
+    expect(await page.evaluate('window.violations')).toEqual([]);
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('people: a suspension needs a confirmation that names the account, and the owner reactivates it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/people');
+    await page.getByLabel('Email').fill('dave@example.com');
+    await page.getByLabel('Name', { exact: true }).fill('Dave');
+    await page.getByRole('button', { name: 'Invite', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    const row = page.locator('tr', { hasText: 'dave@example.com' });
+    await row.locator('[data-account-status="invited"]').waitFor();
+
+    // Cancel changes nothing.
+    await row.getByRole('button', { name: 'Suspend' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Suspend Dave?' });
+    await confirm.waitFor();
+    expect(await confirm.getByText('dave@example.com').count()).toBe(1);
+    const button = confirm.getByRole('button', { name: 'Suspend Dave' });
+    expect(await button.isDisabled()).toBe(true);
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await row.locator('[data-account-status="invited"]').count()).toBe(1);
+
+    await row.getByRole('button', { name: 'Suspend' }).click();
+    await confirm.getByLabel('Reason').fill('Left the company');
+    await button.click();
+    await row.locator('[data-account-status="suspended"]').waitFor();
+    const suspended = await instance.pg.query<{ status: string }>(`select status from accounts where email = 'dave@example.com'`);
+    expect(suspended.rows[0]?.status).toBe('suspended');
+
+    await row.getByRole('button', { name: 'Reactivate' }).click();
+    await row.locator('[data-account-status="invited"]').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('people: a member who opens /admin/people sees the message with zelkova:accounts', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('People');
+    await page.goto('/admin/people');
+    await page.getByText('This needs a permission that you do not have: zelkova:accounts.').waitFor();
+    expect(await page.getByRole('form').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
 });

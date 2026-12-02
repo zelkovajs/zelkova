@@ -15,14 +15,16 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the result or the error, and the logs of the run |
+| People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Workflows and Runs. The application can add more links after
 Runs with the setting `console.links`. The next section states how.
 
-The header shows Logs after those links, but only to a person with the permission
-`zelkova:logs`. The Workflows page shows only the workflows that the person may start. The console has
-no page for accounts, roles or secrets. The `zelkova` command and the API do these
+The header shows People and Logs after those links. It shows People only to a person
+with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
+The Workflows page shows only the workflows that the person may start. The console has
+no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
 
 ## Links in the header
@@ -77,6 +79,15 @@ Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 `'unsafe-eval'`. The setting can only add sources. The policy always keeps
 `frame-ancestors 'none'` and `base-uri 'none'`, so no other site can frame the console.
 [Configuration](../reference/configuration.md#console) lists each variable.
+
+## People
+
+The People page lists the people of the instance with their status, their system role
+and their application roles. An owner and an administrator have the permission
+`zelkova:accounts`, so they see the page. If a person without the permission opens
+`/admin/people`, the page names the missing permission.
+[Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
+to invite a person and assign a role.
 
 ## Logs
 
