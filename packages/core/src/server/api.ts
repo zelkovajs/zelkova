@@ -23,6 +23,7 @@ import type {
   RunView,
   StartableWorkflowList,
   StepList,
+  WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
@@ -69,6 +70,8 @@ export interface ApiResponses {
   'GET /runs/:id': RunView;
   'GET /runs/:id/logs': LogPage;
   'GET /runs/:id/steps': StepList;
+  'POST /runs/:id/answer': RunView;
+  'POST /runs/:id/cancel': RunView;
   'GET /me': Me;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
@@ -124,6 +127,9 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 const runParams = z.object({ id: z.string().min(1).max(128) });
 const workflowParams = z.object({ name: z.string().regex(NAME_PATTERN) });
 const startBody = z.object({ input: z.unknown() }).strict();
+// runs.answer checks the value against the schema of the wait, and runs.cancel checks the reason.
+const answerBody = z.object({ waitId: z.string().min(1).max(128), value: z.unknown() }).strict();
+const cancelBody = z.object({ reason: z.string().optional() }).strict();
 const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
 /** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
 const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
@@ -176,7 +182,7 @@ const inviteBody = z
   .strict();
 const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 
-/** Registers the `/v1` routes of milestone 1. */
+/** Registers the `/v1` routes of milestones 1 and 2. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
   const { identity, access, router, runs, logger, store } = modules;
@@ -270,6 +276,21 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     // runs.steps gives the steps to the starter and to an administrator in a session. Each
     // other caller gets not_found, also a caller who may answer the wait of the run.
     return { items: await runs.steps(caller, id as RunId) };
+  });
+
+  route('POST /runs/:id/answer', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    const body = parse(answerBody, request.body, 'body');
+    // runs.answer gives 409 for a wait that is not open, 403 for a caller that the rule
+    // does not allow, and 400 for a value that fails the schema of the wait.
+    return runs.answer(caller, id as RunId, { waitId: body.waitId as WaitId, value: body.value });
+  });
+
+  route('POST /runs/:id/cancel', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    const { reason } = parse(cancelBody, request.body, 'body');
+    // runs.cancel lets the starter and an administrator in a session cancel. A finished run does not change.
+    return runs.cancel(caller, id as RunId, reason);
   });
 
   route('GET /me', async ({ caller }) => {

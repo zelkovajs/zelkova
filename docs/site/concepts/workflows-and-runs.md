@@ -76,8 +76,23 @@ A waiting run keeps its place. It counts toward `runtime.maxRunning` of its inst
 and toward the `concurrency` of its workflow. So a run that waits for a long time
 blocks one place for that time.
 
-In this version, a wait has no timeout, and the web server has no endpoint that
-answers a wait. Later versions add them.
+In this version, a wait has no timeout. A later version adds it.
+
+### Answer a wait
+
+`GET /v1/runs?waiting=mine` lists the runs with an open wait that the caller may
+answer. `GET /v1/runs/<id>` holds the open wait in `wait`, with its ID, its question
+and its answer schema. `wait.mayAnswer` is true if the caller may answer it. With
+`?wait=<seconds>`, the request ends when the run starts to wait.
+
+To answer, send `POST /v1/runs/<id>/answer` with the body `{ "waitId", "value" }`.
+The server returns the run.
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `invalid_input` | The value does not match the answer schema of the wait. |
+| `403` | `permission_denied` | The rule of the wait does not let the caller answer. |
+| `409` | `conflict` | The run has no open wait with this ID. A different answer closed it, or the run ended. |
 
 ## The statuses of a run
 
@@ -117,8 +132,9 @@ If the run is already finished, it does not change.
 When an administrator suspends an account, the instance cancels each unfinished run of
 that account. The reason of each run is `account-suspended`.
 
-In this version, the web server has no endpoint that cancels a run. A later version
-adds it.
+To cancel a run, send `POST /v1/runs/<id>/cancel` with the body `{}` or
+`{ "reason" }`. The reason holds 1 to 500 characters. The server returns the run.
+A caller who may answer the wait, but did not start the run, gets `403`.
 
 ## Who sees a run
 

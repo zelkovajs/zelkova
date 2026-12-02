@@ -17,6 +17,7 @@ import type {
   ReissuedInvitation,
   RoleList,
   RunId,
+  RunPage,
   StepList,
   WaitId,
 } from '../../src/contracts/index.js';
@@ -947,6 +948,202 @@ describe('GET /v1/runs/{id}/steps', () => {
     const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
     expect(response.json<StepList>()).toEqual({ items: [] });
+  });
+});
+
+describe('the answer and cancel endpoints', () => {
+  /** Starts a run as Alice, moves it to running, and opens a wait that only a different holder of reports:run may answer. */
+  async function waitingRun(h: ServerHarness): Promise<{ run: RunId; waitId: WaitId }> {
+    const run = await startRun(h);
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    const waitId = await waits.open({
+      id: ids('wait') as WaitId,
+      runId: run,
+      name: 'approve',
+      question: 'Approve the report?',
+      answerSchema: { type: 'boolean' },
+      answerableBy: { permission: 'reports:run', excludeStarter: true },
+    });
+    return { run, waitId };
+  }
+
+  const answer = (h: ServerHarness, run: RunId, body: unknown, options: Send = {}) =>
+    send(h, `/v1/runs/${run}/answer`, { method: 'POST', cookie: h.bob.cookie, body, ...options });
+  const cancel = (h: ServerHarness, run: RunId, body: unknown = {}, options: Send = {}) =>
+    send(h, `/v1/runs/${run}/cancel`, { method: 'POST', cookie: h.alice.cookie, body, ...options });
+  const waitStatus = async (h: ServerHarness, waitId: WaitId): Promise<string | undefined> => {
+    const { rows } = await h.pg.query<{ status: string }>('select status from run_waits where id = $1', [waitId]);
+    return rows[0]?.status;
+  };
+
+  it('lists the run under ?waiting=mine with mayAnswer for the answerer, and not for the starter', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const mine = await send(h, '/v1/runs?waiting=mine', { cookie: h.bob.cookie });
+    expect(mine.statusCode).toBe(200);
+    const item = mine.json<RunPage>().items.find((view) => view.id === run);
+    expect(item).toMatchObject({ status: 'waiting', wait: { id: waitId, question: 'Approve the report?', mayAnswer: true } });
+
+    const starter = await send(h, '/v1/runs?waiting=mine', { cookie: h.alice.cookie });
+    expect(starter.json<RunPage>().items.map((view) => view.id)).not.toContain(run);
+    const read = await send(h, `/v1/runs/${run}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'waiting', wait: { id: waitId, mayAnswer: false } });
+  });
+
+  it('GET /v1/runs/{id}?wait=30 answers when the run starts to wait', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    const before = Date.now();
+    const timer = setTimeout(
+      () =>
+        void waits.open({
+          id: ids('wait') as WaitId,
+          runId: run,
+          name: 'approve',
+          question: 'Approve the report?',
+          answerSchema: { type: 'boolean' },
+          answerableBy: { permission: 'reports:run', excludeStarter: true },
+        }),
+      1_000,
+    );
+    try {
+      const response = await send(h, `/v1/runs/${run}?wait=30`, { cookie: h.alice.cookie });
+      const elapsed = Date.now() - before;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ id: run, status: 'waiting', wait: { name: 'approve', mayAnswer: false } });
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(4_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('answers 200 with the run after an answer, and closes the wait', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const response = await answer(h, run, { waitId, value: true });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ id: run });
+    expect(await waitStatus(h, waitId)).toBe('answered');
+  });
+
+  it('answers 409 conflict to an answer for a wait that is not open', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const unknown = await answer(h, run, { waitId: ids('wait'), value: true });
+    expect(unknown.statusCode).toBe(409);
+    expect(unknown.json()).toMatchObject({ error: { code: 'conflict', runId: run } });
+
+    expect((await answer(h, run, { waitId, value: true })).statusCode).toBe(200);
+    const again = await answer(h, run, { waitId, value: false });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: { code: 'conflict' } });
+  });
+
+  it('answers 403 permission_denied to a caller that the rule of the wait does not allow', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    // The rule excludes the starter, so Alice may not answer the wait of her own run.
+    const response = await answer(h, run, { waitId, value: true }, { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    expect(await waitStatus(h, waitId)).toBe('open');
+  });
+
+  it('answers 400 invalid_input to a value that fails the schema, and to a body that is not valid', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const wrong = await answer(h, run, { waitId, value: 'yes' });
+    expect(wrong.statusCode).toBe(400);
+    expect(wrong.json()).toMatchObject({ error: { code: 'invalid_input' } });
+
+    for (const body of [{ value: true }, { waitId, value: true, extra: 1 }, { waitId: '', value: true }]) {
+      const response = await answer(h, run, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    }
+    expect(await waitStatus(h, waitId)).toBe('open');
+  });
+
+  it('cancels a run of the starter with the reason user, and a late answer then gets 409', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    const response = await cancel(h, run);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ id: run, status: 'cancelled', cancelReason: 'user' });
+    expect(await waitStatus(h, waitId)).toBe('cancelled');
+
+    const late = await answer(h, run, { waitId, value: true });
+    expect(late.statusCode).toBe(409);
+
+    // A finished run does not change.
+    const again = await cancel(h, run, { reason: 'twice' });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ status: 'cancelled', cancelReason: 'user' });
+  });
+
+  it('cancels with the reason from the body, and answers 400 to a reason that is not valid', async () => {
+    const h = await open();
+    const run = await startRun(h);
+
+    for (const body of [{ reason: '' }, { reason: 7 }, { reason: 'x'.repeat(1_001) }, { why: 'no' }]) {
+      const response = await cancel(h, run, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    }
+    const response = await cancel(h, run, { reason: 'wrong month' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'cancelled', cancelReason: 'wrong month' });
+  });
+
+  it('answers 403 to a cancel from the answerer of the wait, and 404 to a different member', async () => {
+    const h = await open();
+    const { run } = await waitingRun(h);
+
+    const answerer = await cancel(h, run, {}, { cookie: h.bob.cookie });
+    expect(answerer.statusCode).toBe(403);
+    expect(answerer.json()).toMatchObject({ error: { code: 'permission_denied' } });
+
+    const other = await startRun(h);
+    const member = await cancel(h, other, {}, { cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(404);
+    expect(member.json()).toMatchObject({ error: { code: 'not_found', runId: other } });
+    const read = await send(h, `/v1/runs/${other}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'queued' });
+  });
+
+  it('lets an administrator in a session cancel a run of a different account with the reason admin', async () => {
+    const h = await open();
+    const run = await startRun(h, h.bob.cookie);
+    const response = await cancel(h, run);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'cancelled', cancelReason: 'admin' });
+  });
+
+  it('answers 403 origin to each new route for a request from a different origin with the session cookie', async () => {
+    const h = await open();
+    const { run, waitId } = await waitingRun(h);
+
+    for (const origin of ['https://evil.example', null]) {
+      const answered = await answer(h, run, { waitId, value: true }, { origin });
+      expect(answered.statusCode).toBe(403);
+      expect(answered.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'origin' } } });
+      const cancelled = await cancel(h, run, {}, { origin });
+      expect(cancelled.statusCode).toBe(403);
+      expect(cancelled.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'origin' } } });
+    }
+    expect(await waitStatus(h, waitId)).toBe('open');
+    const read = await send(h, `/v1/runs/${run}`, { cookie: h.alice.cookie });
+    expect(read.json()).toMatchObject({ status: 'waiting' });
   });
 });
 

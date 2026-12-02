@@ -123,6 +123,8 @@ the body type of each `/v1` route that a console reads:
 | `GET /v1/runs/<id>` | `RunView` |
 | `GET /v1/runs/<id>/logs` | `LogPage` |
 | `GET /v1/runs/<id>/steps` | `StepList`, a list of `StepView` |
+| `POST /v1/runs/<id>/answer` | `RunView` |
+| `POST /v1/runs/<id>/cancel` | `RunView` |
 | `GET /v1/admin/logs` | `LogPage` |
 | `GET /v1/admin/accounts` | `AdminAccountPage`, a list of `AdminAccount` |
 | `POST /v1/admin/accounts` | `InvitedAccount` |
