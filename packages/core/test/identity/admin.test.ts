@@ -7,7 +7,7 @@ import { createAccess, defineRoles } from '../../src/access/index.js';
 import type { RunningAccess } from '../../src/access/index.js';
 import type { SystemRole } from '../../src/identity/index.js';
 import { declared } from '../access/support/fakes.js';
-import { cookiesOf, newIdentityHarness, send, tokenOf } from './support/harness.js';
+import { cookiesOf, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness } from './support/harness.js';
 
 const PASSWORD = 'correct horse battery';
@@ -30,8 +30,8 @@ function session(accountId: AccountId): Caller {
   return { accountId, accountKind: 'person', via: { kind: 'session' } };
 }
 
-async function open(): Promise<Harness> {
-  const h = await newIdentityHarness();
+async function open(options: Parameters<typeof newIdentityHarness>[0] = {}): Promise<Harness> {
+  const h = await newIdentityHarness(options);
   const access = await createAccess({
     roles,
     declared: declared({ 'crm:read': ['tool:crm-search'] }),
@@ -188,6 +188,28 @@ describe('identity admin: invitations', () => {
       { assigned_by: h.alice.accountId },
       { assigned_by: h.alice.accountId },
     ]);
+  });
+
+  it('makes an invitation of invite and reissueInvite expire after identity.invitationTtl, and not before', async () => {
+    const clock = stepClock(new Date('2026-11-26T09:00:00.000Z'));
+    const h = await open({ settings: { invitationTtl: '2h' }, clock });
+    const ttlMs = 2 * 60 * 60 * 1_000;
+    const { account, inviteUrl } = await h.identity.admin.invite(h.alice, { email: 'bob@example.com', displayName: 'Bob' });
+    const expiry = async (): Promise<number> =>
+      (await rows(h, `select max(expires_at) as at from invitations where account_id = '${account.id}'`))[0].at.getTime();
+    expect(await expiry()).toBe(clock.now().getTime() + ttlMs);
+    clock.advance(ttlMs - 1_000);
+    expect((await send(h.identity, 'GET', `/auth/invite/${tokenOf(inviteUrl)}`)).status).toBe(200);
+    clock.advance(1_000);
+    expect((await send(h.identity, 'GET', `/auth/invite/${tokenOf(inviteUrl)}`)).status).toBe(404);
+    expect((await accept(h, inviteUrl)).status).toBe(404);
+
+    const reissued = await h.identity.admin.reissueInvite(h.alice, account.id);
+    expect(await expiry()).toBe(clock.now().getTime() + ttlMs);
+    clock.advance(ttlMs - 1_000);
+    expect((await send(h.identity, 'GET', `/auth/invite/${tokenOf(reissued.inviteUrl)}`)).status).toBe(200);
+    clock.advance(1_000);
+    expect((await accept(h, reissued.inviteUrl)).status).toBe(404);
   });
 
   it('makes an old invitation URL return not_found after reissueInvite', async () => {

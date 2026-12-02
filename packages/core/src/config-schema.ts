@@ -126,6 +126,10 @@ export const CONFIG_SCHEMA = z.strictObject({
         ),
       })
       .optional(),
+    invitationTtl: optional(
+      duration,
+      'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
+    ),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -285,6 +289,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.session.extendAfter', 'string'],
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
+  ['identity.invitationTtl', 'string'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],

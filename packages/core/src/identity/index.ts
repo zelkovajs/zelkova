@@ -9,7 +9,7 @@ export {
   ROLES_PERMISSION,
   SUSPEND_REASON_MAX,
 } from './admin.js';
-export { INVITATION_TTL_MS, INVITE_PATH } from './invitations.js';
+export { INVITE_PATH } from './invitations.js';
 export {
   AUTH_SECRET,
   IDENTITY_MODULE,

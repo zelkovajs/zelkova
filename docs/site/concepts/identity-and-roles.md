@@ -81,6 +81,10 @@ needs it too. Only an owner holds it.
 Only the response of an invitation holds the invitation URL. No later response holds
 it, so give the URL to the person at once. If the URL is lost, issue a new invitation.
 
+An invitation URL stays valid for 7 days. The setting `identity.invitationTtl` changes
+this time. [Configuration](../reference/configuration.md#identity) lists the setting.
+The invitation of the first owner stays valid for 24 hours.
+
 A deploy can remove a role from the roles file. An account then keeps the role, but
 access management ignores it. `GET /v1/admin/accounts` lists such a role in
 `unknownRoles`. Remove it with the `DELETE` request.

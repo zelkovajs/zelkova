@@ -2,8 +2,8 @@ import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 /**
- * The identity settings of milestone 1. `identity.invitationTtl`, the OAuth settings,
- * the sign-in providers and `identity.requireMfaForAdmins` arrive in later milestones.
+ * The identity settings that the code reads. The OAuth settings, the sign-in providers
+ * and `identity.requireMfaForAdmins` arrive in later milestones.
  */
 export interface IdentitySettingsInput {
   /** `server.publicUrl`, shared with the entry points. */
@@ -11,6 +11,8 @@ export interface IdentitySettingsInput {
   session?: { lifetime?: Duration; extendAfter?: Duration };
   password?: { minLength?: number };
   signIn?: { maxFailures?: number };
+  /** `identity.invitationTtl`: how long an invitation from `invite` or `reissueInvite` stays valid. */
+  invitationTtl?: Duration;
 }
 
 /** The identity settings after `resolveIdentitySettings` parsed them. */
@@ -21,12 +23,14 @@ export interface IdentitySettings {
   sessionExtendAfterMs: number;
   passwordMinLength: number;
   signInMaxFailures: number;
+  invitationTtlMs: number;
 }
 
 export const IDENTITY_SETTING_DEFAULTS = {
   session: { lifetime: '7d', extendAfter: '1d' },
   password: { minLength: 12 },
   signIn: { maxFailures: 10 },
+  invitationTtl: '7d',
 } as const;
 
 /** Better Auth refuses a password longer than this. */
@@ -69,6 +73,7 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
     sessionExtendAfterMs: extendAfter,
     passwordMinLength: minLength,
     signInMaxFailures: maxFailures,
+    invitationTtlMs: duration('identity.invitationTtl', input.invitationTtl ?? IDENTITY_SETTING_DEFAULTS.invitationTtl),
   };
 }
 

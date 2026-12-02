@@ -10,6 +10,7 @@ describe('resolveIdentitySettings', () => {
       sessionExtendAfterMs: 86_400_000,
       passwordMinLength: 12,
       signInMaxFailures: 10,
+      invitationTtlMs: 7 * 86_400_000,
     });
   });
 
@@ -21,6 +22,8 @@ describe('resolveIdentitySettings', () => {
       [{ publicUrl: 'https://z.test', session: { lifetime: '1d', extendAfter: '1d' } }, 'identity.session.extendAfter'],
       [{ publicUrl: 'https://z.test', password: { minLength: 0 } }, 'identity.password.minLength'],
       [{ publicUrl: 'https://z.test', signIn: { maxFailures: 1.5 } }, 'identity.signIn.maxFailures'],
+      [{ publicUrl: 'https://z.test', invitationTtl: '7x' }, 'identity.invitationTtl'],
+      [{ publicUrl: 'https://z.test', invitationTtl: '500ms' }, 'identity.invitationTtl'],
     ] as const;
     for (const [input, setting] of cases) {
       expect(() => resolveIdentitySettings(input as never), setting).toThrow(expect.objectContaining({ code: 'invalid_input', details: { setting } }));
