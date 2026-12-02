@@ -7,7 +7,8 @@ import { identityContribution } from './identity/index.js';
 import { llmContribution } from './llm/index.js';
 import type { ConfiguredModel } from './llm/index.js';
 import { createLogger, loggerContribution } from './logger/index.js';
-import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution } from './runtime/index.js';
+import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution, withUpgradeCancel } from './runtime/index.js';
+import type { RuntimeUpgrade } from './runtime/index.js';
 import {
   findPendingMigrations,
   migrate,
@@ -86,6 +87,14 @@ export interface ContributionOptions {
   bindings?: readonly ConnectionBinding[];
   /** The models, for the secret references of the LLM provider. */
   models?: Readonly<Record<string, ConfiguredModel>>;
+  /**
+   * The workflows of the new code, for `zelkova migrate`. With it, the upgrade hook of
+   * the runtime cancels each unfinished run of a workflow version that the new code does
+   * not have. `readRuntimeUpgrade` returns it.
+   */
+  upgrade?: RuntimeUpgrade;
+  /** Receives each line of the upgrade hook for standard output. The default writes to standard output. */
+  out?: OutputLine;
 }
 
 /** What a custom executor adds to the retention of runs. */
@@ -120,12 +129,20 @@ export function moduleContributions(options: ContributionOptions): StoreContribu
  */
 function runtimeContributionOf(options: ContributionOptions): StoreContribution {
   const custom = options.customExecutor;
-  if (custom !== undefined) {
-    if (custom.beforeDeleteRuns === undefined) return runtimeContribution;
-    return { ...runtimeContribution, retention: [{ ...RUNS_RETENTION, beforeDelete: custom.beforeDeleteRuns }] };
+  const out = options.out !== undefined ? { out: options.out } : {};
+  if (custom === undefined && options.databaseUrl !== null) {
+    return dbosRuntimeContribution({
+      databaseUrl: options.databaseUrl,
+      ...(options.upgrade !== undefined ? { upgrade: options.upgrade } : {}),
+      ...out,
+    });
   }
-  if (options.databaseUrl === null) return runtimeContribution;
-  return dbosRuntimeContribution({ databaseUrl: options.databaseUrl });
+  const contribution =
+    custom?.beforeDeleteRuns === undefined
+      ? runtimeContribution
+      : { ...runtimeContribution, retention: [{ ...RUNS_RETENTION, beforeDelete: custom.beforeDeleteRuns }] };
+  // No engine runs at migrate, so each cancelled run stops at its next status check.
+  return options.upgrade === undefined ? contribution : withUpgradeCancel(contribution, { ...options.upgrade, ...out });
 }
 
 // The upgrade hooks of milestone 1 and `zelkova keys rewrap` write admin entries with

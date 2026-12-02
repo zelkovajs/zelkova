@@ -105,8 +105,17 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: 'migrate',
     usage: ['Apply the migrations, or list them'],
-    description: 'Applies each pending migration of the application and its modules.',
-    options: [{ name: '--status', description: 'List the applied and the pending migrations. Apply no migration.' }],
+    description:
+      'Applies each pending migration of the application and its modules. Then it cancels each unfinished run of a workflow version that the application does not have, with the reason `upgrade`.',
+    options: [
+      { name: '--status', description: 'List the applied and the pending migrations. Apply no migration.' },
+      {
+        name: '--entry',
+        value: '<file>',
+        description:
+          'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`. Without an application, the command cancels no run.',
+      },
+    ],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
   },
   {

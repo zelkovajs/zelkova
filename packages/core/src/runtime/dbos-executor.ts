@@ -7,6 +7,8 @@ import type { Durable, RunExecutionOptions } from './execution.js';
 import type { Executor, ExecutorFactory } from './executor.js';
 import { createInstanceLimiter } from './limiter.js';
 import { RUNS_RETENTION, createIdempotencySecret, runtimeContribution } from './migrations.js';
+import { withUpgradeCancel } from './upgrade.js';
+import type { RuntimeUpgrade } from './upgrade.js';
 
 /** The DBOS application name of Zelkova. */
 export const DBOS_APPLICATION_NAME = 'zelkova';
@@ -58,6 +60,12 @@ export interface DbosApi {
    */
   cancelWorkflow(workflowID: string): Promise<void>;
   migrate(systemDatabaseUrl: string): Promise<void>;
+  /**
+   * Sets each workflow `CANCELLED` through a `DBOSClient`, as `cancelWorkflow` does. It
+   * needs no launched DBOS, so `zelkova migrate` can call it. An ID with no workflow
+   * changes nothing.
+   */
+  cancelWorkflowsAt(systemDatabaseUrl: string, workflowIDs: string[]): Promise<void>;
   /** Deletes the saved state of each workflow. An ID with no workflow changes nothing. */
   deleteWorkflows(workflowIDs: string[]): Promise<void>;
   /**
@@ -111,6 +119,15 @@ export async function loadDbos(): Promise<DbosApi> {
       await DBOS.cancelWorkflow(workflowID);
     },
     migrate: (url) => DBOS.migrate(url),
+    cancelWorkflowsAt: async (url, ids) => {
+      const { DBOSClient } = await import('@dbos-inc/dbos-sdk');
+      const client = await DBOSClient.create({ systemDatabaseUrl: url });
+      try {
+        await client.cancelWorkflows(ids);
+      } finally {
+        await client.destroy();
+      }
+    },
     deleteWorkflows: (ids) => DBOS.deleteWorkflows(ids),
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
     listWorkflows: (input) => DBOS.listWorkflows(input),
@@ -255,12 +272,19 @@ export function dbosDeleteRuns(options: { dbos?: DbosApi }): NonNullable<Retenti
 
 /**
  * The contribution of the runtime to the system store, for the DBOS executor. The upgrade
- * hook creates the idempotency secret first, and then it migrates the DBOS tables. The
- * `runs` target deletes the DBOS workflow of each run before it deletes the run.
+ * hook creates the idempotency secret first, and then it migrates the DBOS tables. With
+ * `upgrade`, the hook then cancels each unfinished run of an old workflow version, and
+ * its DBOS workflow. The `runs` target deletes the DBOS workflow of each run before it
+ * deletes the run.
  */
-export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: DbosApi }): StoreContribution {
+export function dbosRuntimeContribution(options: {
+  databaseUrl: string;
+  dbos?: DbosApi;
+  upgrade?: RuntimeUpgrade;
+  out?: OutputLine;
+}): StoreContribution {
   const migrateDbos = dbosUpgrade(options);
-  return {
+  const contribution: StoreContribution = {
     ...runtimeContribution,
     retention: [{ ...RUNS_RETENTION, beforeDelete: dbosDeleteRuns(options) }],
     async upgrade(store) {
@@ -268,4 +292,13 @@ export function dbosRuntimeContribution(options: { databaseUrl: string; dbos?: D
       await migrateDbos(store);
     },
   };
+  if (options.upgrade === undefined) return contribution;
+  return withUpgradeCancel(contribution, {
+    ...options.upgrade,
+    async cancelEngine(runIds) {
+      const dbos = options.dbos ?? (await loadDbos());
+      await dbos.cancelWorkflowsAt(options.databaseUrl, [...runIds]);
+    },
+    ...(options.out !== undefined ? { out: options.out } : {}),
+  });
 }

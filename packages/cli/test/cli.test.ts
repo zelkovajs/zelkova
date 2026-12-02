@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +130,38 @@ describe('zelkova migrate', () => {
     expect(await main(['migrate'], context({ connection: undefined }))).toBe(2);
     expect(errors.join('\n')).toContain('ZELKOVA_DATABASE_URL');
   });
+
+  it('acceptance 16: cancels the unfinished runs of a workflow version that the application does not have', async () => {
+    const key = withKey();
+    expect(await main(['migrate'], context(key))).toBe(0);
+    expect(printed).toContain('The project has no application, so the command cancelled no run of an old workflow version.');
+
+    // The fixture application has the workflow `report` at version 1. Version 0 stands for the old code.
+    const fixture = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
+    await writeFile(
+      join(dir, 'main.js'),
+      `import { Zelkova } from '@zelkovajs/core';\nimport { GoodModule } from '${fixture}';\nawait (await Zelkova.create(GoodModule)).start();\n`,
+    );
+    await pg.query(`insert into accounts (id, kind, display_name, email, status) values ('acc_alice', 'person', 'Alice', 'alice@example.com', 'active')`);
+    for (const [id, version] of [['run_old', 0], ['run_kept', 1]] as const) {
+      await pg.query(
+        `insert into runs (id, workflow, workflow_version, status, trigger, caller_account_id, caller, input_enc)
+         values ($1, 'report', $2, 'waiting', 'api', 'acc_alice', '{}', '\\x00')`,
+        [id, version],
+      );
+    }
+    printed = [];
+    expect(await main(['migrate', '--entry', 'main.js'], context(key))).toBe(0);
+    expect(errors).toEqual([]);
+    expect(printed).toEqual(['The database has no pending migrations.']);
+    const { rows } = await pg.query<{ id: string; status: string; cancel_reason: string | null }>(
+      'select id, status, cancel_reason from runs order by id',
+    );
+    expect(rows).toEqual([
+      { id: 'run_kept', status: 'waiting', cancel_reason: null },
+      { id: 'run_old', status: 'cancelled', cancel_reason: 'upgrade' },
+    ]);
+  });
 });
 
 describe('zelkova accounts create-owner', () => {
@@ -252,7 +285,7 @@ describe('zelkova accounts create-owner --role', () => {
     await mkdir(join(dir, 'src'), { recursive: true });
     await writeFile(join(dir, 'src', 'roles.ts'), SOURCE_ROLES);
     await writeFile(join(dir, 'src', 'main.ts'), SOURCE_ENTRY);
-    expect(await main(['migrate'], context(key))).toBe(0);
+    expect(await main(['migrate'], context(key)), errors.join('\n')).toBe(0);
     printed = [];
     const args = ['accounts', 'create-owner', '--email', 'owner@example.com', '--name', 'Owner', '--role', 'sales-analyst'];
     expect(await main(args, context(key)), errors.join('\n')).toBe(0);

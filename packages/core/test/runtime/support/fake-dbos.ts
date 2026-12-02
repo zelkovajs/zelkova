@@ -199,6 +199,12 @@ export class FakeDbos implements DbosApi {
   async migrate(url: string): Promise<void> {
     this.migrated.push(url);
   }
+  /** Each call of `cancelWorkflowsAt`: the URL and the IDs. */
+  clientCancels: Array<{ url: string; ids: string[] }> = [];
+  async cancelWorkflowsAt(url: string, ids: string[]): Promise<void> {
+    this.clientCancels.push({ url, ids: [...ids] });
+    for (const id of ids) await this.cancelWorkflow(id);
+  }
   async deleteWorkflows(ids: string[]): Promise<void> {
     this.deleted.push([...ids]);
     for (const id of ids) this.system.workflows.delete(id);
