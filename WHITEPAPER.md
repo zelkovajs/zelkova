@@ -366,7 +366,7 @@ The web server exposes a JSON REST API under `/v1`. Zelkova generates its OpenAP
 |  | `/v1/admin/schedules` | Create, edit, pause, and reassign schedules |
 |  | `/v1/admin/adapters` | Register and revoke user adapters |
 |  | `/v1/admin/models` | Set allowed models |
-| OAuth | `/oauth2/...` | Standard sign-in and token endpoints, for web sign-in and MCP clients |
+| OAuth | `/auth/oauth2/...` | Standard sign-in and token endpoints, for web sign-in and MCP clients |
 
 User adapters post messages to the chat endpoint and collect questions and results from an outbox endpoint. The table lists the main endpoints; the module specs list all of them, including secrets, budgets, usage, logs, and the read-only views the console uses. Administration is available only through this API, and only to a person signed in with a session. The MCP server exposes workflows, never administrative actions, and administrator permissions do not apply through OAuth tokens, user adapters, or service accounts. Administrative actions change who may do what, so they are the actions prompt injection would target.
 
@@ -977,8 +977,8 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 | Database | PostgreSQL 16 or later | The run engine, instance heartbeats, notifications, and transactional admin logs rely on it | None in v0 | PostgreSQL License, a permissive licence |
 | SQL access and migrations | Kysely with node-postgres | Typed SQL without an ORM; the specs write their tables in SQL, and `zelkova migrate` can sit on Kysely's migrator | Drizzle, or node-postgres alone | MIT |
 | Run execution | DBOS Transact 5.7, without its Conductor service or Enterprise package, under Zelkova's own rules | Waits with answer rules, permissions recomputed on resume, workflow versions, and recovery of lost instances are Zelkova's own rules | A runtime Zelkova writes itself, as the fallback; Temporal or Restate, which each need their own server | MIT. Its optional `@dbos-inc/dbos-enterprise` package is proprietary and is never installed |
-| Sign-in and OAuth | Better Auth with its `mcp`, `jwt`, `passkey`, and `twoFactor` plugins and Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
-| MCP | The official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`) | The stable implementation of protocol 2026-07-28, including a module for the Tasks extension, still marked experimental | Zelkova's own handlers for the three Tasks methods, if the SDK's module does not fit | Apache-2.0, with some older code still under MIT |
+| Sign-in and OAuth | Better Auth with its `jwt`, `passkey`, and `twoFactor` plugins, plus `@better-auth/mcp` and `@better-auth/oauth-provider` for the OAuth server and `@better-auth/cimd` for Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
+| MCP | The official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`), with Zelkova's own handlers for the three Tasks methods | The stable implementation of protocol 2026-07-28. The SDK has no Tasks runtime for a server, and `@modelcontextprotocol/ext-tasks` serves only the client side, so Zelkova handles `tasks/get`, `tasks/update`, and `tasks/cancel` itself | A server Tasks module of the SDK, if one comes | Apache-2.0, with some older code still under MIT |
 | Model adapters | Each vendor's SDK, or the AI SDK's provider packages | Zelkova runs its own tool loop, so an adapter only needs one completion call | Any HTTP client for self-hosted runtimes with an OpenAI-compatible API | Apache-2.0 |
 | Encryption and master keys | `node:crypto` for AES-256-GCM; the AWS and Google Cloud KMS clients; Vault's transit API | The specs need only authenticated encryption and key wrapping | None needed | Node.js: MIT. KMS clients: Apache-2.0. node-vault: MIT. Vault itself is under the Business Source License; see below |
 | IDs and schedules | `ulid`; croner | Sortable IDs; cron with IANA time zones and clock changes | UUIDv7; cron-parser | MIT |
@@ -1006,7 +1006,7 @@ Waiting for people fits this model. A run that waits gives up its place and hold
 
 Zelkova keeps its own record of each run beside DBOS's. DBOS is given only run IDs and encrypted step results, so organization data stays encrypted at rest, and Zelkova's own record guards the tools that must never run twice. DBOS does not run on the embedded PostgreSQL that tests use, which has a single connection. So tests run Zelkova's rules on a small in-memory engine, and a person checks DBOS by hand on a PostgreSQL server.
 
-**Versions to recheck.** Better Auth's MCP plugin and the MCP SDK's Tasks module both changed during 2026. The choices above were checked in November 2026 and should be checked again when implementation starts.
+**Versions to recheck.** Better Auth's MCP plugin and the MCP SDK both changed during 2026. In December 2026 a trial checked `better-auth` 1.7.29 with `@better-auth/mcp`, `@better-auth/oauth-provider`, and `@better-auth/cimd` 1.7.29, and `@modelcontextprotocol/server` 2.4.0. Decision record 0003 states the result. The checks with Claude itself wait for a manual run.
 
 ## Milestones
 
