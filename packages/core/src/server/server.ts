@@ -5,6 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { REQUEST_ID_HEADER, ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { Caller, RequestId } from '../contracts/index.js';
 import { registerMcp, resolveMcpSettings } from '../mcp/index.js';
+import type { McpCall } from '../mcp/index.js';
 import { findPendingMigrations } from '../store/index.js';
 
 import { registerApi } from './api.js';
@@ -69,6 +70,7 @@ export function createServer(options: ServerOptions): RunningServer {
 
   const started = new WeakMap<FastifyRequest, number>();
   const callers = new WeakMap<FastifyRequest, Caller>();
+  const mcpCalls = new WeakMap<FastifyRequest, McpCall>();
   const drain = new AbortController();
 
   const fastify = Fastify({
@@ -100,7 +102,8 @@ export function createServer(options: ServerOptions): RunningServer {
   });
 
   // One access log line for each request. It holds the route pattern, never the raw
-  // path, a query value, a header value or the body.
+  // path, a query value, a header value or the body. For `/mcp`, it also holds the MCP
+  // method and the run ID of a `tasks/*` method, but no other field of the body.
   fastify.addHook('onResponse', async (request, reply) => {
     const start = started.get(request) ?? clock.now().getTime();
     const accountId = callers.get(request)?.accountId;
@@ -119,6 +122,7 @@ export function createServer(options: ServerOptions): RunningServer {
         durationMs,
         requestId: request.id,
         ...(accountId !== undefined ? { accountId } : {}),
+        ...mcpCalls.get(request),
       }),
     );
   });
@@ -209,6 +213,7 @@ export function createServer(options: ServerOptions): RunningServer {
       out,
       requestIdOf,
       setCaller: (request, caller) => callers.set(request, caller),
+      setMcpCall: (request, call) => mcpCalls.set(request, call),
       draining: drain.signal,
     });
   });
