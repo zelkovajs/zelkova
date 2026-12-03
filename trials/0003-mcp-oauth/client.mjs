@@ -237,7 +237,7 @@ try {
   const tokens = await token(as, { grant_type: 'authorization_code', code: flow.code, code_verifier: flow.verifier, redirect_uri: redirectUri, client_id: clientId, resource: `${base}/mcp` });
   const mcpToken = tokens.body.access_token;
   const claims = mcpToken ? decodeJwt(mcpToken) : {};
-  check(tokens.status === 200 && claims.aud === `${base}/mcp` || (Array.isArray(claims.aud) && claims.aud.includes(`${base}/mcp`)), 'the token endpoint gives a JWT for the resource /mcp', { status: tokens.status, aud: claims.aud, scope: tokens.body.scope, exp: claims.exp - claims.iat, refresh: Boolean(tokens.body.refresh_token), error: tokens.body.error });
+  check(tokens.status === 200 && (claims.aud === `${base}/mcp` || (Array.isArray(claims.aud) && claims.aud.includes(`${base}/mcp`))), 'the token endpoint gives a JWT for the resource /mcp', { status: tokens.status, aud: claims.aud, scope: tokens.body.scope, exp: claims.exp - claims.iat, refresh: Boolean(tokens.body.refresh_token), error: tokens.body.error });
 
   // A wrong code_verifier fails.
   const again = await authorize(as, { clientId, redirectUri, resource: `${base}/mcp`, cookie: flow.session });
