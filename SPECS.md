@@ -2487,11 +2487,13 @@ Errors before the run starts, such as `invalid_input`, `permission_denied` or `n
 
 | Method | Behavior |
 | --- | --- |
-| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A finished task carries the result or the error body. The `result` of a completed task holds `resultType: "complete"`, as a 2026-07-28 `CallToolResult` does. A waiting task carries the question and its answer schema as a form, unless the wait is `humanOnly`: then it carries only a message saying the approval must be given by a person, with a link to the run in the console |
-| `tasks/update` | `runs.answer` for the run's open wait, with the form's values. A `humanOnly` wait refuses it with `permission_denied`, as access management decides |
+| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
+| `tasks/update` | `runs.answer` for the run's open wait, with the values of an `accept` response under the wait ID. A `decline` or a `cancel`, and a response for a wait that is not open, change nothing. On a wait without `mayAnswer`, a response without values only states that the person saw the link, so it changes nothing; a response with values is refused with `permission_denied` |
 | `tasks/cancel` | `runs.cancel`, acknowledged at once; the client confirms by polling |
 
-A task ID that the caller may not see is `not_found`, exactly like an ID that does not exist.
+A task ID that the caller may not see is `not_found`, exactly like an ID that does not exist. An error of a `tasks/*` method is the JSON-RPC error `-32602`, or `-32603` for `internal`, with the error body in `data`.
+
+An elicitation form describes a JSON object. So an answer schema with `type: "object"` is the form as it is. Each other answer schema gets the form `{ type: "object", properties: { answer: <schema> }, required: ["answer"] }`, and `tasks/update` gives the value of `answer` to the wait.
 
 ### 5. Errors and edge cases
 
@@ -2511,7 +2513,8 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | A JSON-RPC batch, or a malformed JSON-RPC body | JSON-RPC "invalid request" |
 | An MCP protocol version other than 2026-07-28 | JSON-RPC error naming the supported version, HTTP `400` |
 | A `tools/call` without the Tasks extension | JSON-RPC error `-32021` with `data.requiredCapabilities` and `data.error.code = 'unsupported_client'` |
-| `tasks/update` on a `humanOnly` wait | `permission_denied` |
+| `tasks/update` with values on a `humanOnly` wait | `permission_denied` |
+| `tasks/update` without values on a `humanOnly` wait, as Claude Code sends after a URL elicitation | Acknowledged; the wait stays open until a person answers in the console |
 | A request during shutdown | New connections are refused; the load balancer has already stopped sending them because `/readyz` failed |
 | An `internal` error | Generic message to the caller; the full error in the log with the request ID |
 
@@ -2548,7 +2551,7 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 9 | An MCP request without a token | It is sent | `401` with `resource_metadata` pointing at `/.well-known/oauth-protected-resource/mcp` |
 | 10 | An MCP client with the Tasks extension | It calls a workflow that finishes in 2 seconds | The tool call returns the result directly, with no task |
 | 11 | The same client | It calls a workflow that pauses for input | It gets a task; `tasks/get` shows `input_required` with the form; `tasks/update` answers it and the run continues |
-| 12 | A model call paused on a `humanOnly` approval | The MCP client calls `tasks/get`, then `tasks/update` | `tasks/get` shows the message and console link without a form; `tasks/update` is refused |
+| 12 | A model call paused on a `humanOnly` approval | The MCP client calls `tasks/get`, then `tasks/update` | `tasks/get` shows the message and console link without a form; `tasks/update` with values is refused, and one without values changes nothing |
 | 13 | An MCP client without the Tasks extension | It calls a workflow tool | JSON-RPC error `-32021` that names `io.modelcontextprotocol/tasks`, and no run exists |
 | 14 | An MCP request with `MCP-Protocol-Version: 2025-11-25` | It is sent | JSON-RPC error naming 2026-07-28, HTTP `400` |
 | 15 | Two instances behind a load balancer | One MCP client's `tools/call` and its later `tasks/get` reach different instances | Both succeed, because nothing is kept per instance |

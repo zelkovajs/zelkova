@@ -12,6 +12,9 @@ import { MCP_PROTOCOL_VERSION, TASKS_EXTENSION } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
 
+import { PASSWORD, acceptInvite, mcpRpc } from './support.js';
+import type { RpcOptions } from './support.js';
+
 // SPECS.md, section "Entry points": the MCP server, with tools/list and tools/call.
 // The tests send raw JSON-RPC over HTTP, as Claude Code does, and use the SDK client once.
 
@@ -64,22 +67,15 @@ class Payroll {
 @ZelkovaModule({ workflows: [Greet, Double, AskMonth, Slow, Broken, Payroll], roles: defineRoles({ payroll: ['finance:run'] }) })
 class McpModule {}
 
-const PASSWORD = 'correct horse battery';
 let dir: string;
 let instance: TestInstance;
 let token: string;
-let nextId = 1;
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'zelkova-test-mcp-'));
   instance = await startTestInstance(McpModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__MCP__QUICK_RUN_WAIT: '1s' } });
   const { inviteUrl } = await instance.app.modules()!.identity.createOwner({ email: 'ada@example.com', displayName: 'Ada' });
-  const accepted = await fetch(`${instance.url}/auth/invite/${inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1)}`, {
-    method: 'POST',
-    headers: { origin: instance.url, 'content-type': 'application/json' },
-    body: JSON.stringify({ password: PASSWORD }),
-  });
-  expect(accepted.status).toBe(200);
+  await acceptInvite(instance.url, inviteUrl);
   token = (await instance.accessToken({ email: 'ada@example.com', password: PASSWORD, resource: 'mcp' })).accessToken;
 }, 60_000);
 
@@ -88,44 +84,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-interface RpcOptions {
-  token?: string | null;
-  version?: string;
-  capabilities?: Record<string, unknown>;
-}
-
-/** Sends one JSON-RPC request to /mcp, with the headers and the `_meta` envelope of 2026-07-28. */
-async function rpc(method: string, params: Record<string, unknown> = {}, options: RpcOptions = {}) {
-  const version = options.version ?? MCP_PROTOCOL_VERSION;
-  const bearer = options.token === undefined ? token : options.token;
-  const name = typeof params['name'] === 'string' ? params['name'] : undefined;
-  const response = await fetch(`${instance.url}/mcp`, {
-    method: 'POST',
-    headers: {
-      ...(bearer !== null ? { authorization: `Bearer ${bearer}` } : {}),
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': version,
-      'mcp-method': method,
-      ...(name !== undefined ? { 'mcp-name': name } : {}),
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: nextId++,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          'io.modelcontextprotocol/protocolVersion': version,
-          'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '0.0.0' },
-          'io.modelcontextprotocol/clientCapabilities': options.capabilities ?? { extensions: { [TASKS_EXTENSION]: {} } },
-        },
-      },
-    }),
-  });
-  const text = await response.text();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test reads the JSON-RPC fields that it checks.
-  return { status: response.status, headers: response.headers, body: (text === '' ? {} : JSON.parse(text)) as Record<string, any> };
+/** Sends one JSON-RPC request to /mcp. Without a token in the options, the request uses the token of Ada. */
+async function rpc(method: string, params: Record<string, unknown> = {}, options: Partial<RpcOptions> = {}) {
+  return mcpRpc(instance.url, method, params, { ...options, token: options.token === undefined ? token : options.token });
 }
 
 async function runCount(): Promise<number> {

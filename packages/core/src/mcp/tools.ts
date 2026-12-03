@@ -1,4 +1,4 @@
-import type { RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
+import type { RequestId, RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
 import type { ErrorBody } from '../server/errors.js';
 
 /** The name of the MCP Tasks extension. A client must declare it to call a tool. */
@@ -93,22 +93,31 @@ export function consoleLinkOf(publicUrl: string, id: RunId): string {
   return `${publicUrl}/runs/${encodeURIComponent(id)}`;
 }
 
+/** The name of a run in a sentence: `The run <id> of the workflow <name>`. */
+function nameOf(run: RunView): string {
+  return `The run ${run.id} of the workflow ${run.workflow}`;
+}
+
 /**
  * The status message of a task. The model of a client often does not see the forms
  * and the links that the client shows to the person. So the message itself names
- * the run, its state and the console link.
+ * the run, its state, the question of a wait, who can answer it and the console link.
  */
 export function statusMessageOf(run: RunView, publicUrl: string): string {
   const link = consoleLinkOf(publicUrl, run.id);
-  const name = `The run ${run.id} of the workflow ${run.workflow}`;
+  const name = nameOf(run);
   switch (run.status) {
     case 'queued':
       return `${name} waits for a free place to start. Follow it in the console: ${link}`;
     case 'running':
       return `${name} is in progress. Follow it in the console: ${link}`;
     case 'waiting': {
-      const question = run.wait !== undefined ? ` The question: ${run.wait.question}` : '';
-      return `${name} waits for an answer.${question} A person can answer it in the console: ${link}`;
+      const wait = run.wait;
+      if (wait === undefined) return `${name} waits for an answer. Follow it in the console: ${link}`;
+      if (wait.mayAnswer) {
+        return `${name} waits for an answer. The question: ${wait.question} The client shows the question to the person as a form, and the run continues after the answer. The console also takes the answer: ${link}`;
+      }
+      return `${name} waits for an answer that this client cannot give. The question: ${wait.question} A person must answer it in the Zelkova console: ${link} The run continues after that answer.`;
     }
     case 'succeeded':
       return `${name} succeeded.`;
@@ -120,8 +129,8 @@ export function statusMessageOf(run: RunView, publicUrl: string): string {
 }
 
 /**
- * The base fields of the task of a run. `tools/call` returns them, and #343 adds the
- * fields of `tasks/get` (the result, the error and the input requests) to them.
+ * The base fields of the task of a run. `tools/call` returns them, and `tasks/get`
+ * adds the fields of `detailedTaskOf` to them.
  */
 export function taskOf(run: RunView, publicUrl: string): TaskBase {
   return {
@@ -133,6 +142,128 @@ export function taskOf(run: RunView, publicUrl: string): TaskBase {
     ttlMs: null,
     pollIntervalMs: TASK_POLL_INTERVAL_MS,
   };
+}
+
+/** The property of the form that holds an answer that is not a JSON object. */
+export const WRAPPED_ANSWER = 'answer';
+
+/**
+ * The schema of the form for a wait. An elicitation form describes a JSON object. So
+ * an answer schema of `type: "object"` is the form as it is. Each other answer schema
+ * gets a form with one property, `answer`, that holds the answer.
+ */
+export function formSchemaOf(answerSchema: object): Record<string, unknown> {
+  return isObjectSchema(answerSchema)
+    ? { ...(answerSchema as Record<string, unknown>) }
+    : { type: 'object', properties: { [WRAPPED_ANSWER]: answerSchema }, required: [WRAPPED_ANSWER] };
+}
+
+/** The answer of a wait from the content of a form. `formSchemaOf` states the rule. */
+export function answerOf(answerSchema: object, content: Record<string, unknown> | undefined): unknown {
+  const value = content ?? {};
+  return isObjectSchema(answerSchema) ? value : value[WRAPPED_ANSWER];
+}
+
+/** An input request of a task: an elicitation, with a form or with a URL. */
+export interface InputRequest {
+  method: 'elicitation/create';
+  params:
+    | { mode: 'form'; message: string; requestedSchema: Record<string, unknown> }
+    | { mode: 'url'; message: string; url: string; elicitationId: string };
+}
+
+/**
+ * The input requests of a waiting run, under the key of the wait ID. A wait that the
+ * caller may answer gives a form. Each other wait, such as a `humanOnly` approval,
+ * gives the console link and no form.
+ */
+export function inputRequestsOf(run: RunView, publicUrl: string): Record<string, InputRequest> {
+  const wait = run.wait;
+  if (wait === undefined) return {};
+  if (wait.mayAnswer) {
+    return {
+      [wait.id]: { method: 'elicitation/create', params: { mode: 'form', message: wait.question, requestedSchema: formSchemaOf(wait.answerSchema) } },
+    };
+  }
+  return {
+    [wait.id]: {
+      method: 'elicitation/create',
+      params: {
+        mode: 'url',
+        message: `A person must answer this question in the Zelkova console: ${wait.question}`,
+        url: consoleLinkOf(publicUrl, run.id),
+        elicitationId: wait.id,
+      },
+    },
+  };
+}
+
+/**
+ * The JSON-RPC error code of a failed task. The JSON-RPC range from -32000 to -32099
+ * is for errors of the server, and MCP itself does not use -32000.
+ */
+export const RUN_FAILED_CODE = -32000;
+
+/** The `error` of a failed task: a JSON-RPC error, with the error body in `data`. */
+export interface TaskError {
+  code: number;
+  message: string;
+  data?: ErrorBody;
+}
+
+/** A task as `tasks/get` returns it: the base fields and the fields of its state. */
+export interface DetailedTask extends TaskBase {
+  inputRequests?: Record<string, InputRequest>;
+  result?: ToolResult & { resultType: 'complete' };
+  error?: TaskError;
+}
+
+/**
+ * The task of a run for `tasks/get`. A waiting task holds its input requests. A
+ * completed task holds the tool result, and a failed task holds the error.
+ */
+export function detailedTaskOf(run: RunView, publicUrl: string, requestId: RequestId): DetailedTask {
+  const task: DetailedTask = taskOf(run, publicUrl);
+  if (task.status === 'input_required') task.inputRequests = inputRequestsOf(run, publicUrl);
+  if (task.status === 'completed') task.result = { resultType: 'complete', ...taskResultOf(run) };
+  if (task.status === 'failed') task.error = taskErrorOf(run, requestId);
+  return task;
+}
+
+/**
+ * The tool result of a completed task. The model did not see the waits of the run.
+ * So the first text block states the run and its outcome, and the second one holds
+ * the result as JSON text.
+ */
+export function taskResultOf(run: RunView): ToolResult {
+  const summary: TextContent = { type: 'text', text: `${nameOf(run)} succeeded.` };
+  if (run.result === undefined) return { content: [summary], isError: false };
+  return {
+    content: [summary, { type: 'text', text: JSON.stringify(run.result) }],
+    ...(isJsonObject(run.result) ? { structuredContent: run.result } : {}),
+    isError: false,
+  };
+}
+
+/**
+ * The error of a failed task. The message names the run, the step and the error,
+ * so that it makes sense without the console. A caller who did not start the run
+ * sees no run error, the same as from `runs.get`. Its error then has no `data`.
+ */
+export function taskErrorOf(run: RunView, requestId: RequestId): TaskError {
+  const failure = run.error;
+  if (failure === undefined) return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed.` };
+  const step = failure.step !== null ? ` in the step ${failure.step}` : '';
+  const data: ErrorBody = {
+    error: {
+      code: failure.code,
+      message: failure.message,
+      requestId,
+      runId: run.id,
+      ...(failure.step !== null ? { details: { step: failure.step } } : {}),
+    },
+  };
+  return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed${step} with the error ${failure.code}: ${failure.message}`, data };
 }
 
 /** True for a plain JSON object, which MCP accepts as `structuredContent`. */
