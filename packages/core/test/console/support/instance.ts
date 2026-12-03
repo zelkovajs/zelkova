@@ -69,18 +69,27 @@ export const OAUTH_CLIENTS = {
   allow: 'https://clients.zelkova.test/allow.json',
   deny: 'https://clients.zelkova.test/deny.json',
   hostile: 'https://clients.zelkova.test/hostile.json',
+  /** A client that the My account tests revoke. */
+  revoke: 'https://clients.zelkova.test/revoke.json',
+  /** A client of Alice. Bob must not see its grant on My account. */
+  listed: 'https://clients.zelkova.test/listed.json',
+  /** A client with the hostile name, for the list of grants on My account. */
+  named: 'https://clients.zelkova.test/named.json',
 } as const;
 
 const OAUTH_NAMES: Record<keyof typeof OAUTH_CLIENTS, string> = {
   allow: 'Allow test client',
   deny: 'Deny test client',
   hostile: '<img src=x onerror="alert(1)">Hostile client',
+  revoke: 'Revoke test client',
+  listed: 'Listed test client',
+  named: '<img src=x onerror="alert(1)">Hostile client',
 };
 
 const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as (keyof typeof OAUTH_CLIENTS)[]).map((key) => ({
   client_id: OAUTH_CLIENTS[key],
   client_name: OAUTH_NAMES[key],
-  ...(key === 'hostile' ? { logo_uri: 'https://evil.example/logo.png', client_uri: 'https://evil.example/' } : {}),
+  ...(key === 'hostile' || key === 'named' ? { logo_uri: 'https://evil.example/logo.png', client_uri: 'https://evil.example/' } : {}),
   redirect_uris: ['http://127.0.0.1/callback'],
   grant_types: ['authorization_code', 'refresh_token'],
   response_types: ['code'],

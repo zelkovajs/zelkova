@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   authorizationOf,
   grantableGroups,
+  permissionGroups,
   isSafeRedirect,
   redirectHost,
   redirectUrlOf,
@@ -55,6 +56,17 @@ describe('grantableGroups', () => {
       { namespace: 'model', permissions: ['model:gpt'] },
       { namespace: 'reports', permissions: ['reports:run'] },
     ]);
+  });
+});
+
+describe('permissionGroups', () => {
+  it('groups each namespace in order, zelkova: too, and leaves out a value without a namespace', () => {
+    expect(permissionGroups(['reports:run', 'zelkova:accounts', 'crm:read', 'reports:approve', ':x', 'bad'])).toEqual([
+      { namespace: 'crm', permissions: ['crm:read'] },
+      { namespace: 'reports', permissions: ['reports:approve', 'reports:run'] },
+      { namespace: 'zelkova', permissions: ['zelkova:accounts'] },
+    ]);
+    expect(permissionGroups([])).toEqual([]);
   });
 });
 

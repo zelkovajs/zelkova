@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { ClientGrantList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -158,3 +158,15 @@ export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'inv
 export function accountRolePath(id: string, role: string): string {
   return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
 }
+
+/** The path of `GET /v1/me/grants`, or of `DELETE /v1/me/grants/<id>` with an ID. */
+export function grantsPath(id?: string): string {
+  return id === undefined ? '/v1/me/grants' : `/v1/me/grants/${encodeURIComponent(id)}`;
+}
+
+/** The client grants of the person, the newest first. The list also holds the revoked grants. */
+export const grantsQuery = queryOptions({
+  queryKey: ['me-grants'],
+  queryFn: async ({ signal }) => (await api.request<ClientGrantList>(grantsPath(), { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
