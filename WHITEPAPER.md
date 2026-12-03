@@ -1006,7 +1006,7 @@ Waiting for people fits this model. A run that waits gives up its place and hold
 
 Zelkova keeps its own record of each run beside DBOS's. DBOS is given only run IDs and encrypted step results, so organization data stays encrypted at rest, and Zelkova's own record guards the tools that must never run twice. DBOS does not run on the embedded PostgreSQL that tests use, which has a single connection. So tests run Zelkova's rules on a small in-memory engine, and a person checks DBOS by hand on a PostgreSQL server.
 
-**Versions to recheck.** Better Auth's MCP plugin and the MCP SDK both changed during 2026. In December 2026 a trial checked `better-auth` 1.7.29 with `@better-auth/mcp`, `@better-auth/oauth-provider`, and `@better-auth/cimd` 1.7.29, and `@modelcontextprotocol/server` 2.4.0. Decision record 0003 states the result. The checks with Claude itself wait for a manual run.
+**Versions to recheck.** Better Auth's MCP plugin and the MCP SDK both changed during 2026. In December 2026 a trial checked `better-auth` 1.7.29 with `@better-auth/mcp`, `@better-auth/oauth-provider`, and `@better-auth/cimd` 1.7.29, and `@modelcontextprotocol/server` 2.4.0. Decision record 0003 states the result, including a manual run with Claude Code 2.1.334, which sends the Tasks extension.
 
 ## Milestones
 
