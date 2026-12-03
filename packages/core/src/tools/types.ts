@@ -1,13 +1,14 @@
 import type { z } from 'zod';
 
+import type { AnswerRule } from '../access/index.js';
 import type { AccountId, Permission, RunId } from '../contracts/index.js';
 import type { ToolCaller as RuntimeToolCaller } from '../runtime/index.js';
 
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface", file `@zelkovajs/tools`. `forModel` and
-// `ModelToolSet` arrive in milestone 3. `ModelToolOptions` is here already, because
-// `@zelkovajs/llm` uses it. `Registry.contexts`, `ToolName`, `ToolInput`, `ToolOutput`,
-// `OperationTool`, `ToolClass` and `ToolHandler` are additions.
+// adapters", part "2. Public interface", file `@zelkovajs/tools`. `Registry.contexts`,
+// `ToolName`, `ToolInput`, `ToolOutput`, `OperationTool`, `ToolClass`, `ToolHandler`,
+// `ModelToolDefinition`, `ModelToolCheck`, `ModelToolResult`, `ModelRunOptions` and the
+// third parameter of `ModelToolSet.run` are additions.
 
 export type Effect = 'read' | 'action';
 
@@ -41,6 +42,40 @@ export type ToolClass = abstract new (...args: any[]) => ToolHandler;
 export interface ModelToolOptions {
   /** Who may approve this model call's action calls. Default: the run's starter. humanOnly is always set. */
   approval?: { from?: { permission: Permission; excludeStarter?: boolean } };
+}
+
+/** One tool as a model sees it. */
+export interface ModelToolDefinition {
+  name: string;
+  description: string;
+  /** The input schema of the tool as JSON Schema. */
+  inputSchema: object;
+}
+
+/** What `ModelToolSet.check` returns. */
+export type ModelToolCheck =
+  | { ok: true; approval: { question: string; rule: AnswerRule } | null }
+  | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found'; message: string } };
+
+/** What `ModelToolSet.run` returns. */
+export type ModelToolResult =
+  | { ok: true; value: unknown }
+  | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found' | 'approval_refused'; message: string } };
+
+/** The options of `ModelToolSet.run`. */
+export interface ModelRunOptions {
+  /** The account that approved the call, for the `tool.call` entry. */
+  approver?: AccountId;
+}
+
+/** Used by the LLM provider to offer tools to a model. It calls each method inside a saved sub-step of its own. */
+export interface ModelToolSet {
+  definitions: ReadonlyArray<ModelToolDefinition>;
+  /** Validates the call and checks permission, and says whether a person must approve it first.
+   *  Never throws for a problem the model can act on; returns it as the tool's result instead. */
+  check(name: string, input: unknown): Promise<ModelToolCheck>;
+  /** Runs a call that passed check and, where one was needed, was approved. */
+  run(name: string, input: unknown, options?: ModelRunOptions): Promise<ModelToolResult>;
 }
 
 /** A tool that only exposes one context operation. `fromOperation` makes it. */
@@ -116,6 +151,7 @@ export interface ToolsDescription {
 
 export interface ToolsModule {
   caller(): ToolCaller;                                     // becomes ctx.tools
+  forModel(names: readonly string[], options?: ModelToolOptions): ModelToolSet;
   /** For the console's Data contexts page; read-only. */
   describe(): ToolsDescription;
 }
