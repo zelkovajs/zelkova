@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 import { betterAuth } from 'better-auth';
 import { Kysely } from 'kysely';
@@ -13,43 +13,29 @@ import { noCrypto } from '../store/support/harness.js';
 import { betterAuthOptions } from '../../src/identity/engine/better-auth.js';
 import { OAUTH_DISABLED_PATHS, OAUTH_TABLES, snakeCase } from '../../src/identity/engine/oauth.js';
 import { AUTH_SECRET, identityContribution, resolveIdentitySettings } from '../../src/identity/index.js';
-import type { ClientMetadataFetch } from '../../src/identity/index.js';
 import { createSignInLimit } from '../../src/identity/sign-in-limit.js';
 import { getAuthTables } from 'better-auth/db';
-import { PUBLIC_URL, cookiesOf, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
+import { PUBLIC_URL, cookiesOf, newIdentityHarness, noConsent, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness } from './support/harness.js';
+import {
+  API,
+  CLIENT_ID,
+  ISSUER,
+  MCP,
+  PASSWORD,
+  REDIRECT_URI,
+  attachAccess,
+  authorizePath,
+  claimsOf,
+  clientRequest,
+  flow,
+  locationOf,
+  pkce,
+  testTransport,
+} from './support/oauth.js';
+import type { Tokens } from './support/oauth.js';
 
-const PASSWORD = 'correct horse battery';
-const ISSUER = `${PUBLIC_URL}/auth`;
-const MCP = `${PUBLIC_URL}/mcp`;
-const API = `${PUBLIC_URL}/v1`;
-const CLIENT_ID = 'https://clients.zelkova.test/claude.json';
-const REDIRECT_URI = 'http://127.0.0.1:43117/callback';
 const OAUTH_MIGRATION = '202612030250_identity_oauth-tables';
-
-/** The Client ID Metadata Documents that the in-process transport serves. */
-const DOCUMENTS: Record<string, unknown> = {
-  [CLIENT_ID]: {
-    client_id: CLIENT_ID,
-    client_name: 'Test MCP client',
-    redirect_uris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
-    grant_types: ['authorization_code', 'refresh_token'],
-    response_types: ['code'],
-    token_endpoint_auth_method: 'none',
-  },
-};
-
-/** The transport of SPECS.md, section Testing module: a `.test` host in process, and no other host. */
-const testTransport: ClientMetadataFetch = async (input) => {
-  const url = new URL(input instanceof Request ? input.url : String(input));
-  const document = url.hostname.endsWith('.test') ? DOCUMENTS[url.href] : undefined;
-  if (url.hostname.endsWith('.test')) {
-    return document === undefined
-      ? new Response('not found', { status: 404 })
-      : Response.json(document, { headers: { 'cache-control': 'max-age=60' } });
-  }
-  throw new Error(`The test transport refuses ${url.host}.`);
-};
 
 let harness: IdentityHarness | undefined;
 
@@ -60,6 +46,7 @@ afterEach(async () => {
 
 async function open(): Promise<IdentityHarness> {
   harness = await newIdentityHarness({ clientMetadataFetch: testTransport });
+  await attachAccess(harness);
   return harness;
 }
 
@@ -72,116 +59,6 @@ async function activeAlice(h: IdentityHarness): Promise<void> {
   const { inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
   const response = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
   expect(response.status).toBe(200);
-}
-
-/** A request of the OAuth client itself. A client sends no `Origin` header and no cookie. */
-async function clientRequest(h: IdentityHarness, method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<Response> {
-  return h.identity.httpHandler(
-    new Request(`${PUBLIC_URL}${path}`, {
-      method,
-      ...(form !== undefined
-        ? { headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() }
-        : {}),
-    }),
-  );
-}
-
-function pkce(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString('base64url');
-  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
-}
-
-function authorizePath(params: Record<string, string | undefined>): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, value);
-  return `/auth/oauth2/authorize?${query.toString()}`;
-}
-
-function locationOf(response: Response): URL {
-  const location = response.headers.get('location');
-  expect(location, `status ${response.status}`).not.toBeNull();
-  return new URL(location ?? '', PUBLIC_URL);
-}
-
-/** The payload of a JWT, without a check of its signature. */
-function claimsOf(jwt: string): Record<string, unknown> {
-  return JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8')) as Record<string, unknown>;
-}
-
-interface Flow {
-  verifier: string;
-  code: string;
-  tokens: { access_token: string; refresh_token: string; token_type: string; expires_in: number; scope: string };
-  responses: Response[];
-}
-
-/**
- * The authorization code flow with PKCE through HTTP: the authorization request, the
- * sign-in with `oauth_query`, the consent and the token request. Alice exists.
- */
-async function flow(h: IdentityHarness, resource: string): Promise<Flow> {
-  const responses: Response[] = [];
-  const { verifier, challenge } = pkce();
-  const authorized = await clientRequest(
-    h,
-    'GET',
-    authorizePath({
-      response_type: 'code',
-      client_id: CLIENT_ID,
-      redirect_uri: REDIRECT_URI,
-      scope: 'zelkova offline_access',
-      state: 'state-1',
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-      resource,
-    }),
-  );
-  responses.push(authorized);
-  // A person with no session goes to the sign-in page with the signed query.
-  const signInPage = locationOf(authorized);
-  expect(signInPage.pathname).toBe('/sign-in');
-  expect(signInPage.searchParams.get('sig')).toBeTruthy();
-
-  const signedIn = await send(h.identity, 'POST', '/auth/sign-in/email', {
-    body: { email: 'alice@example.com', password: PASSWORD, oauth_query: signInPage.search.slice(1) },
-  });
-  responses.push(signedIn);
-  expect(signedIn.status).toBe(200);
-  const cookie = cookiesOf(signedIn);
-  const next = (await signedIn.clone().json()) as { redirect: boolean; url: string };
-  expect(next.redirect).toBe(true);
-  // A signed-in person goes to the consent page with the same kind of query.
-  const consentPage = new URL(next.url, PUBLIC_URL);
-  expect(consentPage.pathname).toBe('/consent');
-  expect(consentPage.searchParams.get('client_id')).toBe(CLIENT_ID);
-  expect(consentPage.searchParams.get('scope')).toBe('zelkova offline_access');
-  expect(consentPage.searchParams.getAll('resource')).toEqual([resource]);
-
-  const consented = await send(h.identity, 'POST', '/auth/oauth2/consent', {
-    cookie,
-    body: { accept: true, oauth_query: consentPage.search.slice(1) },
-  });
-  responses.push(consented);
-  expect(consented.status).toBe(200);
-  const back = new URL(((await consented.clone().json()) as { url: string }).url);
-  expect(`${back.origin}${back.pathname}`).toBe(REDIRECT_URI);
-  expect(back.searchParams.get('state')).toBe('state-1');
-  expect(back.searchParams.get('iss')).toBe(ISSUER);
-  const code = back.searchParams.get('code') ?? '';
-  expect(code).not.toBe('');
-
-  const token = await clientRequest(h, 'POST', '/auth/oauth2/token', {
-    grant_type: 'authorization_code',
-    code,
-    redirect_uri: REDIRECT_URI,
-    client_id: CLIENT_ID,
-    code_verifier: verifier,
-    resource,
-  });
-  responses.push(token);
-  expect(token.status).toBe(200);
-  const tokens = (await token.clone().json()) as Flow['tokens'];
-  return { verifier, code, tokens, responses };
 }
 
 describe('the OAuth authorization server', () => {
@@ -258,6 +135,7 @@ describe('the OAuth authorization server', () => {
       settings: { oauth: { accessTokenTtl: '10m', refreshTokenTtl: '2d' } },
     });
     const h = harness;
+    await attachAccess(h);
     await activeAlice(h);
     const { tokens } = await flow(h, MCP);
     expect(tokens.expires_in).toBe(600);
@@ -274,7 +152,7 @@ describe('the OAuth authorization server', () => {
 
     const first = await refresh(tokens.refresh_token);
     expect(first.status).toBe(200);
-    const rotated = (await first.json()) as Flow['tokens'];
+    const rotated = (await first.json()) as Tokens;
     expect(rotated.refresh_token).toBeTruthy();
     expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
     expect(claimsOf(rotated.access_token)['aud']).toBe(MCP);
@@ -304,7 +182,7 @@ describe('the OAuth authorization server', () => {
     const consentPage = new URL(((await signedIn.json()) as { url: string }).url, PUBLIC_URL);
     const consented = await send(h.identity, 'POST', '/auth/oauth2/consent', {
       cookie: cookiesOf(signedIn),
-      body: { accept: true, oauth_query: consentPage.search.slice(1) },
+      body: { accept: true, oauth_query: consentPage.search.slice(1), zelkova_permissions: [] },
     });
     const code = new URL(((await consented.json()) as { url: string }).url).searchParams.get('code') ?? '';
     const token = await clientRequest(h, 'POST', '/auth/oauth2/token', {
@@ -397,7 +275,7 @@ describe('the OAuth authorization server', () => {
       },
       settings: resolveIdentitySettings({ publicUrl: PUBLIC_URL }),
     };
-    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps), clientMetadataFetch: testTransport }));
+    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps), consent: noConsent, clientMetadataFetch: testTransport }));
     await raw.$context;
     const direct = await raw.handler(
       new Request(`${PUBLIC_URL}/auth/oauth2/create-client`, {
@@ -422,7 +300,7 @@ describe('the OAuth authorization server', () => {
       },
       settings: resolveIdentitySettings({ publicUrl: PUBLIC_URL }),
     };
-    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps) }));
+    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps), consent: noConsent }));
     await raw.$context;
     const served = new Set(['/oauth2/authorize', '/oauth2/consent', '/oauth2/token', '/oauth2/revoke', '/oauth2/public-client', '/jwks']);
     const paths = Object.values(raw.api as Record<string, { path?: string; options?: { metadata?: { SERVER_ONLY?: boolean } } }>)
@@ -447,7 +325,7 @@ describe('the OAuth authorization server', () => {
       },
       settings: resolveIdentitySettings({ publicUrl: PUBLIC_URL }),
     };
-    const tables = getAuthTables(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps) }));
+    const tables = getAuthTables(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps), consent: noConsent }));
     for (const [model, { table }] of Object.entries(OAUTH_TABLES)) {
       expect(tables[model]?.modelName, model).toBe(table);
     }
@@ -491,7 +369,7 @@ describe('the OAuth authorization server', () => {
       grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: CLIENT_ID, resource: MCP,
     });
     expect(refreshed.status).toBe(200);
-    const rotated = (await refreshed.clone().json()) as Flow['tokens'];
+    const rotated = (await refreshed.clone().json()) as Tokens;
     later.push(refreshed);
     // Better Auth keeps a row for each refresh token, with a hash in place of the token.
     const stored = await rows(h, 'select token from auth_oauth_refresh_tokens');
@@ -557,11 +435,14 @@ describe('the migration of the OAuth tables', () => {
     try {
       const milestone2: StoreContribution = {
         ...identityContribution,
-        migrations: identityContribution.migrations.filter((m) => m.id !== OAUTH_MIGRATION),
+        migrations: identityContribution.migrations.filter((m) => m.id < OAUTH_MIGRATION),
       };
       await run([loggerContribution, milestone2]);
       const db = new Kysely<Database>({ dialect: connection.createDialect() });
-      expect(await findPendingMigrations(db, [loggerContribution, identityContribution])).toEqual([OAUTH_MIGRATION]);
+      expect(await findPendingMigrations(db, [loggerContribution, identityContribution])).toEqual([
+        OAUTH_MIGRATION,
+        '202612030260_identity_client-grants',
+      ]);
       await db.destroy();
 
       await run([loggerContribution, identityContribution]);

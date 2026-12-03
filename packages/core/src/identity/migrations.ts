@@ -142,6 +142,32 @@ export const identityMigrations: Migration[] = [
       `create unique index "auth_oauth_client_resources_client_id_resource_id_uidx" on "auth_oauth_client_resources" ("client_id", "resource_id")`,
     ],
   },
+  {
+    // The client grants of milestone 3. Each account has one active grant for each
+    // client. The retention job deletes a revoked grant one year after `revoked_at`,
+    // so `purge_after` adds the year in UTC, as the invitation column does. The new
+    // table is empty, so a database of an earlier version migrates.
+    id: '202612030260_identity_client-grants',
+    sql: [
+      `create table client_grants (
+        id               text primary key,
+        account_id       text not null references accounts(id),
+        oauth_client_id  text not null,
+        client_name      text not null,
+        scope            text[],
+        created_at       timestamptz not null default now(),
+        last_used_at     timestamptz,
+        revoked_at       timestamptz,
+        revoked_by       text references accounts(id),
+        purge_after      timestamptz generated always as (
+          ((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC'
+        ) stored
+      )`,
+      `create unique index client_grants_active on client_grants (account_id, oauth_client_id) where revoked_at is null`,
+      `create index client_grants_by_account on client_grants (account_id, created_at)`,
+      `create index client_grants_by_purge on client_grants (purge_after) where purge_after is not null`,
+    ],
+  },
 ];
 
 /**
@@ -149,14 +175,17 @@ export const identityMigrations: Migration[] = [
  * days after it expires. A used invitation has no `purge_after`, so it stays. An
  * expired Better Auth session or verification goes at once.
  *
- * SPECS.md also names link challenges, revoked grants, revoked service credentials
- * and revoked adapter registrations. They have no tables yet, so they have no rule.
- * The job never deletes an account, because runs and logs refer to accounts.
+ * A revoked client grant goes one year after `revoked_at`.
+ *
+ * SPECS.md also names link challenges, revoked service credentials and revoked
+ * adapter registrations. They have no tables yet, so they have no rule. The job
+ * never deletes an account, because runs and logs refer to accounts.
  */
 export const identityRetention: RetentionTarget[] = [
   { table: 'invitations', column: 'purge_after' },
   { table: 'auth_sessions', column: 'purge_after' },
   { table: 'auth_verifications', column: 'purge_after' },
+  { table: 'client_grants', column: 'purge_after' },
 ];
 
 /**

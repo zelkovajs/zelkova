@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -89,6 +89,21 @@ export interface Account {
   systemRole: SystemRole;        // service accounts are always 'member'
   appRoles: readonly string[];   // as stored; may include roles a deploy removed
   createdAt: Timestamp;
+}
+
+/**
+ * The record that a person allowed one OAuth client to act for them. Identity owns it.
+ * `scope` is `'all'` when the grant follows each permission of the account, now and later.
+ */
+export interface ClientGrant {
+  id: GrantId; accountId: AccountId; clientId: string; clientName: string;
+  scope: readonly Permission[] | 'all';
+  createdAt: Timestamp; lastUsedAt: Timestamp | null; revokedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/me/grants`: the grants of the caller, the newest first, revoked grants included. */
+export interface ClientGrantList {
+  items: ClientGrant[];
 }
 
 /** The permissions of a caller and where they come from. Access management owns it. */

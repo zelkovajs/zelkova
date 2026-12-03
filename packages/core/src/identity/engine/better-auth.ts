@@ -10,6 +10,8 @@ import type { AccountId } from '../../contracts/index.js';
 
 import { normalizeEmail } from '../accounts.js';
 import type { IdentityDeps } from '../deps.js';
+import { CONSENT_PERMISSIONS_FIELD, dropConsent } from '../grants.js';
+import type { ConsentGrants } from '../grants.js';
 import { completeInvitation, findOpenInvitation } from '../invitations.js';
 import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
@@ -57,6 +59,8 @@ export interface BetterAuthEngineOptions {
   /** The value of the stored secret `identity.auth-secret`. */
   secret: string;
   signInLimit: SignInLimit;
+  /** The consent decision: the check of the ticked permissions, and the write of the grant. */
+  consent: ConsentGrants;
   /** The fetch transport of the Client ID Metadata Documents. The default accepts only a public HTTPS client ID. */
   clientMetadataFetch?: ClientMetadataFetch | undefined;
 }
@@ -246,13 +250,14 @@ export function suspendedError(): ZelkovaError {
 }
 
 /**
- * The plugin of identity: the invitation endpoints and the limit of failed sign-ins.
+ * The plugin of identity: the invitation endpoints, the limit of failed sign-ins and
+ * the client grant of each consent.
  *
  * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
  * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a session.
  */
 function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
-  const { deps, signInLimit } = options;
+  const { deps, signInLimit, consent } = options;
   const { settings } = deps;
 
   const tokenOf = (params: unknown): string => {
@@ -342,6 +347,23 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
             }
           }),
         },
+        {
+          // An accepted consent must carry the ticked permissions, and each one must be a
+          // permission that the account can give. Better Auth then stores no consent for
+          // a wrong list. Without a session, the endpoint of Better Auth refuses the request.
+          matcher: (ctx) => ctx.path === '/oauth2/consent',
+          handler: createAuthMiddleware(async (ctx) => {
+            const body = ctx.body as Record<string, unknown> | undefined;
+            if (body?.accept !== true) return;
+            const found = await clockSession(ctx, deps);
+            if (found === null) return;
+            try {
+              await consent.check(found.user.id as AccountId, body[CONSENT_PERMISSIONS_FIELD]);
+            } catch (error) {
+              throw toApiError(error);
+            }
+          }),
+        },
       ],
       after: [
         {
@@ -351,6 +373,29 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
             if (!isAPIError(returned) || returned.statusCode !== 401) return;
             const email = emailOf(ctx.body);
             if (email !== null) await signInLimit.recordFailure(email);
+          }),
+        },
+        {
+          // A consent with `accept: true` that gave a code writes the grant in the same
+          // request. If the write fails, the hook removes the consent of Better Auth. The
+          // client then has a code but no grant, and the next authorization shows the
+          // consent page again.
+          matcher: (ctx) => ctx.path === '/oauth2/consent',
+          handler: createAuthMiddleware(async (ctx) => {
+            const body = ctx.body as Record<string, unknown> | undefined;
+            if (body?.accept !== true) return;
+            const returned: unknown = ctx.context.returned;
+            const url = isRecord(returned) && typeof returned.url === 'string' ? returned.url : null;
+            if (url === null || !hasCode(url)) return;
+            const accountId = ctx.context.session?.user.id as AccountId | undefined;
+            const clientId = new URLSearchParams(typeof body.oauth_query === 'string' ? body.oauth_query : '').get('client_id');
+            if (accountId === undefined || clientId === null) return;
+            try {
+              await consent.record(accountId, clientId, body[CONSENT_PERMISSIONS_FIELD]);
+            } catch (error) {
+              await dropConsent(deps, accountId, clientId);
+              throw toApiError(error);
+            }
           }),
         },
       ],
@@ -409,6 +454,15 @@ async function clockSession(ctx: HookContext, deps: IdentityDeps): Promise<{ ses
   const session = { ...found.session, ...updated };
   await setSessionCookie(ctx, { session, user: found.user }, false, { maxAge: Math.floor(sessionLifetimeMs / 1_000) });
   return { session, user: found.user };
+}
+
+/** Tells if a redirect URL carries an authorization code. */
+function hasCode(url: string): boolean {
+  try {
+    return new URL(url, 'http://localhost').searchParams.has('code');
+  } catch {
+    return false;
+  }
 }
 
 function emailOf(body: unknown): string | null {

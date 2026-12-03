@@ -15,6 +15,7 @@ import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
+import type { ConsentGrants } from '../../../src/identity/grants.js';
 import type { ClientMetadataFetch, IdentityModule, IdentitySettingsInput } from '../../../src/identity/index.js';
 
 export const PUBLIC_URL = 'https://zelkova.test';
@@ -128,3 +129,9 @@ export function stepClock(start = new Date()): StepClock {
     },
   };
 }
+
+/** A consent decision for a raw Better Auth in a test that never consents. */
+export const noConsent: ConsentGrants = {
+  check: () => Promise.reject(new Error('This test does not consent.')),
+  record: () => Promise.reject(new Error('This test does not consent.')),
+};

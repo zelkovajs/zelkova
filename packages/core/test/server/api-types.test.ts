@@ -6,6 +6,8 @@ import { systemClock } from '../../src/contracts/index.js';
 import type {
   Account,
   AdminAccountPage,
+  ClientGrant,
+  ClientGrantList,
   ConsoleLink,
   Explanation,
   InvitedAccount,
@@ -23,7 +25,7 @@ import type {
   StepView,
 } from '../../src/contracts/index.js';
 import type { Explanation as AccessExplanation } from '../../src/access/index.js';
-import type { Account as IdentityAccount, IdentityAdmin } from '../../src/identity/index.js';
+import type { Account as IdentityAccount, ClientGrant as IdentityClientGrant, IdentityAdmin } from '../../src/identity/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
@@ -45,6 +47,8 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /runs/:id/answer': true,
   'POST /runs/:id/cancel': true,
   'GET /me': true,
+  'GET /me/grants': true,
+  'DELETE /me/grants/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
   'PUT /admin/secrets/:name': true,
@@ -72,6 +76,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /runs/:id/answer']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['POST /runs/:id/cancel']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();
+    expectTypeOf<ApiResponses['GET /me/grants']>().toEqualTypeOf<ClientGrantList>();
     expectTypeOf<ApiResponses['GET /admin/logs']>().toEqualTypeOf<LogPage>();
     expectTypeOf<ApiResponses['GET /admin/accounts']>().toEqualTypeOf<AdminAccountPage>();
     expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
@@ -92,6 +97,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<Runs['steps']>>>().toEqualTypeOf<StepView[]>();
     expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
+    expectTypeOf<IdentityClientGrant>().toEqualTypeOf<ClientGrant>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();

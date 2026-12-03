@@ -85,7 +85,8 @@ export interface TestTokens {
 /**
  * The authorization code flow with PKCE through HTTP, as an MCP client does it: the
  * authorization request, the sign-in with `oauth_query`, the consent and the token
- * request. The account accepts the consent.
+ * request. The account accepts the consent with each permission ticked, so the
+ * grant has the scope `all`.
  * @throws {Error} if a step does not give the expected response. The message names the step and its status.
  */
 export async function requestAccessToken(publicUrl: string, options: AccessTokenOptions): Promise<TestTokens> {
@@ -126,7 +127,18 @@ export async function requestAccessToken(publicUrl: string, options: AccessToken
   const consentPage = new URL(((await signedIn.json()) as { url: string }).url, publicUrl);
   if (consentPage.pathname !== '/consent') throw new Error(`The OAuth step sign-in went to ${consentPage.pathname}, not to /consent.`);
 
-  const consented = await browserPost(publicUrl, '/auth/oauth2/consent', { accept: true, oauth_query: consentPage.search.slice(1) }, cookie);
+  // The consent page ticks each permission that the account can give to a client: its
+  // permissions in a session, without `zelkova:`. The grant then has the scope `all`.
+  const me = await fetch(`${publicUrl}/v1/me`, { headers: { origin: publicUrl, cookie } });
+  if (me.status !== 200) throw await stepError('consent', me);
+  const held = ((await me.json()) as { access: { permissions: string[] } }).access.permissions;
+  const ticked = held.filter((p) => !p.startsWith('zelkova:'));
+  const consented = await browserPost(
+    publicUrl,
+    '/auth/oauth2/consent',
+    { accept: true, oauth_query: consentPage.search.slice(1), zelkova_permissions: ticked },
+    cookie,
+  );
   if (consented.status !== 200) throw await stepError('consent', consented);
   const back = new URL(((await consented.json()) as { url: string }).url);
   const code = back.searchParams.get('code');

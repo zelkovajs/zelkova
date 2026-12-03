@@ -7,6 +7,7 @@ import { createAccountReader, createOwner, createRoleReader } from './accounts.j
 import { createIdentityAdmin } from './admin.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
+import { createGrants } from './grants.js';
 import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
@@ -45,20 +46,23 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     settings: resolveIdentitySettings(options.settings),
   };
   const secret = await options.store.secrets.use(AUTH_SECRET);
+  let access: AdminAccess | null = null;
+  const accessOf = (): AdminAccess => {
+    if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');
+    return access;
+  };
+  const { grants, consent } = createGrants({ deps, access: accessOf });
   const engine = await createBetterAuthEngine({
     deps,
     secret,
     signInLimit: createSignInLimit(deps),
+    consent,
     clientMetadataFetch: options.clientMetadataFetch,
   });
-  let access: AdminAccess | null = null;
   const suspendedListeners: ((accountId: AccountId) => void)[] = [];
   const admin = createIdentityAdmin({
     deps,
-    access() {
-      if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');
-      return access;
-    },
+    access: accessOf,
     suspended(accountId) {
       for (const listener of suspendedListeners) {
         // The suspension has committed. A listener that throws cannot change it.
@@ -95,6 +99,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
+    grants,
     admin,
     on(_event, listener) {
       suspendedListeners.push(listener);

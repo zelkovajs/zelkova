@@ -10,6 +10,7 @@ export {
   ROLES_PERMISSION,
   SUSPEND_REASON_MAX,
 } from './admin.js';
+export { CONSENT_PERMISSIONS_FIELD, CONSENT_PERMISSIONS_MAX } from './grants.js';
 export { INVITE_PATH } from './invitations.js';
 export {
   AUTH_SECRET,
