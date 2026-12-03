@@ -2,6 +2,7 @@
 title: LLM provider
 sources:
   - packages/core/src/llm/
+  - packages/core/src/application.ts  # gives the tools module to the provider
   - SPECS.md  # section "LLM provider"
 ---
 
@@ -15,7 +16,10 @@ flowchart LR
         turn["Turn: a saved sub-step"]
         retry["Call timeout and retries in place"]
         out["Structured output, with one corrective turn"]
+        loop["Tool loop: check, approval, run"]
     end
+    tools["Tools: the model tool set"]
+    wait["Approval wait of a person"]
     runs["Workflow runs: sub-steps"]
     adapter["Model adapter"]
     secrets["Secret store: model keys"]
@@ -28,6 +32,9 @@ flowchart LR
     turn -->|"saved by"| runs
     turn --> retry --> adapter
     turn --> out
+    turn -->|"tool calls"| loop
+    loop -->|"check and run"| tools
+    loop -->|"action tool"| wait
     retry --> logger
     secrets -->|"at startup and at each key change"| adapter
     checks -->|"check 3"| settings
@@ -43,7 +50,7 @@ The LLM provider is the only path from a workflow to a model. A workflow asks it
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-The code that exists now is the part that milestone 1 needs. A workflow sends instructions and an input, and it gets text, or output that a schema validates. Before each turn, the provider also checks that an administrator allowed the model and that the caller holds the model permission. The provider does not offer tools to a model yet. Restricted contexts, budgets and usage records come in later milestones.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The provider then runs a tool loop, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Restricted contexts, budgets and usage records come in later milestones.
 
 ## Related Work
 
@@ -55,6 +62,7 @@ The code that exists now is the part that milestone 1 needs. A workflow sends in
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
 - [Testing module](../testing-module/README.md) — the testing module allows each new model automatically.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the model tool set. It checks and runs each tool call of the model.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
@@ -91,10 +99,10 @@ If the fresh adapter does not open, the model keeps its current adapter, and the
 A workflow calls the provider directly from the workflow code, with a name for the call. The provider reserves the name through the run hooks. A step and a model call share the names of the run. So the provider refuses a name that an earlier step or model call of the run used. The provider then does these steps:
 
 1. It checks that the call is not inside a step, that no earlier step or model call of the run used the name, and that the model is in the list.
-2. It refuses a request that offers tools, until a later milestone adds tools.
-3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied".
+2. If the request offers tools, it gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
+3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
 4. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
-5. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
+5. If the reply asks for tools, the provider runs the tool loop below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
 ```mermaid
@@ -119,6 +127,33 @@ sequenceDiagram
 
 The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
 
+### The tool loop
+
+The tool loop handles each tool call of a turn, one at a time, in the order of the model. Each call has three parts. The first part and the last part are saved sub-steps, and the approval wait is between them. A wait cannot open inside a step, so the parts are separate.
+
+```mermaid
+flowchart TD
+    reply["Turn k: reply with tool calls"] --> check["Sub-step &lt;call&gt;/tool-k-i/check"]
+    check -->|"problem"| err["Error result to the model"]
+    check -->|"read tool or autoApprove"| run["Sub-step &lt;call&gt;/tool-k-i"]
+    check -->|"other action tool"| wait["Wait &lt;call&gt;/tool-k-i/approval"]
+    wait -->|"declined"| refused["approval_refused, with the note"]
+    wait -->|"approved, with the approver"| run
+    run --> result["Result to the model as JSON"]
+    err --> next["Turn k+1"]
+    refused --> next
+    result --> next
+```
+
+- The check validates the input and the permissions. A problem goes back to the model as a result, so the model can correct the call. A tool that the call did not offer gets "invalid_input".
+- The approval wait is for a person only. By default the starter answers. The request can name a different permission. The run hooks return the account that answered, and the provider gives it to the run part. The tool call entry then holds the approver.
+- If the person declines, the tool does not run. The model gets "approval_refused", with the note as the message.
+- All results of one turn go back to the model in one tool message.
+
+The loop ends when a reply has no tool calls. It also ends after the maximum number of turns, with the stop reason "max_turns". The tool calls of that last turn do not run, because no turn reads their results.
+
+A restart or an answer replays the run from the start. Each saved turn, check and tool run returns its saved value, so the model and the tool do not run again for a finished part. A saved turn keeps its vendor parts, so the replay sends the same messages to the model.
+
 ### Timeouts and retries in place
 
 Each adapter call has a timeout. If the adapter replies with "rate limited", "source unavailable" or "timeout", the provider tries the call again inside the same turn. It waits the time that the adapter asks for, at most 60 seconds. If the adapter asks for no time, the wait starts at 1 second and doubles. After the last attempt, the error goes to the step, and the step applies the retry rules of the run.
@@ -139,4 +174,4 @@ Each adapter call that returns a reply also adds its tokens and its cost to the 
 
 ## Conclusion
 
-The LLM provider gives a workflow one safe path to a model. Each turn is a saved sub-step, so a restart replays the turn and does not call the model again. Read the paper on workflow runs to learn how sub-steps save and replay their values.
+The LLM provider gives a workflow one safe path to a model. Each turn and each part of a tool call is a saved sub-step, so a restart replays it and does not call the model or the tool again. A person approves each call of an action tool, unless the workflow lists the tool in `autoApprove`. Read the paper on workflow runs to learn how sub-steps and waits save and replay their values.

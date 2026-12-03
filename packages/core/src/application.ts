@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
-import { parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
+import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
@@ -22,7 +22,7 @@ import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
-import type { ToolRegistry } from './tools/index.js';
+import type { ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
 import { moduleContributions, storeAccess } from './bootstrap.js';
@@ -539,11 +539,20 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         started.access = accessModule;
         identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
+        // The tools module starts in step 7, after the provider. A model call runs only
+        // after startup, so the provider reads the module at the call.
+        const late: { tools?: ToolsModule } = {};
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({
             models: registries.models,
             settings: values.llm,
             hooks: runHooks,
+            tools: {
+              forModel(names, toolOptions) {
+                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
+                return late.tools.forModel(names, toolOptions);
+              },
+            },
             secrets: store.secrets,
             secretChanges: store,
             store,
@@ -579,6 +588,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           settings: values.tools,
           ...clockOption,
         });
+        late.tools = tools;
         const deps: ExecutorDeps = {
           instanceId: parts.instanceId,
           databaseUrl: access.databaseUrl,

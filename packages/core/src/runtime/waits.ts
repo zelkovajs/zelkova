@@ -2,7 +2,7 @@ import type { Selectable } from 'kysely';
 import { z } from 'zod';
 
 import { ZelkovaError } from '../contracts/index.js';
-import type { Clock, RunId, WaitId } from '../contracts/index.js';
+import type { AccountId, Clock, RunId, WaitId } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { EncContext, SystemStore } from '../store/index.js';
@@ -71,8 +71,8 @@ export interface WaitStore {
    * not lost, and a replay changes nothing.
    */
   close(close: { runId: RunId; waitId: WaitId; name: string; retentionMs: number }): Promise<WaitEnd>;
-  /** The decrypted answer of an answered wait. */
-  answer(waitId: WaitId): Promise<unknown>;
+  /** The decrypted answer of an answered wait, and the account that answered it. A default answer has no account. */
+  answer(waitId: WaitId): Promise<{ value: unknown; answeredBy: AccountId | null }>;
   /** The open wait of the run, or `undefined` if the run has none. */
   openOf(runId: RunId): Promise<WaitRow | undefined>;
 }
@@ -205,11 +205,12 @@ export function createWaitStore(options: WaitStoreOptions): WaitStore {
     },
 
     async answer(waitId) {
-      const row = await db.selectFrom('run_waits').select('answer_enc').where('id', '=', waitId).executeTakeFirst();
+      const row = await db.selectFrom('run_waits').select(['answer_enc', 'answered_by']).where('id', '=', waitId).executeTakeFirst();
       if (row?.answer_enc === null || row === undefined) {
         throw new ZelkovaError('internal', 'The wait has no answer.', { waitId });
       }
-      return crypto.decrypt(row.answer_enc, waitEncContext('answer_enc', waitId));
+      const value = await crypto.decrypt(row.answer_enc, waitEncContext('answer_enc', waitId));
+      return { value, answeredBy: row.answered_by as AccountId | null };
     },
 
     openOf(runId) {

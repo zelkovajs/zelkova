@@ -1,10 +1,11 @@
 import { z } from 'zod';
 
 import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { RunHooks } from '../runtime/index.js';
+import type { ModelToolResult, ModelToolSet, ToolsModule } from '../tools/index.js';
 import { openCredentialSwap } from '../store/index.js';
 import type {
   CredentialFailureStage,
@@ -120,8 +121,16 @@ export interface LlmOptions {
   models: Readonly<Record<string, ConfiguredModel>>;
   /** The `llm` section of the configuration. */
   settings?: LlmSettingsInput;
-  /** The run hooks of the runtime. The turns of a model call are sub-steps of the run. */
+  /**
+   * The run hooks of the runtime. The turns and the tool calls of a model call are
+   * sub-steps of the run, and an approval of an action tool is a wait of the run.
+   */
   hooks: RunHooks;
+  /**
+   * The tools module, for the tools that a model call offers. Without it, a model call
+   * that offers tools fails with `internal`.
+   */
+  tools?: Pick<ToolsModule, 'forModel'>;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
   /** The system store, for the `model_settings` table. */
@@ -272,10 +281,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (model === undefined) {
       throw new ZelkovaError('invalid_input', `The model "${modelName}" is not registered.`, { model: modelName });
     }
-    // Check 7. Milestone 1 offers no tools to a model.
-    if (request.tools !== undefined) {
-      throw new ZelkovaError('invalid_input', 'A model call cannot offer tools before milestone 3 of Zelkova.', { model: modelName });
-    }
+    // The tools module checks each name. A model call with an empty list offers no tools.
+    const toolSet = offeredTools(request, modelName);
     if (typeof request.instructions !== 'string') {
       throw new ZelkovaError('invalid_input', 'A model call needs instructions as a string.', { model: modelName });
     }
@@ -305,9 +312,14 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       const step = `${name}/turn-${k}`;
       // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
       await checkTurn(modelName, hooks.current().caller);
+      // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
+      if (toolSet !== undefined && model.swap.current()?.capabilities.tools === false) {
+        throw new ZelkovaError('invalid_input', `The model "${modelName}" does not support tools.`, { model: modelName, reason: 'tools_not_supported' });
+      }
       const modelRequest: ModelRequest = {
         system,
         messages: structuredClone(messages),
+        ...(toolSet !== undefined ? { tools: toolSet.definitions.map((definition) => ({ ...definition })) } : {}),
         ...(nativeSchema ? { responseSchema: jsonSchema! } : {}),
         maxOutputTokens,
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
@@ -319,17 +331,13 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       const toolCalls = response.content.filter((part) => part.type === 'tool_call');
       const text = textOf(response.content);
       if (toolCalls.length > 0) {
-        // The model asks for a tool that nobody offered. It gets invalid_input as the result.
-        messages.push({
-          role: 'tool',
-          content: toolCalls.map((call) => ({
-            type: 'tool_result',
-            callId: call.id,
-            content: JSON.stringify({ error: { code: 'invalid_input', message: `The tool "${call.name}" is not offered.` } }),
-            isError: true,
-          })),
-        });
+        // No turn reads the results of the last turn, so its tool calls do not run.
         if (k >= maxTurns) return finish(text, 'max_turns', k);
+        const results: ContentPart[] = [];
+        for (const [index, toolCall] of toolCalls.entries()) {
+          results.push(await callTool(`${name}/tool-${k}-${index + 1}`, toolCall, toolSet));
+        }
+        messages.push({ role: 'tool', content: results });
         continue;
       }
 
@@ -359,6 +367,48 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       return { text, model: modelName, turns, stopReason, usage: { ...usage } } as GenerateResult<undefined>;
     }
   });
+
+  /** The tool set of a model call, or `undefined` if the call offers no tools. */
+  function offeredTools(request: GenerateRequest<z.ZodTypeAny | undefined>, modelName: string): ModelToolSet | undefined {
+    if (request.tools === undefined) return undefined;
+    if (!Array.isArray(request.tools) || !request.tools.every((tool) => typeof tool === 'string')) {
+      throw new ZelkovaError('invalid_input', 'The field tools of a model call must be a list of tool names.', { model: modelName, field: 'tools' });
+    }
+    if (request.tools.length === 0) return undefined;
+    if (options.tools === undefined) throw new ZelkovaError('internal', 'The LLM provider has no tools module.', { model: modelName });
+    return options.tools.forModel(request.tools, request.approval !== undefined ? { approval: request.approval } : {});
+  }
+
+  /**
+   * One tool call of the model: the check in the sub-step `<step>/check`, the approval
+   * wait `<step>/approval` when the check asks for one, and the run in the sub-step
+   * `<step>`. Each part saves its result, so a replay does not do the part again.
+   * Returns the result of the call for the model.
+   */
+  async function callTool(
+    step: string,
+    toolCall: Extract<ContentPart, { type: 'tool_call' }>,
+    toolSet: ModelToolSet | undefined,
+  ): Promise<ContentPart> {
+    const result = (outcome: ModelToolResult): ContentPart => ({ type: 'tool_result', callId: toolCall.id, ...toolResult(outcome) });
+    // The model asks for a tool, but the call offers none.
+    if (toolSet === undefined) {
+      return result({ ok: false, error: { code: 'invalid_input', message: `The tool "${toolCall.name}" is not offered.` } });
+    }
+    const checked = await hooks.subStep(`${step}/check`, () => toolSet.check(toolCall.name, toolCall.input));
+    if (!checked.ok) return result(checked);
+    let approver: AccountId | undefined;
+    if (checked.approval !== null) {
+      // The wait is outside each step, so the run can stop until a person answers.
+      const answer = await hooks.approval(`${step}/approval`, checked.approval.question, checked.approval.rule);
+      if (!answer.approve) {
+        const message = answer.note ?? `A person declined the call of the tool "${toolCall.name}".`;
+        return result({ ok: false, error: { code: 'approval_refused', message } });
+      }
+      approver = answer.approver;
+    }
+    return result(await hooks.subStep(step, () => toolSet.run(toolCall.name, toolCall.input, approver !== undefined ? { approver } : {})));
+  }
 
   /**
    * Check 3: an administrator allowed the model. Check 4: the caller holds `model:<name>`.
@@ -560,6 +610,12 @@ function inputText(input: unknown): string {
   const text = JSON.stringify(input);
   if (text === undefined) throw new ZelkovaError('invalid_input', 'The input of a model call is not JSON.');
   return text;
+}
+
+/** A value goes to the model as JSON. An error goes as `{ "error": { "code", "message" } }` with `isError: true`. */
+function toolResult(outcome: ModelToolResult): { content: string; isError: boolean } {
+  if (outcome.ok) return { content: JSON.stringify(outcome.value) ?? 'null', isError: false };
+  return { content: JSON.stringify({ error: { code: outcome.error.code, message: outcome.error.message } }), isError: true };
 }
 
 function textOf(content: readonly ContentPart[]): string {

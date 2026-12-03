@@ -10,17 +10,26 @@ export interface ToolCaller {
   call(name: string, input: unknown): Promise<unknown>;
 }
 
+/** What `RunHooks.approval` returns. */
+export interface ApprovalAnswer {
+  approve: boolean;
+  note?: string;
+  /** The account that answered the wait. */
+  approver: AccountId;
+}
+
 /**
  * What the tools module and the LLM provider need from the runtime. Copied from
  * SPECS.md, section "Tools, data contexts, and adapters", part "2. Public interface".
  * Only those two modules may use it. The executor (issue #15) implements it.
  * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`. The
- * spec gives it no parameter, so the parameter is an addition.
+ * spec gives it no parameter, so the parameter is an addition. `approval` takes the
+ * name of the wait, and returns the account that answered it. These are additions too.
  */
 export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
   markUnsafe(tool: string): Promise<void>;                                 // records the call in run_unsafe_calls and commits, before the tool runs
-  approval(question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string }>;
+  approval(name: string, question: string, answerable: AnswerRule): Promise<ApprovalAnswer>; // opens the wait `name` with humanOnly
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
