@@ -172,6 +172,10 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   tools: z.strictObject({
     maxResultBytes: optional(count, 'The most bytes of the JSON text of a tool result.'),
+    approvalInputPreview: optional(
+      count,
+      'The most characters of the input that the approval question of a tool call by a model shows.',
+    ),
   }),
   data: z.strictObject({
     maxFileBytes: optional(count, 'The largest file body that a file context puts, in bytes.'),
@@ -312,6 +316,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.retry.attempts', 'number'],
   ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
+  ['tools.approvalInputPreview', 'number'],
   ['data.maxFileBytes', 'number'],
   ['data.list.defaultLimit', 'number'],
   ['data.list.maxLimit', 'number'],
