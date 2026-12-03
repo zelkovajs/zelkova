@@ -17,13 +17,15 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
 after Runs with the setting `console.links`. The next section states how.
 
-The header shows People and Logs after those links. It shows People only to a person
+The header shows People and Logs after those links. The link **My account** is next to
+**Sign out**, for each person. It shows People only to a person
 with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
@@ -71,6 +73,49 @@ URL with the client that you added. If you do not know the client, click **Deny*
 
 The connection request expires after 10 minutes. If it expires, the page tells you to
 start the connection in the client again.
+
+## My account
+
+The page **My account** shows your account and the MCP clients that have access to
+it. Each person sees the page. Click **My account** in the header to open it.
+
+The page has three sections:
+
+| Section | What it shows |
+| --- | --- |
+| Profile | Your name, your email, your system role and your application roles |
+| Permissions | Your permissions, grouped by namespace |
+| Connected clients | Each client that has an active grant for your account |
+
+A row of **Connected clients** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Client | The name of the client, and its metadata URL |
+| Permissions | **All your permissions**, or the list that you ticked on the page **Connect a client** |
+| Connected | The time of your consent |
+| Last used | The last time that the client called the instance, or **Never** |
+
+The list shows only your own grants. It does not show a revoked grant. The name and
+the metadata URL come from the client, so the page shows them as text. The page
+loads no logo of the client and shows no link of the client.
+
+### Revoke the access of a client
+
+If you do not use a client, revoke its access.
+
+1. Click **Revoke** in the row of the client. A dialog names the client and its
+   metadata URL.
+2. Click **Revoke the access**.
+
+To close the dialog and change nothing, click **Keep the access**. After the revoke,
+the next call of the client gets `401`, also with an access token that has not
+expired. To connect the client again, start the connection in the client.
+
+The page reads `GET /v1/me` and `GET /v1/me/grants`, and it sends
+`DELETE /v1/me/grants/<id>`.
+[Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
+the routes. The page has no password change yet.
 
 ## Links in the header
 

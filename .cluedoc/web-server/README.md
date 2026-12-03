@@ -52,7 +52,7 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request, and it publishes the OpenAPI description of the API. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
 
 Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
@@ -129,6 +129,7 @@ sequenceDiagram
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
+| GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
 
@@ -157,6 +158,29 @@ flowchart LR
 - Only the response of an invitation holds the invitation URL. The list never holds it, and the access log never holds a body.
 - A role that a deploy removed from the roles file stays on the account. The server compares each role of the account with the roles file, and lists each missing name in `unknownRoles`. An administrator can then remove it.
 - The roles endpoint has no module method with a permission check. So the server checks `zelkova:roles` itself. It then reads the holders of each role through `admin.listAccounts`, which checks `zelkova:accounts`.
+
+### The OpenAPI description
+
+`GET /v1/openapi.json` gives each caller its own OpenAPI 3.1 document. The routes and the description use the same Zod schemas from `routes.ts`, so the document cannot drift from the code.
+
+```mermaid
+flowchart LR
+    caller["Caller"] --> explain["access.explain: the permissions"]
+    caller --> startable["router.startable: the workflows"]
+    explain --> routes["routesFor: drop session-only routes without a session, and routes without their zelkova: permission"]
+    routes --> cache{"In the cache?"}
+    startable --> cache
+    cache -->|no| build["buildOpenApiDocument"]
+    cache -->|yes| doc["The document"]
+    build --> doc
+```
+
+- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag and the permissions of each route. The typecheck fails when a route of the API has no entry.
+- Each workflow that the caller may start gets its own path `POST /v1/workflows/<name>/runs`. Its request body holds the input schema of the workflow, and its parameters hold the `Idempotency-Key` header. The document has no start path for any other workflow.
+- A session-only route has the security scheme `session` alone and the extension `x-zelkova-session-only`. A caller without a session does not see it.
+- The document names two security schemes: the session cookie, and the OAuth bearer token for the resource `api`.
+- Each `4XX` and `5XX` response refers to the error body of the core contracts. The response bodies follow the types of the core contracts.
+- The cache key is the list of routes and the name and version of each startable workflow. The cache holds at most 64 documents.
 
 ### Errors
 

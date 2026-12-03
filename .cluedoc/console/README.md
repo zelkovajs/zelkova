@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, Home, Inbox, Workflows, Runs, Run detail, People, Logs"]
+        pages["Pages: sign-in, invitation, consent, Home, Inbox, Workflows, Runs, Run detail, My account, People, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the consent page for an MCP client, the inbox and the answer form, the cancel action and the steps of a run, the People page, the Logs page and the logs of a run. The account page and the other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the consent page for an MCP client, the inbox and the answer form, the cancel action and the steps of a run, the My account page with the client grants, the People page, the Logs page and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -70,10 +70,11 @@ This paper describes the pages of the first milestone, the consent page for an M
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/account` | My account: the profile, the permissions by namespace, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
-Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account next to Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
 ### The Logs page
 
@@ -175,6 +176,23 @@ sequenceDiagram
 - The console refuses a next URL with the scheme `javascript:`, `data:`, `vbscript:`, `blob:` or `file:`.
 - A changed or expired query fails with `invalid_signature`, and the page tells the person to start the connection again. The API client reads the OAuth error body `{ error, error_description }` as the code and the message.
 - The `return` rule of sign-in does not change. A `return` value under a server path, such as `/auth`, `/mcp` or `/.well-known`, gives Home.
+
+### The My account page
+
+```
+ /account
+   Profile            <-- GET /v1/me: account, system role, application roles
+   Permissions        <-- GET /v1/me: access.permissions, grouped by namespace
+   Connected clients  <-- GET /v1/me/grants, only the grants with revokedAt null
+     Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
+```
+
+- The link My account is in the header next to Sign out, not in the main navigation. Each person has the page.
+- `permissionGroups` in `oauth.ts` groups the permissions by namespace. The consent checklist uses the same function, without `zelkova:`. My account shows each namespace, `zelkova:` too.
+- The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
+- Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
+- The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
+- The page has no password change. No milestone builds it yet.
 
 ### Start a run
 
@@ -398,7 +416,7 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The My account tests get a token with `requestAccessToken` of the testing module, revoke the grant after the confirmation, and check that the token then gets `401`. They also check that Bob does not see a grant of Alice, and that a hostile client name stays text in the list and in the dialog. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
 
 ## Conclusion
 

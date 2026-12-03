@@ -1,0 +1,394 @@
+import { z } from 'zod';
+
+import { ERROR_CODES } from '../contracts/index.js';
+import type { Permission, StartableWorkflow } from '../contracts/index.js';
+import { LOG_KINDS } from '../logger/index.js';
+import { RUN_STATUSES } from '../runtime/index.js';
+
+import type { ApiResponses } from './api.js';
+import { ROUTE_DOCS } from './routes.js';
+import type { RouteDoc } from './routes.js';
+
+// The OpenAPI description of SPECS.md, section "Entry points", part "4. Behavior" (OpenAPI).
+
+/** An OpenAPI 3.1 document, as JSON. */
+export type OpenApiDocument = { openapi: '3.1.1' } & Record<string, unknown>;
+
+/** The name of the session cookie. Identity sets it with Better Auth and secure cookies. */
+export const SESSION_COOKIE_NAME = '__Secure-better-auth.session_token';
+
+/** The extension that marks an operation that refuses a caller without a session. */
+export const SESSION_ONLY_EXTENSION = 'x-zelkova-session-only';
+
+/** The most documents that one server keeps in its cache. */
+const CACHE_SIZE = 64;
+
+type ApiRoute = keyof ApiResponses;
+type Json = Record<string, unknown>;
+
+const timestamp: Json = { type: 'string', description: 'An ISO 8601 time in UTC.' };
+const nullableTimestamp: Json = { type: ['string', 'null'], description: 'An ISO 8601 time in UTC.' };
+const page = (item: string): Json => ({
+  type: 'object',
+  required: ['items'],
+  properties: { items: { type: 'array', items: { $ref: `#/components/schemas/${item}` } }, next: { type: 'string' } },
+});
+const list = (item: string | Json): Json => ({
+  type: 'object',
+  required: ['items'],
+  properties: { items: { type: 'array', items: typeof item === 'string' ? { $ref: `#/components/schemas/${item}` } : item } },
+});
+
+/** The response schemas. They follow the types of `@zelkovajs/core/contracts`. */
+const SCHEMAS: Json = {
+  Error: {
+    type: 'object',
+    description: 'The error body of the core contracts.',
+    required: ['error'],
+    properties: {
+      error: {
+        type: 'object',
+        required: ['code', 'requestId'],
+        properties: {
+          code: { type: 'string', enum: [...ERROR_CODES] },
+          message: { type: 'string' },
+          details: { type: 'object' },
+          requestId: { type: 'string' },
+          runId: { type: 'string' },
+        },
+      },
+    },
+  },
+  StartableWorkflow: {
+    type: 'object',
+    required: ['name', 'description', 'version', 'inputSchema'],
+    properties: {
+      name: { type: 'string' },
+      description: { type: 'string' },
+      version: { type: 'integer' },
+      inputSchema: { type: 'object', description: 'The input schema of the workflow, as a JSON Schema.' },
+    },
+  },
+  StartableWorkflowList: list('StartableWorkflow'),
+  RunView: {
+    type: 'object',
+    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt'],
+    properties: {
+      id: { type: 'string' },
+      workflow: { type: 'string' },
+      workflowVersion: { type: 'integer' },
+      status: { type: 'string', enum: [...RUN_STATUSES] },
+      trigger: { type: 'string', enum: ['api', 'mcp', 'chat', 'schedule'] },
+      createdAt: timestamp,
+      startedAt: nullableTimestamp,
+      finishedAt: nullableTimestamp,
+      result: { description: 'The result. Only the starter and a caller with zelkova:runs-all see it.' },
+      error: {
+        type: 'object',
+        required: ['code', 'step', 'message'],
+        properties: { code: { type: 'string', enum: [...ERROR_CODES] }, step: { type: ['string', 'null'] }, message: { type: 'string' } },
+      },
+      cancelReason: { type: 'string' },
+      wait: {
+        type: 'object',
+        required: ['id', 'name', 'question', 'answerSchema', 'timeoutAt', 'mayAnswer'],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          question: { type: 'string' },
+          answerSchema: { type: 'object', description: 'The schema of the answer, as a JSON Schema.' },
+          timeoutAt: nullableTimestamp,
+          mayAnswer: { type: 'boolean' },
+        },
+      },
+    },
+  },
+  RunPage: page('RunView'),
+  LogView: {
+    type: 'object',
+    required: ['id', 'at', 'kind', 'outcome'],
+    properties: {
+      id: { type: 'string' },
+      at: timestamp,
+      kind: { type: 'string', enum: [...LOG_KINDS] },
+      requestId: { type: 'string' },
+      runId: { type: 'string' },
+      accountId: { type: 'string' },
+      name: { type: 'string' },
+      outcome: { type: 'string', enum: ['ok', 'error'] },
+      errorCode: { type: 'string', enum: [...ERROR_CODES] },
+      durationMs: { type: 'number' },
+      usage: { type: 'object' },
+      meta: { type: 'object' },
+      data: {},
+    },
+  },
+  LogPage: page('LogView'),
+  StepList: list({
+    type: 'object',
+    required: ['name', 'status', 'attempts', 'startedAt', 'finishedAt'],
+    properties: {
+      name: { type: 'string' },
+      status: { type: 'string', enum: ['retrying', 'completed', 'failed'] },
+      attempts: { type: 'integer' },
+      startedAt: timestamp,
+      finishedAt: nullableTimestamp,
+      result: {},
+      errorCode: { type: 'string', enum: [...ERROR_CODES] },
+    },
+  }),
+  Account: {
+    type: 'object',
+    required: ['id', 'kind', 'displayName', 'email', 'serviceName', 'status', 'systemRole', 'appRoles', 'createdAt'],
+    properties: {
+      id: { type: 'string' },
+      kind: { type: 'string', enum: ['person', 'service'] },
+      displayName: { type: 'string' },
+      email: { type: ['string', 'null'] },
+      serviceName: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['invited', 'active', 'suspended'] },
+      systemRole: { type: 'string', enum: ['owner', 'admin', 'member'] },
+      appRoles: { type: 'array', items: { type: 'string' } },
+      createdAt: timestamp,
+    },
+  },
+  Me: {
+    type: 'object',
+    required: ['account', 'via', 'access', 'console'],
+    properties: {
+      account: { $ref: '#/components/schemas/Account' },
+      via: { type: 'string', description: 'How the request arrived: the kind of `Caller.via`.' },
+      access: { type: 'object', description: 'The permissions of the caller and where they come from.' },
+      console: { type: 'object', description: 'The settings of the console.' },
+    },
+  },
+  ClientGrantList: list({
+    type: 'object',
+    required: ['id', 'accountId', 'clientId', 'clientName', 'scope', 'createdAt', 'lastUsedAt', 'revokedAt'],
+    properties: {
+      id: { type: 'string' },
+      accountId: { type: 'string' },
+      clientId: { type: 'string' },
+      clientName: { type: 'string' },
+      scope: { oneOf: [{ type: 'array', items: { type: 'string' } }, { const: 'all' }] },
+      createdAt: timestamp,
+      lastUsedAt: nullableTimestamp,
+      revokedAt: nullableTimestamp,
+    },
+  }),
+  SecretList: list({
+    type: 'object',
+    required: ['name', 'kind', 'usedBy', 'updatedAt', 'updatedBy'],
+    properties: {
+      name: { type: 'string' },
+      kind: { type: 'string' },
+      usedBy: { type: 'array', items: { type: 'string' } },
+      updatedAt: timestamp,
+      updatedBy: { type: 'string' },
+    },
+  }),
+  AdminAccount: {
+    allOf: [
+      { $ref: '#/components/schemas/Account' },
+      { type: 'object', required: ['unknownRoles'], properties: { unknownRoles: { type: 'array', items: { type: 'string' } } } },
+    ],
+  },
+  AdminAccountPage: page('AdminAccount'),
+  InvitedAccount: {
+    type: 'object',
+    required: ['account', 'inviteUrl'],
+    properties: { account: { $ref: '#/components/schemas/AdminAccount' }, inviteUrl: { type: 'string' } },
+  },
+  ReissuedInvitation: { type: 'object', required: ['inviteUrl'], properties: { inviteUrl: { type: 'string' } } },
+  RoleList: list({
+    type: 'object',
+    required: ['name', 'description', 'permissions', 'accounts'],
+    properties: {
+      name: { type: 'string' },
+      description: { type: ['string', 'null'] },
+      permissions: { type: 'array', items: { type: 'string' } },
+      accounts: { type: 'array', items: { type: 'object' } },
+    },
+  }),
+  ModelList: list({
+    type: 'object',
+    required: ['name', 'kind', 'allowed', 'available', 'capabilities', 'price'],
+    properties: {
+      name: { type: 'string' },
+      kind: { type: 'string' },
+      allowed: { type: 'boolean' },
+      available: { type: 'boolean' },
+      capabilities: { type: ['object', 'null'] },
+      price: { type: ['object', 'null'] },
+    },
+  }),
+  OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
+};
+
+const SECURITY_SCHEMES: Json = {
+  session: {
+    type: 'apiKey',
+    in: 'cookie',
+    name: SESSION_COOKIE_NAME,
+    description:
+      'The session cookie of a person who signed in to the console. A request other than GET or HEAD must also send an Origin header that the server allows.',
+  },
+  bearer: {
+    type: 'http',
+    scheme: 'bearer',
+    description:
+      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`.',
+  },
+};
+
+const ERROR_RESPONSE: Json = {
+  description: 'An error, with the error body of the core contracts.',
+  content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+};
+
+const IDEMPOTENCY_KEY_PARAMETER: Json = {
+  name: 'Idempotency-Key',
+  in: 'header',
+  required: false,
+  description:
+    'A key of 1 to 255 printable ASCII characters. When a run of the caller already holds the key and the same input, the server answers 200 with that run. Different input gives 409 conflict.',
+  schema: { type: 'string', minLength: 1, maxLength: 255, pattern: '^[ -~]{1,255}$' },
+};
+
+/** The JSON Schema of a Zod schema, as a client sends the value. */
+function jsonSchemaOf(schema: z.ZodType): Json {
+  const json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Json;
+  delete json['$schema'];
+  return json;
+}
+
+/** The parameters of the path or of the query, one for each property of the schema. */
+function parametersOf(schema: z.ZodObject, place: 'path' | 'query'): Json[] {
+  const json = jsonSchemaOf(schema);
+  const properties = (json['properties'] ?? {}) as Record<string, Json>;
+  const required = new Set((json['required'] ?? []) as string[]);
+  return Object.entries(properties).map(([name, property]) => ({
+    name,
+    in: place,
+    required: place === 'path' || required.has(name),
+    schema: property,
+  }));
+}
+
+function operationIdOf(method: string, path: string): string {
+  const words = path.split(/[^A-Za-z0-9]+/).filter((word) => word !== '');
+  return [method.toLowerCase(), ...words.map((word) => word[0]!.toUpperCase() + word.slice(1))].join('');
+}
+
+function operationOf(route: ApiRoute, doc: RouteDoc): { path: string; method: string; operation: Json } {
+  const [method, url] = route.split(' ') as [string, string];
+  const path = `/v1${url.replace(/:([A-Za-z]+)/g, '{$1}')}`;
+  const parameters = [
+    ...(doc.params !== undefined ? parametersOf(doc.params, 'path') : []),
+    ...(doc.query !== undefined ? parametersOf(doc.query, 'query') : []),
+  ];
+  const success: Json =
+    doc.response === null
+      ? { description: 'Done. The response has no body.' }
+      : { description: 'Done.', content: { 'application/json': { schema: { $ref: `#/components/schemas/${doc.response}` } } } };
+  const operation: Json = {
+    operationId: operationIdOf(method, url),
+    summary: doc.summary,
+    ...(parameters.length > 0 ? { parameters } : {}),
+    ...(doc.body !== undefined
+      ? { requestBody: { required: true, content: { 'application/json': { schema: jsonSchemaOf(doc.body) } } } }
+      : {}),
+    responses: { [String(doc.status)]: success, '4XX': { $ref: '#/components/responses/Error' }, '5XX': { $ref: '#/components/responses/Error' } },
+    ...(doc.session === true ? { security: [{ session: [] }], [SESSION_ONLY_EXTENSION]: true } : {}),
+  };
+  return { path, method: method.toLowerCase(), operation };
+}
+
+/** The path `POST /v1/workflows/<name>/runs` of one workflow, with its input schema. */
+function startOperationOf(workflow: StartableWorkflow): Json {
+  return {
+    operationId: `start-${workflow.name}`,
+    summary: `Start a run of ${workflow.name}.`,
+    description: workflow.description,
+    'x-zelkova-workflow': { name: workflow.name, version: workflow.version },
+    parameters: [IDEMPOTENCY_KEY_PARAMETER],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { type: 'object', required: ['input'], additionalProperties: false, properties: { input: workflow.inputSchema } },
+        },
+      },
+    },
+    responses: {
+      '202': {
+        description: 'The server queued a new run.',
+        headers: { Location: { description: 'The path of the run.', schema: { type: 'string' } } },
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/RunView' } } },
+      },
+      '200': {
+        description: 'The Idempotency-Key matched a run of the caller. The body is that run.',
+        headers: { Location: { description: 'The path of the run.', schema: { type: 'string' } } },
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/RunView' } } },
+      },
+      '4XX': { $ref: '#/components/responses/Error' },
+      '5XX': { $ref: '#/components/responses/Error' },
+    },
+  };
+}
+
+/** The routes that a caller may use, by the session and the permissions. */
+export function routesFor(session: boolean, permissions: ReadonlySet<Permission>): ApiRoute[] {
+  return (Object.keys(ROUTE_DOCS) as ApiRoute[]).filter((route) => {
+    const doc = ROUTE_DOCS[route];
+    if (doc.session === true && !session) return false;
+    return (doc.permissions ?? []).every((permission) => permissions.has(permission));
+  });
+}
+
+/**
+ * Builds the OpenAPI description for the routes and the workflows of one caller.
+ * The start route gets one path for each workflow, and no path without a workflow.
+ */
+export function buildOpenApiDocument(routes: readonly ApiRoute[], workflows: readonly StartableWorkflow[]): OpenApiDocument {
+  const paths: Record<string, Json> = {};
+  for (const route of routes) {
+    if (route === 'POST /workflows/:name/runs') continue;
+    const { path, method, operation } = operationOf(route, ROUTE_DOCS[route]);
+    paths[path] = { ...paths[path], [method]: operation };
+  }
+  if (routes.includes('POST /workflows/:name/runs')) {
+    for (const workflow of workflows) {
+      paths[`/v1/workflows/${workflow.name}/runs`] = { post: startOperationOf(workflow) };
+    }
+  }
+  return {
+    openapi: '3.1.1',
+    info: {
+      title: 'Zelkova web API',
+      version: '1',
+      description:
+        'The web API of this Zelkova application. The document lists only the routes and the workflows that the caller may use.',
+    },
+    security: [{ session: [] }, { bearer: [] }],
+    paths: Object.fromEntries(Object.entries(paths).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    components: { schemas: SCHEMAS, securitySchemes: SECURITY_SCHEMES, responses: { Error: ERROR_RESPONSE } },
+  };
+}
+
+/**
+ * A cache of descriptions. The key is the set of startable workflows and the set of
+ * routes, so callers with the same sets share one document.
+ */
+export function createOpenApiCache(): (routes: readonly ApiRoute[], workflows: readonly StartableWorkflow[]) => OpenApiDocument {
+  const cache = new Map<string, OpenApiDocument>();
+  return (routes, workflows) => {
+    const key = JSON.stringify([routes, workflows.map((workflow) => [workflow.name, workflow.version])]);
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    const document = buildOpenApiDocument(routes, workflows);
+    if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value as string);
+    cache.set(key, document);
+    return document;
+  };
+}

@@ -1071,7 +1071,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Governance: the OAuth server for MCP clients, with Client ID Metadata Documents, consent, client grants, revocation, and tokens checked per resource.
-- Users: the MCP server with `tools/list`, `tools/call`, quick runs, and the Tasks methods; idempotency keys on the web API.
+- Users: the MCP server with `tools/list`, `tools/call`, quick runs, and the Tasks methods; idempotency keys on the web API; the OpenAPI document of the web API.
 - Runtime: the model's tool loop, with each tool call's check, approval, and run kept apart; approvals only a person can give; `autoApprove`.
 - LLM provider: model permissions, the setting that allows each model, and usage records.
 
