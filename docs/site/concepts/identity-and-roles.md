@@ -31,6 +31,34 @@ Two namespaces have a special use:
 - `model:` holds the permissions of the models.
 - `zelkova:` holds the administrative permissions. Only a system role grants them.
 
+## Models
+
+A model call passes two checks before each model turn:
+
+1. An administrator allowed the model. If not, the call fails with
+   `model_not_allowed` and `details.reason = 'not_allowed'`.
+2. The caller of the run holds `model:<name>`. If not, the call fails with
+   `permission_denied`, and `details.missing` names the permission.
+
+The checks run before each turn, not once for each call. So a change applies to the
+next turn of each run that runs at that time.
+
+Each model has an allowed setting in the database. At startup, the instance gives a
+new model the setting "not allowed". So a deployed instance does not use a new model
+until an administrator allows it. `zelkova dev` and the testing module allow each new
+model automatically.
+
+An administrator allows a model through the API. Each request needs a session. A
+caller with an OAuth token gets `403` with `details.reason = 'session_required'`.
+
+| Request | What it does | Permission |
+| --- | --- | --- |
+| `GET /v1/admin/models` | Lists each registered model with `allowed`, `available`, its capabilities and its price | `zelkova:models` |
+| `PUT /v1/admin/models/<name>` | Allows or disallows the model. The body is `{"allowed": true}` or `{"allowed": false}`. The answer is `204`. | `zelkova:models` |
+
+Each change writes an `admin` log entry. [Allow the models](../guides/deploy.md#allow-the-models)
+in the deploy guide shows the request.
+
 ## System roles
 
 | System role | Grants |

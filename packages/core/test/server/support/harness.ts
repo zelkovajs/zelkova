@@ -12,6 +12,7 @@ import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
+import { llmContribution } from '../../../src/llm/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
 import { Workflow, createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
@@ -113,7 +114,8 @@ export function cookiesOf(setCookie: string | string[] | number | undefined): st
  */
 export async function newServerHarness(): Promise<ServerHarness> {
   const pg = await newPglite();
-  const contributions = [loggerContribution, identityContribution, runtimeContribution];
+  // The LLM contribution adds `model_settings`, for the tests of `/v1/admin/models`.
+  const contributions = [loggerContribution, identityContribution, runtimeContribution, llmContribution({})];
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),

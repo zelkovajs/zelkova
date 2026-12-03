@@ -160,3 +160,35 @@ export interface RoleView {
 export interface RoleList {
   items: RoleView[];
 }
+
+/** The price of a model in USD for each million tokens. */
+export interface ModelPrice {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cachedInputPerMTok?: number;
+}
+
+/** What a model adapter can do. */
+export interface ModelCapabilities {
+  tools: boolean;
+  structuredOutput: boolean;
+  contextTokens: number;
+}
+
+/**
+ * One registered model, in `GET /v1/admin/models`. `capabilities` is `null` for a model
+ * whose adapter did not open. The spec gives no `null` there, so the `null` is an addition.
+ */
+export interface ModelView {
+  name: string;
+  kind: string;
+  allowed: boolean;
+  available: boolean;
+  capabilities: ModelCapabilities | null;
+  price: ModelPrice | null;
+}
+
+/** The body of `GET /v1/admin/models`: each registered model, in name order. */
+export interface ModelList {
+  items: ModelView[];
+}
