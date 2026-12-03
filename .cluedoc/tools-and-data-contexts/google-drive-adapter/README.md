@@ -23,7 +23,7 @@ flowchart TB
     end
     token["Google token endpoint"]
     api[("Drive API: the shared drive or My Drive")]
-    login["login command: OAuth loopback flow, scope drive.file"]
+    login["login command: OAuth loopback flow or pasted redirect, scope drive.file"]
     login -->|"authorized_user JSON, stored as the secret"| key
 
     client --> walk --> one
@@ -127,6 +127,8 @@ The login command asks for the scope `drive.file`. With it, Drive shows the adap
 
 The command `zelkova-gdrive login --client <client-secret.json>` reads the client secret JSON of an OAuth client of the type "Desktop app". It starts a server on `127.0.0.1` on a free port, and prints the authorization URL. The person opens the URL, and Google sends the browser back with a code. The command exchanges the code, with PKCE, for a refresh token. It writes the `authorized_user` JSON to standard output, and each other text to standard error. An error message holds no secret, code or token.
 
+The browser of a remote person cannot reach `127.0.0.1` of the computer that runs the command. For that case, the command has the flag `--manual`. With it, the command starts no server. The redirect URI stays `http://127.0.0.1:<port>` on a random port, because a "Desktop app" client allows only a loopback address. The browser shows an error page, and the person pastes its address on standard input. The command checks the state, and refuses an address with `error` or with no code. Without `--manual`, the command also prints the `ssh -L` command that forwards its port.
+
 ### delete
 
 `delete` moves the file to the trash of the shared drive or of My Drive. A content manager can move a file to the trash, but only a manager can delete a file at once. Drive deletes the file from the trash after 30 days.
@@ -152,7 +154,7 @@ A contract error does not keep the error of the Google client as its cause. That
 
 The tests use an in-process fake of the Drive API and of the token endpoint, so no test calls Google. The fake checks the signature of each JWT against a key that the test makes at each run. It also checks the client and the refresh token of a refresh token grant, and the PKCE verifier of a code grant. A token of a person sees no item that a person made in the UI. The fake gives small pages, so the adapter must read each page.
 
-The adapter passes the storage conformance suite three times: a service account in a shared drive, and a person in My Drive and in a shared drive. Its own tests cover two files with one name, the export of a Google Doc, a revoked refresh token, a full quota, and errors that hold no secret. The login tests drive the flow with a fake browser step.
+The adapter passes the storage conformance suite three times: a service account in a shared drive, and a person in My Drive and in a shared drive. Its own tests cover two files with one name, the export of a Google Doc, a revoked refresh token, a full quota, and errors that hold no secret. The login tests drive the flow with a fake browser step. The tests of `--manual` paste the redirect address on a fake standard input.
 
 ## Conclusion
 
