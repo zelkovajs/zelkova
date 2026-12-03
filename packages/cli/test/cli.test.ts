@@ -72,6 +72,8 @@ describe('zelkova dev', () => {
     expect(Buffer.from((await readFile(keyFile, 'utf8')).trim(), 'base64')).toHaveLength(32);
     expect(statSync(keyFile).mode & 0o777).toBe(0o600);
     expect(setup.env['ZELKOVA_MASTER_KEY']).toBe((await readFile(keyFile, 'utf8')).trim());
+    // The application process allows each new model.
+    expect(setup.env['ZELKOVA_DEV']).toBe('1');
 
     // The second run reuses the key and applies nothing. The owner is still invited only.
     const again = await devSetup(context());

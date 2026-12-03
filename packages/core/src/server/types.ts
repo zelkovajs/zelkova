@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { IdentityModule } from '../identity/index.js';
+import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
@@ -25,6 +26,8 @@ export interface ServerModules {
   runs: Runs;
   logger: Pick<Logger, 'query'>;
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
+  /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
+  llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
 }
 
 /**

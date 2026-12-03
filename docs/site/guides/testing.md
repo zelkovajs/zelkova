@@ -9,6 +9,10 @@ A test needs no database server and no model.
 | `createTestingModule` | A test of workflows, tools and contexts. The test starts each run, and the test moves the clock. The module starts no web server |
 | `startTestInstance` | A test through HTTP, for example a browser test of a custom console. The instance serves the console and the API on a local URL |
 
+Both tools allow each registered model, as `zelkova dev` does. A model call still
+checks the permission `model:<name>` of the caller. So a `TestCaller` that calls a
+model needs that permission.
+
 Both tools need the package `@electric-sql/pglite` in the dev dependencies of the
 project. Both tools run under Vitest with the SWC transform `unplugin-swc`, because
 the default transform drops the decorator metadata of the application classes.

@@ -11,6 +11,7 @@ import type {
   InvitedAccount,
   LogPage,
   Me,
+  ModelList,
   ReissuedInvitation,
   RoleList,
   RunPage,
@@ -56,6 +57,8 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
   'GET /admin/roles': true,
+  'GET /admin/models': true,
+  'PUT /admin/models/:name': true,
 };
 
 describe('the response types of the /v1 routes', () => {
@@ -74,6 +77,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
+    expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
   });
 
   it('are the types that the modules return', () => {

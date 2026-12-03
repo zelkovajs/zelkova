@@ -97,6 +97,12 @@ export interface CreateOptions {
   host?: string;
   /** The default is `true`: SIGTERM and SIGINT stop the application, and the process then exits. */
   handleSignals?: boolean;
+  /**
+   * True to allow each registered model that has no `model_settings` row yet. The testing
+   * module gives `true`. The default is `true` under `zelkova dev`, which sets `ZELKOVA_DEV`,
+   * and `false` otherwise. Then an administrator allows each new model.
+   */
+  allowNewModels?: boolean;
   clock?: Clock;
   /**
    * The clock of the checks of the lock on the instance ID, of the heartbeat and of the
@@ -328,6 +334,17 @@ function adapterAvailability(
   return list;
 }
 
+/** The value of `ZELKOVA_DEV` that `zelkova dev` gives to the application process. */
+export const DEV_MODE_VALUE = '1';
+
+/**
+ * True if `zelkova dev` started the process: `ZELKOVA_DEV` is `1`. The variable has no
+ * effect when `NODE_ENV` is `production`, so a production instance never allows a new model by itself.
+ */
+export function devMode(env: Environment): boolean {
+  return env['ZELKOVA_DEV'] === DEV_MODE_VALUE && env['NODE_ENV'] !== 'production';
+}
+
 /** `model:<name>` for each model. */
 function modelPermissions(models: Readonly<Record<string, ConfiguredModel>>): DeclaredPermissions {
   const declared = new Map<Permission, string[]>();
@@ -529,6 +546,9 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             hooks: runHooks,
             secrets: store.secrets,
             secretChanges: store,
+            store,
+            access: accessModule,
+            allowNewModels: options.allowNewModels ?? devMode(env),
             logger,
             metrics,
             ...clockOption,
@@ -620,6 +640,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           runs: runtime.runs,
           logger,
           store,
+          llm,
           settings: values.server,
           console: values.console,
           contributions,

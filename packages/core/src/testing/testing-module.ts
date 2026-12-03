@@ -214,6 +214,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     consoleRoot: null,
     host: '127.0.0.1',
     handleSignals: false,
+    // The testing module allows each registered model, as `zelkova dev` does.
+    allowNewModels: true,
     clock,
     // The drive fires each timer of the test clock and then waits for the runs. A check
     // of the lock on the instance ID is not a step of a run, so it uses the system clock.
