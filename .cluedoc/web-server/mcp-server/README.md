@@ -19,12 +19,12 @@ flowchart TB
         sdk["MCP SDK v2: createMcpHandler, protocol 2026-07-28 only"]
         list["tools/list"]
         call["tools/call"]
-        seam["tasks/get, tasks/update, tasks/cancel (#343)"]
+        tasks["tasks/get, tasks/update, tasks/cancel"]
     end
     identity["Identity: authenticate.bearer"]
     access["Access management: one permission scope"]
     router["Router: startable, submit"]
-    runs["Run service: settle"]
+    runs["Run service: settle, get, answer, cancel"]
     console["Console: /runs/<id>"]
 
     client -->|"POST /mcp"| scope
@@ -34,31 +34,34 @@ flowchart TB
     check -->|"caller"| sdk
     sdk --> list
     sdk --> call
-    sdk -.-> seam
+    sdk --> tasks
     list --> access
     list --> router
     call --> access
     call --> router
     call --> runs
     call -.->|"link in the status message"| console
+    tasks --> access
+    tasks --> runs
+    tasks -.->|"URL elicitation of a wait that the client cannot answer"| console
 ```
 
 ## Abstract
 
-The MCP server shows each workflow that a caller may start as an MCP tool. A tool call starts a run. A quick run returns its result in the call, and a longer run returns an MCP task.
+The MCP server shows each workflow that a caller may start as an MCP tool. A tool call starts a run. A quick run returns its result in the call, and a longer run returns an MCP task. The client follows, answers and cancels the task with the three methods of the Tasks extension.
 
 ## Introduction
 
 An MCP client, such as Claude Code, calls `POST <publicUrl>/mcp` with an OAuth access token. Identity checks the token for the resource `mcp`, and the client grant gives the caller. The server speaks only MCP 2026-07-28, which keeps no session. So each request carries its protocol version and its client capabilities, and any instance can serve it.
 
-The MCP SDK v2 has no Tasks runtime for a server. So Zelkova builds the task results of the Tasks extension `io.modelcontextprotocol/tasks` itself. This paper covers `tools/list` and `tools/call`. The task methods arrive with #343, and the module leaves one place for them.
+The MCP SDK v2 has no Tasks runtime for a server. So Zelkova builds the task results of the Tasks extension `io.modelcontextprotocol/tasks` itself, and registers its own handlers for `tasks/get`, `tasks/update` and `tasks/cancel`. This paper covers `tools/list`, `tools/call` and these three methods.
 
 ## Related Work
 
 - [Web server](../README.md) — the parent paper. It mounts `/mcp` in its own scope, gives the request ID and writes the access log line.
 - [Identity](../../identity/README.md) — checks the access token, the audience `<publicUrl>/mcp` and the client grant, and serves the OAuth metadata that the 401 names.
 - [Access management](../../access-management/README.md) — opens the permission scope of each call. The grant scope limits the permissions of a client.
-- [Workflow runs](../../workflow-runs/README.md) — lists the startable workflows, admits each run, and settles a quick run.
+- [Workflow runs](../../workflow-runs/README.md) — lists the startable workflows, admits each run, settles a quick run, and reads, answers and cancels the run of a task.
 - [Console](../../console/README.md) — the run page that the status message of a task links to.
 
 ## Description
@@ -80,8 +83,8 @@ sequenceDiagram
     end
     W->>S: Web Request, with the caller in authInfo
     S->>S: check the version, the headers and the envelope
-    S->>Z: tools/list or tools/call
-    Z->>R: startable, submit, settle
+    S->>Z: tools/list, tools/call or tasks/*
+    Z->>R: startable, submit, settle, get, answer, cancel
     Z-->>S: result, or a task
     S-->>W: JSON response
     W-->>C: the same status, headers and body
@@ -132,6 +135,39 @@ The manual run of decision 0003 found that the model of Claude Code does not see
 
 A shutdown ends the wait of a quick run at once, and the call then returns the task.
 
+### The task methods
+
+Each method runs in one permission scope. Each method calls the run service with the caller of the token. So the visibility rules of the run service apply. A run that the caller may not see gives the same JSON-RPC error `-32602` with `not_found` as a run that does not exist.
+
+| Method | Run service | Result |
+| --- | --- | --- |
+| `tasks/get` | `runs.get` | the detailed task of the run |
+| `tasks/update` | `runs.get`, then `runs.answer` for the open wait | an empty acknowledgement |
+| `tasks/cancel` | `runs.cancel` | an empty acknowledgement; the client sees `cancelled` with `tasks/get` |
+
+The detailed task adds one field to the base fields for three states:
+
+| Task status | Field |
+| --- | --- |
+| input_required | `inputRequests`, under the key of the wait ID |
+| completed | `result`: a `CallToolResult` with `resultType: "complete"`. Its first text states the run and its outcome, and the second text holds the result as JSON |
+| failed | `error`: the JSON-RPC code `-32000` (`RUN_FAILED_CODE`), a message that names the run, the step and the error, and the error body in `data` |
+
+```mermaid
+flowchart TB
+    wait["open wait of the run"] --> may{"wait.mayAnswer for this caller?"}
+    may -->|yes| form["elicitation, mode form: the question and the answer schema"]
+    may -->|"no, such as a humanOnly approval"| url["elicitation, mode url: the console link"]
+    form --> upd1["tasks/update, accept"] --> answer["runs.answer"]
+    form --> upd2["tasks/update, decline or cancel"] --> stay["no change: the run still waits"]
+    url --> ack["tasks/update with no values: the client saw the link"] --> stay
+    url --> forged["tasks/update with values"] --> denied["-32602, permission_denied"]
+```
+
+An elicitation form describes a JSON object. So an answer schema of `type: "object"` is the form as it is. Each other answer schema moves into one property, `answer`.
+
+The manual run of decision 0003 found that Claude Code answers a URL elicitation with `tasks/update`. That response only states that the person saw the link. So it never reaches `runs.answer`, and the task stays `input_required` until the person answers in the console. A response for a wait that is not open changes nothing, so a late response after the answer is safe.
+
 ### Settings
 
 | Setting | Default | Use |
@@ -141,4 +177,4 @@ A shutdown ends the wait of a quick run at once, and the call then returns the t
 
 ## Conclusion
 
-The MCP server is a thin map from MCP to the router and the run service. The SDK does the protocol checks, and Zelkova owns the task results. Go back to the [web server](../README.md) for the other entry points.
+The MCP server is a thin map from MCP to the router and the run service. The SDK does the protocol checks, and Zelkova owns the task results and the task methods. Go back to the [web server](../README.md) for the other entry points.

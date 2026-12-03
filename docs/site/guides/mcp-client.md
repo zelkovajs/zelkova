@@ -54,8 +54,8 @@ the run for the time in `mcp.quickRunWait`. The default is 10 seconds.
 
 The status message of a task names the run, its state and the link to the run in the
 console: `<publicUrl>/runs/<id>`. The model of a client often does not see the forms
-that the client shows to you. So the message also holds the question of a wait.
-Open the link to follow the run or to answer its question.
+that the client shows to you. So the message also holds the question of a wait, and
+it states who can answer it. Open the link to follow the run or to answer its question.
 
 An error before the run starts is a tool error with the error body. Examples are an
 input that does not match the schema, or a workflow that you may not start. The server
@@ -63,6 +63,46 @@ then starts no run.
 
 The MCP server has no idempotency key. If a client sends a call again after a network
 failure, the instance can start a second run.
+
+## Follow a task
+
+The client follows a task with three methods of the Tasks extension. The task ID is
+the run ID.
+
+| Method | What it does |
+| --- | --- |
+| `tasks/get` | Gives the state of the task. A finished task holds the result or the error |
+| `tasks/update` | Gives the answer to the question of a waiting run |
+| `tasks/cancel` | Cancels the run. The client then sees the `cancelled` state with `tasks/get` |
+
+Only the person who started the run, or a person who may answer its question, can see
+the task. For each other caller, the server gives the same error as for a task that
+does not exist.
+
+### The state of a task
+
+| Task state | What `tasks/get` gives |
+| --- | --- |
+| `working` | The status message |
+| `input_required` | The question, as a form or as a link to the console |
+| `completed` | The result. Its first text states the run and its outcome. The second text holds the result as JSON |
+| `failed` | The JSON-RPC error `-32000`. The message names the run, the step and the error. `data` holds the error body |
+| `cancelled` | The status message, with the reason of the cancel |
+
+### A question from a run
+
+If the client may answer the question, `tasks/get` gives a form. The client shows the
+form to you, and it sends your answer with `tasks/update`. The run then continues. If
+you decline the form, the run still waits. You can then answer in the console.
+
+Some questions take their answer only in the console. An approval of an action that a
+model asks for is an example: only a person can give it. For such a question,
+`tasks/get` gives no form. It gives the link to the run in the console. Open the link,
+and answer there.
+
+Claude Code sends `tasks/update` after you open the link. That update only states
+that you saw the link. The server ignores it, and the run waits for your answer in
+the console. The server refuses an update that holds an answer to such a question.
 
 ## Settings
 

@@ -1,9 +1,10 @@
 import { CLIENT_CAPABILITIES_META_KEY, ProtocolError, ProtocolErrorCode, Server, createMcpHandler } from '@modelcontextprotocol/server';
 import type { AuthInfo, CallToolResult, ListToolsResult } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 
 import { ZelkovaError, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { Caller, Clock, InternalRequest, OutputLine, RequestId, RunView } from '../contracts/index.js';
+import type { Caller, Clock, InternalRequest, OutputLine, RequestId, RunId, RunView } from '../contracts/index.js';
 import { bearerTokenOf, webHeaders } from '../server/authenticate.js';
 import { errorBody } from '../server/errors.js';
 import { HOP_HEADERS } from '../server/server.js';
@@ -11,7 +12,7 @@ import type { ErrorBody } from '../server/errors.js';
 import type { ServerModules } from '../server/types.js';
 
 import type { McpSettings } from './settings.js';
-import { TASKS_EXTENSION, errorResultOf, inputOf, successResultOf, taskOf, toolOf } from './tools.js';
+import { TASKS_EXTENSION, answerOf, consoleLinkOf, detailedTaskOf, errorResultOf, inputOf, successResultOf, taskOf, toolOf } from './tools.js';
 import type { ToolResult } from './tools.js';
 
 /** The path of the MCP endpoint. */
@@ -36,6 +37,16 @@ export interface McpEndpointOptions {
   /** Aborts when the web server starts to shut down. A quick-run wait then ends at once. */
   draining: AbortSignal;
 }
+
+/** The params of `tasks/get` and `tasks/cancel`. */
+const TASK_PARAMS = z.object({ taskId: z.string() }).passthrough();
+/** The params of `tasks/update`. */
+const UPDATE_PARAMS = TASK_PARAMS.extend({ inputResponses: z.record(z.string(), z.unknown()).optional() });
+/** The response to an elicitation, the only input request of Zelkova. */
+const ELICIT_RESPONSE = z.object({
+  action: z.enum(['accept', 'decline', 'cancel']),
+  content: z.record(z.string(), z.unknown()).optional(),
+}).passthrough();
 
 /** What one MCP request carries from the web server to the server instance of the SDK. */
 interface RequestContext {
@@ -75,6 +86,68 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
       },
     };
     return errorResultOf(body);
+  };
+
+  /**
+   * The JSON-RPC error of a `tasks/*` method, with the error body in `data`. An
+   * `internal` error goes to the log with its real message, and the caller gets the
+   * generic message.
+   */
+  const protocolError = (thrown: unknown, requestId: RequestId): ProtocolError => {
+    const error = toZelkovaError(thrown);
+    const body = errorBody(error, requestId);
+    if (error.code === 'internal') {
+      const cause = error.cause instanceof Error ? error.cause : error;
+      writeLine(out, 'mcp', 'error', 'An MCP task method failed with an internal error.', { requestId, error: cause.message, stack: cause.stack });
+      return new ProtocolError(ProtocolErrorCode.InternalError, body.error.message ?? 'Internal error', body);
+    }
+    // The messages of the run service name no data of a run, so the JSON-RPC message always holds the message.
+    return new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, body);
+  };
+
+  /** Runs a `tasks/*` method inside `access.scope`, and turns each error into a JSON-RPC error. */
+  const taskMethod = async <T>(context: RequestContext, work: () => Promise<T>): Promise<T> => {
+    try {
+      return await access.scope(work);
+    } catch (error) {
+      throw protocolError(error, context.requestId);
+    }
+  };
+
+  /**
+   * `tasks/update`: answers the open wait of the run with the response under its wait ID.
+   * Each other response changes nothing: a response for a wait that is not open, and a
+   * decline or a cancel of the form. A wait that the caller may not answer, such as a
+   * `humanOnly` approval, showed a URL elicitation. The response to it only states that
+   * the person saw the link, so it never counts as an answer. A response with values
+   * for that wait is refused with `permission_denied`.
+   */
+  const updateTask = async (context: RequestContext, taskId: string, responses: Record<string, unknown>): Promise<void> => {
+    const { caller } = context;
+    // `runs.get` first: a run that the caller may not see is `not_found`, the same as a run that does not exist.
+    const run = await runs.get(caller, taskId as RunId);
+    const wait = run.wait;
+    if (wait === undefined) return;
+    const parsed = ELICIT_RESPONSE.safeParse(responses[wait.id]);
+    if (!parsed.success) {
+      if (responses[wait.id] === undefined) return;
+      throw new ZelkovaError('invalid_input', 'The response to the wait is not an elicitation result.', { waitId: wait.id });
+    }
+    const response = parsed.data;
+    if (!wait.mayAnswer) {
+      const values = response.content !== undefined && Object.keys(response.content).length > 0;
+      if (response.action === 'accept' && values) {
+        throw new ZelkovaError(
+          'permission_denied',
+          `This client cannot answer this wait. A person must answer it in the Zelkova console: ${consoleLinkOf(publicUrl, run.id)}`,
+          // No `runId`: the error body then keeps the message, and the caller sees the run already.
+          { waitId: wait.id },
+        );
+      }
+      return;
+    }
+    if (response.action !== 'accept') return;
+    await runs.answer(caller, run.id, { waitId: wait.id, value: answerOf(wait.answerSchema, response.content) });
   };
 
   /** `runs.settle` for up to `mcp.quickRunWait`. A shutdown ends the wait at once. */
@@ -161,7 +234,30 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
       }
       return callTool(context, request.params.name, request.params.arguments);
     });
-    // Seam for #343: `tasks/get`, `tasks/update` and `tasks/cancel` register here, with `taskOf`.
+    // The SDK has no Tasks runtime for a server, so Zelkova serves the three methods of the extension.
+    // The SDK adds `resultType: "complete"` to each result.
+    server.setRequestHandler('tasks/get', { params: TASK_PARAMS }, async (params) =>
+      taskMethod(context, async () => {
+        const run = await runs.get(context.caller, params.taskId as RunId);
+        // The SDK types a custom result as a record, so the spread.
+        return { ...detailedTaskOf(run, publicUrl, context.requestId) };
+      }),
+    );
+    server.setRequestHandler('tasks/update', { params: UPDATE_PARAMS }, async (params, ctx) =>
+      taskMethod(context, async () => {
+        // The SDK can lift `inputResponses` off the params, as it does for a retried request.
+        const lifted = (ctx.mcpReq as { inputResponses?: Record<string, unknown> }).inputResponses;
+        await updateTask(context, params.taskId, params.inputResponses ?? lifted ?? {});
+        return {};
+      }),
+    );
+    server.setRequestHandler('tasks/cancel', { params: TASK_PARAMS }, async (params) =>
+      taskMethod(context, async () => {
+        // The cancel is only acknowledged. The client sees the outcome with `tasks/get`.
+        await runs.cancel(context.caller, params.taskId as RunId);
+        return {};
+      }),
+    );
     return server;
   };
 
