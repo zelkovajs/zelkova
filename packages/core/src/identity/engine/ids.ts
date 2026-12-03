@@ -7,6 +7,14 @@ export const AUTH_ID_PREFIXES: Readonly<Record<string, string>> = {
   session: 'ses',
   account: 'cred',
   verification: 'ver',
+  jwks: 'jwk',
+  oauthClient: 'ocl',
+  oauthResource: 'ores',
+  oauthClientResource: 'ocres',
+  oauthAccessToken: 'oat',
+  oauthRefreshToken: 'ort',
+  oauthConsent: 'ocon',
+  oauthClientAssertion: 'oasr',
 };
 
 /**

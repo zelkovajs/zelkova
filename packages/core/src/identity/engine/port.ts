@@ -20,3 +20,10 @@ export interface SessionAccount {
   /** The `Set-Cookie` values for the response. The list is empty when the session did not change. */
   setCookies: readonly string[];
 }
+
+/**
+ * The fetch transport of the Client ID Metadata Documents of OAuth clients. The default
+ * transport accepts only a public HTTPS client ID. A test gives a transport that
+ * answers a client ID on a `.test` host in process.
+ */
+export type ClientMetadataFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

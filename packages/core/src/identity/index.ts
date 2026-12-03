@@ -1,5 +1,6 @@
 export { createIdentity } from './identity.js';
 export type { IdentityOptions } from './identity.js';
+export type { ClientMetadataFetch } from './engine/port.js';
 export { OWNER_INVITATION_TTL_MS, OWNER_LOCK } from './accounts.js';
 export {
   ACCOUNTS_PERMISSION,

@@ -7,6 +7,7 @@ import { createAccountReader, createOwner, createRoleReader } from './accounts.j
 import { createIdentityAdmin } from './admin.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
+import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
 import type { IdentitySettingsInput } from './settings.js';
@@ -22,6 +23,12 @@ export interface IdentityOptions {
   settings: IdentitySettingsInput;
   clock?: Clock;
   ids?: IdGenerator;
+  /**
+   * The fetch transport of the Client ID Metadata Documents of OAuth clients. The
+   * default accepts only a public HTTPS client ID. A test gives a transport that
+   * answers a client ID on a `.test` host in process.
+   */
+  clientMetadataFetch?: ClientMetadataFetch;
 }
 
 /**
@@ -38,7 +45,12 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     settings: resolveIdentitySettings(options.settings),
   };
   const secret = await options.store.secrets.use(AUTH_SECRET);
-  const engine = createBetterAuthEngine({ deps, secret, signInLimit: createSignInLimit(deps) });
+  const engine = await createBetterAuthEngine({
+    deps,
+    secret,
+    signInLimit: createSignInLimit(deps),
+    clientMetadataFetch: options.clientMetadataFetch,
+  });
   let access: AdminAccess | null = null;
   const suspendedListeners: ((accountId: AccountId) => void)[] = [];
   const admin = createIdentityAdmin({

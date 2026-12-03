@@ -54,6 +54,7 @@ page path, it sends `index.html`, so the console can route its pages in the brow
 
 The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 `/.well-known`, `/mcp`, `/healthz` and `/readyz`. Put no file and no page under them.
+Identity serves the OAuth metadata under `/.well-known`.
 
 A custom console must serve the pages that identity sends a person to: `/sign-in` and
 `/invite/<token>`. The section "Console" of `SPECS.md` states the values and the
