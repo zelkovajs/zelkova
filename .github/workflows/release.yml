@@ -72,7 +72,7 @@ jobs:
           ls -l "$RUNNER_TEMP/tarballs"
           test "$(ls "$RUNNER_TEMP/tarballs" | wc -l)" -eq "$(ls packages | wc -l)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: npm-tarballs
           path: ${{ runner.temp }}/tarballs/*.tgz
@@ -108,7 +108,7 @@ jobs:
       # Staged publish needs npm 11.15.0 or later.
       - run: npm install -g npm@11.21.3
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: npm-tarballs
           path: tarballs

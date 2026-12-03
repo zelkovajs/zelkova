@@ -17,7 +17,7 @@ jobs:
       # The action reads the diff from the API. But `config-path` is a path, and
       # the action needs the file on disk. Without the checkout, the action does
       # not find `.github/hawky.yml` and uses the defaults without a warning.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: KeunwooPark/hawky@v1
         with:
