@@ -64,6 +64,8 @@ export interface BetterAuthEngineOptions {
   consent: ConsentGrants;
   /** The fetch transport of the Client ID Metadata Documents. The default accepts only a public HTTPS client ID. */
   clientMetadataFetch?: ClientMetadataFetch | undefined;
+  /** Runs after Better Auth writes a new signing key. */
+  onKeyCreated?: (() => void) | undefined;
 }
 
 /**
@@ -81,7 +83,7 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
     baseURL: settings.publicUrl,
     basePath: AUTH_BASE_PATH,
     secret,
-    plugins: [...oauthPlugins({ settings, clientMetadataFetch: options.clientMetadataFetch }), zelkovaPlugin(options)],
+    plugins: [...oauthPlugins({ settings, clientMetadataFetch: options.clientMetadataFetch, onKeyCreated: options.onKeyCreated }), zelkovaPlugin(options)],
     disabledPaths: [...OAUTH_DISABLED_PATHS],
     // Better Auth gets the Kysely instance of the system store. The `db` type of
     // Better Auth takes any schema.
@@ -168,9 +170,14 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
  * `auth_oauth_resources` before the first request.
  */
 export async function createBetterAuthEngine(options: BetterAuthEngineOptions): Promise<AuthEngine> {
-  const auth = betterAuth(betterAuthOptions(options));
-  await auth.$context;
   const accessTokens = createAccessTokenCheck(options.deps);
+  // A key that this instance writes works at once, without the reload interval.
+  const onKeyCreated = (): void => {
+    accessTokens.keysChanged();
+    options.onKeyCreated?.();
+  };
+  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated }));
+  await auth.$context;
   return {
     async handler(request) {
       const url = new URL(request.url);

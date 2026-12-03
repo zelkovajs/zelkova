@@ -111,6 +111,17 @@ describe('Authenticator.bearer', () => {
     }
   });
 
+  it('accepts at once a token of the first key, after an unknown key ID read the empty key table', async () => {
+    const h = await open();
+    expect((await h.pg.query('select id from auth_jwks')).rows).toHaveLength(0);
+    // A token of an unknown key reads the empty table and starts the reload interval.
+    const header = Buffer.from(JSON.stringify({ alg: 'EdDSA', kid: 'nope' })).toString('base64url');
+    await expect(h.identity.authenticate.bearer(`${header}.e30.c2ln`, 'mcp')).rejects.toMatchObject({ code: 'unauthenticated' });
+    // The token flow writes the first key. The check reloads at once, without a move of the clock.
+    const token = await bobToken(h, MCP);
+    await expect(h.identity.authenticate.bearer(token, 'mcp')).resolves.toMatchObject({ accountId: h.bob.accountId });
+  });
+
   it('acceptance 6: refuses an unexpired token at once after a revoke of its grant', async () => {
     const h = await open();
     const token = await bobToken(h, MCP);

@@ -1,8 +1,10 @@
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { mcp } from '@better-auth/mcp';
+import { getCurrentAdapter } from 'better-auth';
 import type { BetterAuthPlugin } from 'better-auth';
 import { jwt } from 'better-auth/plugins';
+import type { Jwk } from 'better-auth/plugins';
 
 import type { IdentitySettings } from '../settings.js';
 import type { ClientMetadataFetch } from './port.js';
@@ -112,13 +114,16 @@ export interface OAuthPluginOptions {
   settings: IdentitySettings;
   /** The fetch transport of the Client ID Metadata Documents. The default accepts only a public HTTPS client ID. */
   clientMetadataFetch?: ClientMetadataFetch | undefined;
+  /** Runs after the `jwt` plugin writes a new key to `auth_jwks`. */
+  onKeyCreated?: (() => void) | undefined;
 }
 
 /**
  * The plugins of the OAuth 2.1 authorization server of the MCP authorization profile:
  *
  * - `jwt()` signs the access tokens with the keys in `auth_jwks`. Better Auth encrypts
- *   each private key with the auth secret.
+ *   each private key with the auth secret. After it writes a new key, the plugin calls
+ *   `onKeyCreated`.
  * - `mcp()` is the OAuth server. It binds each access token to `<publicUrl>/mcp` or
  *   `<publicUrl>/v1` with the resource indicator.
  * - `cimd()` makes a client from its Client ID Metadata Document. Dynamic client
@@ -129,7 +134,23 @@ export function oauthPlugins(options: OAuthPluginOptions): BetterAuthPlugin[] {
   const mcpUrl = mcpResource(settings.publicUrl);
   const apiUrl = apiResource(settings.publicUrl);
   return [
-    jwt({ disableSettingJwtHeader: true, schema: { jwks: schemaOf('jwks') } }),
+    jwt({
+      disableSettingJwtHeader: true,
+      schema: { jwks: schemaOf('jwks') },
+      adapter: {
+        // The default write of the plugin, and then the notice. The adapter of a
+        // transaction comes first, as in the default.
+        async createJwk(data, ctx) {
+          const adapter = await getCurrentAdapter(ctx.context.adapter);
+          const key = await adapter.create<Omit<Jwk, 'id'>, Jwk>({
+            model: 'jwks',
+            data: { ...data, createdAt: new Date() },
+          });
+          options.onKeyCreated?.();
+          return key;
+        },
+      },
+    }),
     mcp({
       loginPage: '/sign-in',
       consentPage: '/consent',
