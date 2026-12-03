@@ -2140,7 +2140,10 @@ import type { AdapterLifecycle, AdapterCallContext } from '@zelkovajs/data';
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; content: string; isError: boolean };
+  | { type: 'tool_result'; callId: string; content: string; isError: boolean }
+  // Only the model adapter of `vendor` reads `data`, a JSON value. The provider and the
+  // runtime keep the part in its place, and do not read it.
+  | { type: 'vendor'; vendor: string; data: unknown };
 
 export interface Message { role: 'user' | 'assistant' | 'tool'; content: ContentPart[] }
 
@@ -2154,7 +2157,7 @@ export interface ModelRequest {
 }
 
 export interface ModelResponse {
-  content: ContentPart[];             // text and tool_call parts
+  content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
 }
@@ -3592,6 +3595,6 @@ export const crmQueries = {
 
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
-**Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`.
+**Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
 
 **Slack.** Built on the adapter kit and Slack's Bolt library, connecting in Socket Mode, so it needs no public URL. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack, which Slack has verified for members of the workspace, and passes it as `verifiedEmail`. Its registration's `tenant` is the Slack team ID. Discord and other channels are not shipped in v0; they are written against the kit the same way.

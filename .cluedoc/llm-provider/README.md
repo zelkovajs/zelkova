@@ -55,7 +55,7 @@ The code that exists now is the part that milestone 1 needs. A workflow sends in
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
 - [Testing module](../testing-module/README.md) — the testing module allows each new model automatically.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
-- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter of milestone 1 for the Anthropic API.
+- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description
@@ -94,7 +94,7 @@ A workflow calls the provider directly from the workflow code, with a name for t
 2. It refuses a request that offers tools, until a later milestone adds tools.
 3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied".
 4. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
-5. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues.
+5. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
 ```mermaid
