@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { MCP_SETTING_DEFAULTS, resolveMcpSettings } from '../../src/mcp/index.js';
+import type { Duration } from '../../src/contracts/index.js';
 
 describe('resolveMcpSettings', () => {
   it('applies the defaults of SPECS.md', () => {
@@ -13,6 +14,6 @@ describe('resolveMcpSettings', () => {
   });
 
   it('names the setting of a value that is not a duration', () => {
-    expect(() => resolveMcpSettings({ quickRunWait: 'soon' })).toThrow(/mcp\.quickRunWait/);
+    expect(() => resolveMcpSettings({ quickRunWait: 'soon' as Duration })).toThrow(/mcp\.quickRunWait/);
   });
 });
