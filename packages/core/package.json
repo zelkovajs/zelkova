@@ -96,6 +96,7 @@
     "clsx": "2.1.1",
     "light-my-request": "6.8.1",
     "lucide-react": "1.77.0",
+    "markdown-to-jsx": "9.11.0",
     "playwright": "1.65.1",
     "radix-ui": "1.8.1",
     "react": "19.3.1",

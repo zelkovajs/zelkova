@@ -19,6 +19,7 @@ import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge
 import { followRun } from '../follow.js';
 import { formatDuration, formatTime } from '../format.js';
 import { LogTable } from '../log-table.js';
+import { renderQuestion } from '../markdown.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
@@ -237,9 +238,9 @@ function AnswerNoticeAlert({ notice, hidden }: { notice: AnswerNotice; hidden: b
 }
 
 /**
- * The open wait of the run: the question as text, and the answer form if `mayAnswer`
- * is true. The question can hold text from a model or from the data of an
- * organization, so React shows it as text and never as HTML.
+ * The open wait of the run: the question as Markdown, and the answer form if
+ * `mayAnswer` is true. The question can hold text from a model or from the data of an
+ * organization. So the render removes raw HTML and script, and keeps only a safe link.
  */
 function OpenWait({
   view,
@@ -254,9 +255,9 @@ function OpenWait({
   return (
     <section aria-labelledby="run-question">
       <SectionTitle id="run-question">{t('answer.question')}</SectionTitle>
-      <p className="mb-4 break-words whitespace-pre-wrap" data-wait-question>
-        {wait.question}
-      </p>
+      <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
+        {renderQuestion(wait.question)}
+      </div>
       {wait.mayAnswer ? (
         <AnswerForm key={wait.id} runId={view.id} wait={wait} onAnswered={onAnswered} onConflict={onConflict} />
       ) : (
