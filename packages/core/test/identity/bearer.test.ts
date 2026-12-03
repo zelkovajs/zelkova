@@ -4,7 +4,7 @@ import type { AccountId, Caller, GrantId } from '../../src/contracts/index.js';
 import { GRANT_USE_INTERVAL_MS } from '../../src/identity/index.js';
 import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness, StepClock } from './support/harness.js';
-import { API, CLIENT_ID, MCP, PASSWORD, attachAccess, flow, testTransport } from './support/oauth.js';
+import { API, CLIENT_ID, MCP, PASSWORD, attachAccess, claimsOf, flow, testTransport } from './support/oauth.js';
 
 // SPECS.md, section Identity, part "Authenticating a request": `Authenticator.bearer`
 // for the access tokens of client grants.
@@ -89,7 +89,10 @@ describe('Authenticator.bearer', () => {
   it('accepts an expired token for 60 seconds of clock leeway, and refuses it after', async () => {
     const h = await open();
     const token = await bobToken(h, MCP);
-    h.clock.advance(3_600_000 + 30_000);
+    // Better Auth sets `exp` from the real time at the issue. A slow setup moves the real
+    // time away from the start of the step clock, so the test moves the clock to `exp`.
+    const exp = (claimsOf(token).exp as number) * 1000;
+    h.clock.advance(exp + 30_000 - h.clock.now().getTime());
     await expect(h.identity.authenticate.bearer(token, 'mcp')).resolves.toMatchObject({ accountId: h.bob.accountId });
     h.clock.advance(35_000);
     await expect(h.identity.authenticate.bearer(token, 'mcp')).rejects.toMatchObject({ code: 'unauthenticated' });
