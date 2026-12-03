@@ -2,6 +2,7 @@
 title: Web server
 sources:
   - packages/core/src/server/
+  - packages/core/src/mcp/  # the MCP server; its own paper is mcp-server/
   - SPECS.md  # section "Entry points", section "Console"
   - examples/api-client/  # a program that calls workflows through /v1 with the session cookie
 ---
@@ -16,6 +17,7 @@ flowchart TB
         api["/v1: the HTTP API"]
         auth["/auth and /.well-known: sign-in, OAuth"]
         health["/healthz and /readyz"]
+        mcp["/mcp: the MCP server"]
         console["Console files"]
     end
     identity["Identity"]
@@ -28,6 +30,9 @@ flowchart TB
     hooks --> api
     hooks --> auth
     hooks --> health
+    hooks --> mcp
+    mcp -->|"bearer token for mcp"| identity
+    mcp --> runtime
     hooks --> console
     auth --> identity
     api -->|"caller of the session"| identity
@@ -47,7 +52,7 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request. The MCP server, the chat endpoint, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
 
 Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
@@ -61,6 +66,7 @@ Each workflow is also an endpoint of `/v1`, so a program on a server can use the
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
 - [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
+- [MCP server](./mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
 
 ## Description
 

@@ -5,6 +5,7 @@ import type { AccessManagement } from '../access/index.js';
 import type { IdentityModule } from '../identity/index.js';
 import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
+import type { McpSettingsInput } from '../mcp/settings.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
@@ -50,6 +51,10 @@ export interface ServerOptions extends ServerModules {
   consoleRoot?: string;
   /** The `console` settings of the configuration. `GET /v1/me` gives them to the console. */
   console?: ConsoleSettingsInput;
+  /** The `mcp` settings of the configuration. */
+  mcp?: McpSettingsInput;
+  /** The version of the application. The MCP server gives it in its server info. The default is `0.0.0`. */
+  version?: string;
   /** The address that `listen` binds. The default is `0.0.0.0`. */
   host?: string;
   clock?: Clock;
