@@ -5,6 +5,7 @@ import type { RunPage } from '../api.js';
 import { LIST_PAGE_SIZE, LIST_REFRESH_MS, api, waitingRunsPath } from '../client.js';
 import { ErrorMessage, Loading, PageTitle } from '../components.js';
 import { formatTime } from '../format.js';
+import { renderQuestion } from '../markdown.js';
 import { t } from '../messages.js';
 import { Button } from '../ui/button.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
@@ -12,7 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 /**
  * `/inbox`: the runs with an open wait that the person may answer, newest first, from
  * `GET /v1/runs?waiting=mine`. The list refreshes at the list interval while the tab is
- * visible. Each question shows as text. The person answers on the page of the run.
+ * visible. Each question shows as Markdown without raw HTML. The person answers on the
+ * page of the run.
  */
 export function InboxPage() {
   const runs = useInfiniteQuery({
@@ -45,8 +47,10 @@ export function InboxPage() {
           <TableBody>
             {items.map((run) => (
               <TableRow key={run.id}>
-                {/* The question is text from the workflow. React shows it as text, never as HTML. */}
-                <TableCell className="max-w-md break-words whitespace-pre-wrap">{run.wait?.question ?? ''}</TableCell>
+                {/* The question is untrusted text from the workflow. The render removes raw HTML and script. */}
+                <TableCell className="markdown max-w-md break-words whitespace-pre-wrap" data-inbox-question>
+                  {renderQuestion(run.wait?.question ?? '')}
+                </TableCell>
                 <TableCell>{run.workflow}</TableCell>
                 <TableCell>{formatTime(run.createdAt)}</TableCell>
                 <TableCell>

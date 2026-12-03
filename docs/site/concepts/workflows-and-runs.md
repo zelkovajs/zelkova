@@ -62,7 +62,7 @@ a step, it fails with `internal`.
 
 | Option | What it sets |
 | --- | --- |
-| `question` | The text that the person reads |
+| `question` | The text that the person reads. The console renders it as Markdown. [The console](./console.md#a-question-in-markdown) states the rules. |
 | `schema` | The zod schema of the answer |
 | `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
 | `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |

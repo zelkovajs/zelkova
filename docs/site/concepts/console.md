@@ -206,9 +206,26 @@ The page reads `GET /v1/runs?waiting=mine` and sends `POST /v1/runs/<id>/answer`
 
 ## Safe text
 
-The console shows a run result, an error message and a question as text. It does not render HTML
+The console shows a run result, a step result and an error message as text. It does not render HTML
 from the API. A run result can hold text from a model or from the data of an
 organization, so the console treats it as text.
+
+### A question in Markdown
+
+The console always renders the question of a wait as Markdown. The run page and the
+Inbox page both render it. A question can hold headings, bold text, lists, links and
+tables. A plain question looks the same as plain text, and each line break stays.
+
+A model can write a part of the question, so the console does not trust the text:
+
+- The console removes each raw HTML tag. The text inside the tag stays. A `script`,
+  `style` or `iframe` element goes with its content.
+- A link keeps its address only for `http`, `https`, `mailto` and a relative address.
+  A link with a different scheme, for example `javascript:`, shows only its text.
+- An image shows only its alt text. The console loads no image from a question.
+
+A different client, for example a chat adapter, can show the question as plain text.
+So write a question that a person can also read without the Markdown render.
 
 ## The console and the API
 

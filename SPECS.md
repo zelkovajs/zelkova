@@ -3020,8 +3020,14 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 - The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The built-in console loads no third-party scripts, fonts, or images.
 - The setting `console.csp` adds sources to some directives of this policy, for a custom console that loads assets from a CDN. Part 6 states the rule. No setting changes `default-src`, `frame-ancestors` or `base-uri`. Without the setting, the header stays exactly as above.
-- It never renders HTML from the API: run results, questions, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
-- Links in content are shown as plain text, not followed.
+- It never renders HTML from the API: run results, step results, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
+- The question of a wait is the one exception: the console always renders it as Markdown (CommonMark with GFM tables), on the run page and in the inbox. A model can write part of the question, so the render follows these rules:
+  - React creates each element. No raw HTML from the question reaches the page.
+  - The render removes each raw HTML tag, with its attributes. It keeps the text of the element, except for an element that holds code, such as `script`, `style` or `iframe`, which it removes with its content. It removes each HTML comment.
+  - A link keeps its URL only for `http`, `https`, `mailto` and a relative URL. A link with any other scheme, for example `javascript:` or `data:`, shows its text without a URL. A link opens in a new tab with `rel="noopener noreferrer"`.
+  - An image shows its alt text. The console loads no image from a question.
+  - A plain question without Markdown marks looks as before: each single line break stays a line break.
+- Links in other content are shown as plain text, not followed.
 
 **Language.** Every visible string is in one message catalog; v0 ships English, and the catalog is ready for Korean and other languages.
 
@@ -3036,6 +3042,7 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `429` | The action is retried once after `Retry-After`, then reported |
 | `5xx` | A message with the request ID, for support |
 | A run result containing HTML or a script | Shown as text |
+| A wait question containing HTML, a script, or a `javascript:` link | The question renders as Markdown; the HTML and the script are removed, and the link has no URL |
 | A `return` parameter pointing outside the console | Ignored; the person goes to the home page |
 
 ### 6. Configuration
