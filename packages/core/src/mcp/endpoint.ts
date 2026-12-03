@@ -136,7 +136,7 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
     const response = parsed.data;
     if (!wait.mayAnswer) {
       const values = response.content !== undefined && Object.keys(response.content).length > 0;
-      if (response.action === 'accept' && values) {
+      if (values) {
         throw new ZelkovaError(
           'permission_denied',
           `This client cannot answer this wait. A person must answer it in the Zelkova console: ${consoleLinkOf(publicUrl, run.id)}`,

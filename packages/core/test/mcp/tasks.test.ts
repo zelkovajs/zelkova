@@ -199,6 +199,8 @@ describe('the MCP Tasks methods', () => {
     expect(forged['error'].code).toBe(-32602);
     expect(forged['error'].data.error.code).toBe('permission_denied');
     expect(forged['error'].message).toContain(`${instance.url}/runs/${taskId}`);
+    const declined = await rpc('tasks/update', { taskId, inputResponses: { [waitId]: { action: 'decline', content: { answer: true } } } });
+    expect(declined['error'].data.error.code).toBe('permission_denied');
     expect((await rpc('tasks/get', { taskId }))['result'].status).toBe('input_required');
 
     // The person approves in the console. The task then completes.
