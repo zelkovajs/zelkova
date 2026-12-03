@@ -31,6 +31,11 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
       'The ID of the instance: 1 to 128 letters, digits, `.`, `_` and `-`. The default is the host name and 8 hex characters from the project root.',
   },
   {
+    variable: 'ZELKOVA_DEV',
+    description:
+      '`zelkova dev` sets it to `1`. Then the application allows each registered model that has no allowed setting yet. It has no effect when `NODE_ENV` is `production`. Do not set it in a deployment.',
+  },
+  {
     variable: 'ZELKOVA_DATABASE_URL',
     secret: 'url',
     description:

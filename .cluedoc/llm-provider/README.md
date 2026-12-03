@@ -20,6 +20,9 @@ flowchart LR
     adapter["Model adapter"]
     secrets["Secret store: model keys"]
     logger["Logger: model.call entries"]
+    settings[("model_settings: allowed")]
+    access["Access management: model:&lt;name&gt;"]
+    admin["PUT /v1/admin/models/{name}"]
 
     wf -->|"generate"| checks --> turn
     turn -->|"saved by"| runs
@@ -27,6 +30,9 @@ flowchart LR
     turn --> out
     retry --> logger
     secrets -->|"at startup and at each key change"| adapter
+    checks -->|"check 3"| settings
+    checks -->|"check 4"| access
+    admin -->|"setAllowed"| settings
 ```
 
 ## Abstract
@@ -37,14 +43,17 @@ The LLM provider is the only path from a workflow to a model. A workflow asks it
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-The code that exists now is the part that milestone 1 needs. A workflow sends instructions and an input, and it gets text, or output that a schema validates. The provider does not offer tools to a model yet. Permissions on models, the list of allowed models, budgets and usage records come in later milestones.
+The code that exists now is the part that milestone 1 needs. A workflow sends instructions and an input, and it gets text, or output that a schema validates. Before each turn, the provider also checks that an administrator allowed the model and that the caller holds the model permission. The provider does not offer tools to a model yet. Restricted contexts, budgets and usage records come in later milestones.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
 - [System store](../system-store/README.md) — the secret store holds the key of each model.
-- [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call.
+- [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
+- [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
+- [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
+- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
@@ -63,6 +72,14 @@ At startup, the provider checks the list of models:
 
 If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
 
+### The allowed setting
+
+Each registered model has one row in the table `model_settings`. The row tells whether an administrator allowed the model. This is the first migration of the provider.
+
+At startup, the provider gives a row to each model that has none. A new row is "not allowed", so a deployed instance does not use a new model by itself. Under `zelkova dev` and in the testing module, a new row is "allowed" instead. `zelkova dev` tells the application process with `ZELKOVA_DEV=1`, and the testing module gives the option `allowNewModels`. The variable has no effect when `NODE_ENV` is `production`. A row that exists keeps its value.
+
+An administrator changes the setting with `PUT /v1/admin/models/{name}` and reads it with `GET /v1/admin/models`. The provider method `admin.setAllowed` needs a caller with a session and the permission `zelkova:models`. It writes the row and an admin log entry in one transaction. The Models page of the console comes in milestone 5.
+
 ### A new key for a model
 
 An administrator can replace the key of a model while calls run. The secret store sends a notification, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
@@ -75,9 +92,10 @@ A workflow calls the provider directly from the workflow code, with a name for t
 
 1. It checks that the call is not inside a step, that no earlier step or model call of the run used the name, and that the model is in the list.
 2. It refuses a request that offers tools, until a later milestone adds tools.
-3. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
-4. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
-5. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
+3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied".
+4. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
+5. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
+6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
 ```mermaid
 sequenceDiagram
@@ -86,7 +104,7 @@ sequenceDiagram
     participant R as Workflow runs
     participant A as Model adapter
     W->>P: generate("draft", request)
-    P->>P: checks
+    P->>P: checks, also the allowed setting and model:<name>
     P->>R: sub-step "draft/turn-1"
     alt a saved reply exists
         R-->>P: the saved reply
@@ -98,6 +116,8 @@ sequenceDiagram
     end
     P-->>W: text, usage, turns
 ```
+
+The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
 
 ### Timeouts and retries in place
 

@@ -2180,8 +2180,8 @@ export interface LlmProvider {
   client(): LlmClient;                // becomes the injected LlmClient
   /** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
   forChat(caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
-  /** Names and settings, for /v1/admin/models and the console. */
-  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities']; price: ModelConfig['price'] | null }>>;
+  /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
+  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
     setBudget(actor: Caller, budget: { scope: 'account' | 'workflow' | 'run'; target: string; limitUsd: number | null }): Promise<void>;
@@ -2250,7 +2250,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 ### 4. Behavior
 
-**Startup.** Models come from the application module's `models` field. Each name is valid and unique, each class carries `@ModelAdapterKind`, and `llm.defaultModel` is registered; otherwise the instance exits. A `model_settings` row is created, with `allowed = false`, for any registered model that has none, so a new model is unusable until an administrator allows it. Each model's permission, `model:<name>`, goes to access management's startup check. Each adapter is opened with its key; a missing key or a failed open marks the model unavailable without stopping the instance.
+**Startup.** Models come from the application module's `models` field. Each name is valid and unique, each class carries `@ModelAdapterKind`, and `llm.defaultModel` is registered; otherwise the instance exits. A `model_settings` row is created, with `allowed = false`, for any registered model that has none, so a new model is unusable until an administrator allows it. Under `zelkova dev` and in the testing module the new row has `allowed = true` instead, so a developer needs no administrator step. `zelkova dev` tells the application process through `ZELKOVA_DEV=1`, which has no effect when `NODE_ENV` is `production`. An existing row keeps its value in every environment. Until the Models page of the console exists in milestone 5, an administrator allows a model with `PUT /v1/admin/models/{name}`. Each model's permission, `model:<name>`, goes to access management's startup check. Each adapter is opened with its key; a missing key or a failed open marks the model unavailable without stopping the instance.
 
 **Checks before every model turn.** These run before every adapter call, not once per `generate`, because a tool call during the loop can change the answer:
 
@@ -2283,7 +2283,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Chat.** `forChat` runs the same checks except those about runs: no step, no restricted models, and only the account budget. It offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. A chat call that is interrupted is simply lost; the chat session manager asks again.
 
-**Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
+**Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry in the transaction of the change. `setAllowed` with a name that is not registered is `not_found`. `PUT /v1/admin/models/{name}` takes the body `{ "allowed": boolean }` and answers 204. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
 
 ### 5. Errors and edge cases
 
@@ -3156,7 +3156,7 @@ export interface ZelkovaApplication {
 | Command | Does |
 | --- | --- |
 | `zelkova start` | Runs the built application; the same as running `main` |
-| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It refuses to run when `NODE_ENV` is `production` |
+| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production` |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
@@ -3381,7 +3381,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Fakes.** A fake context goes through the real operation proxy: input validation, the access check, effects, failure policy, and restricted-model marking all apply. An operation the fake does not define throws `internal` saying so. `failTimes` throws a `ZelkovaError`, so retry rules apply as in production.
 
-**Models.** `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
+**Models.** The testing module and `startTestInstance` allow each registered model, as `zelkova dev` does. The model permission still applies, so a `TestCaller` that reaches a model call needs `model:<name>`. `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
 
 **A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
 

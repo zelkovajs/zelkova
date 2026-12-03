@@ -1,13 +1,23 @@
 import { z } from 'zod';
 
 import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { Clock, ErrorCode, Metrics, OutputLine } from '../contracts/index.js';
+import type { Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
+import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { RunHooks } from '../runtime/index.js';
 import { openCredentialSwap } from '../store/index.js';
-import type { CredentialFailureStage, CredentialLease, CredentialSwap, OpenSystemStore, SecretStore, StoreContribution } from '../store/index.js';
+import type {
+  CredentialFailureStage,
+  CredentialLease,
+  CredentialSwap,
+  OpenSystemStore,
+  SecretStore,
+  StoreContribution,
+  SystemStore,
+} from '../store/index.js';
 
 import { modelAdapterKindOf } from './adapter.js';
+import { llmMigrations } from './migrations.js';
 import type { ConfiguredModel } from './adapter.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
@@ -36,13 +46,21 @@ export const RETRY_AFTER_MAX_MS = 60_000;
 /** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
 export const RETRY_BACKOFF_FIRST_MS = 1_000;
 
+/** The permission of `admin.setAllowed` and of the routes `/v1/admin/models`. */
+export const MODELS_PERMISSION = 'zelkova:models' as const;
+
+/** The permission that a caller needs to use a model: `model:<name>`. */
+export function modelPermission(name: string): Permission {
+  return `model:${name}` as Permission;
+}
+
 /** The name of the stored secret that holds the key of a model: `model.<credentials>`. */
 export function modelSecretName(credentials: string): string {
   return `model.${credentials}`;
 }
 
 /**
- * The store contribution of the LLM provider. Milestone 1 has no tables. Its
+ * The store contribution of the LLM provider. Its migrations create `model_settings`. Its
  * `secretReferences` names the key of each model, so the store refuses to delete a key
  * that a model uses. The store opens before the provider starts, so the application
  * calls this function with the models of the application module.
@@ -50,7 +68,7 @@ export function modelSecretName(credentials: string): string {
 export function llmContribution(models: Readonly<Record<string, ConfiguredModel>>): StoreContribution {
   return {
     module: LLM_MODULE,
-    migrations: [],
+    migrations: llmMigrations,
     secretReferences() {
       const references: Record<string, string[]> = {};
       for (const [name, model] of Object.entries(models)) {
@@ -63,9 +81,23 @@ export function llmContribution(models: Readonly<Record<string, ConfiguredModel>
   };
 }
 
-/** What other modules use. Milestone 1 builds `client` and `store`; `forChat`, `models` and `admin` arrive later. */
+/**
+ * What other modules use. `forChat` arrives in milestone 4. `admin.setBudget` and
+ * `admin.usage` arrive in milestone 5.
+ */
 export interface LlmProvider {
   client(): LlmClient;
+  /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
+  models(): Promise<ModelView[]>;
+  admin: {
+    /**
+     * Allows or disallows a model. The change applies to the next turn of each run.
+     * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
+     *   if the actor did not sign in with a session, or with `details.missing` without
+     *   `zelkova:models`. `not_found` for a model that is not registered.
+     */
+    setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
+  };
   store: StoreContribution;
 }
 
@@ -92,14 +124,24 @@ export interface LlmOptions {
   hooks: RunHooks;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
+  /** The system store, for the `model_settings` table. */
+  store: Pick<SystemStore, 'db' | 'transaction'>;
+  /** Access management, for check 4 and for the permission of `admin.setAllowed`. */
+  access: Pick<AccessManagement, 'require' | 'scope'>;
+  /**
+   * True to allow each registered model that has no `model_settings` row yet. `zelkova dev`
+   * and the testing module set it. Otherwise a new model stays disallowed until an
+   * administrator allows it.
+   */
+  allowNewModels?: boolean;
   /**
    * The source of the `zelkova_secrets` notifications. When a model key changes, the
    * provider opens a fresh adapter with the new key. Without it, a new key has an
    * effect only after a restart.
    */
   secretChanges?: Pick<OpenSystemStore, 'onSecretChange'>;
-  /** The logger, for the `model.call` entries. */
-  logger: Pick<Logger, 'write'>;
+  /** The logger, for the `model.call` entries and the `admin` entries. */
+  logger: Pick<Logger, 'write' | 'writeInTx'>;
   /** Receives the tokens and the cost of each model call. The default records nothing. */
   metrics?: Pick<Metrics, 'modelCalled'>;
   clock?: Clock;
@@ -149,12 +191,23 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const settings = resolveLlmSettings(options.settings);
   const clock = options.clock ?? systemClock;
   const out = options.out ?? standardOutput;
-  const { hooks, secrets, logger } = options;
+  const { hooks, secrets, logger, store, access } = options;
   const metrics = options.metrics ?? noMetrics;
 
   const problems = checkModels(options.models, settings);
   if (problems.length > 0) {
     throw new ZelkovaError('invalid_input', `The models have problems:\n- ${problems.join('\n- ')}`, { problems });
+  }
+
+  // A registered model without a row gets one. A new model stays disallowed until an
+  // administrator allows it, except in `zelkova dev` and in the testing module.
+  const names = Object.keys(options.models);
+  if (names.length > 0) {
+    await store.db
+      .insertInto('model_settings')
+      .values(names.map((name) => ({ name, allowed: options.allowNewModels === true })))
+      .onConflict((conflict) => conflict.column('name').doNothing())
+      .execute();
   }
 
   const models = new Map<string, ModelState>();
@@ -250,6 +303,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
     for (let k = 1; ; k += 1) {
       const step = `${name}/turn-${k}`;
+      // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
+      await checkTurn(modelName, hooks.current().caller);
       const modelRequest: ModelRequest = {
         system,
         messages: structuredClone(messages),
@@ -304,6 +359,76 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       return { text, model: modelName, turns, stopReason, usage: { ...usage } } as GenerateResult<undefined>;
     }
   });
+
+  /**
+   * Check 3: an administrator allowed the model. Check 4: the caller holds `model:<name>`.
+   * The run reads the row again before each turn, so a change applies at once.
+   */
+  async function checkTurn(modelName: string, caller: Caller): Promise<void> {
+    const row = await store.db.selectFrom('model_settings').select('allowed').where('name', '=', modelName).executeTakeFirst();
+    if (row?.allowed !== true) {
+      throw new ZelkovaError('model_not_allowed', `An administrator has not allowed the model "${modelName}".`, {
+        reason: 'not_allowed',
+        model: modelName,
+      });
+    }
+    await access.require(caller, [modelPermission(modelName)], { attempt: `model:${modelName}` });
+  }
+
+  const listModels = async (): Promise<ModelView[]> => {
+    const rows = await store.db.selectFrom('model_settings').select(['name', 'allowed']).execute();
+    const allowed = new Map(rows.map((row) => [row.name, row.allowed]));
+    return [...models.values()]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map((model) => {
+        const capabilities = model.swap.current()?.capabilities;
+        return {
+          name: model.name,
+          kind: model.kind,
+          allowed: allowed.get(model.name) === true,
+          available: model.swap.available,
+          capabilities: capabilities === undefined
+            ? null
+            : { tools: capabilities.tools, structuredOutput: capabilities.structuredOutput, contextTokens: capabilities.contextTokens },
+          price: model.config.price ?? null,
+        };
+      });
+  };
+
+  const setAllowed = async (actor: Caller, modelName: string, allowed: boolean): Promise<void> => {
+    if (actor?.via?.kind !== 'session') {
+      throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', {
+        reason: 'session_required',
+      });
+    }
+    await access.scope(() => access.require(actor, [MODELS_PERMISSION], { attempt: 'admin:models' }));
+    if (typeof allowed !== 'boolean') {
+      throw new ZelkovaError('invalid_input', 'The field allowed must be true or false.', { field: 'allowed' });
+    }
+    if (typeof modelName !== 'string' || !models.has(modelName)) {
+      throw new ZelkovaError('not_found', `The model "${String(modelName)}" is not registered.`, { model: modelName });
+    }
+    await store.transaction(async (tx) => {
+      const before = await tx.selectFrom('model_settings').select('allowed').where('name', '=', modelName).forUpdate().executeTakeFirst();
+      const now = clock.now();
+      await tx
+        .insertInto('model_settings')
+        .values({ name: modelName, allowed, updated_by: actor.accountId, updated_at: now })
+        .onConflict((conflict) => conflict.column('name').doUpdateSet({ allowed, updated_by: actor.accountId, updated_at: now }))
+        .execute();
+      await logger.writeInTx(tx, {
+        kind: 'admin',
+        accountId: actor.accountId,
+        outcome: 'ok',
+        meta: {
+          action: 'model.set-allowed',
+          target: modelName,
+          before: before?.allowed === true ? 'allowed' : 'not_allowed',
+          after: allowed ? 'allowed' : 'not_allowed',
+        },
+      });
+    });
+  };
 
   /** One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with retries in place. */
   async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
@@ -395,6 +520,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
   return {
     client: () => client,
+    models: listModels,
+    admin: { setAllowed },
     store: llmContribution(options.models),
     available: (name) => models.get(name)?.swap.available === true,
     secretChanged,

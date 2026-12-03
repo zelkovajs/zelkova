@@ -112,6 +112,7 @@ A test caller becomes a real account. The account gets the roles of its permissi
 - A fake file context is a real file context with one route to an in-memory storage adapter. The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
 - A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
 - A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
+- The testing module and the test instance allow each registered model, as `zelkova dev` does. The permission `model:<name>` still applies to the caller.
 
 ### What a test can read
 

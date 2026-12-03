@@ -14,6 +14,7 @@ import type {
   LogKind,
   LogPage,
   Me,
+  ModelList,
   ReissuedInvitation,
   RequestId,
   RoleHolder,
@@ -27,6 +28,7 @@ import type {
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
+import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
@@ -85,6 +87,8 @@ export interface ApiResponses {
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
   'GET /admin/roles': RoleList;
+  'GET /admin/models': ModelList;
+  'PUT /admin/models/:name': null;
 }
 
 type ApiRoute = keyof ApiResponses;
@@ -181,11 +185,13 @@ const inviteBody = z
   })
   .strict();
 const suspendBody = z.object({ reason: z.string().min(1) }).strict();
+const modelParams = z.object({ name: z.string().min(1).max(64) });
+const modelBody = z.object({ allowed: z.boolean() }).strict();
 
 /** Registers the `/v1` routes of milestones 1 and 2. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store } = modules;
+  const { identity, access, router, runs, logger, store, llm } = modules;
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
@@ -441,5 +447,25 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
     }
     return { items };
+  });
+
+  // The model routes need a session and zelkova:models. llm.admin.setAllowed checks both again.
+  route('GET /admin/models', async ({ caller }) => {
+    requireSession(caller);
+    await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+    return { items: llm !== undefined && llm !== null ? await llm.models() : [] };
+  });
+
+  route('PUT /admin/models/:name', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(modelParams, request.params, 'path');
+    const { allowed } = parse(modelBody, request.body, 'body');
+    if (llm === undefined || llm === null) {
+      await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+      throw new ZelkovaError('not_found', `The model "${name}" is not registered.`, { model: name });
+    }
+    await llm.admin.setAllowed(caller, name, allowed);
+    reply.code(204);
+    return null;
   });
 }

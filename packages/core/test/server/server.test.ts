@@ -22,6 +22,9 @@ import type {
   WaitId,
 } from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
+import { ModelAdapterKind, createLlm } from '../../src/llm/index.js';
+import type { ConfigurableModel, ModelConfig, ModelResponse, RunningLlm } from '../../src/llm/index.js';
+import { runHooks } from '../../src/runtime/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
@@ -1352,6 +1355,113 @@ describe('the account administration endpoints', () => {
       expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
     }
     expect(await listed(h, h.bob.id)).toMatchObject({ status: 'active', appRoles: ['reporter'] });
+  });
+});
+
+/** A model adapter that the model routes list. It answers no call. */
+@ModelAdapterKind({ kind: 'still' })
+class StillModel {
+  declare static configure: ConfigurableModel<ModelConfig>['configure'];
+  readonly capabilities = { tools: false, structuredOutput: true, contextTokens: 1_000 };
+  constructor(readonly config: ModelConfig) {}
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async complete(): Promise<ModelResponse> {
+    throw new Error('The test calls no model.');
+  }
+}
+
+describe('the model administration endpoints', () => {
+  let provider: RunningLlm | undefined;
+  afterAll(async () => {
+    await provider?.close();
+  });
+
+  /** A server with an LLM provider of one model, `default`, that nobody allowed yet. */
+  const withModels = async (h: ServerHarness): Promise<RunningServer> => {
+    provider ??= await createLlm({
+      models: { default: StillModel.configure({ price: { inputPerMTok: 1, outputPerMTok: 2 } }) },
+      hooks: runHooks,
+      secrets: h.store.secrets,
+      store: h.store,
+      access: h.access,
+      logger: h.logger,
+      out: () => {},
+    });
+    return h.serverWith({ llm: provider });
+  };
+
+  it('lists the models, and an owner allows and disallows a model through the API', async () => {
+    const h = await open();
+    const server = await withModels(h);
+    const cookie = h.alice.cookie;
+
+    const before = await send(h, '/v1/admin/models', { server, cookie });
+    expect(before.statusCode).toBe(200);
+    expect(before.json()).toEqual({
+      items: [
+        {
+          name: 'default',
+          kind: 'still',
+          allowed: false,
+          available: true,
+          capabilities: { tools: false, structuredOutput: true, contextTokens: 1_000 },
+          price: { inputPerMTok: 1, outputPerMTok: 2 },
+        },
+      ],
+    });
+
+    const allow = await send(h, '/v1/admin/models/default', { server, cookie, method: 'PUT', body: { allowed: true } });
+    expect(allow.statusCode).toBe(204);
+    expect((await send(h, '/v1/admin/models', { server, cookie })).json()).toMatchObject({ items: [{ name: 'default', allowed: true }] });
+
+    const disallow = await send(h, '/v1/admin/models/default', { server, cookie, method: 'PUT', body: { allowed: false } });
+    expect(disallow.statusCode).toBe(204);
+    expect((await send(h, '/v1/admin/models', { server, cookie })).json()).toMatchObject({ items: [{ name: 'default', allowed: false }] });
+  });
+
+  it('refuses a member without zelkova:models', async () => {
+    const h = await open();
+    const server = await withModels(h);
+    for (const response of [
+      await send(h, '/v1/admin/models', { server, cookie: h.bob.cookie }),
+      await send(h, '/v1/admin/models/default', { server, cookie: h.bob.cookie, method: 'PUT', body: { allowed: true } }),
+    ]) {
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:models'] } } });
+    }
+  });
+
+  it('gives 403 with session_required to an OAuth token on PUT /v1/admin/models/{name}', async () => {
+    const h = await open();
+    await withModels(h);
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
+    };
+    const server = h.serverWith({ llm: provider!, identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const response = await send(h, '/v1/admin/models/default', { server, method: 'PUT', body: { allowed: true } });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+
+  it('answers 404 for a model that is not registered, and 400 for a body without allowed', async () => {
+    const h = await open();
+    const server = await withModels(h);
+    const cookie = h.alice.cookie;
+    const unknown = await send(h, '/v1/admin/models/unknown', { server, cookie, method: 'PUT', body: { allowed: true } });
+    expect(unknown.statusCode).toBe(404);
+    const invalid = await send(h, '/v1/admin/models/default', { server, cookie, method: 'PUT', body: { allowed: 'yes' } });
+    expect(invalid.statusCode).toBe(400);
+  });
+
+  it('lists no model for an application without models', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/models', { cookie: h.alice.cookie });
+    expect(response.json()).toEqual({ items: [] });
+    const put = await send(h, '/v1/admin/models/default', { cookie: h.alice.cookie, method: 'PUT', body: { allowed: true } });
+    expect(put.statusCode).toBe(404);
   });
 });
 

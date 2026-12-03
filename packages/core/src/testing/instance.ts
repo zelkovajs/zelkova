@@ -59,6 +59,8 @@ export async function startTestInstance(appModule: object, options: TestInstance
       ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
       host: '127.0.0.1',
       handleSignals: false,
+      // The testing module allows each registered model, as `zelkova dev` does.
+      allowNewModels: true,
       out: () => {},
     });
     await migrateApplication({

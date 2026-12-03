@@ -13,7 +13,7 @@ import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance }
 // and logger tests. `@zelkovajs/testing` also depends on this package.
 import { manualClock } from '../logger/support/clock.js';
 import type { ManualClock } from '../logger/support/clock.js';
-import { newHarness, request, sessionCaller } from '../runtime/support/harness.js';
+import { grantCaller, newHarness, request, sessionCaller } from '../runtime/support/harness.js';
 import type { Harness, HarnessOptions } from '../runtime/support/harness.js';
 import {
   LlmClient,
@@ -141,6 +141,10 @@ interface Start {
   /** Stored secrets to put before the provider starts: name to value. */
   secrets?: Record<string, string>;
   metrics?: LlmOptions['metrics'];
+  /** The `allowNewModels` of the provider. The default is `true`. */
+  allowNewModels?: boolean;
+  /** The models whose permission the role `reporter` of Alice grants. The default is each model. */
+  granted?: readonly string[];
 }
 
 async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
@@ -148,9 +152,14 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     const Target = workflow.target as unknown as new (client: LlmClient) => WorkflowInstance;
     return new Target(llm!.client());
   };
+  const names = Object.keys(options.models);
+  const granted = (options.granted ?? names).map((name) => `model:${name}` as const);
   const h = await newHarness({
     memory: { random: () => 0.5, instantiate },
     workflows: [Drafter],
+    contributions: [llmContribution(options.models)],
+    models: names,
+    roles: { reporter: ['reports:run', ...granted] },
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     ...options.harness,
   });
@@ -162,6 +171,9 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     hooks: runHooks,
     secrets: h.store.secrets,
     secretChanges: h.store,
+    store: h.store,
+    access: h.access,
+    allowNewModels: options.allowNewModels ?? true,
     logger: h.logger,
     ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
@@ -675,6 +687,126 @@ describe('LLM provider', () => {
   });
 });
 
+describe('the allowed setting and the model permission', () => {
+  it('acceptance 1: a new model fails with model_not_allowed until an administrator allows it', async () => {
+    const config = scripted([{ text: 'The draft.' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, allowNewModels: false });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' }));
+
+    const refused = await submit(h);
+    await finished(h, refused);
+    expect((await view(h, refused)).result).toEqual({ code: 'model_not_allowed', details: { reason: 'not_allowed', model: 'default' } });
+    expect(config.calls).toHaveLength(0);
+
+    await provider.admin.setAllowed(sessionCaller(h.carol), 'default', true);
+    const allowed = await submit(h);
+    await finished(h, allowed);
+    expect((await view(h, allowed)).result).toMatchObject({ ok: { text: 'The draft.' } });
+  });
+
+  it('acceptance 2: a caller without model:<name> gets permission_denied, and the adapter is not called', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h } = await start({
+      models: { default: ScriptedModel.configure(scripted([])), private: ScriptedModel.configure(config) },
+      granted: ['default'],
+    });
+    script = caught((_ctx, client) => client.generate('draft', { model: 'private', instructions: 'Draft.', input: 'x' }));
+
+    const id = await submit(h);
+    await finished(h, id);
+    expect((await view(h, id)).result).toMatchObject({ code: 'permission_denied', details: { missing: ['model:private'] } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('done means: an administrator disallows a model during a run, and the next turn fails with model_not_allowed', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const config = scripted([{ text: 'First.', after: gate }, { text: 'unused' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = caught(async (_ctx, client) => {
+      await client.generate('first', { instructions: 'Draft.', input: 'x' });
+      return client.generate('second', { instructions: 'Draft.', input: 'y' });
+    });
+
+    const id = await submit(h);
+    await waitUntil(() => config.calls.length === 1);
+    await provider.admin.setAllowed(sessionCaller(h.carol), 'default', false);
+    release();
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toEqual({ code: 'model_not_allowed', details: { reason: 'not_allowed', model: 'default' } });
+    expect(config.calls).toHaveLength(1);
+  });
+
+  it('lists each model with its allowed setting, availability, capabilities and price', async () => {
+    const price = { inputPerMTok: 3, outputPerMTok: 15 };
+    const { h, llm: provider } = await start({
+      models: {
+        default: ScriptedModel.configure(scripted([], { price })),
+        keyless: ScriptedModel.configure(scripted([], { credentials: 'missing' })),
+      },
+      allowNewModels: false,
+    });
+    await provider.admin.setAllowed(sessionCaller(h.carol), 'default', true);
+
+    expect(await provider.models()).toEqual([
+      {
+        name: 'default',
+        kind: 'scripted',
+        allowed: true,
+        available: true,
+        capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000 },
+        price,
+      },
+      { name: 'keyless', kind: 'scripted', allowed: false, available: false, capabilities: null, price: null },
+    ]);
+  });
+
+  it('keeps the allowed setting of a model at a restart, and allows only a model without a row', async () => {
+    const models = { default: ScriptedModel.configure(scripted([])) };
+    const { h, llm: provider } = await start({ models });
+    await provider.admin.setAllowed(sessionCaller(h.carol), 'default', false);
+    await provider.close();
+
+    llm = await createLlm({
+      models,
+      hooks: runHooks,
+      secrets: h.store.secrets,
+      store: h.store,
+      access: h.access,
+      allowNewModels: true,
+      logger: h.logger,
+      out: () => {},
+    });
+    expect((await llm.models())[0]).toMatchObject({ name: 'default', allowed: false });
+  });
+
+  it('setAllowed needs zelkova:models in a session, refuses an unknown model, and writes an admin entry', async () => {
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(scripted([])) }, allowNewModels: false });
+
+    await expect(provider.admin.setAllowed(grantCaller(h.carol, ['model:default']), 'default', true)).rejects.toMatchObject({
+      code: 'permission_denied',
+      details: { reason: 'session_required' },
+    });
+    await expect(provider.admin.setAllowed(sessionCaller(h.bob), 'default', true)).rejects.toMatchObject({
+      code: 'permission_denied',
+      details: { missing: ['zelkova:models'] },
+    });
+    await expect(provider.admin.setAllowed(sessionCaller(h.carol), 'unknown', true)).rejects.toMatchObject({ code: 'not_found' });
+
+    await provider.admin.setAllowed(sessionCaller(h.carol), 'default', true);
+    const { rows } = await h.pg.query<{ name: string; allowed: boolean; updated_by: string }>('select * from model_settings');
+    expect(rows).toEqual([expect.objectContaining({ name: 'default', allowed: true, updated_by: h.carol })]);
+    await h.logger.flush();
+    const entries = await h.pg.query<{ account_id: string; meta: Record<string, unknown> }>(
+      `select account_id, meta from logs where kind = 'admin' and meta->>'action' = 'model.set-allowed'`,
+    );
+    expect(entries.rows).toEqual([
+      { account_id: h.carol, meta: { action: 'model.set-allowed', target: 'default', before: 'not_allowed', after: 'allowed' } },
+    ]);
+  });
+});
+
 describe('LLM provider startup', () => {
   it('lists each problem of the models', () => {
     const problems = checkModels(
@@ -698,6 +830,8 @@ describe('LLM provider startup', () => {
         models: { other: ScriptedModel.configure(scripted([])) },
         hooks: runHooks,
         secrets: h.store.secrets,
+        store: h.store,
+        access: h.access,
         logger: h.logger,
         out: () => {},
       }),

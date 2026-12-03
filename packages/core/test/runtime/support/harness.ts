@@ -6,12 +6,12 @@ import { z } from 'zod';
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, Caller, Clock, InternalRequest, Permission, RequestId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
-import type { RunningAccess } from '../../../src/access/index.js';
+import type { DeclaredPermissions, RunningAccess } from '../../../src/access/index.js';
 import { identityContribution } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
-import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store/index.js';
+import type { Database, OpenSystemStore, StoreContribution, StoreOptions } from '../../../src/store/index.js';
 
 // The testing module owns the PGlite connection. The tests import its source file
 // by a relative path.
@@ -164,6 +164,10 @@ export interface HarnessOptions {
   /** More roles, beside `reporter` and `analyst`. A workflow of the test must declare each permission of them. */
   roles?: Readonly<Record<string, readonly Permission[]>>;
   metrics?: RuntimeOptions['metrics'];
+  /** More store contributions, after the runtime. Their migrations run too. */
+  contributions?: readonly StoreContribution[];
+  /** The models whose permission `model:<name>` the roles can grant. */
+  models?: readonly string[];
 }
 
 /**
@@ -176,7 +180,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
-    contributions: [loggerContribution, identityContribution, runtimeContribution],
+    contributions: [loggerContribution, identityContribution, runtimeContribution, ...(options.contributions ?? [])],
     nodeEnv: 'test',
     out: () => {},
   };
@@ -211,7 +215,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
   const workflows = defineWorkflows([MonthlySalesReport, CrmExport, ...(options.workflows ?? [])], { out });
   const access = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], analyst: ['crm:read'], ...options.roles }),
-    declared: workflows.declared(),
+    declared: withModels(workflows.declared(), options.models ?? []),
     identity: roles,
     logger,
     secrets: store.secrets,
@@ -256,4 +260,11 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
       await pg.close();
     },
   };
+}
+
+/** The declared permissions, with `model:<name>` for each model. */
+function withModels(declared: DeclaredPermissions, models: readonly string[]): DeclaredPermissions {
+  const all = new Map(declared.all());
+  for (const name of models) all.set(`model:${name}`, [`model:${name}`]);
+  return { all: () => all };
 }
