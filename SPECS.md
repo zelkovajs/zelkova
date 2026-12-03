@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes six npm packages:
+Zelkova publishes seven npm packages:
 
 | Package | Holds |
 | --- | --- |
@@ -56,6 +56,7 @@ Zelkova publishes six npm packages:
 | `@zelkovajs/cli` | The `zelkova` command |
 | `create-zelkova` | The starter, for `npm create zelkova` |
 | `@zelkovajs/adapter-postgres` | The PostgreSQL adapter |
+| `@zelkovajs/adapter-http` | The HTTP API database adapter |
 | `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 
@@ -2953,7 +2954,7 @@ The `instances` rows also carry each instance's logger health, so the System pag
 - The setting `console.root` names the directory of the files. A relative path starts at the project root. `zelkova start` and `zelkova dev` read it as each other setting, from `zelkova.config.ts` or from `ZELKOVA__CONSOLE__ROOT`.
 - The directory must hold `index.html`. Otherwise startup stops at step 1, and `zelkova check` and `zelkova config` report the problem.
 - `console.enabled: false` serves no console. The API stays.
-- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
+- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. If the option names a directory, startup checks that directory for `index.html` in place of `console.root`. An application gives the settings, not the option.
 
 The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too. The setting `console.csp` can add sources to the policy, and part 6 states the rule.
 
@@ -3019,8 +3020,14 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 - The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The built-in console loads no third-party scripts, fonts, or images.
 - The setting `console.csp` adds sources to some directives of this policy, for a custom console that loads assets from a CDN. Part 6 states the rule. No setting changes `default-src`, `frame-ancestors` or `base-uri`. Without the setting, the header stays exactly as above.
-- It never renders HTML from the API: run results, questions, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
-- Links in content are shown as plain text, not followed.
+- It never renders HTML from the API: run results, step results, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
+- The question of a wait is the one exception: the console always renders it as Markdown (CommonMark with GFM tables), on the run page and in the inbox. A model can write part of the question, so the render follows these rules:
+  - React creates each element. No raw HTML from the question reaches the page.
+  - The render removes each raw HTML tag, with its attributes. It keeps the text of the element, except for an element that holds code, such as `script`, `style` or `iframe`, which it removes with its content. It removes each HTML comment.
+  - A link keeps its URL only for `http`, `https`, `mailto` and a relative URL. A link with any other scheme, for example `javascript:` or `data:`, shows its text without a URL. A link opens in a new tab with `rel="noopener noreferrer"`.
+  - An image shows its alt text. The console loads no image from a question.
+  - A plain question without Markdown marks looks as before: each single line break stays a line break.
+- Links in other content are shown as plain text, not followed.
 
 **Language.** Every visible string is in one message catalog; v0 ships English, and the catalog is ready for Korean and other languages.
 
@@ -3035,6 +3042,7 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `429` | The action is retried once after `Retry-After`, then reported |
 | `5xx` | A message with the request ID, for support |
 | A run result containing HTML or a script | Shown as text |
+| A wait question containing HTML, a script, or a `javascript:` link | The question renders as Markdown; the HTML and the script are removed, and the link has no URL |
 | A `return` parameter pointing outside the console | Ignored; the person goes to the home page |
 
 ### 6. Configuration
@@ -3542,7 +3550,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | PostgreSQL | `@zelkovajs/adapter-postgres` | Database | The database user's password |
 | HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
-| Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, as JSON |
+| Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, or the `authorized_user` JSON of a person |
 | File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
@@ -3566,9 +3574,16 @@ export const crmQueries = {
 
 **HTTP API.** Config: `baseUrl`, `credentials`, `timeout` (default `30s`), and `operations`, each with a `method`, a `path` template such as `/customers/:id`, an `input` schema, an `effect`, and which input fields go to the path, the query, or the JSON body. The base URL is fixed, and path values are URL-encoded, so an operation cannot be steered to another host. Status `404` is `not_found`, `409` is `conflict`, `429` is `rate_limited` with `Retry-After`, `401` and `403` are `source_unavailable` with `credential_rejected`, and `5xx` and network errors are `source_unavailable`. Write operations send `ctx.idempotencyKey` as an `Idempotency-Key` header.
 
+- Fixed query values (issue #302). An operation can give `fixedQuery`, an object of query fields with a fixed string, number or boolean value, such as a project ID. The adapter adds them to the query of each request, and a caller cannot change them. If the input schema has a field with the name of a fixed query field, the adapter refuses to start with `invalid_input`.
+- The input schema is a `z.object`. Each of its fields goes to exactly one place: a `:name` field in the path, a name in `query`, or a name in `body`. A field that goes nowhere, a field in two places, or a name that the schema lacks is a startup error. A `GET` operation has no body.
+- The base URL holds no query, no fragment and no user. A path template starts with `/`, and holds no `.` or `..` segment, no query and no fragment. A path value that is empty or that a URL reads as `.` or `..` is `invalid_input`. The adapter does not follow a redirect: a `3xx` status is `internal`.
+- The credential is optional. Without it, the adapter sends no credential. `open` sends no request, so the API rejects a wrong token at the first call.
+- The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. `408` and the adapter's own timeout are `timeout`. `400` and `422` are `invalid_input`. Each other status is `internal`.
+- An error holds the operation name and the status only: no URL, no query value, no header and no body.
+
 **S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 
-**Google Drive.** Config: `sharedDrive` (its name or ID), `rootFolder`, `credentials`. A path names folders and a file inside the shared drive. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
+**Google Drive.** Config: exactly one of `sharedDrive` (its name or ID) and `myDrive: true`, then `rootFolder`, `credentials`. A path names folders and a file inside the shared drive or below the root of My Drive. The credential is a service account key (a shared drive only, as a service account has no storage in My Drive) or the `authorized_user` JSON of a person with the scope `drive.file`; the package's `login` command runs the OAuth loopback flow and prints that JSON. With `drive.file`, the adapter sees only the files and folders it created. A revoked refresh token is `source_unavailable` with `credential_rejected`; a full storage quota is `source_unavailable` with `storage_quota_exceeded`. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 

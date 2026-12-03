@@ -77,6 +77,10 @@ the file of the example project:
 
 <<< ../../../examples/monthly-sales-report/zelkova.deploy.config.ts
 
+Write this file for your own project. Copy `zelkova.config.ts`, and change the values
+for the server. Keep the keys of your project under `app`. For example, a project
+from `npm create zelkova` has `app.db` and `app.model`, not `app.crm`.
+
 Each instance has an instance ID. The default ID is the host name and 8 hex
 characters from the project root. If two instances run on one host from one
 directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the

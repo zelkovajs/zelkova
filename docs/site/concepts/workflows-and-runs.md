@@ -62,7 +62,7 @@ a step, it fails with `internal`.
 
 | Option | What it sets |
 | --- | --- |
-| `question` | The text that the person reads |
+| `question` | The text that the person reads. The console renders it as Markdown. [The console](./console.md#a-question-in-markdown) states the rules. |
 | `schema` | The zod schema of the answer |
 | `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
 | `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
@@ -172,8 +172,9 @@ need a new version:
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 1`. If you add a step before `load-sales`,
-change it to `version: 2`.
+The example workflow above has `version: 2`. Version 1 had no wait and no step
+`save-report`, so the wait and the step needed a new version. If you add a step
+before `load-sales`, change it to `version: 3`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new

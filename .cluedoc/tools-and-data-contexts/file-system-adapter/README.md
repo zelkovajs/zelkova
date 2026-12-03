@@ -43,7 +43,7 @@ A reader must also not see a half-written file. So the adapter writes each file 
 
 - [Tools and data contexts](../README.md) — the parent paper: the file contexts and the file clients that call this adapter.
 - [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: a database adapter with the same lifecycle.
-- [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a storage adapter for a Google shared drive.
+- [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a storage adapter for a Google shared drive or My Drive.
 - [Testing module](../../testing-module/README.md) — the storage conformance suite that the adapter passes.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter returns.
 

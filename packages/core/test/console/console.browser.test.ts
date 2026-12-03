@@ -96,8 +96,19 @@ const APPROVAL: TestWait = {
   },
 };
 
+/** The text of the approval question on the page. The console removes the raw `<b>` tag and keeps the line break. */
+const APPROVAL_TEXT = 'Approve the sales report for 2026-10?\nThe total is 42.';
+
+/** A question in Markdown, with raw HTML, a script and a `javascript:` link that the console removes. */
+const MARKDOWN_APPROVAL: TestWait = {
+  ...APPROVAL,
+  question:
+    '# Sales of 2026-10\n\nThe total is **42**.\n\n| Customer | Total |\n| --- | --- |\n| Acme | 42 |\n\n' +
+    '<script>alert("script")</script>\n\n<img src=x onerror="alert(1)">\n\n[Open](javascript:alert(2)) [Docs](https://zelkovajs.com/)',
+};
+
 /** Alice starts `monthly-sales-report` through the API. The run starts and opens the approval wait. */
-async function aliceWaitingRun(): Promise<{ id: string; waitId: WaitId }> {
+async function aliceWaitingRun(wait: TestWait = APPROVAL): Promise<{ id: string; waitId: WaitId }> {
   const cookie = await instance.sessionCookie(instance.alice);
   const response = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
     method: 'POST',
@@ -107,7 +118,7 @@ async function aliceWaitingRun(): Promise<{ id: string; waitId: WaitId }> {
   expect(response.status).toBe(202);
   const { id } = (await response.json()) as { id: string };
   await instance.start(id);
-  const waitId = await instance.openWait(id, APPROVAL);
+  const waitId = await instance.openWait(id, wait);
   return { id, waitId };
 }
 
@@ -675,7 +686,7 @@ describe('console in the browser', () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
     await page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/steps`));
     await expect.poll(() => page.getByRole('region', { name: 'Steps' }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Cancel run' }).count()).toBe(0);
@@ -694,7 +705,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.bob);
     const logsRead = page.waitForResponse((response) => response.url().includes(`/v1/runs/${id}/logs`));
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
     expect((await logsRead).status()).toBe(404);
     await expect.poll(() => page.getByRole('region', { name: 'Logs' }).count()).toBe(0);
     expect(await page.getByText('Not found or not yours', { exact: false }).count()).toBe(0);
@@ -852,7 +863,7 @@ describe('console in the browser', () => {
     const starter = await signedIn(instance.alice);
     await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
     const starterQuestion = starter.page.locator('[data-wait-question]');
-    await expect.poll(() => starterQuestion.textContent()).toBe(APPROVAL.question);
+    await expect.poll(() => starterQuestion.textContent()).toBe(APPROVAL_TEXT);
     await starter.page.getByText('You cannot answer this question.', { exact: false }).waitFor();
     expect(await starter.page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
     expect(await starter.page.locator('main b').count()).toBe(0);
@@ -865,13 +876,13 @@ describe('console in the browser', () => {
     await navLinks(page).getByText('Inbox').click();
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     const row = page.locator('tr', { has: page.getByRole('link', { name: `Answer the question of run ${id}` }) });
-    await expect.poll(() => row.getByRole('cell').first().textContent()).toBe(APPROVAL.question);
+    await expect.poll(() => row.getByRole('cell').first().textContent()).toBe(APPROVAL_TEXT);
     expect(await page.locator('main b').count()).toBe(0);
     await row.getByRole('link', { name: `Answer the question of run ${id}` }).click();
 
     // The approver sees the question and the form, and not the result.
     await page.waitForURL((url) => url.pathname === `/runs/${id}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL.question);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
     expect(await page.getByRole('region', { name: 'Result' }).count()).toBe(0);
     await page.getByLabel('approve').check();
     await page.getByLabel('note').fill('Looks good.');
@@ -916,6 +927,31 @@ describe('console in the browser', () => {
     // The reload removed the form.
     await expect.poll(() => page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
     expect(await page.getByText('Not found or not yours.').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a question in Markdown shows as formatted text, without raw HTML, script or an unsafe link', async () => {
+    const { id } = await aliceWaitingRun(MARKDOWN_APPROVAL);
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+
+    // The inbox renders the question.
+    await page.goto('/inbox');
+    const row = page.locator('tr', { has: page.getByRole('link', { name: `Answer the question of run ${id}` }) });
+    const cell = row.locator('[data-inbox-question]');
+    await cell.getByRole('heading', { name: 'Sales of 2026-10' }).waitFor();
+    expect(await cell.locator('strong').textContent()).toBe('42');
+
+    // The page of the run renders the question.
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    const question = page.locator('[data-wait-question]');
+    await question.getByRole('heading', { name: 'Sales of 2026-10' }).waitFor();
+    expect(await question.getByRole('cell', { name: 'Acme' }).count()).toBe(1);
+    expect(await question.getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('https://zelkovajs.com/');
+    expect(await question.getByRole('link', { name: 'Open' }).count()).toBe(0);
+    expect(await question.locator('a', { hasText: 'Open' }).getAttribute('href')).toBeNull();
+    expect(await page.locator('main script, main img, main iframe').count()).toBe(0);
+    expect(await question.textContent()).not.toContain('alert');
+    expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

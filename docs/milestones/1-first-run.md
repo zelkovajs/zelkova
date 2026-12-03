@@ -7,6 +7,10 @@ The automated form of the same scenario is
 
 A person does each step. Record the result as a comment on issue #24.
 
+Milestone 2 changed the example. The run now waits for an approval before it ends, so
+step 8 of this checklist no longer ends with `succeeded`. To run the example as it is
+now, use `docs/milestones/2-approval.md`.
+
 ## What you need
 
 - Node.js 24 and pnpm 11.

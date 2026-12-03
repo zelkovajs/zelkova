@@ -1,9 +1,10 @@
 # Write an adapter
 
 An adapter connects Zelkova to an outside system. Zelkova ships adapters for
-PostgreSQL, a local file system, Google Drive and the Anthropic API. For a different
-system, write your own adapter. This guide shows how to write, test, register and
-publish one.
+PostgreSQL, REST APIs, a local file system, Google Drive and the Anthropic API. For a
+different system, write your own adapter. This guide shows how to write, test,
+register and publish one. [Read an HTTP API](./http-api.md) shows the adapter for a
+REST API.
 
 Zelkova has three kinds of adapter:
 
@@ -290,7 +291,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/core`. The example is a part of the Zelkova
   repository, so it uses `workspace:^`. In your own package, write a version range,
-  for example `^0.5.0`.
+  for example `^0.6.0`.
 - `devDependencies` holds `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
 - `exports` and `files` publish only the built files in `dist`.

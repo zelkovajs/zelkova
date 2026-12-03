@@ -163,6 +163,7 @@ If the run fails, the run page shows the error code, the step and the message.
 
 ## Next steps
 
+- [Add an approval](./approval.md) adds a second person, who approves each run.
 - [Workflows and runs](../concepts/workflows-and-runs.md) explains steps, retries
   and the statuses of a run.
 - [Secrets and connections](../concepts/secrets-and-connections.md) explains the

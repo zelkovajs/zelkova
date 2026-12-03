@@ -107,6 +107,9 @@ importers:
 
   examples/monthly-sales-report:
     dependencies:
+      '@zelkovajs/adapter-gdrive':
+        specifier: workspace:*
+        version: link:../../packages/adapter-gdrive
       '@zelkovajs/adapter-postgres':
         specifier: workspace:*
         version: link:../../packages/adapter-postgres
@@ -138,6 +141,16 @@ importers:
       google-auth-library:
         specifier: 11.3.4
         version: 11.3.4
+    devDependencies:
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapter-http:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@zelkovajs/core':
         specifier: workspace:*
@@ -271,6 +284,9 @@ importers:
       lucide-react:
         specifier: 1.77.0
         version: 1.77.0(@types/react@19.3.0)(react@19.3.1)
+      markdown-to-jsx:
+        specifier: 9.11.0
+        version: 9.11.0(react@19.3.1)(vue@3.5.46(typescript@6.0.3))
       playwright:
         specifier: 1.65.1
         version: 1.65.1

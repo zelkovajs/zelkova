@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-postgres",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The PostgreSQL database adapter of Zelkova: named, reviewed SQL statements.",
   "license": "Apache-2.0",
   "repository": {

@@ -69,6 +69,7 @@ All the packages share one version.
 | [`@zelkovajs/cli`](packages/cli) | The `zelkova` command |
 | [`create-zelkova`](packages/create-zelkova) | Starts a new project: `npm create zelkova@latest <dir>` |
 | [`@zelkovajs/adapter-postgres`](packages/adapter-postgres) | The PostgreSQL database adapter: named, reviewed SQL statements |
+| [`@zelkovajs/adapter-http`](packages/adapter-http) | The HTTP API database adapter: named, reviewed requests to a REST API |
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
 
@@ -88,13 +89,14 @@ application module.
 
 ## Examples
 
-`examples/monthly-sales-report` is the example project of milestone 1. Its
+`examples/monthly-sales-report` is the example project of milestones 1 and 2. Its
 `monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
-the report.
+the report. A report approver approves the report, and then the run saves it as a file.
 
-`docs/milestones/1-first-run.md` states how to run the example by hand, against a real
-instance and a real model. `examples/monthly-sales-report/test/scenario.test.ts` runs
-the same scenario as a test.
+`docs/milestones/1-first-run.md` and `docs/milestones/2-approval.md` state how to run
+the example by hand, against a real instance and a real model.
+`examples/monthly-sales-report/test/scenario.test.ts` runs the same scenarios as a
+test.
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The

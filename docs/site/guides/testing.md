@@ -75,7 +75,7 @@ These are the options:
 | Option | What it does |
 | --- | --- |
 | `cwd` | The project root. The instance reads `zelkova.config.ts` there, if the file exists. The default is the current directory |
-| `consoleRoot` | The directory of the console files. `null` serves no console. Without the option, the settings `console.enabled` and `console.root` decide |
+| `consoleRoot` | The directory of the console files. A relative path starts at `cwd`. The directory must hold `index.html`, and startup does not check `console.root`. `null` serves no console. Without the option, the settings `console.enabled` and `console.root` decide |
 | `env` | The `ZELKOVA__` variables of the instance, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`. The instance does not read `process.env` |
 
 The instance sets `server.publicUrl` and `server.port` itself. The property `url`

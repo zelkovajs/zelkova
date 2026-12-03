@@ -192,7 +192,7 @@ A workflow can stop and wait for a person to answer a question. The rule of the 
  Approve the sales report? ...    | monthly-sales-report | 10:02   | [Answer]
                                                                        |
  Run run_01...                                                          v
- Question:  Approve the sales report? ...        (text, never HTML)
+ Question:  # Sales of 2026-10 ... | table |       (Markdown, no raw HTML)
  Answer:    [x] approve   note [..........]   [Send the answer]   <- only if wait.mayAnswer
 ```
 
@@ -217,7 +217,20 @@ sequenceDiagram
 - The page shows the form only when `wait.mayAnswer` is true. The starter of a run can see the question, but the rule of an approval excludes the starter. So the starter sees a note and no form.
 - An answerer who did not start the run sees the question and not the result.
 - After the answer, such an answerer cannot see the run. The next read gets a `404`. The page then stops the long poll and keeps its notice, in place of "Not found or not yours".
-- The question shows as text. A tag in the question stays text.
+- The run page and the inbox render the question as Markdown, with `renderQuestion` in `console/src/app/markdown.ts`. A model can write part of the question, so the render does not trust it.
+
+```
+ question text --> markdown-to-jsx compiler --> render rule --> React elements
+                                                  |
+                    raw HTML tag:   remove the tag, keep its text
+                    script, style, iframe and other code elements: remove with content
+                    HTML comment:   remove
+                    image:          alt text only, no load
+                    link URL:       keep http, https, mailto, relative; else no href
+```
+
+- A plain question looks as before. The container uses `white-space: pre-wrap`, so each single line break stays. The class `markdown` in `styles.css` gives back the styles of headings, lists and tables that Tailwind resets.
+- The library `markdown-to-jsx` was already in the bundle through `@rjsf/core`, so the render adds less than 1 kB.
 
 The console takes the type of the wait from the core contracts with `import type`, so the bundle gets no code. The approval form of a tool call, with the tool and its input, arrives in milestone 3.
 
@@ -272,7 +285,7 @@ The dialog lives only in the React state of the run page. The move to sign-in re
 | `429` | one retry after `Retry-After`, then a message |
 | `5xx` | a message with the request ID |
 
-The console shows a run result and an error message as text in a `<pre>` element. A string stays as it is. Each other value becomes formatted JSON. HTML, a script or a link in a value stays text.
+The console shows a run result, a step result and an error message as text in a `<pre>` element. A string stays as it is. Each other value becomes formatted JSON. HTML, a script or a link in a value stays text. The question of a wait is the one exception: it renders as Markdown without raw HTML, as the inbox section states.
 
 ### Design system
 
@@ -310,6 +323,8 @@ flowchart TB
     root -->|yes| custom["The custom console, relative to the project root"]
     root -->|no| builtin["The built-in console"]
 ```
+
+A test can give the directory as an option. The option wins over both settings. The startup then checks the start page in the directory of the option, not in the setting.
 
 A custom console has the same duties as the built-in console:
 
@@ -352,7 +367,7 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session.
 
 ## Conclusion
 

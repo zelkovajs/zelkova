@@ -15,6 +15,7 @@ const sidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Create a project', link: '/getting-started/create-a-project' },
       { text: 'The first run', link: '/getting-started/first-run' },
+      { text: 'Add an approval', link: '/getting-started/approval' },
     ],
   },
   {
@@ -38,6 +39,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'The master key', link: '/guides/master-key' },
       { text: 'Build a custom console', link: '/guides/custom-console' },
       { text: 'Write an action tool', link: '/guides/action-tools' },
+      { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Testing', link: '/guides/testing' },
     ],
