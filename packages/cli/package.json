@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/cli",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "The zelkova command: start, dev, check, config, migrate, keys rewrap and accounts create-owner.",
   "license": "Apache-2.0",
   "repository": {
