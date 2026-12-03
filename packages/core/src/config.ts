@@ -57,6 +57,11 @@ export interface LoadConfigOptions {
    * `ZELKOVA_CONFIG` has no effect. The testing module gives them.
    */
   values?: Record<string, unknown>;
+  /**
+   * The `consoleRoot` option of `Zelkova.create`. If the option is given, startup checks
+   * its directory in place of `console.root`. `null` serves no console and needs no files.
+   */
+  consoleRoot?: string | null;
 }
 
 /** The `file` of a `ConfigSource` for a value that `LoadConfigOptions.values` gave. */
@@ -124,7 +129,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
   problems.push(...secretProblems(merged, ''));
   if (problems.length > 0) throw new StartupError(1, problems);
   const config = (validated as { config: ZelkovaConfig }).config;
-  problems.push(...moduleProblems(config), ...consoleRootProblems(config, cwd));
+  problems.push(...moduleProblems(config), ...consoleRootProblems(config, cwd, options.consoleRoot));
   if (problems.length > 0) throw new StartupError(1, problems);
 
   return {
@@ -181,8 +186,15 @@ function moduleProblems(config: ZelkovaConfig): string[] {
 /**
  * The web server sends `index.html` of the console for each page path. So a directory
  * in `console.root` without that file stops startup. A disabled console needs no files.
+ * The option `consoleRoot` wins over both settings, so startup then checks its directory.
  */
-function consoleRootProblems(config: ZelkovaConfig, cwd: string): string[] {
+function consoleRootProblems(config: ZelkovaConfig, cwd: string, option: string | null | undefined): string[] {
+  if (option === null) return [];
+  if (option !== undefined) {
+    const dir = consoleRootDir(cwd, option);
+    if (existsSync(join(dir, 'index.html'))) return [];
+    return [`The option consoleRoot names the directory ${dir}, which holds no index.html.`];
+  }
   const root = config.console.root;
   if (root === undefined || config.console.enabled === false) return [];
   const dir = consoleRootDir(cwd, root);

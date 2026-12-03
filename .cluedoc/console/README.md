@@ -324,6 +324,8 @@ flowchart TB
     root -->|no| builtin["The built-in console"]
 ```
 
+A test can give the directory as an option. The option wins over both settings. The startup then checks the start page in the directory of the option, not in the setting.
+
 A custom console has the same duties as the built-in console:
 
 - It puts no file and no page under a path that the server keeps: the API, the sign-in paths, the OAuth paths, the MCP path and the health checks.

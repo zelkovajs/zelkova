@@ -61,16 +61,11 @@ export interface Instance {
  * `ZELKOVA__SERVER__ALLOWED_ORIGINS`.
  */
 export async function startInstance(consoleDir: string, extraEnv: Record<string, string> = {}): Promise<Instance> {
-  // `zelkova.config.ts` sets `console.root` to `console/dist`. Startup checks that this
-  // directory holds `index.html`, also when `consoleRoot` replaces the setting. A new
-  // checkout has no build in `console/dist`. So the variable sets `console.root` to
-  // the console that the test built.
-  const env = { ZELKOVA__CONSOLE__ROOT: consoleDir, ...extraEnv };
   // #region start-test-instance
   const instance = await startTestInstance(AppModule, {
     cwd: projectDir,
     consoleRoot: consoleDir,
-    env,
+    env: extraEnv,
   });
   // #endregion start-test-instance
   try {

@@ -42,6 +42,25 @@ describe('startTestInstance', () => {
     expect((await fetch(`${instance.url}/readyz`)).status).toBe(200);
   });
 
+  it('serves the console of consoleRoot when console.root holds no index.html or console.enabled is false', async () => {
+    const project = await tempDir();
+    await writeFile(join(project, 'zelkova.config.ts'), "export default { console: { root: 'missing' } };\n");
+    const consoleDir = await tempDir();
+    await writeFile(join(consoleDir, 'index.html'), '<!doctype html><title>Custom console</title>');
+
+    const instance = await startTestInstance(EmptyModule, { cwd: project, consoleRoot: consoleDir });
+    instances.push(instance);
+    expect(await (await fetch(`${instance.url}/sign-in`)).text()).toContain('Custom console');
+
+    const disabled = await startTestInstance(EmptyModule, {
+      cwd: project,
+      consoleRoot: consoleDir,
+      env: { ZELKOVA__CONSOLE__ENABLED: 'false' },
+    });
+    instances.push(disabled);
+    expect(await (await fetch(`${disabled.url}/sign-in`)).text()).toContain('Custom console');
+  });
+
   it('gives the variables of env to the configuration, and the migrations ran', async () => {
     const project = await tempDir();
     const instance = await startTestInstance(EmptyModule, {
