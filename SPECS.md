@@ -2435,7 +2435,7 @@ export function createServer(app: ZelkovaApplication): Server;
 
 ### 3. Data
 
-The entry points have no tables and keep nothing between requests. Each request writes one line to the process's standard output: method, route pattern (not the raw path), status, duration, request ID, account ID. No body, query value, or header value is written there, so run IDs and thread names in paths never reach the access log in full.
+The entry points have no tables and keep nothing between requests. Each request writes one line to the process's standard output: method, route pattern (not the raw path), status, duration, request ID, account ID. No body, query value, or header value is written there, so run IDs and thread names in paths never reach the access log in full. The line of an `/mcp` request also holds `mcpMethod`, the JSON-RPC method, and for a `tasks/*` method `runId`, the task ID. The server reads only these two fields of the body. The line never holds the arguments of a tool call or the responses of `tasks/update`.
 
 ### 4. Behavior
 

@@ -35,14 +35,13 @@ export interface RpcResponse {
 let nextId = 1;
 
 /**
- * Sends one JSON-RPC request to `<url>/mcp`, with the headers and the `_meta` envelope
- * of 2026-07-28. The `Mcp-Name` header mirrors `params.name` or `params.taskId`.
+ * The headers and the body of one JSON-RPC request, with the headers and the `_meta`
+ * envelope of 2026-07-28. The `Mcp-Name` header mirrors `params.name` or `params.taskId`.
  */
-export async function mcpRpc(url: string, method: string, params: Record<string, unknown>, options: RpcOptions): Promise<RpcResponse> {
+export function rpcRequest(method: string, params: Record<string, unknown>, options: RpcOptions): { headers: Record<string, string>; body: string } {
   const version = options.version ?? MCP_PROTOCOL_VERSION;
   const name = typeof params['name'] === 'string' ? params['name'] : typeof params['taskId'] === 'string' ? params['taskId'] : undefined;
-  const response = await fetch(`${url}/mcp`, {
-    method: 'POST',
+  return {
     headers: {
       ...(options.token !== null ? { authorization: `Bearer ${options.token}` } : {}),
       'content-type': 'application/json',
@@ -64,7 +63,13 @@ export async function mcpRpc(url: string, method: string, params: Record<string,
         },
       },
     }),
-  });
+  };
+}
+
+/** Sends one JSON-RPC request to `<url>/mcp`. `rpcRequest` makes the headers and the body. */
+export async function mcpRpc(url: string, method: string, params: Record<string, unknown>, options: RpcOptions): Promise<RpcResponse> {
+  const { headers, body } = rpcRequest(method, params, options);
+  const response = await fetch(`${url}/mcp`, { method: 'POST', headers, body });
   const text = await response.text();
   return { status: response.status, headers: response.headers, body: text === '' ? {} : (JSON.parse(text) as RpcResponse['body']) };
 }

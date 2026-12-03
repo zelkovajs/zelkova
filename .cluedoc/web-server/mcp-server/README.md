@@ -77,6 +77,7 @@ sequenceDiagram
     participant Z as Zelkova handler
     participant R as Router and runs
     C->>W: POST /mcp, Bearer token, JSON-RPC
+    W->>W: read the method and the task ID, for the access log
     W->>I: authenticate.bearer(token, 'mcp')
     alt no token, wrong resource, expired, revoked grant
         W-->>C: 401, WWW-Authenticate with resource_metadata
@@ -91,6 +92,7 @@ sequenceDiagram
 ```
 
 - The scope gives the raw body to the SDK, as the identity scope does. The SDK parses and checks the JSON-RPC request.
+- Before the token check, `mcpCallOf` reads `method` and `params.taskId` from the raw body. The access log line then holds `mcpMethod`, and `runId` for a `tasks/*` method. A body that is not JSON, a batch or an unusual method gives no field. The line never holds the tool arguments or the `tasks/update` responses.
 - The SDK makes one new server instance for each request. The instance gets the caller and the request ID through `authInfo.extra`.
 - A request with a 2025 protocol version gets HTTP 400 and the JSON-RPC error `-32022`. The error names 2026-07-28.
 - Each method other than `POST`, such as `GET`, gets 405 after the token check.
