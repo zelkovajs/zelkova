@@ -514,6 +514,7 @@ export interface StoreContribution {
   module: string;                  // e.g. 'runtime'
   migrations: Migration[];
   retention?: { table: string; column: 'purge_after';
+                idColumn?: string;   // the single column that holds the ID of a row; default 'id'
                 /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
                 beforeDelete?: (ids: string[]) => Promise<void> }[];
   secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
@@ -2222,8 +2223,12 @@ create table model_spend (                         -- running totals checked bef
   input_tokens   bigint not null default 0,
   output_tokens  bigint not null default 0,
   updated_at     timestamptz not null default now(),
+  purge_after    timestamptz not null,           -- updated_at + 13 months; each update moves it
+  key            text generated always as (scope || ':' || period || ':' || target) stored, -- the ID for the retention job
   primary key (scope, target, period)
 );
+create unique index model_spend_by_key on model_spend (key);
+create index model_spend_by_purge on model_spend (purge_after);
 
 create table model_calls (
   id                   text primary key,         -- mcall_...
@@ -2238,17 +2243,19 @@ create table model_calls (
   cached_input_tokens  integer not null default 0,
   cost_usd             numeric(14,6) not null,
   duration_ms          integer not null,
-  error_code           text,
-  created_at           timestamptz not null default now()
+  error_code           text,                     -- set for a failed adapter call, which has no tokens and no cost
+  created_at           timestamptz not null default now(),
+  purge_after          timestamptz not null      -- created_at + 13 months
 );
 create index model_calls_by_run on model_calls (run_id) where run_id is not null;
+create index model_calls_by_purge on model_calls (purge_after);
 ```
 
 Prompts and responses are never stored here. A workflow's model turns are saved as encrypted step results by the runtime, and chat turns are not stored by this module at all.
 
 **Model secrets.** A model's API key is the stored secret `model.<credentials>`, of kind `model`. The provider declares every one in `secretReferences` and swaps instances on replacement the way access management does for connection credentials: a fresh instance is opened with the new key, and the old one closes when its calls finish or after 30 seconds.
 
-**Retention.** `model_calls` `rows, and model_spend rows not updated for 13 months, are deleted, so a full year can be compared. The provider never reads the runs table to decide this`.
+**Retention.** The retention job deletes `model_calls` rows 13 months after their creation, and `model_spend` rows 13 months after their last update, so a full year can be compared. Each row holds this time in `purge_after`. The job deletes a `model_spend` row by its `key`. The provider never reads the runs table to decide this.
 
 ### 4. Behavior
 
@@ -2281,7 +2288,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Retries and timeouts.** Each adapter call has a timeout of `llm.callTimeout`. A `rate_limited`, `source_unavailable`, or `timeout` error is retried in place, up to `llm.retry.attempts` times, waiting `details.retryAfter` when given (at most 60 seconds) and otherwise backing off from 1 second. Errors that remain go to the step, which retries by the runtime's rules, replaying saved turns. A context-length error from the adapter is `invalid_input` with `details.reason = 'context_too_long'` and is not retried.
 
-**Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
+**Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
 
 **Chat.** `forChat` runs the same checks except those about runs: no step, no restricted models, and only the account budget. It offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. A chat call that is interrupted is simply lost; the chat session manager asks again.
 

@@ -24,10 +24,11 @@ export interface ApprovalAnswer {
  * Only those two modules may use it. The executor (issue #15) implements it.
  * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`. The
  * spec gives it no parameter, so the parameter is an addition. `approval` takes the
- * name of the wait, and returns the account that answered it. These are additions too.
+ * name of the wait, and returns the account that answered it. `current` also returns the
+ * workflow name, for the usage records of the LLM provider. These are additions too.
  */
 export interface RunHooks {
-  current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
+  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal };
   markUnsafe(tool: string): Promise<void>;                                 // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<ApprovalAnswer>; // opens the wait `name` with humanOnly
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models

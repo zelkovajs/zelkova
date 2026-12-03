@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { Clock, ModelCallUsage, RunId } from '../../src/contracts/index.js';
 import { Workflow, runHooks } from '../../src/runtime/index.js';
+import { runRetention } from '../../src/store/index.js';
 import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '../../src/runtime/index.js';
 
 // These tests call `createLlm` with the secrets, the logger and the log lines of a
@@ -25,6 +26,7 @@ import {
   llmContribution,
   resolveLlmSettings,
   retryDelayMs,
+  usagePurgeAfter,
 } from '../../src/llm/index.js';
 import type {
   AdapterCallContext,
@@ -50,6 +52,8 @@ interface ScriptedConfig extends ModelConfig {
   /** The credential of each adapter that closed, in close order. */
   closed?: Array<string | null>;
   failOpen?: boolean;
+  /** True to report tool support. The default is false. */
+  tools?: boolean;
 }
 
 /** A model adapter that returns its replies in order and records each call. */
@@ -61,7 +65,7 @@ class ScriptedModel {
   private credential: string | null = null;
 
   constructor(readonly config: ScriptedConfig) {
-    this.capabilities = { tools: false, structuredOutput: config.structuredOutput ?? false, contextTokens: 100_000 };
+    this.capabilities = { tools: config.tools ?? false, structuredOutput: config.structuredOutput ?? false, contextTokens: 100_000 };
   }
 
   async open(credential: string | null): Promise<void> {
@@ -145,6 +149,10 @@ interface Start {
   allowNewModels?: boolean;
   /** The models whose permission the role `reporter` of Alice grants. The default is each model. */
   granted?: readonly string[];
+  /** Replaces the system store of the provider. It receives the store of the harness. */
+  store?: (store: Harness['store']) => LlmOptions['store'];
+  /** The tools module of the provider. */
+  tools?: LlmOptions['tools'];
 }
 
 async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
@@ -171,8 +179,9 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     hooks: runHooks,
     secrets: h.store.secrets,
     secretChanges: h.store,
-    store: h.store,
+    store: options.store?.(h.store) ?? h.store,
     access: h.access,
+    ...(options.tools !== undefined ? { tools: options.tools } : {}),
     allowNewModels: options.allowNewModels ?? true,
     logger: h.logger,
     ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
@@ -248,6 +257,47 @@ async function logRows(h: Harness, id: RunId, kind?: string): Promise<LogRow[]> 
   const { rows } = await h.pg.query<LogRow>(
     `select * from logs where run_id = $1 ${kind !== undefined ? 'and kind = $2' : ''} order by id`,
     kind !== undefined ? [id, kind] : [id],
+  );
+  return rows;
+}
+
+interface UsageRow {
+  id: string;
+  run_id: string | null;
+  step: string | null;
+  account_id: string;
+  workflow: string | null;
+  purpose: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  cost_usd: string;
+  duration_ms: number;
+  error_code: string | null;
+  created_at: Date;
+  purge_after: Date;
+}
+
+interface SpendRow {
+  scope: string;
+  target: string;
+  period: string;
+  cost_usd: string;
+  input_tokens: string;
+  output_tokens: string;
+}
+
+/** The `model_calls` rows of a run, in creation order. */
+async function usageRows(h: Harness, id: RunId): Promise<UsageRow[]> {
+  const { rows } = await h.pg.query<UsageRow>('select * from model_calls where run_id = $1 order by id', [id]);
+  return rows;
+}
+
+/** Each `model_spend` row, in scope and target order. */
+async function spendRows(h: Harness): Promise<SpendRow[]> {
+  const { rows } = await h.pg.query<SpendRow>(
+    'select scope, target, period, cost_usd::text, input_tokens::text, output_tokens::text from model_spend order by scope, target',
   );
   return rows;
 }
@@ -416,6 +466,10 @@ describe('LLM provider', () => {
       expect(JSON.stringify(value)).not.toContain(marker);
     }
     expect(rows.filter((row) => row.kind === 'model.call').every((row) => row.data_enc === null)).toBe(true);
+    // The usage records hold no prompt or response text either.
+    const calls = await usageRows(h, id);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain(marker);
   });
 
   it('refuses a call inside a step, a name used twice and an unregistered model', async () => {
@@ -858,5 +912,192 @@ describe('retries and cost', () => {
   it('costs 0 for a model without a price', () => {
     expect(costOf({ inputTokens: 10, outputTokens: 10 }, undefined)).toBe(0);
     expect(costOf({ inputTokens: 1_000_000, outputTokens: 0 }, { inputPerMTok: 3, outputPerMTok: 15 })).toBe(3);
+  });
+});
+
+describe('usage records', () => {
+  const price = { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 };
+  const turnCost = (1_000 * 3 + 100 * 0.3 + 500 * 15) / 1_000_000;
+
+  it('records each turn in model_calls and adds it to the run, the workflow and the account in model_spend', async () => {
+    const clock = manualClock();
+    const config = scripted([{ text: 'The draft.' }], { price, clock });
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    script = (_input, _ctx, client) => client.generate('draft-report', { instructions: 'Draft.', input: 'x' });
+
+    const id = await submit(h);
+    await drive(h, clock, id);
+
+    const [row, ...rest] = await usageRows(h, id);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({
+      run_id: id,
+      step: 'draft-report/turn-1',
+      account_id: h.alice,
+      workflow: 'drafter',
+      purpose: 'workflow',
+      model: 'default',
+      input_tokens: 1_000,
+      output_tokens: 500,
+      cached_input_tokens: 100,
+      error_code: null,
+    });
+    expect(row!.id).toMatch(/^mcall_[0-9A-Z]{26}$/);
+    expect(Number(row!.cost_usd)).toBeCloseTo(turnCost, 6);
+    // The retention job deletes the row 13 months later.
+    expect(row!.purge_after.toISOString()).toBe(usagePurgeAfter(row!.created_at).toISOString());
+    expect(usagePurgeAfter(new Date('2026-11-26T00:00:00.000Z')).toISOString()).toBe('2027-12-26T00:00:00.000Z');
+    // A day that the target month lacks goes to the last day of that month.
+    expect(usagePurgeAfter(new Date('2027-01-31T10:20:30.400Z')).toISOString()).toBe('2028-02-29T10:20:30.400Z');
+    expect(usagePurgeAfter(new Date('2026-01-31T00:00:00.000Z')).toISOString()).toBe('2027-02-28T00:00:00.000Z');
+
+    const spend = await spendRows(h);
+    expect(spend.map((r) => [r.scope, r.target, r.period, r.input_tokens, r.output_tokens])).toEqual([
+      ['account', h.alice, '2026-11', '1000', '500'],
+      ['run', id, '', '1000', '500'],
+      ['workflow', 'drafter', '2026-11', '1000', '500'],
+    ]);
+    for (const r of spend) expect(Number(r.cost_usd)).toBeCloseTo(turnCost, 6);
+  });
+
+  it('done means: in acceptance 7, the model_calls rows sum to the usage that generate returns', async () => {
+    const config = scripted([{ toolCall: 'lookup_customer' }, { toolCall: 'lookup_customer' }, { text: 'Acme is c1.' }], { price, tools: true });
+    const toolSet = {
+      definitions: [{ name: 'lookup_customer', description: 'Find a customer', inputSchema: { type: 'object' } }],
+      check: async () => ({ ok: true as const, approval: null }),
+      run: async () => ({ ok: true as const, value: { id: 'c1' } }),
+    };
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, tools: { forModel: () => toolSet } });
+    script = (_input, _ctx, client) => client.generate('bill', { instructions: 'Bill.', input: 'acme', tools: ['lookup_customer'] });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const result = (await view(h, id)).result as { turns: number; usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number; costUsd: number } };
+    expect(result.turns).toBe(3);
+    const rows = await usageRows(h, id);
+    expect(rows.map((row) => row.step)).toEqual(['bill/turn-1', 'bill/turn-2', 'bill/turn-3']);
+    const sum = (pick: (row: UsageRow) => number): number => rows.reduce((total, row) => total + pick(row), 0);
+    expect(sum((row) => row.input_tokens)).toBe(result.usage.inputTokens);
+    expect(sum((row) => row.output_tokens)).toBe(result.usage.outputTokens);
+    expect(sum((row) => row.cached_input_tokens)).toBe(result.usage.cachedInputTokens);
+    expect(sum((row) => Number(row.cost_usd))).toBeCloseTo(result.usage.costUsd, 6);
+    const run = (await spendRows(h)).find((row) => row.scope === 'run')!;
+    expect(Number(run.input_tokens)).toBe(result.usage.inputTokens);
+  });
+
+  it('a run that replays a saved turn does not record the turn again', async () => {
+    const config = scripted([{ text: 'First draft.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    let entered = 0;
+    script = async (_input, ctx, client) => {
+      const draft = await client.generate('draft', { instructions: 'Draft.', input: 'October' });
+      await ctx.step('after', async () => {
+        entered += 1;
+        if (entered === 1) await new Promise(() => {}); // The first execution stops here, as at a crash.
+        return 'saved';
+      });
+      return draft.text;
+    };
+
+    const id = await submit(h);
+    await waitUntil(() => entered === 1);
+    await h.memory!.restart(id);
+    await finished(h, id);
+
+    expect(config.calls).toHaveLength(1);
+    expect(await usageRows(h, id)).toHaveLength(1);
+    expect((await spendRows(h)).find((row) => row.scope === 'run')?.input_tokens).toBe('1000');
+  });
+
+  it('acceptance 9: an instance that stops after the record and before the save records the turn again', async () => {
+    const config = scripted([{ text: 'Lost draft.' }, { text: 'Draft.' }], { price });
+    let recorded = 0;
+    const { h } = await start({
+      models: { default: ScriptedModel.configure(config) },
+      // The first commit of a usage record ends, and then the execution stops, as at a crash.
+      store: (store) => ({
+        db: store.db,
+        transaction: (async (fn: Parameters<typeof store.transaction>[0]) => {
+          const result = await store.transaction(fn);
+          recorded += 1;
+          if (recorded === 1) await new Promise(() => {});
+          return result;
+        }) as typeof store.transaction,
+      }),
+    });
+    script = async (_input, _ctx, client) => (await client.generate('draft', { instructions: 'Draft.', input: 'x' })).text;
+
+    const id = await submit(h);
+    await waitUntil(() => recorded === 1);
+    await h.memory!.restart(id);
+    await finished(h, id);
+
+    expect((await view(h, id)).result).toBe('Draft.');
+    expect(config.calls).toHaveLength(2);
+    const rows = await usageRows(h, id);
+    expect(rows.map((row) => row.step)).toEqual(['draft/turn-1', 'draft/turn-1']);
+    const run = (await spendRows(h)).find((row) => row.scope === 'run')!;
+    expect(run.input_tokens).toBe('2000');
+    expect(Number(run.cost_usd)).toBeCloseTo(2 * turnCost, 6);
+  });
+
+  it('acceptance 12: a model with no price records its tokens and a cost of 0', async () => {
+    const config = scripted([{ text: 'Free.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const [row] = await usageRows(h, id);
+    expect(row).toMatchObject({ input_tokens: 1_000, output_tokens: 500, cached_input_tokens: 100 });
+    expect(Number(row!.cost_usd)).toBe(0);
+    const spend = await spendRows(h);
+    expect(spend).toHaveLength(3);
+    for (const r of spend) expect([Number(r.cost_usd), r.input_tokens]).toEqual([0, '1000']);
+  });
+
+  it('records a failed adapter call with its error code, and adds no spend for it', async () => {
+    const clock = manualClock();
+    const config = scripted([{ error: new ZelkovaError('rate_limited', 'Slow down.', { retryAfter: '1s' }) }, { text: 'The draft.' }], { clock });
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
+
+    const id = await submit(h);
+    await drive(h, clock, id);
+
+    const rows = await usageRows(h, id);
+    expect(rows.map((row) => [row.step, row.error_code, row.input_tokens, Number(row.cost_usd)])).toEqual([
+      ['draft/turn-1', 'rate_limited', 0, 0],
+      ['draft/turn-1', null, 1_000, 0],
+    ]);
+    expect((await spendRows(h)).find((row) => row.scope === 'run')?.input_tokens).toBe('1000');
+  });
+
+  it('the retention job deletes model_calls rows, and model_spend rows not updated, after 13 months', async () => {
+    const clock = manualClock();
+    const config = scripted([{ text: 'One.' }, { text: 'Two.' }], { clock });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
+
+    const first = await submit(h);
+    await drive(h, clock, first);
+    clock.advance(2 * 24 * 60 * 60 * 1_000); // Two days later, in the same month.
+    const second = await submit(h);
+    await drive(h, clock, second);
+
+    // One day after the first records expire. The second run updated the account and the workflow rows.
+    const later = new Date(usagePurgeAfter(new Date('2026-11-26T00:00:00.000Z')).getTime() + 24 * 60 * 60 * 1_000);
+    const result = await runRetention({ db: h.store.db, contributions: [provider.store], batchSize: 10, maxRuntimeMs: 60_000, clock: manualClock(later) });
+
+    expect(result.targets.map((t) => [t.table, t.deleted])).toEqual([['model_calls', 1], ['model_spend', 1]]);
+    expect(await usageRows(h, first)).toEqual([]);
+    expect(await usageRows(h, second)).toHaveLength(1);
+    expect((await spendRows(h)).map((row) => [row.scope, row.target])).toEqual([
+      ['account', h.alice],
+      ['run', second],
+      ['workflow', 'drafter'],
+    ]);
   });
 });

@@ -181,8 +181,9 @@ sequenceDiagram
 - If a before-delete hook fails, the job keeps that batch. The next run tries it again.
 - An interrupted run keeps its committed batches. The next run continues.
 - A child row with `on delete cascade` goes with its parent row.
+- The job reads the ID of a row from one column. A table with a key of more than one column gives a computed key column for the job.
 
-The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets, [identity](../identity/README.md) gives three, and the [runtime](../workflow-runs/README.md) gives the `runs` target.
+The settings are `store.retention.interval`, `store.retention.batchSize` and `store.retention.maxRuntime`. Now the [logger](../logger/README.md) gives two retention targets, [identity](../identity/README.md) gives three, and the [runtime](../workflow-runs/README.md) gives the `runs` target. The [LLM provider](../llm-provider/README.md) gives two targets for its usage records.
 
 ## Conclusion
 

@@ -3,6 +3,7 @@ title: LLM provider
 sources:
   - packages/core/src/llm/
   - packages/core/src/application.ts  # gives the tools module to the provider
+  - packages/core/src/runtime/hooks.ts  # the run hooks give the workflow name for the usage records
   - SPECS.md  # section "LLM provider"
 ---
 
@@ -25,6 +26,8 @@ flowchart LR
     secrets["Secret store: model keys"]
     logger["Logger: model.call entries"]
     settings[("model_settings: allowed")]
+    usage[("Usage records: model_calls, model_spend")]
+    ret["Retention job: after 13 months"]
     access["Access management: model:&lt;name&gt;"]
     admin["PUT /v1/admin/models/{name}"]
 
@@ -36,6 +39,8 @@ flowchart LR
     loop -->|"check and run"| tools
     loop -->|"action tool"| wait
     retry --> logger
+    retry -->|"before the save of the turn"| usage
+    ret -->|"deletes old rows"| usage
     secrets -->|"at startup and at each key change"| adapter
     checks -->|"check 3"| settings
     checks -->|"check 4"| access
@@ -50,13 +55,13 @@ The LLM provider is the only path from a workflow to a model. A workflow asks it
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The provider then runs a tool loop, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Restricted contexts, budgets and usage records come in later milestones.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The provider then runs a tool loop, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. The provider also records the tokens and the cost of each call to the model vendor. Restricted contexts and budgets come in later milestones.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
-- [System store](../system-store/README.md) — the secret store holds the key of each model.
+- [System store](../system-store/README.md) — the secret store holds the key of each model, and the retention job deletes old usage records.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
 - [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
@@ -171,6 +176,29 @@ If the output is not valid, one more turn tells the model what is wrong. If that
 Each adapter call writes one model call entry. The entry holds the model, the tokens, the cost, the duration, the stop reason and the error code. It never holds the instructions, the input or the reply of the model.
 
 Each adapter call that returns a reply also adds its tokens and its cost to the model metrics, by model name.
+
+### Usage records
+
+The provider records each call to the model vendor in two tables. It writes both in one transaction, after the reply arrives and before the run saves the turn.
+
+```mermaid
+flowchart LR
+    reply["Reply of the vendor"] --> tx["One transaction"]
+    tx --> calls[("model_calls: one row for each vendor call")]
+    tx --> spend[("model_spend: totals")]
+    spend --- run["The run"]
+    spend --- wf["The workflow, for this month"]
+    spend --- acc["The account, for this month"]
+    tx --> save["The run saves the turn"]
+```
+
+- A call row holds the run, the sub-step path of the turn, the account, the workflow, the model, the tokens, the cost and the duration. It never holds a prompt or a reply.
+- The cost comes from the price of the model. A model without a price costs 0, and the provider still records its tokens.
+- A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
+- A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.
+- If the instance stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.
+
+The retention job deletes a call row 13 months after the call. It deletes a totals row 13 months after its last change. The budget check of a later milestone reads the totals.
 
 ## Conclusion
 

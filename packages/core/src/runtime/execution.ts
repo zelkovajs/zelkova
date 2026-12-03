@@ -169,6 +169,7 @@ export const runHooks: RunHooks = {
       runId: frame.runId,
       accountId: frame.accountId,
       caller: frame.caller,
+      workflow: frame.workflow.name,
       step: frame.current?.name ?? null,
       signal: frame.current?.signal ?? frame.signal,
     };
