@@ -149,7 +149,12 @@ export const Zelkova = {
     const out = options.out ?? standardOutput;
 
     // Step 1.
-    const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
+    const config = await loadConfig({
+      cwd,
+      env,
+      ...(options.config !== undefined ? { values: options.config } : {}),
+      ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
+    });
     const access = storeAccess(config, env, options);
     const instanceId = instanceIdOf(cwd, env);
 
@@ -360,10 +365,12 @@ interface ApplicationParts {
  * option of a test wins. Then `console.enabled` and `console.root` decide.
  */
 function consoleRootOf(options: CreateOptions, settings: ConsoleSettingsInput): string | null {
-  if (options.consoleRoot !== undefined) return options.consoleRoot;
+  const cwd = options.cwd ?? process.cwd();
+  // Startup step 1 checks the same directory, so a relative path also starts at `cwd`.
+  if (options.consoleRoot !== undefined) return options.consoleRoot === null ? null : consoleRootDir(cwd, options.consoleRoot);
   if (settings.enabled === false) return null;
   if (settings.root === undefined) return CONSOLE_ROOT;
-  return consoleRootDir(options.cwd ?? process.cwd(), settings.root);
+  return consoleRootDir(cwd, settings.root);
 }
 
 function createApplication(parts: ApplicationParts): StartedApplication {

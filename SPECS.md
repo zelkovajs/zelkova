@@ -2954,7 +2954,7 @@ The `instances` rows also carry each instance's logger health, so the System pag
 - The setting `console.root` names the directory of the files. A relative path starts at the project root. `zelkova start` and `zelkova dev` read it as each other setting, from `zelkova.config.ts` or from `ZELKOVA__CONSOLE__ROOT`.
 - The directory must hold `index.html`. Otherwise startup stops at step 1, and `zelkova check` and `zelkova config` report the problem.
 - `console.enabled: false` serves no console. The API stays.
-- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. An application gives the settings, not the option.
+- The `consoleRoot` option of `Zelkova.create` and of `startTestInstance` is for tests and the testing module. It wins over both settings, and `null` serves no console. If the option names a directory, startup checks that directory for `index.html` in place of `console.root`. An application gives the settings, not the option.
 
 The web server serves each file of the directory at its path. For each other `GET` or `HEAD` of a path that the server does not reserve, it sends `index.html` with the status 200, so the console routes its pages in the browser. The server sends the security headers of part 4 with each file of a custom console too. The setting `console.csp` can add sources to the policy, and part 6 states the rule.
 

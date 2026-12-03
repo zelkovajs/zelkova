@@ -168,6 +168,21 @@ describe('configuration', () => {
     expect(config.source('console.root')).toEqual({ kind: 'env', variable: 'ZELKOVA__CONSOLE__ROOT' });
   });
 
+  it('checks the directory of the option consoleRoot in place of console.root', async () => {
+    const made = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, console: { root: 'web' } }) });
+    projects.push(made);
+    await mkdir(join(made.dir, 'built'));
+    await writeFile(join(made.dir, 'built', 'index.html'), '<!doctype html>');
+    // `web` holds no index.html, but the option wins over the setting.
+    expect((await loadConfig({ cwd: made.dir, env: {}, consoleRoot: join(made.dir, 'built') })).values.console.root).toBe('web');
+    expect((await loadConfig({ cwd: made.dir, env: {}, consoleRoot: 'built' })).values.console.root).toBe('web');
+    expect((await loadConfig({ cwd: made.dir, env: {}, consoleRoot: null })).values.console.root).toBe('web');
+    // The option also wins over `console.enabled: false`, so startup checks its directory.
+    expect(await problems(loadConfig({ cwd: made.dir, env: { ZELKOVA__CONSOLE__ENABLED: 'false' }, consoleRoot: 'empty' }))).toEqual([
+      `The option consoleRoot names the directory ${join(made.dir, 'empty')}, which holds no index.html.`,
+    ]);
+  });
+
   it('reads the file that ZELKOVA_CONFIG names, and refuses a name with no file', async () => {
     const made = await newProject({ 'other.config.ts': configFile({ ...BASE_CONFIG, runtime: { maxRunning: 3 } }) });
     projects.push(made);
