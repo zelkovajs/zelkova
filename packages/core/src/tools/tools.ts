@@ -284,18 +284,11 @@ function checkSize(name: string, value: unknown, max: number, model: boolean): v
     throw new ZelkovaError('internal', `The tool "${name}" returned a value that is not JSON.`, { tool: name });
   }
   const bytes = Buffer.byteLength(text ?? 'null', 'utf8');
-  if (bytes > max && model) {
-    throw new ZelkovaError(
-      'invalid_input',
-      `The result of the tool "${name}" has ${bytes} bytes. The limit is ${max} bytes. Call the tool again with a narrower input, so that it returns less.`,
-      { tool: name, bytes },
-    );
-  }
   if (bytes > max) {
-    throw new ZelkovaError('internal', `The tool "${name}" returned ${bytes} bytes. The limit is tools.maxResultBytes, ${max} bytes.`, {
-      tool: name,
-      bytes,
-    });
+    const message = model
+      ? `The result of the tool "${name}" has ${bytes} bytes. The limit is ${max} bytes. Call the tool again with a narrower input, so that it returns less.`
+      : `The tool "${name}" returned ${bytes} bytes. The limit is tools.maxResultBytes, ${max} bytes.`;
+    throw new ZelkovaError(model ? 'invalid_input' : 'internal', message, { tool: name, bytes });
   }
 }
 
