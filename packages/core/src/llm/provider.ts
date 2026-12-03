@@ -443,6 +443,7 @@ const contentPart = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string() }),
   z.object({ type: z.literal('tool_call'), id: z.string(), name: z.string(), input: z.unknown() }),
   z.object({ type: z.literal('tool_result'), callId: z.string(), content: z.string(), isError: z.boolean() }),
+  z.object({ type: z.literal('vendor'), vendor: z.string(), data: z.unknown() }),
 ]);
 
 const tokens = z.number().int().nonnegative();

@@ -6,6 +6,7 @@ import type {
   AdapterCallContext,
   ConfigurableModel,
   ContentPart,
+  Message,
   ModelAdapter,
   ModelConfig,
   ModelRequest,
@@ -13,7 +14,10 @@ import type {
 } from '@zelkovajs/core/contracts';
 
 // SPECS.md, section "Shipped adapters", part "Model adapters", states the rules of this
-// adapter. Milestone 1 builds text and structured output. Tool calls arrive in milestone 3.
+// adapter. It sends text, structured output and tool calls.
+//
+// A thinking block of the vendor goes into a `vendor` part with the vendor `anthropic`.
+// The tool loop sends each such part back in the next request, at the same place.
 
 /** The configuration of an Anthropic model. */
 export interface AnthropicConfig extends ModelConfig {
@@ -34,6 +38,9 @@ export interface AnthropicConfig extends ModelConfig {
 /** The context size before `open` reads the real value. It is the smallest size of a current model. */
 export const DEFAULT_CONTEXT_TOKENS = 200_000;
 
+/** The vendor name in a `vendor` part that this adapter writes and reads. */
+export const VENDOR = 'anthropic';
+
 /** The SDK requests a long timeout for a large `max_tokens`. The LLM provider sets its own call timeout, so this value only stops that check. */
 const SDK_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -52,7 +59,7 @@ export class AnthropicModel implements ModelAdapter {
     if (typeof config?.model !== 'string' || config.model.length === 0) {
       throw new ZelkovaError('invalid_input', 'The Anthropic model has no model ID in its configuration.');
     }
-    this.capabilities = { tools: false, structuredOutput: false, contextTokens: config.contextTokens ?? DEFAULT_CONTEXT_TOKENS };
+    this.capabilities = { tools: true, structuredOutput: false, contextTokens: config.contextTokens ?? DEFAULT_CONTEXT_TOKENS };
   }
 
   /**
@@ -85,7 +92,7 @@ export class AnthropicModel implements ModelAdapter {
       }, { cause: error });
     }
     this.capabilities = {
-      tools: false,
+      tools: true,
       structuredOutput: info.capabilities?.structured_outputs?.supported === true,
       contextTokens: info.max_input_tokens ?? this.capabilities.contextTokens,
     };
@@ -127,32 +134,71 @@ export class AnthropicModel implements ModelAdapter {
  * which refuses `temperature`, so the adapter does not send it.
  */
 export function toParams(model: string, request: ModelRequest, structuredOutput: boolean): Anthropic.MessageCreateParamsNonStreaming {
-  if (request.tools !== undefined && request.tools.length > 0) {
-    throw new ZelkovaError('invalid_input', 'The Anthropic adapter does not support tools yet.');
+  const messages: Anthropic.MessageParam[] = [];
+  for (const message of request.messages) {
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    const blocks = message.content.flatMap((part) => toBlocks(part, message.role));
+    const last = messages.at(-1);
+    // The API alternates the roles. A tool message and a user message after it become one user message.
+    if (last !== undefined && last.role === role) (last.content as Anthropic.ContentBlockParam[]).push(...blocks);
+    else messages.push({ role, content: blocks });
   }
-  const messages: Anthropic.MessageParam[] = request.messages.map((message) => {
-    if (message.role === 'tool') {
-      throw new ZelkovaError('invalid_input', 'The Anthropic adapter does not support tool results yet.');
-    }
-    return { role: message.role, content: message.content.map(toBlock) };
-  });
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,
     max_tokens: request.maxOutputTokens,
     messages,
     ...(request.system.length > 0 ? { system: request.system } : {}),
   };
+  if (request.tools !== undefined && request.tools.length > 0) {
+    params.tools = request.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      input_schema: { type: 'object', ...stripMeta(tool.inputSchema) },
+    }));
+  }
   if (request.responseSchema !== undefined && structuredOutput) {
     params.output_config = { format: { type: 'json_schema', schema: stripMeta(request.responseSchema) } };
   }
   return params;
 }
 
-function toBlock(part: ContentPart): Anthropic.TextBlockParam {
-  if (part.type !== 'text') {
-    throw new ZelkovaError('invalid_input', `The Anthropic adapter does not support the content part "${part.type}" yet.`);
+/**
+ * Converts one part to the blocks of the Messages API. A `vendor` part of a different
+ * vendor gives no block.
+ * @throws {ZelkovaError} `invalid_input` if the part cannot be in a message of this role.
+ */
+function toBlocks(part: ContentPart, role: Message['role']): Anthropic.ContentBlockParam[] {
+  switch (part.type) {
+    case 'text':
+      if (role === 'tool') break;
+      return [{ type: 'text', text: part.text }];
+    case 'tool_call':
+      if (role !== 'assistant') break;
+      return [{ type: 'tool_use', id: part.id, name: part.name, input: part.input }];
+    case 'tool_result':
+      if (role !== 'tool') break;
+      return [{ type: 'tool_result', tool_use_id: part.callId, content: part.content, is_error: part.isError }];
+    case 'vendor':
+      if (part.vendor !== VENDOR) return [];
+      if (role !== 'assistant') break;
+      return [toThinkingBlock(part.data)];
   }
-  return { type: 'text', text: part.text };
+  throw new ZelkovaError('invalid_input', `A ${role} message cannot hold the content part "${part.type}".`);
+}
+
+/**
+ * Reads the thinking block that `toResponse` put into a `vendor` part. The API needs the
+ * block exactly as it sent it, so the adapter copies only the fields of the block.
+ */
+function toThinkingBlock(data: unknown): Anthropic.ThinkingBlockParam | Anthropic.RedactedThinkingBlockParam {
+  const block = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+  if (block.type === 'thinking' && typeof block.thinking === 'string' && typeof block.signature === 'string') {
+    return { type: 'thinking', thinking: block.thinking, signature: block.signature };
+  }
+  if (block.type === 'redacted_thinking' && typeof block.data === 'string') {
+    return { type: 'redacted_thinking', data: block.data };
+  }
+  throw new ZelkovaError('invalid_input', 'A vendor part of the vendor "anthropic" holds no thinking block.');
 }
 
 /** Removes the `$schema` key that zod writes. The API reads only the schema itself. */
@@ -172,8 +218,24 @@ export function toResponse(message: Anthropic.Message): ModelResponse {
   }
   const content: ContentPart[] = [];
   for (const block of message.content) {
-    // A thinking block is not part of the reply. Milestone 3 must send it back in a tool loop.
-    if (block.type === 'text') content.push({ type: 'text', text: block.text });
+    switch (block.type) {
+      case 'text':
+        content.push({ type: 'text', text: block.text });
+        break;
+      case 'tool_use':
+        content.push({ type: 'tool_call', id: block.id, name: block.name, input: block.input });
+        break;
+      // The tool loop must send each thinking block back without a change, in its place.
+      case 'thinking':
+        content.push({ type: 'vendor', vendor: VENDOR, data: { type: 'thinking', thinking: block.thinking, signature: block.signature } });
+        break;
+      case 'redacted_thinking':
+        content.push({ type: 'vendor', vendor: VENDOR, data: { type: 'redacted_thinking', data: block.data } });
+        break;
+      default:
+        // The adapter offers no server tool, so the other blocks of the vendor do not occur.
+        break;
+    }
   }
   const usage = message.usage;
   return {

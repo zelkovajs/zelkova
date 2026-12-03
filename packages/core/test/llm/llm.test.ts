@@ -39,7 +39,7 @@ import type {
 } from '../../src/llm/index.js';
 
 /** One scripted reply: a response, an error, or a call that never ends. */
-type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string } | { error: ZelkovaError } | 'hang';
+type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string; vendor?: unknown } | { error: ZelkovaError } | 'hang';
 
 interface ScriptedConfig extends ModelConfig {
   replies: ScriptedReply[];
@@ -88,7 +88,9 @@ class ScriptedModel {
     if ('after' in reply) await reply.after;
     const usage = { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
     if ('toolCall' in reply) {
-      return { content: [{ type: 'tool_call', id: 'call-1', name: reply.toolCall, input: {} }], stopReason: 'tool_calls', usage };
+      const call = { type: 'tool_call' as const, id: 'call-1', name: reply.toolCall, input: {} };
+      if (reply.vendor === undefined) return { content: [call], stopReason: 'tool_calls', usage };
+      return { content: [{ type: 'vendor', vendor: 'scripted', data: reply.vendor }, call], stopReason: 'tool_calls', usage };
     }
     return { content: [{ type: 'text', text: reply.text }], stopReason: 'end', usage };
   }
@@ -653,6 +655,23 @@ describe('LLM provider', () => {
     expect(toolMessage.role).toBe('tool');
     expect(toolMessage.content[0]).toMatchObject({ type: 'tool_result', callId: 'call-1', isError: true });
     expect(JSON.parse((toolMessage.content[0] as { content: string }).content)).toMatchObject({ error: { code: 'invalid_input' } });
+  });
+
+  it('keeps a vendor part through the saved turn, and sends it back in its place', async () => {
+    const data = { type: 'thinking', thinking: 'I need the tool.', signature: 'sig' };
+    const config = scripted([{ toolCall: 'lookup_customer', vendor: data }, { text: 'Done.' }]);
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
+    script = async (_input, _ctx, client) => client.generate('ask', { instructions: 'x', input: 'x' });
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const assistant = config.calls[1]!.request.messages[1]!;
+    expect(assistant.role).toBe('assistant');
+    expect(assistant.content).toEqual([
+      { type: 'vendor', vendor: 'scripted', data },
+      { type: 'tool_call', id: 'call-1', name: 'lookup_customer', input: {} },
+    ]);
   });
 });
 

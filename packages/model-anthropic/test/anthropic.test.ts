@@ -67,9 +67,9 @@ describe('the Anthropic adapter', () => {
 
   it('reads the context size and structured output from the Models API at open', async () => {
     const adapter = new AnthropicModel({ model: MODEL, baseUrl: fake.baseUrl });
-    expect(adapter.capabilities).toEqual({ tools: false, structuredOutput: false, contextTokens: DEFAULT_CONTEXT_TOKENS });
+    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: false, contextTokens: DEFAULT_CONTEXT_TOKENS });
     await adapter.open(fake.credential);
-    expect(adapter.capabilities).toEqual({ tools: false, structuredOutput: true, contextTokens: 1_000_000 });
+    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: true, contextTokens: 1_000_000 });
     await adapter.close();
   });
 
@@ -129,21 +129,73 @@ describe('the Anthropic adapter', () => {
     await adapter.close();
   });
 
-  it('refuses tools and tool results, which arrive in milestone 3', () => {
-    expect(() => toParams(MODEL, {
+  it('sends each thinking block back unchanged and in its place in the tool loop', async () => {
+    fake.reset();
+    const adapter = new AnthropicModel({ model: MODEL, baseUrl: fake.baseUrl });
+    await adapter.open(fake.credential);
+    const tools = [{ name: 'lookup', description: 'Looks up.', inputSchema: { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' } }];
+    const user = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Find c-1.' }] };
+    const ctx = { signal: new AbortController().signal, idempotencyKey: 'k' };
+    fake.reply({ kind: 'tool_call', calls: [{ id: 'toolu_1', name: 'lookup', input: { id: 'c-1' } }] });
+    const first = await adapter.complete({ system: '', messages: [user], tools, maxOutputTokens: 64 }, ctx);
+    expect(first.content).toEqual([
+      { type: 'vendor', vendor: 'anthropic', data: { type: 'thinking', thinking: 'The user needs the customer.', signature: 'sig_fake' } },
+      { type: 'vendor', vendor: 'anthropic', data: { type: 'redacted_thinking', data: 'redacted_fake' } },
+      { type: 'tool_call', id: 'toolu_1', name: 'lookup', input: { id: 'c-1' } },
+    ]);
+    expect(fake.bodies()[0]?.tools).toEqual([{ name: 'lookup', description: 'Looks up.', input_schema: { type: 'object' } }]);
+
+    fake.reply({ kind: 'text', text: 'Found.' });
+    await adapter.complete({
       system: '',
-      messages: [],
-      tools: [{ name: 'lookup', description: 'Looks up.', inputSchema: {} }],
-      maxOutputTokens: 10,
-    }, true)).toThrow(expect.objectContaining({ code: 'invalid_input' }));
-    expect(() => toParams(MODEL, {
-      system: '',
-      messages: [{ role: 'tool', content: [{ type: 'tool_result', callId: 'c', content: '{}', isError: false }] }],
-      maxOutputTokens: 10,
-    }, true)).toThrow(expect.objectContaining({ code: 'invalid_input' }));
+      messages: [
+        user,
+        { role: 'assistant', content: JSON.parse(JSON.stringify(first.content)) },
+        { role: 'tool', content: [{ type: 'tool_result', callId: 'toolu_1', content: '{"name":"Ada"}', isError: false }] },
+        { role: 'user', content: [{ type: 'text', text: 'Answer in one word.' }] },
+      ],
+      tools,
+      maxOutputTokens: 64,
+    }, ctx);
+    expect(fake.bodies()[1]?.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Find c-1.' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'The user needs the customer.', signature: 'sig_fake' },
+          { type: 'redacted_thinking', data: 'redacted_fake' },
+          { type: 'tool_use', id: 'toolu_1', name: 'lookup', input: { id: 'c-1' } },
+        ],
+      },
+      // The API alternates the roles, so the tool results and the next user text form one message.
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_1', content: '{"name":"Ada"}', is_error: false },
+          { type: 'text', text: 'Answer in one word.' },
+        ],
+      },
+    ]);
+    await adapter.close();
   });
 
-  it('maps a refusal to non_retryable with model_refused, and skips thinking blocks', () => {
+  it('drops a vendor part of a different vendor, and refuses a part in the wrong role', () => {
+    const params = toParams(MODEL, {
+      system: '',
+      messages: [{ role: 'assistant', content: [{ type: 'vendor', vendor: 'other', data: { x: 1 } }, { type: 'text', text: 'Hi' }] }],
+      maxOutputTokens: 10,
+    }, true);
+    expect(params.messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'Hi' }] }]);
+    const refused = (content: Parameters<typeof toParams>[1]['messages'][number]) => () => toParams(MODEL, { system: '', messages: [content], maxOutputTokens: 10 }, true);
+    const invalid = expect.objectContaining({ code: 'invalid_input' });
+    expect(refused({ role: 'user', content: [{ type: 'tool_call', id: 'c', name: 'n', input: {} }] })).toThrow(invalid);
+    expect(refused({ role: 'assistant', content: [{ type: 'tool_result', callId: 'c', content: '{}', isError: false }] })).toThrow(invalid);
+    expect(refused({ role: 'tool', content: [{ type: 'text', text: 'x' }] })).toThrow(invalid);
+    expect(refused({ role: 'user', content: [{ type: 'vendor', vendor: 'anthropic', data: { type: 'thinking', thinking: '', signature: 's' } }] })).toThrow(invalid);
+    expect(refused({ role: 'assistant', content: [{ type: 'vendor', vendor: 'anthropic', data: { type: 'unknown' } }] })).toThrow(invalid);
+  });
+
+  it('maps a refusal to non_retryable with model_refused, and keeps a thinking block as a vendor part', () => {
     const base = {
       id: 'msg_1', type: 'message', role: 'assistant', model: MODEL, stop_sequence: null,
       usage: { input_tokens: 5, output_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3 },
@@ -160,7 +212,7 @@ describe('the Anthropic adapter', () => {
       content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: 'Hi', citations: null }],
     };
     expect(toResponse(answered as unknown as Anthropic.Message)).toEqual({
-      content: [{ type: 'text', text: 'Hi' }],
+      content: [{ type: 'vendor', vendor: 'anthropic', data: { type: 'thinking', thinking: '', signature: 's' } }, { type: 'text', text: 'Hi' }],
       stopReason: 'end',
       usage: { inputTokens: 8, outputTokens: 1, cachedInputTokens: 2 },
     });

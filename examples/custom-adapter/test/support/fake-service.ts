@@ -174,6 +174,9 @@ export class FakeService {
         return error(res, 400, 'context_too_long');
       case 'hang':
         return this.#hang(res);
+      case 'tool_call':
+        // The example model has no tools, so the suite does not send this reply.
+        return error(res, 500, 'no_tools');
     }
   }
 
