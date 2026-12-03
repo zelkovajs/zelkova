@@ -130,6 +130,15 @@ export const CONFIG_SCHEMA = z.strictObject({
       duration,
       'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
     ),
+    oauth: z
+      .strictObject({
+        accessTokenTtl: optional(duration, 'How long an OAuth access token for an MCP client or a program stays valid. Use 1 second or more.'),
+        refreshTokenTtl: optional(
+          duration,
+          'How long an OAuth refresh token stays valid. Each use of a refresh token replaces it with a new one. Use 1 second or more.',
+        ),
+      })
+      .optional(),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -294,6 +303,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
+  ['identity.oauth.accessTokenTtl', 'string'],
+  ['identity.oauth.refreshTokenTtl', 'string'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],

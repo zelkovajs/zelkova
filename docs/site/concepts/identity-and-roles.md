@@ -155,6 +155,36 @@ and it names the account. Type the reason, and click the button that names the p
 The person cannot sign in, and Zelkova cancels the unfinished runs of the person. To undo the
 suspension, click **Reactivate**.
 
+## OAuth for MCP clients
+
+Identity is the OAuth 2.1 authorization server of the instance. An MCP client, such as
+Claude Code, uses it to get a token for a person. The issuer is `<publicUrl>/auth`.
+
+| Path | What it does |
+| --- | --- |
+| `/.well-known/oauth-authorization-server/auth` | The authorization server metadata (RFC 8414) |
+| `/.well-known/oauth-protected-resource/mcp` | The metadata of the MCP resource `<publicUrl>/mcp` (RFC 9728) |
+| `/auth/oauth2/authorize` | Starts the authorization. It sends the person to `/sign-in` or to `/consent`. |
+| `/auth/oauth2/token` | Gives the access token and the refresh token |
+| `/auth/oauth2/revoke` | Revokes a token |
+| `/auth/jwks` | The public keys that sign the access tokens |
+
+A client identifies itself with a Client ID Metadata Document. Its client ID is the
+HTTPS URL of that document. Identity reads the document at the first authorization
+request of the client. Identity refuses a client ID on `http://localhost` or on a
+private address. Identity has no dynamic client registration and no endpoint that
+creates a client.
+
+The client uses the authorization code flow with PKCE, with the method `S256` only.
+The only scopes are `zelkova` and `offline_access`. Zelkova's permissions are never
+OAuth scopes. The client names the resource that it wants in the `resource` parameter:
+`<publicUrl>/mcp` or `<publicUrl>/v1`. The access token is a JWT for that resource only.
+
+An access token stays valid for 1 hour. A refresh token stays valid for 30 days, and
+it works once. Each use gives a new refresh token. The settings
+`identity.oauth.accessTokenTtl` and `identity.oauth.refreshTokenTtl` change these
+times. [Configuration](../reference/configuration.md#identity) lists the settings.
+
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each

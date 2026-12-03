@@ -952,6 +952,7 @@ export interface IdentityModule {
 | --- | --- | --- |
 | `/auth/*` | Better Auth | Sign-in, sign-out, passkeys, two-factor, accepting an invitation |
 | `/auth/oauth2/authorize`, `/auth/oauth2/consent`, `/auth/oauth2/token`, `/auth/oauth2/revoke`, `/auth/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts. The issuer is `<publicUrl>/auth` |
+| `/auth/oauth2/public-client`, `/auth/error` | Better Auth `mcp()` | The public fields of a client, for the consent page. The error page of a refused authorization request with a bad client or redirect URI |
 | `/.well-known/oauth-authorization-server/auth` | Better Auth | Authorization server metadata, at the RFC 8414 path for the issuer `<publicUrl>/auth` |
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |

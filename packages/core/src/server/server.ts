@@ -39,6 +39,11 @@ function isApiPath(path: string): boolean {
   return path === '/v1' || path.startsWith('/v1/');
 }
 
+/** The paths of identity: its endpoints under `/auth` and the OAuth metadata under `/.well-known`. */
+function isIdentityPath(path: string): boolean {
+  return path.startsWith('/auth/') || path.startsWith('/.well-known/');
+}
+
 function pathOf(request: FastifyRequest): string {
   const at = request.url.indexOf('?');
   return at < 0 ? request.url : request.url.slice(0, at);
@@ -47,7 +52,8 @@ function pathOf(request: FastifyRequest): string {
 /**
  * Makes the web server of SPECS.md, section "Entry points". Milestone 1 serves the run
  * endpoints, `GET /v1/me`, the secrets endpoints, identity's `/auth/*`, the health
- * checks and the console's static files.
+ * checks and the console's static files. Milestone 3 adds the OAuth metadata of
+ * identity under `/.well-known/*`.
  * @throws {ZelkovaError} `invalid_input` if a setting is not valid.
  */
 export function createServer(options: ServerOptions): RunningServer {
@@ -139,7 +145,7 @@ export function createServer(options: ServerOptions): RunningServer {
   fastify.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
     const path = pathOf(request);
     const page = request.method === 'GET' || request.method === 'HEAD';
-    if (options.consoleRoot !== undefined && page && !isApiPath(path) && !path.startsWith('/auth/')) {
+    if (options.consoleRoot !== undefined && page && !isApiPath(path) && !isIdentityPath(path)) {
       // The console routes its pages in the browser, so an unknown path gets index.html.
       return reply.code(200).sendFile('index.html');
     }
@@ -162,11 +168,12 @@ export function createServer(options: ServerOptions): RunningServer {
     { prefix: '/v1' },
   );
 
-  // Identity serves /auth/*. It reads the raw body, so this scope parses no body.
+  // Identity serves /auth/* and the OAuth metadata under /.well-known/*. It reads the
+  // raw body, so this scope parses no body.
   fastify.register(async (auth) => {
     auth.removeAllContentTypeParsers();
     auth.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
-    auth.all('/auth/*', async (request, reply) => {
+    const toIdentity = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
       const headers = webHeaders(request);
       for (const name of HOP_HEADERS) headers.delete(name);
       const body = Buffer.isBuffer(request.body) && request.body.length > 0 ? request.body : undefined;
@@ -184,7 +191,9 @@ export function createServer(options: ServerOptions): RunningServer {
       const cookies = response.headers.getSetCookie();
       if (cookies.length > 0) reply.header('set-cookie', cookies);
       return reply.send(Buffer.from(await response.arrayBuffer()));
-    });
+    };
+    auth.all('/auth/*', toIdentity);
+    auth.all('/.well-known/*', toIdentity);
   });
 
   fastify.get('/healthz', async () => ({ status: 'ok' }));

@@ -1466,6 +1466,22 @@ describe('the model administration endpoints', () => {
 });
 
 describe('the /auth mount', () => {
+  it('serves the OAuth metadata of identity under /.well-known, and answers not_found for another path there', async () => {
+    const h = await open();
+    const server = await send(h, '/.well-known/oauth-authorization-server/auth', { origin: null });
+    expect(server.statusCode).toBe(200);
+    expect(server.json()).toMatchObject({ issuer: `${PUBLIC_URL}/auth`, client_id_metadata_document_supported: true });
+    const resource = await send(h, '/.well-known/oauth-protected-resource/mcp', { origin: null });
+    expect(resource.statusCode).toBe(200);
+    expect(resource.json()).toMatchObject({ resource: `${PUBLIC_URL}/mcp`, authorization_servers: [`${PUBLIC_URL}/auth`] });
+    const jwks = await send(h, '/auth/jwks', { origin: null });
+    expect(jwks.statusCode).toBe(200);
+    // The console does not serve index.html under /.well-known.
+    const unknown = await send(h, '/.well-known/security.txt', { origin: null });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.body).not.toBe(INDEX_HTML);
+  });
+
   it('signs in with a password through identity and returns a session cookie that /v1 accepts', async () => {
     const h = await open();
     const response = await send(h, '/auth/sign-in/email', {

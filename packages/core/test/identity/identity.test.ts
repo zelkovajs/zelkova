@@ -10,6 +10,7 @@ import { migrate, runRetention } from '../../src/store/index.js';
 import type { RetentionResult } from '../../src/store/index.js';
 
 import { betterAuthOptions } from '../../src/identity/engine/better-auth.js';
+import { resolveIdentitySettings } from '../../src/identity/settings.js';
 import { createSignInLimit } from '../../src/identity/sign-in-limit.js';
 import { AUTH_SECRET, OWNER_INVITATION_TTL_MS, SIGN_IN_LOCK_MS, identityContribution } from '../../src/identity/index.js';
 import { PUBLIC_URL, cookiesOf, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
@@ -91,16 +92,10 @@ describe('identity acceptance tests', () => {
       ids: () => {
         throw new Error('unused');
       },
-      settings: {
-        publicUrl: PUBLIC_URL,
-        sessionLifetimeMs: 7 * DAY_MS,
-        sessionExtendAfterMs: DAY_MS,
-        passwordMinLength: 12,
-        signInMaxFailures: 10,
-        invitationTtlMs: 7 * DAY_MS,
-      },
+      settings: resolveIdentitySettings({ publicUrl: PUBLIC_URL }),
     };
     const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps) }));
+    await raw.$context;
     const direct = await raw.handler(
       new Request(`${PUBLIC_URL}/auth/sign-up/email`, {
         method: 'POST',

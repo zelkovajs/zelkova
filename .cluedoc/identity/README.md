@@ -18,6 +18,7 @@ flowchart TB
     roles["Role reader, for access management"]
     reader["Account reader, for GET /v1/me"]
     admin["Administration: invite, roles, suspend"]
+    oauth["OAuth server: code and tokens for an MCP client"]
 
     owner --> invite --> accept --> session
     admin --> invite
@@ -25,11 +26,12 @@ flowchart TB
     session -->|"each request"| caller
     caller -.-> roles
     caller -.-> reader
+    session -->|"sign-in and consent"| oauth
 ```
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session into a caller. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -37,7 +39,7 @@ Each run in Zelkova acts as an account, so each request needs a caller. Identity
 
 Identity uses a sign-in library for passwords and sessions. Only one small internal port touches that library. A different library needs a new adapter at that port and no other change.
 
-Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The system-role change, linked channel accounts, client grants and service credentials arrive in later milestones.
+Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. The check of these tokens, the system-role change, linked channel accounts, client grants and service credentials arrive in later milestones.
 
 ## Related Work
 
@@ -46,7 +48,7 @@ Zelkova has no public sign-up. A person gets an account only through an invitati
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path to identity, asks identity for the caller of each request, and maps the `/v1/admin/accounts` routes onto the admin methods.
+- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, asks identity for the caller of each request, and maps the `/v1/admin/accounts` routes onto the admin methods.
 
 ## Description
 
@@ -142,7 +144,7 @@ Each change writes one admin entry in its transaction. The entry holds the actor
 
 ### Sessions
 
-Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
+Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It also serves the OAuth paths of the next section. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
 
 - A session lasts 7 days by default.
 - The session extends when it is older than 1 day by default.
@@ -152,6 +154,33 @@ Identity serves only a few sign-in paths: sign in with an email, sign out, read 
 - Only the `HttpOnly` session cookie carries the session token. Identity removes the token from each response body of the sign-in paths, because a page script can read a body.
 
 When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied" with the reason "suspended". Identity creates no session for a suspended account, so a sign-in after a suspension also gets "permission denied".
+
+### The OAuth authorization server
+
+Identity is the OAuth 2.1 authorization server of the MCP authorization profile. The issuer is the public URL followed by `/auth`. An MCP client, such as Claude Code, uses it to act for a person.
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant I as Identity
+    participant P as Person
+    C->>I: read the server metadata
+    C->>I: authorization request with PKCE S256 and a resource
+    I->>C: fetch the client metadata document
+    I-->>P: the sign-in page, then the consent page
+    P->>I: sign in and consent
+    I-->>C: redirect with the code
+    C->>I: code and verifier
+    I-->>C: a JWT access token for the resource, and a refresh token
+```
+
+- **Clients.** A client ID is the HTTPS URL of a client metadata document. Identity reads the document at the first request and keeps the client. It refuses a client ID on a local or private address. Dynamic client registration is off.
+- **Client management.** The library also has endpoints that create and change clients. Identity turns each of them off, because a signed-in person could otherwise create a client.
+- **Scopes and resources.** The only scopes are `zelkova` and `offline_access`. The client names one resource: the MCP server or the HTTP API. The access token is valid only for that resource.
+- **Lifetimes.** An access token lasts 1 hour, and a refresh token lasts 30 days. Two settings change these times. A refresh token works once, and each use gives a new one.
+- **Keys and secrets.** The library signs each access token with a key that it keeps encrypted with the sign-in secret. It stores a hash of each refresh token. An access token makes no row.
+
+The tables of the OAuth server are ordinary migrations of identity, with the `auth_` prefix and a column name in snake case for each field. A test gives identity an in-process transport for the client metadata documents, so no test reads the network. The consent page, the client grants and the check of a token on each request arrive later.
 
 ### The limit of failed sign-ins
 
@@ -183,4 +212,4 @@ SPECS.md also names link challenges, revoked grants, revoked service credentials
 
 ## Conclusion
 
-Identity turns a session cookie into a caller, and it keeps the accounts and their roles. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie into a caller, keeps the accounts and their roles, and gives tokens to MCP clients. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
