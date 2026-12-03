@@ -100,8 +100,9 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 `v0.1.0`. So the GitHub release `v0.1.0` does not list it.
 
 `@zelkovajs/adapter-http` (issue #302) is new after `v0.5.0`. It uses only API of
-`@zelkovajs/core/contracts` that `0.5.0` has, such as `DatabaseAdapter`. So these
-steps can publish it before the next release.
+`@zelkovajs/core/contracts` that `0.5.0` has, so these steps can publish it. But the
+user chose the steps of the next section for it. So its first version is `0.6.0`, and
+the release `v0.6.0` skips it in the `Stage on npm` job.
 
 ## A new package that needs the same release of the core
 
