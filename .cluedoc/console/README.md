@@ -16,13 +16,13 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, Home, Inbox, Workflows, Runs, Run detail, People, Logs"]
+        pages["Pages: sign-in, invitation, consent, Home, Inbox, Workflows, Runs, Run detail, People, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
     subgraph server["Web server"]
         v1["/v1 API"]
-        auth["/auth sign-in paths"]
+        auth["/auth sign-in and OAuth paths"]
         files["Console files"]
     end
 
@@ -31,7 +31,7 @@ flowchart TB
     pages --> cache
     cache --> client
     client -->|"session cookie"| v1
-    client -->|"sign-in, invitation, sign-out"| auth
+    client -->|"sign-in, invitation, consent, sign-out"| auth
     files -.->|"index.html and the bundle"| person
 ```
 
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the inbox and the answer form, the cancel action and the steps of a run, the People page, the Logs page and the logs of a run. The account page and the other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone, the consent page for an MCP client, the inbox and the answer form, the cancel action and the steps of a run, the People page, the Logs page and the logs of a run. The account page and the other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -61,7 +61,8 @@ This paper describes the pages of the first milestone, the inbox and the answer 
 
 | Route | Page | Calls |
 | --- | --- | --- |
-| `/sign-in` | email and password | `POST /auth/sign-in/email` |
+| `/sign-in` | email and password; with a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email` |
+| `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
 | `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
 | `/` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
@@ -144,6 +145,36 @@ sequenceDiagram
 - A later `401` of `/v1` does the same, from any page.
 - The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives Home.
 - After sign-in, sign-out or an accepted invitation, the console clears its query cache.
+
+### The consent page for an MCP client
+
+```mermaid
+sequenceDiagram
+    participant M as MCP client
+    participant B as Browser
+    participant C as Console
+    participant S as Web server
+    M->>B: open /auth/oauth2/authorize
+    B->>S: GET /auth/oauth2/authorize
+    S-->>B: 302 to /sign-in?<signed query>
+    B->>C: email and password
+    C->>S: POST /auth/sign-in/email with oauth_query
+    S-->>C: redirect true, url /consent?<signed query>
+    C->>B: full page load of /consent
+    C->>S: GET /auth/oauth2/public-client, GET /v1/me
+    B->>C: untick, then Allow or Deny
+    C->>S: POST /auth/oauth2/consent
+    S-->>C: redirect true, url of the client with code or error
+    C->>M: full page load of the redirect URI
+```
+
+- The router writes the query of the URL again at its start, and that form joins a repeated `resource` into one value. So `oauth.ts` keeps the query of the first page load. The page sends that exact string as `oauth_query`.
+- The sign-in and the consent open each next URL with a full page load. So `/consent` always reads the query that the server sent.
+- The checklist groups the permissions of `GET /v1/me` by namespace, each one ticked. It leaves out `zelkova:`, because a grant never carries it. Allow sends the ticked list as `zelkova_permissions`. Deny sends `accept: false`.
+- The name and the URLs of the client are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
+- The console refuses a next URL with the scheme `javascript:`, `data:`, `vbscript:`, `blob:` or `file:`.
+- A changed or expired query fails with `invalid_signature`, and the page tells the person to start the connection again. The API client reads the OAuth error body `{ error, error_description }` as the code and the message.
+- The `return` rule of sign-in does not change. A `return` value under a server path, such as `/auth`, `/mcp` or `/.well-known`, gives Home.
 
 ### Start a run
 
@@ -329,7 +360,7 @@ A test can give the directory as an option. The option wins over both settings. 
 A custom console has the same duties as the built-in console:
 
 - It puts no file and no page under a path that the server keeps: the API, the sign-in paths, the OAuth paths, the MCP path and the health checks.
-- It serves the pages that identity sends a person to: sign-in and the invitation page now, and the link page and the consent page in later milestones.
+- It serves the pages that identity sends a person to: sign-in, the invitation page and the consent page now, and the link page in a later milestone.
 - It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
 
 A custom console can load assets from a CDN. The configuration then adds the sources to the content security policy. The [web server](../web-server/README.md) paper states the rule.
@@ -367,7 +398,7 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 
 ### Build and tests
 
-Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session.
+Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
 
 ## Conclusion
 

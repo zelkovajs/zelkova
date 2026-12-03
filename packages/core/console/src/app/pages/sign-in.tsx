@@ -7,16 +7,23 @@ import { ApiError } from '../api.js';
 import { api } from '../client.js';
 import { ErrorAlert, ErrorMessage } from '../components.js';
 import { t } from '../messages.js';
+import { INVALID_SIGNATURE, NoRedirectError, isSafeRedirect, redirectUrlOf, signedQuery } from '../oauth.js';
 import { safeReturnPath } from '../return-path.js';
 import { Button } from '../ui/button.js';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 
-/** `/sign-in`: password sign-in through Better Auth's `POST /auth/sign-in/email`. */
+/**
+ * `/sign-in`: password sign-in through Better Auth's `POST /auth/sign-in/email`.
+ * The OAuth authorization of an MCP client sends a person here with a signed query.
+ * The page then sends that query as `oauth_query`, and opens the URL of the response:
+ * `/consent` or the client. Each other sign-in opens `return` if it is a safe path.
+ */
 export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [oauthQuery] = useState(() => signedQuery('/sign-in'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
@@ -28,6 +35,19 @@ export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
     setPending(true);
     setError(null);
     try {
+      if (oauthQuery !== undefined) {
+        const response = await api.request<unknown>('/auth/sign-in/email', {
+          method: 'POST',
+          body: { email, password, oauth_query: oauthQuery },
+        });
+        const url = redirectUrlOf(response);
+        if (url === undefined || !isSafeRedirect(url, window.location.href)) {
+          throw new NoRedirectError('The sign-in gave no URL to open.');
+        }
+        // `/consent` reads the signed query of its first page load, so this is a full page load.
+        window.location.assign(url);
+        return;
+      }
       await api.request('/auth/sign-in/email', { method: 'POST', body: { email, password } });
       // The data of an earlier session must not show for the new session.
       queryClient.clear();
@@ -80,6 +100,14 @@ export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
             (error instanceof ApiError && error.status === 401 ? (
               <ErrorAlert>
                 <p>{t('signIn.failed')}</p>
+              </ErrorAlert>
+            ) : error instanceof ApiError && error.code === INVALID_SIGNATURE ? (
+              <ErrorAlert>
+                <p>{t('signIn.oauthExpired')}</p>
+              </ErrorAlert>
+            ) : error instanceof NoRedirectError ? (
+              <ErrorAlert>
+                <p>{t('signIn.oauthNoRedirect')}</p>
               </ErrorAlert>
             ) : (
               <ErrorMessage error={error} />

@@ -110,6 +110,14 @@ describe('the API client', () => {
     expect(isUnauthenticated(signIn)).toBe(false);
   });
 
+  it('an OAuth error body of /auth gives its error as the code and its description as the message', async () => {
+    const { fetch } = fakeFetch([{ status: 401, body: { error: 'invalid_signature', error_description: 'The query changed.' } }]);
+    const error = await caught(createApiClient({ fetch }).request('/auth/oauth2/consent', { method: 'POST', body: {} }));
+    expect(error.code).toBe('invalid_signature');
+    expect(error.message).toBe('The query changed.');
+    expect(isUnauthenticated(error)).toBe(false);
+  });
+
   it('400: the issues of invalid_input become lines of text', async () => {
     const issues = [{ path: ['input', 'month'], message: 'Invalid string' }, { path: [], message: 'Too big' }];
     const { fetch } = fakeFetch([{ status: 400, body: errorBody('invalid_input', { details: { issues } }) }]);

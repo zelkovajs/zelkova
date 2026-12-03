@@ -2,7 +2,7 @@
 export const HOME_PATH = '/';
 
 /** The paths that the web server keeps for itself. A `return` path cannot point at them. */
-const SERVER_PREFIXES = ['/v1', '/auth', '/oauth2', '/healthz', '/readyz'];
+const SERVER_PREFIXES = ['/v1', '/auth', '/oauth2', '/jwks', '/mcp', '/.well-known', '/healthz', '/readyz'];
 
 /** The console pages that a `return` path cannot point at, because they come before sign-in. */
 const SIGN_IN_PAGES = ['/sign-in', '/invite'];
