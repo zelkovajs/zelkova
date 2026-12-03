@@ -10,7 +10,11 @@ import { PUBLIC_URL, cookiesOf, send } from './harness.js';
 import type { IdentityHarness } from './harness.js';
 
 // The authorization code flow of an OAuth client through the HTTP handler of identity.
-// The tests of the OAuth server and of the client grants share these helpers.
+// The tests of the OAuth server, of the client grants and of the web server share
+// these helpers. Each helper needs only the identity module of a harness.
+
+/** A harness with an identity module, for example the harness of the web server. */
+export type HasIdentity = Pick<IdentityHarness, 'identity'>;
 
 export const PASSWORD = 'correct horse battery';
 export const ISSUER = `${PUBLIC_URL}/auth`;
@@ -66,7 +70,7 @@ export async function attachAccess(h: IdentityHarness, roles: Record<string, Rol
 
 /** A request of the OAuth client itself. A client sends no `Origin` header and no cookie. */
 export async function clientRequest(
-  h: IdentityHarness,
+  h: HasIdentity,
   method: 'GET' | 'POST',
   path: string,
   form?: Record<string, string>,
@@ -135,7 +139,7 @@ export interface FlowOptions {
  * If a consent for the client exists and `prompt` is not `consent`, the sign-in goes
  * on to the client at once, and the flow sends no consent.
  */
-export async function flow(h: IdentityHarness, resource: string, options: FlowOptions = {}): Promise<Flow> {
+export async function flow(h: HasIdentity, resource: string, options: FlowOptions = {}): Promise<Flow> {
   const responses: Response[] = [];
   const { verifier, challenge } = pkce();
   const authorized = await clientRequest(
@@ -200,7 +204,7 @@ export async function flow(h: IdentityHarness, resource: string, options: FlowOp
 }
 
 /** The decision of the consent page: `POST /auth/oauth2/consent` with the signed query of the page. */
-export function consent(h: IdentityHarness, cookie: string, page: URL, permissions: unknown, accept = true): Promise<Response> {
+export function consent(h: HasIdentity, cookie: string, page: URL, permissions: unknown, accept = true): Promise<Response> {
   return send(h.identity, 'POST', '/auth/oauth2/consent', {
     cookie,
     body: {
@@ -212,7 +216,7 @@ export function consent(h: IdentityHarness, cookie: string, page: URL, permissio
 }
 
 /** A refresh token request of the client. */
-export function refresh(h: IdentityHarness, token: string, resource = MCP): Promise<Response> {
+export function refresh(h: HasIdentity, token: string, resource = MCP): Promise<Response> {
   return clientRequest(h, 'POST', '/auth/oauth2/token', {
     grant_type: 'refresh_token',
     refresh_token: token,

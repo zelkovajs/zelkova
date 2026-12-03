@@ -16,6 +16,7 @@ import { completeInvitation, findOpenInvitation } from '../invitations.js';
 import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
+import { createAccessTokenCheck } from './access-token.js';
 import { OAUTH_DISABLED_PATHS, oauthPlugins } from './oauth.js';
 import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
@@ -169,6 +170,7 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
 export async function createBetterAuthEngine(options: BetterAuthEngineOptions): Promise<AuthEngine> {
   const auth = betterAuth(betterAuthOptions(options));
   await auth.$context;
+  const accessTokens = createAccessTokenCheck(options.deps);
   return {
     async handler(request) {
       const url = new URL(request.url);
@@ -189,6 +191,8 @@ export async function createBetterAuthEngine(options: BetterAuthEngineOptions): 
       if (result.response === null) return null;
       return { accountId: result.response.user.id as AccountId, setCookies: result.headers?.getSetCookie() ?? [] };
     },
+
+    verifyAccessToken: (token, audience) => accessTokens.verify(token, audience),
   };
 }
 

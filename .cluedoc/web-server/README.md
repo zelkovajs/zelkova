@@ -47,9 +47,9 @@ The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the s
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. The MCP server, the chat endpoint, the check of bearer tokens, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request. The MCP server, the chat endpoint, service accounts and the other administration views arrive in later milestones.
 
-Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. In this version, such a program signs in with the session cookie of an account, and it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
+Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
 ## Related Work
 
@@ -75,8 +75,8 @@ sequenceDiagram
     participant M as Module of the core
     C->>S: request to /v1
     S->>S: 1. make the request ID, start the timer
-    S->>I: 2. find the caller of the session cookie
-    S->>S: 3. check the origin of a write
+    S->>I: 2. find the caller of the bearer token, else of the session cookie
+    S->>S: 3. check the origin of a cookie write
     S->>S: 4. parse the path, the query and the body
     S->>A: 5. open one permission scope
     A->>M: call the module
@@ -86,9 +86,11 @@ sequenceDiagram
 ```
 
 - The server makes each request ID. It does not trust an ID from a client.
-- Now the server accepts only the session cookie. It refuses a bearer token.
+- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a user adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
+- A bearer request needs no `Origin` check, because a browser does not send the header by itself.
+- A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
-- A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
+- A cookie request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
 - The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.
 

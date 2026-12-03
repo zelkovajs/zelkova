@@ -20,6 +20,7 @@ flowchart TB
     admin["Administration: invite, roles, suspend"]
     oauth["OAuth server: code and tokens for an MCP client"]
     grants["Client grants: the ticked permissions of each consent"]
+    bearer["Access token check: signature, resource, grant, account"]
 
     owner --> invite --> accept --> session
     admin --> invite
@@ -30,11 +31,14 @@ flowchart TB
     session -->|"sign-in and consent"| oauth
     oauth -->|"accepted consent"| grants
     session -->|"list and revoke"| grants
+    oauth -->|"access token"| bearer
+    bearer -.->|"each request reads"| grants
+    bearer -->|"grant caller"| caller
 ```
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session or an OAuth access token into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -42,7 +46,7 @@ Each run in Zelkova acts as an account, so each request needs a caller. Identity
 
 Identity uses a sign-in library for passwords and sessions. Only one small internal port touches that library. A different library needs a new adapter at that port and no other change.
 
-Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants: the permissions that a person gives to a client at the consent. The check of these tokens, the system-role change, linked channel accounts and service credentials arrive in later milestones.
+Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants: the permissions that a person gives to a client at the consent, and the check of an access token on each request. The tokens of service accounts, the system-role change, linked channel accounts and service credentials arrive in later milestones.
 
 ## Related Work
 
@@ -183,7 +187,29 @@ sequenceDiagram
 - **Lifetimes.** An access token lasts 1 hour, and a refresh token lasts 30 days. Two settings change these times. A refresh token works once, and each use gives a new one.
 - **Keys and secrets.** The library signs each access token with a key that it keeps encrypted with the sign-in secret. It stores a hash of each refresh token. An access token makes no row.
 
-The tables of the OAuth server are ordinary migrations of identity, with the `auth_` prefix and a column name in snake case for each field. A test gives identity an in-process transport for the client metadata documents, so no test reads the network. The consent page and the check of a token on each request arrive later.
+The tables of the OAuth server are ordinary migrations of identity, with the `auth_` prefix and a column name in snake case for each field. A test gives identity an in-process transport for the client metadata documents, so no test reads the network. The next section states the check of a token on each request.
+
+### The check of an access token
+
+`Authenticator.bearer(token, resource)` turns an access token into a caller. The web server calls it for the resource `api` on `/v1`. The MCP server will call it for the resource `mcp`.
+
+```mermaid
+flowchart TB
+    token["Bearer token"] --> jwt{"JWT signature, issuer, audience, expiry with 60 s leeway?"}
+    jwt -->|no| unauth["unauthenticated"]
+    jwt -->|yes| grant{"Active grant for the subject and the client?"}
+    grant -->|no| unauth
+    grant -->|yes| account{"Account status"}
+    account -->|invited or unknown| unauth
+    account -->|suspended| denied["permission_denied, reason suspended"]
+    account -->|active| used["last use time, at most once a minute"]
+    used --> caller["caller: via grant, grant ID, client name, grant scope"]
+```
+
+- **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again. An opaque token is not a JWT, so it fails.
+- **Clock.** The expiry check takes the time from the Clock of identity, so a test can move it.
+- **Grant.** Each request reads the grant, so a revoke applies at once. The caller gets the grant scope only when the scope is not "all".
+- **Last use.** One conditional update sets the last use time. The condition skips the write when the last use is less than a minute old.
 
 ### Client grants
 
@@ -244,4 +270,4 @@ SPECS.md also names link challenges, revoked service credentials and revoked ada
 
 ## Conclusion
 
-Identity turns a session cookie into a caller, keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie or an access token into a caller, keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
