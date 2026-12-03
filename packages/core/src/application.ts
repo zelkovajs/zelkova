@@ -10,7 +10,7 @@ import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ConfiguredAdapter, ContextRegistry } from './data/index.js';
 import { createIdentity } from './identity/index.js';
-import type { IdentityModule } from './identity/index.js';
+import type { ClientMetadataFetch, IdentityModule } from './identity/index.js';
 import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
@@ -119,6 +119,12 @@ export interface CreateOptions {
   out?: OutputLine;
   /** Replaces the OTLP exporter of the metrics. A test gives an exporter that keeps each export. */
   metricExporter?: PushMetricExporter;
+  /**
+   * The fetch transport of the Client ID Metadata Documents of OAuth clients. The default
+   * accepts only a public HTTPS client ID. `startTestInstance` gives a transport that
+   * answers a client ID on a `.test` host in process.
+   */
+  clientMetadataFetch?: ClientMetadataFetch;
 }
 
 /** The modules of a running instance, for tests. */
@@ -515,6 +521,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           settings: { ...values.identity, publicUrl: values.server.publicUrl },
           ...clockOption,
+          ...(options.clientMetadataFetch !== undefined ? { clientMetadataFetch: options.clientMetadataFetch } : {}),
         });
 
         // Step 6: access management opens the data adapters. Then the LLM provider opens the model adapters.

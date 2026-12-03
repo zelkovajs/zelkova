@@ -6,6 +6,8 @@ import type { ExecutorDeps, StartedApplication } from '../index.js';
 import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
 
+import { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, requestAccessToken, testClientMetadataTransport } from './oauth.js';
+import type { AccessTokenOptions, ClientMetadataDocument, TestTokens } from './oauth.js';
 import { newPglite, pgliteConnection } from './pglite.js';
 import { createApp } from './testing-module.js';
 
@@ -24,6 +26,12 @@ export interface TestInstanceOptions {
    * `console.root` decide, as on a deployed instance.
    */
   consoleRoot?: string | null;
+  /**
+   * More Client ID Metadata Documents for the in-process transport. Each `client_id` is
+   * an HTTPS URL on a host under `.test`. The instance always serves the document of
+   * `TEST_CLIENT_ID`.
+   */
+  clientMetadataDocuments?: ClientMetadataDocument[];
 }
 
 export interface TestInstance {
@@ -31,6 +39,14 @@ export interface TestInstance {
   readonly url: string;
   /** The started application. `app.modules()` gives the modules, for example `identity` to invite an owner. */
   readonly app: StartedApplication;
+  /** The client ID of the OAuth test client: `https://clients.zelkova.test/test-client.json`. */
+  readonly clientId: string;
+  /**
+   * Gets an access token for `<url>/mcp` or `<url>/v1` through the OAuth flow over HTTP:
+   * authorize, sign-in, consent and token. The account must be active and have a password.
+   * The flow reads no network outside the instance.
+   */
+  accessToken(options: AccessTokenOptions): Promise<TestTokens>;
   /** Stops the application, which abandons each unfinished run, and closes the database. */
   close(): Promise<void>;
 }
@@ -42,6 +58,8 @@ export interface TestInstance {
  * clock. So a browser test of a console can use the instance as a deployed one.
  */
 export async function startTestInstance(appModule: object, options: TestInstanceOptions = {}): Promise<TestInstance> {
+  // The test never fetches a Client ID Metadata Document from the network.
+  const clientMetadataFetch = testClientMetadataTransport([TEST_CLIENT_DOCUMENT, ...(options.clientMetadataDocuments ?? [])]);
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const env = { ...options.env, ZELKOVA__SERVER__PUBLIC_URL: url, ZELKOVA__SERVER__PORT: String(port) };
@@ -61,6 +79,7 @@ export async function startTestInstance(appModule: object, options: TestInstance
       handleSignals: false,
       // The testing module allows each registered model, as `zelkova dev` does.
       allowNewModels: true,
+      clientMetadataFetch,
       out: () => {},
     });
     await migrateApplication({
@@ -81,6 +100,8 @@ export async function startTestInstance(appModule: object, options: TestInstance
   return {
     url,
     app: started,
+    clientId: TEST_CLIENT_ID,
+    accessToken: (tokenOptions) => requestAccessToken(url, tokenOptions),
     async close() {
       if (closed) return;
       closed = true;
