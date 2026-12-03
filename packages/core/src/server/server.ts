@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { REQUEST_ID_HEADER, ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { Caller, RequestId } from '../contracts/index.js';
+import { registerMcp, resolveMcpSettings } from '../mcp/index.js';
 import { findPendingMigrations } from '../store/index.js';
 
 import { registerApi } from './api.js';
@@ -26,7 +27,7 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** Headers that belong to one connection. The server does not copy them into the request for identity. */
-const HOP_HEADERS: ReadonlySet<string> = new Set([
+export const HOP_HEADERS: ReadonlySet<string> = new Set([
   'connection',
   'keep-alive',
   'transfer-encoding',
@@ -194,6 +195,22 @@ export function createServer(options: ServerOptions): RunningServer {
     };
     auth.all('/auth/*', toIdentity);
     auth.all('/.well-known/*', toIdentity);
+  });
+
+  // The MCP server of milestone 3. Its scope reads the raw body, as the identity scope does.
+  const mcpSettings = resolveMcpSettings(options.mcp);
+  fastify.register(async (mcp) => {
+    registerMcp(mcp, {
+      modules: options,
+      publicUrl: settings.publicUrl,
+      settings: mcpSettings,
+      version: options.version ?? '0.0.0',
+      clock,
+      out,
+      requestIdOf,
+      setCaller: (request, caller) => callers.set(request, caller),
+      draining: drain.signal,
+    });
   });
 
   fastify.get('/healthz', async () => ({ status: 'ok' }));

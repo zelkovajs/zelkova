@@ -9,6 +9,7 @@ import { resolveLlmSettings } from './llm/index.js';
 import { resolveLogSettings } from './logger/index.js';
 import { resolveRuntimeSettings } from './runtime/index.js';
 import { resolveConsoleSettings, resolveServerSettings } from './server/index.js';
+import { resolveMcpSettings } from './mcp/index.js';
 import { resolveStoreSettings } from './store/index.js';
 import { resolveToolSettings } from './tools/index.js';
 
@@ -173,6 +174,7 @@ function moduleProblems(config: ZelkovaConfig): string[] {
   check(() => resolveDataSettings(config.data));
   check(() => resolveServerSettings(config.server));
   check(() => resolveConsoleSettings(config.console));
+  check(() => resolveMcpSettings(config.mcp));
   check(() => {
     try {
       parseDuration(config.app.shutdownTimeout);

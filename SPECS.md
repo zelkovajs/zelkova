@@ -2465,21 +2465,23 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **The MCP server.** Zelkova speaks only MCP 2026-07-28, whose core is stateless: there is no initialize handshake and no `Mcp-Session-Id`, and each request carries its protocol version and client capabilities. So any instance can serve any MCP request.
 
-- **Transport.** `POST /mcp` with one JSON-RPC request per HTTP request; responses are `application/json`. `GET /mcp` answers `405`. A request whose `MCP-Protocol-Version` header is not `2026-07-28` gets a JSON-RPC error naming the supported version, with HTTP `400`.
-- **Authentication.** Every request needs `Authorization: Bearer` with a token for resource `mcp`, checked by `identity.authenticate.bearer(token, 'mcp')`. Without one, the answer is `401` with `WWW-Authenticate: Bearer resource_metadata="<publicUrl>/.well-known/oauth-protected-resource/mcp"`, which starts the client's OAuth flow.
+- **Transport.** `POST /mcp` with one JSON-RPC request per HTTP request; responses are `application/json`. Each other method on `/mcp`, such as `GET`, answers `405` with `Allow: POST` after the token check. A request whose `MCP-Protocol-Version` header is not `2026-07-28` gets a JSON-RPC error naming the supported version, with HTTP `400`.
+- **Authentication.** Every request needs `Authorization: Bearer` with a token for resource `mcp`, checked by `identity.authenticate.bearer(token, 'mcp')`. Without one, the answer is `401` with `WWW-Authenticate: Bearer resource_metadata="<publicUrl>/.well-known/oauth-protected-resource/mcp"`, which starts the client's OAuth flow. A token for `/v1`, an expired token and a token of a revoked grant get the same `401`. The body is the contracts' error body with `unauthenticated`. A token of a suspended account gets `403` with `permission_denied`.
 - **Methods.** `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`, and `ping`. Any other method is JSON-RPC "method not found". Zelkova offers no resources, prompts, or other MCP features in v0.
-- **Implementation.** `createMcpHandler` of `@modelcontextprotocol/server` 2.4 serves the endpoint with `legacy: 'reject'`. The SDK has no Tasks runtime for a server, so the module registers its own handlers for the three `tasks/*` methods. A handler reads the client capabilities from `ctx.mcpReq.envelope`, because the SDK removes the reserved `_meta` keys from the params. `server/discover` advertises the extension under `capabilities.extensions`.
+- **Implementation.** `createMcpHandler` of `@modelcontextprotocol/server` 2.4 serves the endpoint with `legacy: 'reject'`. The SDK has no Tasks runtime for a server, so the module registers its own handlers for the three `tasks/*` methods. A handler reads the client capabilities from `ctx.mcpReq.envelope`, because the SDK removes the reserved `_meta` keys from the params. `server/discover` advertises the extension under `capabilities.extensions`. The server info is `{ name: 'zelkova', version }`, with the version of the application. The module is `packages/core/src/mcp`, and the web server mounts it in its own scope, which gives the raw body to the SDK.
 
-**`tools/list`.** One tool per workflow the caller may start (`router.startable`), named after the workflow, with its description, input schema, and output schema if declared, and marked as running as a task. The list depends on the caller's permissions, so it is cacheable per token only, for 60 seconds.
+**`tools/list`.** One tool per workflow the caller may start (`router.startable`), named after the workflow, with its description and input schema. An MCP tool takes a JSON object as its arguments. So a workflow whose input schema has `type: "object"` uses that schema as it is. Each other workflow gets the schema `{ type: "object", properties: { input: <schema> }, required: ["input"] }`, and `tools/call` gives the value of `input` to the run. A tool has no output schema in v0, because `router.startable` gives none. A tool also carries no task marker: the 2026-07-28 codec of the SDK removes `execution.taskSupport`, and the server decides per call. The list depends on the caller's permissions, so the result carries `cacheScope: "private"` and `ttlMs` from `mcp.toolsListTtl` (60 seconds).
 
 **`tools/call`.**
 
 1. The client must advertise the Tasks extension (`io.modelcontextprotocol/tasks`) in the request's capabilities; otherwise the JSON-RPC error `-32021` "Missing required client capability", with `data.requiredCapabilities` that names the extension, as the Tasks extension requires. The error body of the contracts goes in `data.error`, with the code `unsupported_client`.
 2. Build the `InternalRequest` with `trigger: 'mcp'` and submit it. MCP has no idempotency key in v0, so a client that retries a call after a network failure may start a second run.
 3. Call `runs.settle` for up to `mcp.quickRunWait` (10 seconds).
-4. A run that `succeeded` returns its result directly, as text and as structured content. A run that `failed` returns a tool error with the contracts' error body. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
+4. A run that `succeeded` returns its result directly: the result as JSON text, and as `structuredContent` when the result is a JSON object. A run that `failed` returns a tool error with the contracts' error body: the code and the message of the run error, `runId`, and `details.step` when a step failed. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
 
-Errors before the run starts, such as `invalid_input` or `permission_denied`, return as tool errors with the same body.
+The task of step 4 is a `CreateTaskResult` with `resultType: "task"` and the base fields of a task: `taskId`, `status` (the state mapping from the whitepaper), `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
+
+Errors before the run starts, such as `invalid_input`, `permission_denied` or `not_found` for an unknown tool, return as tool errors with the same body, as text and as `structuredContent`. An `internal` error gets the generic message, and the real one goes to the log with the request ID.
 
 **Tasks.**
 
@@ -2524,8 +2526,8 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | `server.maxBodyBytes` | integer | 2 MiB |
 | `server.requestTimeout` | duration | `60s` |
 | `server.shutdownGrace` | duration | `30s` |
-| `mcp.quickRunWait` | duration | `10s` |
-| `mcp.toolsListTtl` | duration | `60s` |
+| `mcp.quickRunWait` | duration; `0s` always returns a task | `10s` |
+| `mcp.toolsListTtl` | duration; `0s` lets a client keep no list | `60s` |
 
 TLS ends at the load balancer or reverse proxy in front of Zelkova. `server.publicUrl` must be `https` except for `localhost`.
 

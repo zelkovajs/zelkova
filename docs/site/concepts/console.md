@@ -37,8 +37,10 @@ An MCP client, such as Claude Code, can run your workflows for you. The client g
 token through the OAuth server of the instance.
 [Identity and roles](./identity-and-roles.md#oauth-for-mcp-clients) states the server.
 
-1. Start the connection in the client. The client sends your browser to
-   `/auth/oauth2/authorize`, and the instance opens the sign-in page of the console.
+1. Give the client the address `<publicUrl>/mcp`. For Claude Code, run
+   `claude mcp add --transport http zelkova <publicUrl>/mcp`. The client sends your
+   browser to `/auth/oauth2/authorize`, and the instance opens the sign-in page of the
+   console. [Connect an MCP client](../guides/mcp-client.md) states the MCP server.
 2. Look at the address bar. Make sure that the page is on the address of your instance.
 3. Sign in with your email and your password.
 4. The console opens the page **Connect a client**.

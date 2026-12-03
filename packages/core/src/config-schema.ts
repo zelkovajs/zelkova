@@ -12,6 +12,8 @@ import { RUNTIME_SETTING_DEFAULTS } from './runtime/index.js';
 import type { RuntimeSettingsInput } from './runtime/index.js';
 import { CONSOLE_SETTING_DEFAULTS, SERVER_SETTING_DEFAULTS } from './server/index.js';
 import type { ConsoleSettingsInput, ServerSettingsInput } from './server/index.js';
+import { MCP_SETTING_DEFAULTS } from './mcp/index.js';
+import type { McpSettingsInput } from './mcp/index.js';
 import { STORE_SETTING_DEFAULTS } from './store/index.js';
 import type { StoreSettingsInput } from './store/index.js';
 import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
@@ -48,6 +50,7 @@ export interface ZelkovaConfigInput {
   data?: DataSettingsInput;
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
+  mcp?: McpSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -236,6 +239,13 @@ export const CONFIG_SCHEMA = z.strictObject({
       })
       .optional(),
   }),
+  mcp: z.strictObject({
+    quickRunWait: optional(
+      duration,
+      'How long an MCP tool call waits for its run. A run that ends in this time returns its result. Each other run returns a task. `0s` always returns a task.',
+    ),
+    toolsListTtl: optional(duration, 'How long an MCP client may keep the list of tools. `0s` lets it keep no list.'),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
@@ -346,6 +356,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.imgSrc', 'list'],
   ['console.csp.fontSrc', 'list'],
   ['console.csp.connectSrc', 'list'],
+  ['mcp.quickRunWait', 'string'],
+  ['mcp.toolsListTtl', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -365,6 +377,7 @@ export function moduleDefaults(): Record<string, unknown> {
     data: DATA_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
+    mcp: MCP_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

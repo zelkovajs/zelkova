@@ -666,6 +666,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           llm,
           settings: values.server,
           console: values.console,
+          mcp: values.mcp,
+          version: parts.version,
           contributions,
           metrics,
           ...(consoleRoot !== null ? { consoleRoot } : {}),
