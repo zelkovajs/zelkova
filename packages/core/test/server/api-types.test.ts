@@ -63,6 +63,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /admin/roles': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
+  'GET /openapi.json': true,
 };
 
 describe('the response types of the /v1 routes', () => {
