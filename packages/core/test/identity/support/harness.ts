@@ -15,7 +15,8 @@ import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
-import type { IdentityModule, IdentitySettingsInput } from '../../../src/identity/index.js';
+import type { ConsentGrants } from '../../../src/identity/grants.js';
+import type { ClientMetadataFetch, IdentityModule, IdentitySettingsInput } from '../../../src/identity/index.js';
 
 export const PUBLIC_URL = 'https://zelkova.test';
 
@@ -36,7 +37,7 @@ export interface IdentityHarness {
  * the background loop of the logger needs real timers.
  */
 export async function newIdentityHarness(
-  options: { settings?: Partial<IdentitySettingsInput>; clock?: Clock } = {},
+  options: { settings?: Partial<IdentitySettingsInput>; clock?: Clock; clientMetadataFetch?: ClientMetadataFetch } = {},
 ): Promise<IdentityHarness> {
   const pg = await newPglite();
   const lines: string[] = [];
@@ -63,6 +64,7 @@ export async function newIdentityHarness(
     logger,
     settings: { publicUrl: PUBLIC_URL, ...options.settings },
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    ...(options.clientMetadataFetch !== undefined ? { clientMetadataFetch: options.clientMetadataFetch } : {}),
   });
   return {
     pg,
@@ -127,3 +129,9 @@ export function stepClock(start = new Date()): StepClock {
     },
   };
 }
+
+/** A consent decision for a raw Better Auth in a test that never consents. */
+export const noConsent: ConsentGrants = {
+  check: () => Promise.reject(new Error('This test does not consent.')),
+  record: () => Promise.reject(new Error('This test does not consent.')),
+};

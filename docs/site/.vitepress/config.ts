@@ -16,6 +16,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Create a project', link: '/getting-started/create-a-project' },
       { text: 'The first run', link: '/getting-started/first-run' },
       { text: 'Add an approval', link: '/getting-started/approval' },
+      { text: 'From an AI assistant', link: '/getting-started/from-an-ai-assistant' },
     ],
   },
   {
@@ -39,8 +40,10 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'The master key', link: '/guides/master-key' },
       { text: 'Build a custom console', link: '/guides/custom-console' },
       { text: 'Write an action tool', link: '/guides/action-tools' },
+      { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
+      { text: 'Connect an MCP client', link: '/guides/mcp-client' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },

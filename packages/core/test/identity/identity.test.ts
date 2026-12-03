@@ -10,9 +10,10 @@ import { migrate, runRetention } from '../../src/store/index.js';
 import type { RetentionResult } from '../../src/store/index.js';
 
 import { betterAuthOptions } from '../../src/identity/engine/better-auth.js';
+import { resolveIdentitySettings } from '../../src/identity/settings.js';
 import { createSignInLimit } from '../../src/identity/sign-in-limit.js';
 import { AUTH_SECRET, OWNER_INVITATION_TTL_MS, SIGN_IN_LOCK_MS, identityContribution } from '../../src/identity/index.js';
-import { PUBLIC_URL, cookiesOf, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
+import { PUBLIC_URL, cookiesOf, newIdentityHarness, noConsent, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness } from './support/harness.js';
 
 const PASSWORD = 'correct horse battery';
@@ -91,16 +92,10 @@ describe('identity acceptance tests', () => {
       ids: () => {
         throw new Error('unused');
       },
-      settings: {
-        publicUrl: PUBLIC_URL,
-        sessionLifetimeMs: 7 * DAY_MS,
-        sessionExtendAfterMs: DAY_MS,
-        passwordMinLength: 12,
-        signInMaxFailures: 10,
-        invitationTtlMs: 7 * DAY_MS,
-      },
+      settings: resolveIdentitySettings({ publicUrl: PUBLIC_URL }),
     };
-    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps) }));
+    const raw = betterAuth(betterAuthOptions({ deps, secret, signInLimit: createSignInLimit(deps), consent: noConsent }));
+    await raw.$context;
     const direct = await raw.handler(
       new Request(`${PUBLIC_URL}/auth/sign-up/email`, {
         method: 'POST',
@@ -736,6 +731,7 @@ describe('retention', () => {
       { module: 'identity', table: 'invitations', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'auth_sessions', batches: 1, deleted: 1, end: 'done' },
       { module: 'identity', table: 'auth_verifications', batches: 1, deleted: 1, end: 'done' },
+      { module: 'identity', table: 'client_grants', batches: 0, deleted: 0, end: 'done' },
     ]);
     expect((await rows(h, 'select id from auth_sessions')).map((r) => r.id)).toEqual([live.id]);
     expect((await rows(h, 'select id from auth_verifications')).map((r) => r.id)).toEqual(['ver_new']);

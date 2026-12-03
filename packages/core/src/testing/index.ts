@@ -11,3 +11,5 @@ export { DEFAULT_STALL_TIMEOUT, VITEST_METADATA_HINT, createTestingModule } from
 export type { TestCaller, TestRun, TestingModule, TestingOptions } from './testing-module.js';
 export { startTestInstance } from './instance.js';
 export type { TestInstance, TestInstanceOptions } from './instance.js';
+export { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, TEST_REDIRECT_URI, testClientMetadataTransport } from './oauth.js';
+export type { AccessTokenOptions, ClientMetadataDocument, TestTokenResource, TestTokens } from './oauth.js';

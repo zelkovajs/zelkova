@@ -2,8 +2,8 @@ import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 /**
- * The identity settings that the code reads. The OAuth settings, the sign-in providers
- * and `identity.requireMfaForAdmins` arrive in later milestones.
+ * The identity settings that the code reads. The sign-in providers and
+ * `identity.requireMfaForAdmins` arrive in later milestones.
  */
 export interface IdentitySettingsInput {
   /** `server.publicUrl`, shared with the entry points. */
@@ -13,6 +13,8 @@ export interface IdentitySettingsInput {
   signIn?: { maxFailures?: number };
   /** `identity.invitationTtl`: how long an invitation from `invite` or `reissueInvite` stays valid. */
   invitationTtl?: Duration;
+  /** The lifetimes of the tokens that the OAuth authorization server issues. */
+  oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
 }
 
 /** The identity settings after `resolveIdentitySettings` parsed them. */
@@ -24,6 +26,10 @@ export interface IdentitySettings {
   passwordMinLength: number;
   signInMaxFailures: number;
   invitationTtlMs: number;
+  /** `identity.oauth.accessTokenTtl`: the lifetime of an OAuth access token. */
+  oauthAccessTokenTtlMs: number;
+  /** `identity.oauth.refreshTokenTtl`: the lifetime of an OAuth refresh token. */
+  oauthRefreshTokenTtlMs: number;
 }
 
 export const IDENTITY_SETTING_DEFAULTS = {
@@ -31,6 +37,7 @@ export const IDENTITY_SETTING_DEFAULTS = {
   password: { minLength: 12 },
   signIn: { maxFailures: 10 },
   invitationTtl: '7d',
+  oauth: { accessTokenTtl: '1h', refreshTokenTtl: '30d' },
 } as const;
 
 /** Better Auth refuses a password longer than this. */
@@ -74,6 +81,14 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
     passwordMinLength: minLength,
     signInMaxFailures: maxFailures,
     invitationTtlMs: duration('identity.invitationTtl', input.invitationTtl ?? IDENTITY_SETTING_DEFAULTS.invitationTtl),
+    oauthAccessTokenTtlMs: duration(
+      'identity.oauth.accessTokenTtl',
+      input.oauth?.accessTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.accessTokenTtl,
+    ),
+    oauthRefreshTokenTtlMs: duration(
+      'identity.oauth.refreshTokenTtl',
+      input.oauth?.refreshTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.refreshTokenTtl,
+    ),
   };
 }
 

@@ -1,19 +1,22 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
+import type { z } from 'zod';
 
-import { NAME_PATTERN, ZelkovaError } from '../contracts/index.js';
+import { ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
   AdminAccount,
   AdminAccountPage,
   Caller,
+  ClientGrantList,
   Clock,
+  GrantId,
   InternalRequest,
   InvitedAccount,
   LogKind,
   LogPage,
   Me,
+  ModelList,
   ReissuedInvitation,
   RequestId,
   RoleHolder,
@@ -27,21 +30,42 @@ import type {
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
-import { LOG_KINDS } from '../logger/index.js';
-import { RUN_STATUSES } from '../runtime/index.js';
-import type { RunStatus } from '../runtime/index.js';
+import { MODELS_PERMISSION } from '../llm/index.js';
 import type { SecretInfo } from '../store/index.js';
 
 import { authenticate, requireSession } from './authenticate.js';
+import { createOpenApiCache, routesFor } from './openapi.js';
+import type { OpenApiDocument } from './openapi.js';
+import {
+  API_LIST_LIMIT_MAX,
+  IDEMPOTENCY_KEY_PATTERN,
+  SECRETS_PERMISSION,
+  accountParams,
+  accountRoleParams,
+  answerBody,
+  cancelBody,
+  getRunQuery,
+  grantParams,
+  inviteBody,
+  listAccountsQuery,
+  listLogsQuery,
+  listRunLogsQuery,
+  listRunsQuery,
+  modelBody,
+  modelParams,
+  runParams,
+  secretBody,
+  secretParams,
+  startBody,
+  suspendBody,
+  workflowParams,
+} from './routes.js';
 import type { ConsoleLink } from './settings.js';
 import type { ServerModules } from './types.js';
 
 /** The longest `?wait=` of `GET /v1/runs/{id}`, in seconds. A larger value counts as this one. */
 export const MAX_WAIT_SECONDS = 30;
-/** The largest `limit` of a `/v1` list. */
-export const API_LIST_LIMIT_MAX = 200;
-/** The permission of the secrets endpoints. */
-export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
+export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
   modules: ServerModules;
@@ -73,6 +97,8 @@ export interface ApiResponses {
   'POST /runs/:id/answer': RunView;
   'POST /runs/:id/cancel': RunView;
   'GET /me': Me;
+  'GET /me/grants': ClientGrantList;
+  'DELETE /me/grants/:id': null;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
   'PUT /admin/secrets/:name': null;
@@ -85,6 +111,9 @@ export interface ApiResponses {
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
   'GET /admin/roles': RoleList;
+  'GET /admin/models': ModelList;
+  'PUT /admin/models/:name': null;
+  'GET /openapi.json': OpenApiDocument;
 }
 
 type ApiRoute = keyof ApiResponses;
@@ -105,9 +134,6 @@ function parse<S extends z.ZodType>(schema: S, value: unknown, part: 'path' | 'q
   });
 }
 
-/** An `Idempotency-Key` holds 1 to 255 printable ASCII characters. */
-const IDEMPOTENCY_KEY_PATTERN = /^[\x20-\x7e]{1,255}$/;
-
 /**
  * Reads the optional `Idempotency-Key` header.
  * @throws {ZelkovaError} `invalid_input` if the header is not 1 to 255 printable ASCII characters, or occurs two times.
@@ -124,68 +150,10 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
   return key;
 }
 
-const runParams = z.object({ id: z.string().min(1).max(128) });
-const workflowParams = z.object({ name: z.string().regex(NAME_PATTERN) });
-const startBody = z.object({ input: z.unknown() }).strict();
-// runs.answer checks the value against the schema of the wait, and runs.cancel checks the reason.
-const answerBody = z.object({ waitId: z.string().min(1).max(128), value: z.unknown() }).strict();
-const cancelBody = z.object({ reason: z.string().optional() }).strict();
-const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
-/** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
-const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
-const listRunsQuery = z.object({
-  workflow: z.string().regex(NAME_PATTERN).optional(),
-  status: runStatus.optional(),
-  waiting: z.literal('mine').optional(),
-  all: z.enum(['true', 'false']).optional(),
-  account: z.string().min(1).max(128).optional(),
-  cursor: z.string().min(1).max(512).optional(),
-  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
-});
-/** `kind` comes as one value, as values with commas between them, or as a repeated parameter. */
-const logKinds = z
-  .union([z.string(), z.array(z.string())])
-  .transform((value) => (Array.isArray(value) ? value : [value]).flatMap((item) => item.split(',')).filter((item) => item !== ''))
-  .pipe(z.array(z.enum(LOG_KINDS)).min(1).max(LOG_KINDS.length));
-const isoTime = z.string().min(1).max(64).refine((value) => !Number.isNaN(new Date(value).getTime()), 'Not a valid ISO 8601 time.');
-const listLogsQuery = z.object({
-  kind: logKinds.optional(),
-  account: z.string().min(1).max(128).optional(),
-  run: z.string().min(1).max(128).optional(),
-  since: isoTime.optional(),
-  until: isoTime.optional(),
-  cursor: z.string().min(1).max(512).optional(),
-  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
-});
-/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
-const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
-const secretParams = z.object({ name: z.string().min(1).max(256) });
-// The API refuses the kind 'internal'. Modules create those secrets for their own use.
-const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
-// The admin methods of identity check each value again. The schemas only give the form.
-const accountParams = z.object({ id: z.string().min(1).max(128) });
-const accountRoleParams = accountParams.extend({ role: z.string().min(1).max(256) });
-const listAccountsQuery = z.object({
-  status: z.enum(['invited', 'active', 'suspended']).optional(),
-  kind: z.enum(['person', 'service']).optional(),
-  role: z.string().min(1).max(256).optional(),
-  cursor: z.string().min(1).max(512).optional(),
-  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
-});
-const inviteBody = z
-  .object({
-    email: z.string().min(1).max(320),
-    displayName: z.string().min(1).max(256),
-    systemRole: z.enum(['owner', 'admin', 'member']).optional(),
-    appRoles: z.array(z.string().min(1).max(256)).max(100).optional(),
-  })
-  .strict();
-const suspendBody = z.object({ reason: z.string().min(1) }).strict();
-
-/** Registers the `/v1` routes of milestones 1 and 2. */
+/** Registers the `/v1` routes of milestones 1 to 3. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store } = modules;
+  const { identity, access, router, runs, logger, store, llm } = modules;
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
@@ -207,6 +175,14 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   };
 
   route('GET /workflows', async ({ caller }) => ({ items: await router.startable(caller) }));
+
+  // The description lists only the routes and the workflows that the caller may use.
+  const openApiOf = createOpenApiCache();
+  route('GET /openapi.json', async ({ caller }) => {
+    const { permissions } = await access.explain(caller);
+    const routes = routesFor(caller.via.kind === 'session', new Set(permissions));
+    return openApiOf(routes, await router.startable(caller));
+  });
 
   route('POST /workflows/:name/runs', async ({ request, reply, caller }) => {
     const { name } = parse(workflowParams, request.params, 'path');
@@ -297,6 +273,20 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       access: await access.explain(caller),
       console: { links: options.consoleLinks },
     };
+  });
+
+  // The grant routes need a session, so an OAuth client cannot read or revoke a grant.
+  route('GET /me/grants', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await identity.grants.list(caller, caller.accountId) };
+  });
+
+  route('DELETE /me/grants/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(grantParams, request.params, 'path');
+    await identity.grants.revoke(caller, id as GrantId);
+    reply.code(204);
+    return null;
   });
 
   route('GET /admin/logs', async ({ request, caller }) => {
@@ -441,5 +431,25 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
     }
     return { items };
+  });
+
+  // The model routes need a session and zelkova:models. llm.admin.setAllowed checks both again.
+  route('GET /admin/models', async ({ caller }) => {
+    requireSession(caller);
+    await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+    return { items: llm !== undefined && llm !== null ? await llm.models() : [] };
+  });
+
+  route('PUT /admin/models/:name', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(modelParams, request.params, 'path');
+    const { allowed } = parse(modelBody, request.body, 'body');
+    if (llm === undefined || llm === null) {
+      await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+      throw new ZelkovaError('not_found', `The model "${name}" is not registered.`, { model: name });
+    }
+    await llm.admin.setAllowed(caller, name, allowed);
+    reply.code(204);
+    return null;
   });
 }

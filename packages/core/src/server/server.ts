@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { REQUEST_ID_HEADER, ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { Caller, RequestId } from '../contracts/index.js';
+import { registerMcp, resolveMcpSettings } from '../mcp/index.js';
 import { findPendingMigrations } from '../store/index.js';
 
 import { registerApi } from './api.js';
@@ -26,7 +27,7 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** Headers that belong to one connection. The server does not copy them into the request for identity. */
-const HOP_HEADERS: ReadonlySet<string> = new Set([
+export const HOP_HEADERS: ReadonlySet<string> = new Set([
   'connection',
   'keep-alive',
   'transfer-encoding',
@@ -39,6 +40,11 @@ function isApiPath(path: string): boolean {
   return path === '/v1' || path.startsWith('/v1/');
 }
 
+/** The paths of identity: its endpoints under `/auth` and the OAuth metadata under `/.well-known`. */
+function isIdentityPath(path: string): boolean {
+  return path.startsWith('/auth/') || path.startsWith('/.well-known/');
+}
+
 function pathOf(request: FastifyRequest): string {
   const at = request.url.indexOf('?');
   return at < 0 ? request.url : request.url.slice(0, at);
@@ -47,7 +53,8 @@ function pathOf(request: FastifyRequest): string {
 /**
  * Makes the web server of SPECS.md, section "Entry points". Milestone 1 serves the run
  * endpoints, `GET /v1/me`, the secrets endpoints, identity's `/auth/*`, the health
- * checks and the console's static files.
+ * checks and the console's static files. Milestone 3 adds the OAuth metadata of
+ * identity under `/.well-known/*`.
  * @throws {ZelkovaError} `invalid_input` if a setting is not valid.
  */
 export function createServer(options: ServerOptions): RunningServer {
@@ -139,7 +146,7 @@ export function createServer(options: ServerOptions): RunningServer {
   fastify.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
     const path = pathOf(request);
     const page = request.method === 'GET' || request.method === 'HEAD';
-    if (options.consoleRoot !== undefined && page && !isApiPath(path) && !path.startsWith('/auth/')) {
+    if (options.consoleRoot !== undefined && page && !isApiPath(path) && !isIdentityPath(path)) {
       // The console routes its pages in the browser, so an unknown path gets index.html.
       return reply.code(200).sendFile('index.html');
     }
@@ -162,11 +169,12 @@ export function createServer(options: ServerOptions): RunningServer {
     { prefix: '/v1' },
   );
 
-  // Identity serves /auth/*. It reads the raw body, so this scope parses no body.
+  // Identity serves /auth/* and the OAuth metadata under /.well-known/*. It reads the
+  // raw body, so this scope parses no body.
   fastify.register(async (auth) => {
     auth.removeAllContentTypeParsers();
     auth.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
-    auth.all('/auth/*', async (request, reply) => {
+    const toIdentity = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
       const headers = webHeaders(request);
       for (const name of HOP_HEADERS) headers.delete(name);
       const body = Buffer.isBuffer(request.body) && request.body.length > 0 ? request.body : undefined;
@@ -184,6 +192,24 @@ export function createServer(options: ServerOptions): RunningServer {
       const cookies = response.headers.getSetCookie();
       if (cookies.length > 0) reply.header('set-cookie', cookies);
       return reply.send(Buffer.from(await response.arrayBuffer()));
+    };
+    auth.all('/auth/*', toIdentity);
+    auth.all('/.well-known/*', toIdentity);
+  });
+
+  // The MCP server of milestone 3. Its scope reads the raw body, as the identity scope does.
+  const mcpSettings = resolveMcpSettings(options.mcp);
+  fastify.register(async (mcp) => {
+    registerMcp(mcp, {
+      modules: options,
+      publicUrl: settings.publicUrl,
+      settings: mcpSettings,
+      version: options.version ?? '0.0.0',
+      clock,
+      out,
+      requestIdOf,
+      setCaller: (request, caller) => callers.set(request, caller),
+      draining: drain.signal,
     });
   });
 

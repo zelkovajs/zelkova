@@ -46,7 +46,10 @@ export abstract class LlmClient {
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; content: string; isError: boolean };
+  | { type: 'tool_result'; callId: string; content: string; isError: boolean }
+  // Only the model adapter of `vendor` reads `data`, a JSON value. The provider and the
+  // runtime keep the part in its place, and do not read it.
+  | { type: 'vendor'; vendor: string; data: unknown };
 
 export interface Message { role: 'user' | 'assistant' | 'tool'; content: ContentPart[] }
 
@@ -60,7 +63,7 @@ export interface ModelRequest {
 }
 
 export interface ModelResponse {
-  content: ContentPart[];             // text and tool_call parts
+  content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
 }

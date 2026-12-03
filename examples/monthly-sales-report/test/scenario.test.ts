@@ -5,26 +5,24 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PostgresAdapter } from '@zelkovajs/adapter-postgres';
-import type { PostgresConfig } from '@zelkovajs/adapter-postgres';
-import { DatabaseAdapter, FileSystemAdapter } from '@zelkovajs/core';
+import { FileSystemAdapter } from '@zelkovajs/core';
 import { createTestingModule, scriptedLlm } from '@zelkovajs/core/testing';
-import type { TestCaller, TestingModule } from '@zelkovajs/core/testing';
+import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
 
 import { CrmContext } from '../src/contexts/crm.context.js';
 import { ReportsContext } from '../src/contexts/reports.context.js';
-import { crmQueries } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
 import { MonthlySalesReport } from '../src/workflows/monthly-sales-report.workflow.js';
 import { ReadReport } from '../src/workflows/read-report.workflow.js';
-import { pgliteDriver } from './support/pglite-driver.js';
+import { crmAdapter } from './support/crm-adapter.js';
 
-// The scenarios of milestones 1 and 2 in WHITEPAPER.md, section Milestones. The real crm
-// context and the real PostgreSQL adapter read the sales table. The real reports context
-// and the file system adapter save the report in a temporary directory. Only the model
-// and the database server are replaced: the model by a script, the server by PGlite.
-// docs/milestones/2-approval.md runs the same scenario by hand.
+// The scenarios of milestones 1, 2 and 3 in WHITEPAPER.md, section Milestones. The real
+// crm context and the real PostgreSQL adapter read and write the crm tables. The real
+// reports context and the file system adapter save the report in a temporary directory.
+// Only the model and the database server are replaced: the model by a script, the
+// server by PGlite. docs/milestones/2-approval.md runs the same scenario by hand.
+// test/mcp-scenario.test.ts runs the milestone 3 scenario over MCP.
 
 const DRAFT = '# Sales summary for kr, 2026-11\n\nAcme led the month with 120,000.';
 
@@ -45,18 +43,6 @@ afterEach(async () => {
   await rm(mount, { recursive: true, force: true });
 });
 
-/** The PostgreSQL adapter of the application module, on the embedded database. */
-function crmAdapter(db: PGlite) {
-  const driver = pgliteDriver(db);
-  @DatabaseAdapter({ kind: 'postgres' })
-  class EmbeddedPostgresAdapter extends PostgresAdapter {
-    constructor(config: PostgresConfig) {
-      super(config, { driver });
-    }
-  }
-  return EmbeddedPostgresAdapter.configure({ host: 'embedded', database: 'crm', user: 'crm_reader', operations: crmQueries });
-}
-
 // Alice is a sales analyst, and Bob is a report approver. The owner assigns these roles
 // in the console in the manual run.
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
@@ -65,7 +51,7 @@ const INPUT = { month: '2026-11', region: 'kr' };
 const SAVED = 'monthly/kr/2026-11.md';
 
 /** The testing module of the scenario: the real contexts, the real adapters and a scripted model. */
-async function scenario(): Promise<TestingModule> {
+async function scenario(turns: ScriptedTurn[] = [{ text: DRAFT }]): Promise<TestingModule> {
   t = await createTestingModule({
     workflows: [MonthlySalesReport, ReadReport],
     tools,
@@ -75,7 +61,7 @@ async function scenario(): Promise<TestingModule> {
       'crm-db': crmAdapter(crmDb),
       'reports-store': FileSystemAdapter.configure({ mount }),
     },
-    llm: scriptedLlm([{ text: DRAFT }]),
+    llm: scriptedLlm(turns),
     caller: ALICE,
   });
   return t;
@@ -178,5 +164,53 @@ describe('milestone 2 scenario: the approval', () => {
     expect(run.error?.code).toBe('timeout');
     expect(await saved(SAVED)).toBeNull();
     await expect(run.answer({ approve: true }, { as: BOB })).rejects.toMatchObject({ code: 'conflict' });
+  });
+});
+
+describe('milestone 3 scenario: the model uses the crm tools', () => {
+  const REMINDER = { customerId: 1, invoice: 'INV-2026-0912', message: 'Please pay the invoice INV-2026-0912 of 15,000.' };
+  const TURNS: ScriptedTurn[] = [
+    { toolCalls: [{ name: 'lookup_customer', input: { email: 'billing@acme.example' } }] },
+    { toolCalls: [{ name: 'send_invoice_reminder', input: REMINDER }] },
+    { text: DRAFT },
+  ];
+
+  /** The rows of the invoice_reminders table. */
+  async function reminderRows() {
+    return (await crmDb.query('select customer_id, invoice, message, requested_by from invoice_reminders order by id')).rows;
+  }
+
+  it('the model looks up Acme, Alice approves the reminder, the instance restarts, Bob approves, and the model is not asked again', async () => {
+    const t = await scenario(TURNS);
+
+    const run = await t.start('monthly-sales-report', INPUT, { as: ALICE });
+
+    // The sales rows give the model the email of each customer.
+    expect(JSON.stringify(t.modelCalls(run)[0]?.request)).toContain('billing@acme.example');
+    // The lookup read the overdue invoice from the customers table.
+    expect(JSON.stringify(t.modelCalls(run)[1]?.request)).toContain('INV-2026-0912');
+    expect(run.wait?.question).toContain('send_invoice_reminder');
+    expect(await reminderRows()).toEqual([]);
+
+    await run.approve({ as: ALICE });
+    expect(await reminderRows()).toHaveLength(1);
+    expect(await reminderRows()).toEqual([expect.objectContaining({ customer_id: 1, invoice: 'INV-2026-0912', message: REMINDER.message })]);
+
+    // The instance restarts while the run waits for Bob. The run waits again at the same wait.
+    expect(run.wait?.name).toBe('approve');
+    const waitId = run.wait?.id;
+    await run.restart();
+    expect(run.status).toBe('waiting');
+    expect(run.wait?.id).toBe(waitId);
+
+    await run.answer({ approve: true }, { as: BOB });
+
+    expect(run.status).toBe('succeeded');
+    expect(run.result).toEqual({ status: 'published', path: SAVED });
+    expect(await saved(SAVED)).toBe(DRAFT);
+    // The restart repeated no model turn and no tool call: one reminder, three turns.
+    expect(t.modelCalls(run)).toHaveLength(3);
+    expect(await reminderRows()).toHaveLength(1);
+    expect(t.toolCalls(run).map((call) => call.tool)).toEqual(['sales_by_month', 'lookup_customer', 'send_invoice_reminder', 'save_report']);
   });
 });

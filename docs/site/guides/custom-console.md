@@ -27,6 +27,8 @@ A custom console follows the same contract as the built-in console:
   JSON bodies.
 - It serves the page `/sign-in`. The console opens it after a `401` from `/v1`.
 - It serves the page `/invite/<token>`. Each invitation URL points at it.
+- It serves the page `/consent`. The OAuth server sends a person there to approve an
+  MCP client. The next section states the calls.
 - It puts no file and no page under a path that the server keeps, for example `/v1`
   or `/auth`.
 
@@ -52,6 +54,28 @@ invitation. `POST /auth/invite/<token>` with `{ "password" }` sets the password 
 the session cookie. Then the page opens `/`.
 
 To sign out, send `POST /auth/sign-out` with the body `{}`.
+
+### Sign-in and consent for an MCP client
+
+The OAuth server sends a person with no session to `/sign-in` with a signed query. The
+query holds `sig`. In that case, send the query of the page without the leading `?`
+as `oauth_query` in the body of `POST /auth/sign-in/email`. The response is
+`{ "redirect": true, "url" }`. Open that `url` with a full page load. It is `/consent`
+or the client.
+
+The page `/consent` gets the same kind of signed query. Do not change the query. Read
+`client_id`, `scope`, `resource` and `redirect_uri` from it. Then follow these steps:
+
+1. Read the client name from `GET /auth/oauth2/public-client?client_id=<client_id>`.
+2. Read the permissions of the person from `GET /v1/me`. Leave out each `zelkova:`
+   permission.
+3. Send the decision to `POST /auth/oauth2/consent` with
+   `{ "accept", "oauth_query", "zelkova_permissions" }`. `zelkova_permissions` is the
+   list of the ticked permissions. A denial sends `accept: false`.
+4. Open the `url` of the response `{ "redirect": true, "url" }`.
+
+A changed or expired query fails with the code `invalid_signature`. Show the name and
+the addresses of the client as text, because they come from the client.
 
 ### After a 401
 
@@ -120,6 +144,7 @@ the body type of each `/v1` route that a console reads:
 | Route | Type |
 | --- | --- |
 | `GET /v1/me` | `Me` |
+| `GET /v1/me/grants` | `ClientGrantList`, a list of `ClientGrant` |
 | `GET /v1/workflows` | `StartableWorkflowList`, a list of `StartableWorkflow` |
 | `POST /v1/workflows/<name>/runs` | `RunView` |
 | `GET /v1/runs` | `RunPage` |
@@ -255,10 +280,11 @@ option is for tests. A deployed application uses the setting `console.root`.
 
 This version does not support a console on a different origin. The server sends no
 CORS headers, so the browser does not let such a console read the responses. The
-server also accepts only the session cookie, and no token.
+server accepts an OAuth access token for `<publicUrl>/v1`, but without CORS a browser
+cannot send it from a different origin.
 
-Milestone 3 plans bearer tokens for such a console, and CORS for the origins in
-`server.allowedOrigins`. Until then, serve the console through `console.root`.
+A later version plans CORS for the origins in `server.allowedOrigins`. Until then,
+serve the console through `console.root`.
 
 ## Related pages
 

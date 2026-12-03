@@ -79,6 +79,10 @@ export function Layout() {
               )}
             </div>
           )}
+          {/* My account is in the account area, not in the main navigation: each person has the page. */}
+          <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+            <Link to="/account">{t('nav.myAccount')}</Link>
+          </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => void signOut()}>
             {t('nav.signOut')}
           </Button>

@@ -3,7 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { IdentityModule } from '../identity/index.js';
+import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
+import type { McpSettingsInput } from '../mcp/settings.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
@@ -19,12 +21,14 @@ export interface Server {
 
 /** The modules that the web server of milestone 1 calls. */
 export interface ServerModules {
-  identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'admin' | 'httpHandler'>;
+  identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'grants' | 'admin' | 'httpHandler'>;
   access: Pick<AccessManagement, 'scope' | 'require' | 'explain' | 'roles'>;
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
+  /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
+  llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
 }
 
 /**
@@ -47,6 +51,10 @@ export interface ServerOptions extends ServerModules {
   consoleRoot?: string;
   /** The `console` settings of the configuration. `GET /v1/me` gives them to the console. */
   console?: ConsoleSettingsInput;
+  /** The `mcp` settings of the configuration. */
+  mcp?: McpSettingsInput;
+  /** The version of the application. The MCP server gives it in its server info. The default is `0.0.0`. */
+  version?: string;
   /** The address that `listen` binds. The default is `0.0.0.0`. */
   host?: string;
   clock?: Clock;

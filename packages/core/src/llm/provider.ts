@@ -1,13 +1,25 @@
+import { sql } from 'kysely';
 import { z } from 'zod';
 
-import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { Clock, ErrorCode, Metrics, OutputLine } from '../contracts/index.js';
+import { ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
+import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { RunHooks } from '../runtime/index.js';
+import type { ModelToolResult, ModelToolSet, ToolsModule } from '../tools/index.js';
 import { openCredentialSwap } from '../store/index.js';
-import type { CredentialFailureStage, CredentialLease, CredentialSwap, OpenSystemStore, SecretStore, StoreContribution } from '../store/index.js';
+import type {
+  CredentialFailureStage,
+  CredentialLease,
+  CredentialSwap,
+  OpenSystemStore,
+  SecretStore,
+  StoreContribution,
+  SystemStore,
+} from '../store/index.js';
 
 import { modelAdapterKindOf } from './adapter.js';
+import { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
 import type { ConfiguredModel } from './adapter.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
@@ -36,13 +48,22 @@ export const RETRY_AFTER_MAX_MS = 60_000;
 /** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
 export const RETRY_BACKOFF_FIRST_MS = 1_000;
 
+/** The permission of `admin.setAllowed` and of the routes `/v1/admin/models`. */
+export const MODELS_PERMISSION = 'zelkova:models' as const;
+
+/** The permission that a caller needs to use a model: `model:<name>`. */
+export function modelPermission(name: string): Permission {
+  return `model:${name}` as Permission;
+}
+
 /** The name of the stored secret that holds the key of a model: `model.<credentials>`. */
 export function modelSecretName(credentials: string): string {
   return `model.${credentials}`;
 }
 
 /**
- * The store contribution of the LLM provider. Milestone 1 has no tables. Its
+ * The store contribution of the LLM provider. Its migrations create `model_settings`,
+ * `model_spend` and `model_calls`, and its retention targets clear the last two. Its
  * `secretReferences` names the key of each model, so the store refuses to delete a key
  * that a model uses. The store opens before the provider starts, so the application
  * calls this function with the models of the application module.
@@ -50,7 +71,8 @@ export function modelSecretName(credentials: string): string {
 export function llmContribution(models: Readonly<Record<string, ConfiguredModel>>): StoreContribution {
   return {
     module: LLM_MODULE,
-    migrations: [],
+    migrations: llmMigrations,
+    retention: llmRetention,
     secretReferences() {
       const references: Record<string, string[]> = {};
       for (const [name, model] of Object.entries(models)) {
@@ -63,9 +85,23 @@ export function llmContribution(models: Readonly<Record<string, ConfiguredModel>
   };
 }
 
-/** What other modules use. Milestone 1 builds `client` and `store`; `forChat`, `models` and `admin` arrive later. */
+/**
+ * What other modules use. `forChat` arrives in milestone 4. `admin.setBudget` and
+ * `admin.usage` arrive in milestone 5.
+ */
 export interface LlmProvider {
   client(): LlmClient;
+  /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
+  models(): Promise<ModelView[]>;
+  admin: {
+    /**
+     * Allows or disallows a model. The change applies to the next turn of each run.
+     * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
+     *   if the actor did not sign in with a session, or with `details.missing` without
+     *   `zelkova:models`. `not_found` for a model that is not registered.
+     */
+    setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
+  };
   store: StoreContribution;
 }
 
@@ -88,18 +124,36 @@ export interface LlmOptions {
   models: Readonly<Record<string, ConfiguredModel>>;
   /** The `llm` section of the configuration. */
   settings?: LlmSettingsInput;
-  /** The run hooks of the runtime. The turns of a model call are sub-steps of the run. */
+  /**
+   * The run hooks of the runtime. The turns and the tool calls of a model call are
+   * sub-steps of the run, and an approval of an action tool is a wait of the run.
+   */
   hooks: RunHooks;
+  /**
+   * The tools module, for the tools that a model call offers. Without it, a model call
+   * that offers tools fails with `internal`.
+   */
+  tools?: Pick<ToolsModule, 'forModel'>;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
+  /** The system store, for the `model_settings`, `model_calls` and `model_spend` tables. */
+  store: Pick<SystemStore, 'db' | 'transaction'>;
+  /** Access management, for check 4 and for the permission of `admin.setAllowed`. */
+  access: Pick<AccessManagement, 'require' | 'scope'>;
+  /**
+   * True to allow each registered model that has no `model_settings` row yet. `zelkova dev`
+   * and the testing module set it. Otherwise a new model stays disallowed until an
+   * administrator allows it.
+   */
+  allowNewModels?: boolean;
   /**
    * The source of the `zelkova_secrets` notifications. When a model key changes, the
    * provider opens a fresh adapter with the new key. Without it, a new key has an
    * effect only after a restart.
    */
   secretChanges?: Pick<OpenSystemStore, 'onSecretChange'>;
-  /** The logger, for the `model.call` entries. */
-  logger: Pick<Logger, 'write'>;
+  /** The logger, for the `model.call` entries and the `admin` entries. */
+  logger: Pick<Logger, 'write' | 'writeInTx'>;
   /** Receives the tokens and the cost of each model call. The default records nothing. */
   metrics?: Pick<Metrics, 'modelCalled'>;
   clock?: Clock;
@@ -149,12 +203,24 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const settings = resolveLlmSettings(options.settings);
   const clock = options.clock ?? systemClock;
   const out = options.out ?? standardOutput;
-  const { hooks, secrets, logger } = options;
+  const { hooks, secrets, logger, store, access } = options;
   const metrics = options.metrics ?? noMetrics;
+  const newId = createIdGenerator(clock);
 
   const problems = checkModels(options.models, settings);
   if (problems.length > 0) {
     throw new ZelkovaError('invalid_input', `The models have problems:\n- ${problems.join('\n- ')}`, { problems });
+  }
+
+  // A registered model without a row gets one. A new model stays disallowed until an
+  // administrator allows it, except in `zelkova dev` and in the testing module.
+  const names = Object.keys(options.models);
+  if (names.length > 0) {
+    await store.db
+      .insertInto('model_settings')
+      .values(names.map((name) => ({ name, allowed: options.allowNewModels === true })))
+      .onConflict((conflict) => conflict.column('name').doNothing())
+      .execute();
   }
 
   const models = new Map<string, ModelState>();
@@ -219,10 +285,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (model === undefined) {
       throw new ZelkovaError('invalid_input', `The model "${modelName}" is not registered.`, { model: modelName });
     }
-    // Check 7. Milestone 1 offers no tools to a model.
-    if (request.tools !== undefined) {
-      throw new ZelkovaError('invalid_input', 'A model call cannot offer tools before milestone 3 of Zelkova.', { model: modelName });
-    }
+    // The tools module checks each name. A model call with an empty list offers no tools.
+    const toolSet = offeredTools(request, modelName);
     if (typeof request.instructions !== 'string') {
       throw new ZelkovaError('invalid_input', 'A model call needs instructions as a string.', { model: modelName });
     }
@@ -250,9 +314,16 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
     for (let k = 1; ; k += 1) {
       const step = `${name}/turn-${k}`;
+      // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
+      await checkTurn(modelName, hooks.current().caller);
+      // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
+      if (toolSet !== undefined && model.swap.current()?.capabilities.tools === false) {
+        throw new ZelkovaError('invalid_input', `The model "${modelName}" does not support tools.`, { model: modelName, reason: 'tools_not_supported' });
+      }
       const modelRequest: ModelRequest = {
         system,
         messages: structuredClone(messages),
+        ...(toolSet !== undefined ? { tools: toolSet.definitions.map((definition) => ({ ...definition })) } : {}),
         ...(nativeSchema ? { responseSchema: jsonSchema! } : {}),
         maxOutputTokens,
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
@@ -264,17 +335,13 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       const toolCalls = response.content.filter((part) => part.type === 'tool_call');
       const text = textOf(response.content);
       if (toolCalls.length > 0) {
-        // The model asks for a tool that nobody offered. It gets invalid_input as the result.
-        messages.push({
-          role: 'tool',
-          content: toolCalls.map((call) => ({
-            type: 'tool_result',
-            callId: call.id,
-            content: JSON.stringify({ error: { code: 'invalid_input', message: `The tool "${call.name}" is not offered.` } }),
-            isError: true,
-          })),
-        });
+        // No turn reads the results of the last turn, so its tool calls do not run.
         if (k >= maxTurns) return finish(text, 'max_turns', k);
+        const results: ContentPart[] = [];
+        for (const [index, toolCall] of toolCalls.entries()) {
+          results.push(await callTool(`${name}/tool-${k}-${index + 1}`, toolCall, toolSet));
+        }
+        messages.push({ role: 'tool', content: results });
         continue;
       }
 
@@ -305,10 +372,138 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }
   });
 
-  /** One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with retries in place. */
+  /** The tool set of a model call, or `undefined` if the call offers no tools. */
+  function offeredTools(request: GenerateRequest<z.ZodTypeAny | undefined>, modelName: string): ModelToolSet | undefined {
+    if (request.tools === undefined) return undefined;
+    if (!Array.isArray(request.tools) || !request.tools.every((tool) => typeof tool === 'string')) {
+      throw new ZelkovaError('invalid_input', 'The field tools of a model call must be a list of tool names.', { model: modelName, field: 'tools' });
+    }
+    if (request.tools.length === 0) return undefined;
+    if (options.tools === undefined) throw new ZelkovaError('internal', 'The LLM provider has no tools module.', { model: modelName });
+    return options.tools.forModel(request.tools, request.approval !== undefined ? { approval: request.approval } : {});
+  }
+
+  /**
+   * One tool call of the model: the check in the sub-step `<step>/check`, the approval
+   * wait `<step>/approval` when the check asks for one, and the run in the sub-step
+   * `<step>`. Each part saves its result, so a replay does not do the part again.
+   * Returns the result of the call for the model.
+   */
+  async function callTool(
+    step: string,
+    toolCall: Extract<ContentPart, { type: 'tool_call' }>,
+    toolSet: ModelToolSet | undefined,
+  ): Promise<ContentPart> {
+    const result = (outcome: ModelToolResult): ContentPart => ({ type: 'tool_result', callId: toolCall.id, ...toolResult(outcome) });
+    // The model asks for a tool, but the call offers none.
+    if (toolSet === undefined) {
+      return result({ ok: false, error: { code: 'invalid_input', message: `The tool "${toolCall.name}" is not offered.` } });
+    }
+    const checked = await hooks.subStep(`${step}/check`, () => toolSet.check(toolCall.name, toolCall.input));
+    if (!checked.ok) return result(checked);
+    let approver: AccountId | undefined;
+    if (checked.approval !== null) {
+      // The wait is outside each step, so the run can stop until a person answers.
+      const answer = await hooks.approval(`${step}/approval`, checked.approval.question, checked.approval.rule);
+      if (!answer.approve) {
+        const message = answer.note ?? `A person declined the call of the tool "${toolCall.name}".`;
+        return result({ ok: false, error: { code: 'approval_refused', message } });
+      }
+      approver = answer.approver;
+    }
+    return result(await hooks.subStep(step, () => toolSet.run(toolCall.name, toolCall.input, approver !== undefined ? { approver } : {})));
+  }
+
+  /**
+   * Check 3: an administrator allowed the model. Check 4: the caller holds `model:<name>`.
+   * The run reads the row again before each turn, so a change applies at once.
+   */
+  async function checkTurn(modelName: string, caller: Caller): Promise<void> {
+    const row = await store.db.selectFrom('model_settings').select('allowed').where('name', '=', modelName).executeTakeFirst();
+    if (row?.allowed !== true) {
+      throw new ZelkovaError('model_not_allowed', `An administrator has not allowed the model "${modelName}".`, {
+        reason: 'not_allowed',
+        model: modelName,
+      });
+    }
+    await access.require(caller, [modelPermission(modelName)], { attempt: `model:${modelName}` });
+  }
+
+  const listModels = async (): Promise<ModelView[]> => {
+    const rows = await store.db.selectFrom('model_settings').select(['name', 'allowed']).execute();
+    const allowed = new Map(rows.map((row) => [row.name, row.allowed]));
+    return [...models.values()]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map((model) => {
+        const capabilities = model.swap.current()?.capabilities;
+        return {
+          name: model.name,
+          kind: model.kind,
+          allowed: allowed.get(model.name) === true,
+          available: model.swap.available,
+          capabilities: capabilities === undefined
+            ? null
+            : { tools: capabilities.tools, structuredOutput: capabilities.structuredOutput, contextTokens: capabilities.contextTokens },
+          price: model.config.price ?? null,
+        };
+      });
+  };
+
+  const setAllowed = async (actor: Caller, modelName: string, allowed: boolean): Promise<void> => {
+    if (actor?.via?.kind !== 'session') {
+      throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', {
+        reason: 'session_required',
+      });
+    }
+    await access.scope(() => access.require(actor, [MODELS_PERMISSION], { attempt: 'admin:models' }));
+    if (typeof allowed !== 'boolean') {
+      throw new ZelkovaError('invalid_input', 'The field allowed must be true or false.', { field: 'allowed' });
+    }
+    if (typeof modelName !== 'string' || !models.has(modelName)) {
+      throw new ZelkovaError('not_found', `The model "${String(modelName)}" is not registered.`, { model: modelName });
+    }
+    await store.transaction(async (tx) => {
+      const before = await tx.selectFrom('model_settings').select('allowed').where('name', '=', modelName).forUpdate().executeTakeFirst();
+      const now = clock.now();
+      await tx
+        .insertInto('model_settings')
+        .values({ name: modelName, allowed, updated_by: actor.accountId, updated_at: now })
+        .onConflict((conflict) => conflict.column('name').doUpdateSet({ allowed, updated_by: actor.accountId, updated_at: now }))
+        .execute();
+      await logger.writeInTx(tx, {
+        kind: 'admin',
+        accountId: actor.accountId,
+        outcome: 'ok',
+        meta: {
+          action: 'model.set-allowed',
+          target: modelName,
+          before: before?.allowed === true ? 'allowed' : 'not_allowed',
+          after: allowed ? 'allowed' : 'not_allowed',
+        },
+      });
+    });
+  };
+
+  /**
+   * One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with
+   * retries in place. It records the usage of each adapter call before the sub-step
+   * saves the response. A replay of a saved turn does not run this body, so it records nothing.
+   */
   async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
     const current = hooks.current();
     const idempotencyKey = `${current.runId}:${current.step ?? step}`;
+    const record = (usage: ModelResponse['usage'], costUsd: number, durationMs: number, errorCode: ErrorCode | null): Promise<void> =>
+      recordUsage({
+        runId: current.runId,
+        step,
+        accountId: current.accountId,
+        workflow: current.workflow,
+        model: model.name,
+        usage,
+        costUsd,
+        durationMs,
+        errorCode,
+      });
     for (let attempt = 1; ; attempt += 1) {
       // Check 2, second part: the model is available. The error goes to the step, which retries it.
       // Each attempt takes the current adapter, so an attempt after a key change uses the new key.
@@ -317,41 +512,112 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         throw new ZelkovaError('source_unavailable', `The model "${model.name}" is unavailable.`, { model: model.name });
       }
       const startedAt = clock.now().getTime();
+      let response: ModelResponse;
       try {
-        const response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
-        const cost = costOf(response.usage, model.config.price);
-        metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
-        logger.write({
-          kind: 'model.call',
-          name: model.name,
-          outcome: 'ok',
-          durationMs: clock.now().getTime() - startedAt,
-          usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
-          meta: {
-            call,
-            step,
-            attempt,
-            stopReason: response.stopReason,
-            cachedInputTokens: response.usage.cachedInputTokens ?? 0,
-          },
-        });
-        return response;
+        response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
       } catch (raw) {
         if (current.signal.aborted) throw raw;
         const error = toZelkovaError(raw);
+        const durationMs = clock.now().getTime() - startedAt;
         const retry = RETRY_IN_PLACE.includes(error.code) && attempt < settings.retry.attempts;
+        // A failed call gets a row too, with its error code. It has no tokens and no cost.
+        await record({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }, 0, durationMs, error.code);
         logger.write({
           kind: 'model.call',
           name: model.name,
           outcome: 'error',
           errorCode: error.code,
-          durationMs: clock.now().getTime() - startedAt,
+          durationMs,
           meta: { call, step, attempt, retry },
         });
         if (!retry) throw error;
         await clock.sleep(retryDelayMs(attempt, error.details), current.signal);
+        continue;
       }
+      const durationMs = clock.now().getTime() - startedAt;
+      const cost = costOf(response.usage, model.config.price);
+      // If the instance stops after this commit and before the sub-step saves the
+      // response, the turn runs again and records again. The vendor got two calls.
+      await record(response.usage, cost, durationMs, null);
+      metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
+      logger.write({
+        kind: 'model.call',
+        name: model.name,
+        outcome: 'ok',
+        durationMs,
+        usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
+        meta: {
+          call,
+          step,
+          attempt,
+          stopReason: response.stopReason,
+          cachedInputTokens: response.usage.cachedInputTokens ?? 0,
+        },
+      });
+      return response;
     }
+  }
+
+  /**
+   * Records one adapter call of a workflow in one transaction: a `model_calls` row, and
+   * the cost and the tokens on three `model_spend` rows. The rows are the run, the
+   * workflow for this month and the account for this month. A failed call adds no spend.
+   */
+  async function recordUsage(entry: {
+    runId: string;
+    step: string;
+    accountId: string;
+    workflow: string;
+    model: string;
+    usage: ModelResponse['usage'];
+    costUsd: number;
+    durationMs: number;
+    errorCode: ErrorCode | null;
+  }): Promise<void> {
+    const now = clock.now();
+    const purgeAfter = usagePurgeAfter(now);
+    const period = now.toISOString().slice(0, 7);
+    await store.transaction(async (tx) => {
+      await tx
+        .insertInto('model_calls')
+        .values({
+          id: newId('mcall'),
+          run_id: entry.runId,
+          step: entry.step,
+          account_id: entry.accountId,
+          workflow: entry.workflow,
+          purpose: 'workflow',
+          model: entry.model,
+          input_tokens: entry.usage.inputTokens,
+          output_tokens: entry.usage.outputTokens,
+          cached_input_tokens: entry.usage.cachedInputTokens ?? 0,
+          cost_usd: entry.costUsd,
+          duration_ms: Math.max(0, Math.round(entry.durationMs)),
+          error_code: entry.errorCode,
+          created_at: now,
+          purge_after: purgeAfter,
+        })
+        .execute();
+      if (entry.errorCode !== null) return;
+      const totals = { cost_usd: entry.costUsd, input_tokens: entry.usage.inputTokens, output_tokens: entry.usage.outputTokens, updated_at: now, purge_after: purgeAfter };
+      await tx
+        .insertInto('model_spend')
+        .values([
+          { scope: 'run', target: entry.runId, period: '', ...totals },
+          { scope: 'workflow', target: entry.workflow, period, ...totals },
+          { scope: 'account', target: entry.accountId, period, ...totals },
+        ])
+        .onConflict((conflict) =>
+          conflict.columns(['scope', 'target', 'period']).doUpdateSet({
+            cost_usd: sql`model_spend.cost_usd + excluded.cost_usd`,
+            input_tokens: sql`model_spend.input_tokens + excluded.input_tokens`,
+            output_tokens: sql`model_spend.output_tokens + excluded.output_tokens`,
+            updated_at: sql`excluded.updated_at`,
+            purge_after: sql`excluded.purge_after`,
+          }),
+        )
+        .execute();
+    });
   }
 
   /**
@@ -395,6 +661,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
   return {
     client: () => client,
+    models: listModels,
+    admin: { setAllowed },
     store: llmContribution(options.models),
     available: (name) => models.get(name)?.swap.available === true,
     secretChanged,
@@ -435,6 +703,12 @@ function inputText(input: unknown): string {
   return text;
 }
 
+/** A value goes to the model as JSON. An error goes as `{ "error": { "code", "message" } }` with `isError: true`. */
+function toolResult(outcome: ModelToolResult): { content: string; isError: boolean } {
+  if (outcome.ok) return { content: JSON.stringify(outcome.value) ?? 'null', isError: false };
+  return { content: JSON.stringify({ error: { code: outcome.error.code, message: outcome.error.message } }), isError: true };
+}
+
 function textOf(content: readonly ContentPart[]): string {
   return content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
 }
@@ -443,6 +717,7 @@ const contentPart = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string() }),
   z.object({ type: z.literal('tool_call'), id: z.string(), name: z.string(), input: z.unknown() }),
   z.object({ type: z.literal('tool_result'), callId: z.string(), content: z.string(), isError: z.boolean() }),
+  z.object({ type: z.literal('vendor'), vendor: z.string(), data: z.unknown() }),
 ]);
 
 const tokens = z.number().int().nonnegative();
@@ -462,6 +737,25 @@ function normalize(response: unknown): ModelResponse {
   if (!parsed.success) throw new ZelkovaError('internal', 'The model adapter returned a response that is not a ModelResponse.');
   const text = JSON.stringify(parsed.data);
   return JSON.parse(text) as ModelResponse;
+}
+
+/**
+ * The time after which the retention job deletes a usage record of `at`: 13 calendar
+ * months later, in UTC. If the target month has no such day, the time goes to the last
+ * day of that month. So January 31 goes to the last day of February, not to March.
+ */
+export function usagePurgeAfter(at: Date): Date {
+  const month = at.getUTCMonth() + USAGE_RETENTION_MONTHS;
+  const lastDay = new Date(Date.UTC(at.getUTCFullYear(), month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(
+    at.getUTCFullYear(),
+    month,
+    Math.min(at.getUTCDate(), lastDay),
+    at.getUTCHours(),
+    at.getUTCMinutes(),
+    at.getUTCSeconds(),
+    at.getUTCMilliseconds(),
+  ));
 }
 
 /** The cost in USD of the tokens. A model without a price costs 0. */

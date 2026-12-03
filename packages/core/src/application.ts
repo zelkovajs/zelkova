@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
-import { parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
+import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
@@ -10,7 +10,7 @@ import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ConfiguredAdapter, ContextRegistry } from './data/index.js';
 import { createIdentity } from './identity/index.js';
-import type { IdentityModule } from './identity/index.js';
+import type { ClientMetadataFetch, IdentityModule } from './identity/index.js';
 import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
 import type { ConfiguredModel, RunningLlm } from './llm/index.js';
 import { createLogger } from './logger/index.js';
@@ -22,7 +22,7 @@ import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
-import type { ToolRegistry } from './tools/index.js';
+import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
 import { moduleContributions, storeAccess } from './bootstrap.js';
@@ -97,6 +97,12 @@ export interface CreateOptions {
   host?: string;
   /** The default is `true`: SIGTERM and SIGINT stop the application, and the process then exits. */
   handleSignals?: boolean;
+  /**
+   * True to allow each registered model that has no `model_settings` row yet. The testing
+   * module gives `true`. The default is `true` under `zelkova dev`, which sets `ZELKOVA_DEV`,
+   * and `false` otherwise. Then an administrator allows each new model.
+   */
+  allowNewModels?: boolean;
   clock?: Clock;
   /**
    * The clock of the checks of the lock on the instance ID, of the heartbeat and of the
@@ -104,10 +110,21 @@ export interface CreateOptions {
    * different clock here.
    */
   instanceLockClock?: Clock;
+  /**
+   * Wraps the tool set of each model call. The testing module gives a wrapper that records
+   * each tool call of a model. The default is no wrapper.
+   */
+  modelTools?: (toolSet: ModelToolSet) => ModelToolSet;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
   /** Replaces the OTLP exporter of the metrics. A test gives an exporter that keeps each export. */
   metricExporter?: PushMetricExporter;
+  /**
+   * The fetch transport of the Client ID Metadata Documents of OAuth clients. The default
+   * accepts only a public HTTPS client ID. `startTestInstance` gives a transport that
+   * answers a client ID on a `.test` host in process.
+   */
+  clientMetadataFetch?: ClientMetadataFetch;
 }
 
 /** The modules of a running instance, for tests. */
@@ -328,6 +345,17 @@ function adapterAvailability(
   return list;
 }
 
+/** The value of `ZELKOVA_DEV` that `zelkova dev` gives to the application process. */
+export const DEV_MODE_VALUE = '1';
+
+/**
+ * True if `zelkova dev` started the process: `ZELKOVA_DEV` is `1`. The variable has no
+ * effect when `NODE_ENV` is `production`, so a production instance never allows a new model by itself.
+ */
+export function devMode(env: Environment): boolean {
+  return env['ZELKOVA_DEV'] === DEV_MODE_VALUE && env['NODE_ENV'] !== 'production';
+}
+
 /** `model:<name>` for each model. */
 function modelPermissions(models: Readonly<Record<string, ConfiguredModel>>): DeclaredPermissions {
   const declared = new Map<Permission, string[]>();
@@ -493,6 +521,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           settings: { ...values.identity, publicUrl: values.server.publicUrl },
           ...clockOption,
+          ...(options.clientMetadataFetch !== undefined ? { clientMetadataFetch: options.clientMetadataFetch } : {}),
         });
 
         // Step 6: access management opens the data adapters. Then the LLM provider opens the model adapters.
@@ -522,13 +551,26 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         started.access = accessModule;
         identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
+        // The tools module starts in step 7, after the provider. A model call runs only
+        // after startup, so the provider reads the module at the call.
+        const late: { tools?: ToolsModule } = {};
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({
             models: registries.models,
             settings: values.llm,
             hooks: runHooks,
+            tools: {
+              forModel(names, toolOptions) {
+                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
+                const toolSet = late.tools.forModel(names, toolOptions);
+                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
+              },
+            },
             secrets: store.secrets,
             secretChanges: store,
+            store,
+            access: accessModule,
+            allowNewModels: options.allowNewModels ?? devMode(env),
             logger,
             metrics,
             ...clockOption,
@@ -559,6 +601,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           settings: values.tools,
           ...clockOption,
         });
+        late.tools = tools;
         const deps: ExecutorDeps = {
           instanceId: parts.instanceId,
           databaseUrl: access.databaseUrl,
@@ -620,8 +663,11 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           runs: runtime.runs,
           logger,
           store,
+          llm,
           settings: values.server,
           console: values.console,
+          mcp: values.mcp,
+          version: parts.version,
           contributions,
           metrics,
           ...(consoleRoot !== null ? { consoleRoot } : {}),

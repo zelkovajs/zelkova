@@ -9,6 +9,7 @@ import type { RequestId } from '../src/contracts/index.js';
 
 import { LlmClient, StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
 import type { StartedApplication } from '../src/index.js';
+import { devMode } from '../src/application.js';
 import {
   AppModule,
   BASE_CONFIG,
@@ -330,3 +331,13 @@ describe('the application', () => {
   });
 });
 
+
+describe('devMode', () => {
+  it('is true only for ZELKOVA_DEV=1 outside NODE_ENV=production', () => {
+    expect(devMode({ ZELKOVA_DEV: '1' })).toBe(true);
+    expect(devMode({ ZELKOVA_DEV: '1', NODE_ENV: 'development' })).toBe(true);
+    expect(devMode({ ZELKOVA_DEV: '1', NODE_ENV: 'production' })).toBe(false);
+    expect(devMode({ ZELKOVA_DEV: 'true' })).toBe(false);
+    expect(devMode({})).toBe(false);
+  });
+});

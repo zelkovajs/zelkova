@@ -74,8 +74,54 @@ export interface AuthCredentialsTable {
   password: string | null;
 }
 
+/** A row of `client_grants`: one person allowed one OAuth client to act for them. */
+export interface ClientGrantsTable {
+  id: string;
+  account_id: string;
+  /** `auth_oauth_clients.client_id`: for a CIMD client, the URL of its metadata document. */
+  oauth_client_id: string;
+  client_name: string;
+  /** Null means each permission of the account, now and later. */
+  scope: string[] | null;
+  created_at: CreatedAt;
+  last_used_at: OptionalTime;
+  revoked_at: OptionalTime;
+  revoked_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** A generated column: `revoked_at` plus one year. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date | null, never, never>;
+}
+
+/** The OAuth client rows that identity reads. Better Auth writes them. */
+export interface AuthOAuthClientsTable {
+  id: string;
+  client_id: string;
+  name: string | null;
+}
+
+/** The signing keys of the `jwt` plugin. Identity reads the public keys to check an access token. */
+export interface AuthJwksTable {
+  id: string;
+  /** A public JWK, as JSON text. */
+  public_key: string;
+  alg: string | null;
+  crv: string | null;
+}
+
+/** The columns of the OAuth token and consent rows that a revoke deletes. Better Auth writes them. */
+interface AuthOAuthRowOfUser {
+  id: string;
+  client_id: string;
+  user_id: string | null;
+}
+
 declare module '../store/index.js' {
   interface Database {
+    client_grants: ClientGrantsTable;
+    auth_oauth_clients: AuthOAuthClientsTable;
+    auth_jwks: AuthJwksTable;
+    auth_oauth_refresh_tokens: AuthOAuthRowOfUser;
+    auth_oauth_access_tokens: AuthOAuthRowOfUser;
+    auth_oauth_consents: AuthOAuthRowOfUser;
     accounts: AccountsTable;
     role_assignments: RoleAssignmentsTable;
     invitations: InvitationsTable;

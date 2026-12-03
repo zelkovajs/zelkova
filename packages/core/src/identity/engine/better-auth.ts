@@ -10,17 +10,21 @@ import type { AccountId } from '../../contracts/index.js';
 
 import { normalizeEmail } from '../accounts.js';
 import type { IdentityDeps } from '../deps.js';
+import { CONSENT_PERMISSIONS_FIELD, dropConsent } from '../grants.js';
+import type { ConsentGrants } from '../grants.js';
 import { completeInvitation, findOpenInvitation } from '../invitations.js';
 import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
-import type { AuthEngine } from './port.js';
+import { createAccessTokenCheck } from './access-token.js';
+import { OAUTH_DISABLED_PATHS, oauthPlugins } from './oauth.js';
+import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
 /** Better Auth serves the paths under this base path. */
 export const AUTH_BASE_PATH = '/auth';
 
 /**
- * The paths under `/auth` that milestone 1 serves, with their methods. The handler
+ * The paths under `/auth` that identity serves, with their methods. The handler
  * refuses each other path of Better Auth with 404, so no endpoint of Better Auth can
  * change an account outside the rules of identity. A later milestone adds a path when
  * it builds the feature behind it.
@@ -30,6 +34,25 @@ const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
   { pattern: /^\/sign-out$/, methods: ['POST'] },
   { pattern: /^\/get-session$/, methods: ['GET'] },
   { pattern: /^\/invite\/[A-Za-z0-9_-]+$/, methods: ['GET', 'POST'] },
+  // The OAuth authorization server of milestone 3.
+  { pattern: /^\/oauth2\/authorize$/, methods: ['GET'] },
+  { pattern: /^\/oauth2\/consent$/, methods: ['POST'] },
+  { pattern: /^\/oauth2\/token$/, methods: ['POST'] },
+  { pattern: /^\/oauth2\/revoke$/, methods: ['POST'] },
+  { pattern: /^\/oauth2\/public-client$/, methods: ['GET'] },
+  { pattern: /^\/jwks$/, methods: ['GET'] },
+  // The error page of Better Auth. An authorization request with a bad client or
+  // redirect URI goes there, and never to the client.
+  { pattern: /^\/error$/, methods: ['GET'] },
+];
+
+/**
+ * The metadata documents of the OAuth server, outside `/auth`. The authorization
+ * server metadata is at the RFC 8414 path for the issuer `<publicUrl>/auth`.
+ */
+export const WELL_KNOWN_PATHS: readonly string[] = [
+  '/.well-known/oauth-authorization-server/auth',
+  '/.well-known/oauth-protected-resource/mcp',
 ];
 
 export interface BetterAuthEngineOptions {
@@ -37,13 +60,20 @@ export interface BetterAuthEngineOptions {
   /** The value of the stored secret `identity.auth-secret`. */
   secret: string;
   signInLimit: SignInLimit;
+  /** The consent decision: the check of the ticked permissions, and the write of the grant. */
+  consent: ConsentGrants;
+  /** The fetch transport of the Client ID Metadata Documents. The default accepts only a public HTTPS client ID. */
+  clientMetadataFetch?: ClientMetadataFetch | undefined;
+  /** Runs after Better Auth writes a new signing key. */
+  onKeyCreated?: (() => void) | undefined;
 }
 
 /**
  * The options of Better Auth that SPECS.md requires: no public sign-up, no cookie
- * cache, IDs from Zelkova's generator, the `auth_` tables, and the session rules.
- * `202611260210_identity_auth-tables` holds the schema that the generator of
- * Better Auth produces for these options.
+ * cache, IDs from Zelkova's generator, the `auth_` tables, the session rules, and
+ * the OAuth server without its client management endpoints.
+ * `202611260210_identity_auth-tables` and `202612030250_identity_oauth-tables` hold
+ * the schema that the generator of Better Auth produces for these options.
  */
 export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthOptions {
   const { deps, secret } = options;
@@ -53,6 +83,8 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
     baseURL: settings.publicUrl,
     basePath: AUTH_BASE_PATH,
     secret,
+    plugins: [...oauthPlugins({ settings, clientMetadataFetch: options.clientMetadataFetch, onKeyCreated: options.onKeyCreated }), zelkovaPlugin(options)],
+    disabledPaths: [...OAUTH_DISABLED_PATHS],
     // Better Auth gets the Kysely instance of the system store. The `db` type of
     // Better Auth takes any schema.
     database: { db: deps.store.db as unknown as Kysely<never>, type: 'postgres' },
@@ -132,14 +164,27 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
   };
 }
 
-/** Better Auth with the options above and the plugin of identity. */
-export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEngine {
-  const auth = betterAuth({ ...betterAuthOptions(options), plugins: [zelkovaPlugin(options)] });
+/**
+ * Better Auth with the options above. The function waits for the start of the
+ * plugins. The OAuth server then has its two protected resources in
+ * `auth_oauth_resources` before the first request.
+ */
+export async function createBetterAuthEngine(options: BetterAuthEngineOptions): Promise<AuthEngine> {
+  const accessTokens = createAccessTokenCheck(options.deps);
+  // A key that this instance writes works at once, without the reload interval.
+  const onKeyCreated = (): void => {
+    accessTokens.keysChanged();
+    options.onKeyCreated?.();
+  };
+  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated }));
+  await auth.$context;
   return {
     async handler(request) {
       const url = new URL(request.url);
       const path = url.pathname.startsWith(`${AUTH_BASE_PATH}/`) ? url.pathname.slice(AUTH_BASE_PATH.length) : null;
-      const served = path !== null && SERVED.some((s) => s.pattern.test(path) && s.methods.includes(request.method));
+      const served =
+        (path !== null && SERVED.some((s) => s.pattern.test(path) && s.methods.includes(request.method))) ||
+        (WELL_KNOWN_PATHS.includes(url.pathname) && request.method === 'GET');
       if (!served) {
         return Response.json({ code: 'not_found', message: 'Not found.' }, { status: 404 });
       }
@@ -153,6 +198,8 @@ export function createBetterAuthEngine(options: BetterAuthEngineOptions): AuthEn
       if (result.response === null) return null;
       return { accountId: result.response.user.id as AccountId, setCookies: result.headers?.getSetCookie() ?? [] };
     },
+
+    verifyAccessToken: (token, audience) => accessTokens.verify(token, audience),
   };
 }
 
@@ -214,13 +261,14 @@ export function suspendedError(): ZelkovaError {
 }
 
 /**
- * The plugin of identity: the invitation endpoints and the limit of failed sign-ins.
+ * The plugin of identity: the invitation endpoints, the limit of failed sign-ins and
+ * the client grant of each consent.
  *
  * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
  * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a session.
  */
 function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
-  const { deps, signInLimit } = options;
+  const { deps, signInLimit, consent } = options;
   const { settings } = deps;
 
   const tokenOf = (params: unknown): string => {
@@ -310,6 +358,23 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
             }
           }),
         },
+        {
+          // An accepted consent must carry the ticked permissions, and each one must be a
+          // permission that the account can give. Better Auth then stores no consent for
+          // a wrong list. Without a session, the endpoint of Better Auth refuses the request.
+          matcher: (ctx) => ctx.path === '/oauth2/consent',
+          handler: createAuthMiddleware(async (ctx) => {
+            const body = ctx.body as Record<string, unknown> | undefined;
+            if (body?.accept !== true) return;
+            const found = await clockSession(ctx, deps);
+            if (found === null) return;
+            try {
+              await consent.check(found.user.id as AccountId, body[CONSENT_PERMISSIONS_FIELD]);
+            } catch (error) {
+              throw toApiError(error);
+            }
+          }),
+        },
       ],
       after: [
         {
@@ -319,6 +384,29 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
             if (!isAPIError(returned) || returned.statusCode !== 401) return;
             const email = emailOf(ctx.body);
             if (email !== null) await signInLimit.recordFailure(email);
+          }),
+        },
+        {
+          // A consent with `accept: true` that gave a code writes the grant in the same
+          // request. If the write fails, the hook removes the consent of Better Auth. The
+          // client then has a code but no grant, and the next authorization shows the
+          // consent page again.
+          matcher: (ctx) => ctx.path === '/oauth2/consent',
+          handler: createAuthMiddleware(async (ctx) => {
+            const body = ctx.body as Record<string, unknown> | undefined;
+            if (body?.accept !== true) return;
+            const returned: unknown = ctx.context.returned;
+            const url = isRecord(returned) && typeof returned.url === 'string' ? returned.url : null;
+            if (url === null || !hasCode(url)) return;
+            const accountId = ctx.context.session?.user.id as AccountId | undefined;
+            const clientId = new URLSearchParams(typeof body.oauth_query === 'string' ? body.oauth_query : '').get('client_id');
+            if (accountId === undefined || clientId === null) return;
+            try {
+              await consent.record(accountId, clientId, body[CONSENT_PERMISSIONS_FIELD]);
+            } catch (error) {
+              await dropConsent(deps, accountId, clientId);
+              throw toApiError(error);
+            }
           }),
         },
       ],
@@ -377,6 +465,15 @@ async function clockSession(ctx: HookContext, deps: IdentityDeps): Promise<{ ses
   const session = { ...found.session, ...updated };
   await setSessionCookie(ctx, { session, user: found.user }, false, { maxAge: Math.floor(sessionLifetimeMs / 1_000) });
   return { session, user: found.user };
+}
+
+/** Tells if a redirect URL carries an authorization code. */
+function hasCode(url: string): boolean {
+  try {
+    return new URL(url, 'http://localhost').searchParams.has('code');
+  } catch {
+    return false;
+  }
 }
 
 function emailOf(body: unknown): string | null {

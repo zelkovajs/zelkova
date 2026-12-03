@@ -5,8 +5,11 @@ import type { SystemStore } from '../store/index.js';
 
 import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
 import { createIdentityAdmin } from './admin.js';
+import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
+import { createGrants } from './grants.js';
+import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
 import type { IdentitySettingsInput } from './settings.js';
@@ -22,6 +25,12 @@ export interface IdentityOptions {
   settings: IdentitySettingsInput;
   clock?: Clock;
   ids?: IdGenerator;
+  /**
+   * The fetch transport of the Client ID Metadata Documents of OAuth clients. The
+   * default accepts only a public HTTPS client ID. A test gives a transport that
+   * answers a client ID on a `.test` host in process.
+   */
+  clientMetadataFetch?: ClientMetadataFetch;
 }
 
 /**
@@ -38,15 +47,23 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     settings: resolveIdentitySettings(options.settings),
   };
   const secret = await options.store.secrets.use(AUTH_SECRET);
-  const engine = createBetterAuthEngine({ deps, secret, signInLimit: createSignInLimit(deps) });
   let access: AdminAccess | null = null;
+  const accessOf = (): AdminAccess => {
+    if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');
+    return access;
+  };
+  const { grants, consent } = createGrants({ deps, access: accessOf });
+  const engine = await createBetterAuthEngine({
+    deps,
+    secret,
+    signInLimit: createSignInLimit(deps),
+    consent,
+    clientMetadataFetch: options.clientMetadataFetch,
+  });
   const suspendedListeners: ((accountId: AccountId) => void)[] = [];
   const admin = createIdentityAdmin({
     deps,
-    access() {
-      if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');
-      return access;
-    },
+    access: accessOf,
     suspended(accountId) {
       for (const listener of suspendedListeners) {
         // The suspension has committed. A listener that throws cannot change it.
@@ -80,9 +97,11 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         for (const cookie of found.setCookies) responseHeaders?.append('set-cookie', cookie);
         return { accountId, accountKind: account.kind, via: { kind: 'session' } };
       },
+      bearer: createBearer(deps, engine),
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
+    grants,
     admin,
     on(_event, listener) {
       suspendedListeners.push(listener);

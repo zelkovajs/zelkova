@@ -143,20 +143,40 @@ each rule of an answer.
 
 ## Callers
 
-Each `/v1` request needs a credential. This version accepts only the session cookie
-of a person. A browser, a custom console and a program on a server use the same
-cookie.
+Each `/v1` request needs a credential. This version accepts an OAuth access token
+for the resource `<publicUrl>/v1`, and the session cookie of a person.
 
 | Caller | How it authenticates | Available |
 | --- | --- | --- |
 | A person in a browser or a console | The session cookie from `POST /auth/sign-in/email` | Now |
+| A program with an OAuth grant | `Authorization: Bearer <token>`, with a token for `<publicUrl>/v1` | Now |
 | A program that acts for a person | The session cookie of that person | Now |
 | An MCP client, such as an AI assistant | An OAuth token for the resource `mcp` | Milestone 3 |
-| A program with an OAuth grant | `Authorization: Bearer <token>` | Milestone 3 |
 | A service account | `Authorization: Bearer <credential>` | Milestone 4 |
 
-In this version, the server refuses each `Authorization` header with `401` and the
-code `unauthenticated`. `details.reason` is `unsupported_credential`.
+The server tries the `Authorization` header first. If the request has the header, the
+server does not read the cookie. A header that is not a bearer token gets `401` with
+`details.reason` `unsupported_credential`. A user adapter credential (`zka_...`) gets
+the same answer in this version.
+
+### A program with an OAuth token
+
+A program gets an access token from the OAuth server of the instance. The person signs
+in and allows the program on the consent page. In the token request, the program
+sends `resource=<publicUrl>/v1`. [OAuth for MCP clients](./identity-and-roles.md#oauth-for-mcp-clients)
+states the flow.
+
+The program sends the token in the header `Authorization: Bearer <token>`. A bearer
+request needs no `Origin` header. The server checks these items on each request:
+
+- the signature of the token, and its expiry, with 60 seconds of clock leeway;
+- the resource of the token: a token for `<publicUrl>/mcp` gets `401`;
+- the client grant of the person for the program: a revoked grant gets `401` at once;
+- the account: a suspended account gets `403` with `details.reason` `suspended`.
+
+The program acts with the permissions of its grant. Routes that need a session refuse
+the token with `403` and `details.reason` `session_required`. A run that the program
+starts records the grant ID and the client name in its caller.
 
 ### A program with a session
 
@@ -216,7 +236,42 @@ the type of each route.
 The input type of a workflow comes from its zod schema. If the client and the
 application share code, import the schema type, for example `ExpenseInput`. Otherwise,
 `GET /v1/workflows` returns the input schema of each workflow that the caller may
-start, as a JSON Schema.
+start, as a JSON Schema. The [OpenAPI description](#the-openapi-description) holds
+the same schemas.
+
+## The OpenAPI description
+
+`GET /v1/openapi.json` returns an OpenAPI 3.1 description of the API. A tool can make
+a client, a form or a test from it. The request needs a credential, as each other
+`/v1` request does.
+
+The server writes a different document for each caller. The document lists only the
+routes and the workflows that the caller may use:
+
+- Each workflow that the caller may start gets its own path:
+  `POST /v1/workflows/<name>/runs`. The `input` field of the request body holds the
+  JSON Schema of the workflow input. This schema is the same as the `inputSchema` of
+  `GET /v1/workflows`.
+- The document lists no workflow that the caller may not start.
+- A route that needs a session has the extension `x-zelkova-session-only: true`. A
+  caller without a session, such as a program with an OAuth token, does not see these
+  routes.
+- An administration route also needs its `zelkova:` permission. For example, a member
+  without `zelkova:accounts` does not see `/v1/admin/accounts`.
+
+The document states the parts that each route shares:
+
+| Part | Where the document states it |
+| --- | --- |
+| The session cookie | The security scheme `session`, with the name of the cookie |
+| The OAuth access token for the resource `<publicUrl>/v1` | The security scheme `bearer` |
+| The `Idempotency-Key` header | A header parameter of each start path |
+| The error body | `components/responses/Error`, for each `4XX` and `5XX` status |
+| The response bodies | `components/schemas`, with the names of the types of `@zelkovajs/core/contracts` |
+
+The server keeps each document in a cache. Two callers that may start the same
+workflows and use the same routes get the same document. A new deploy with a changed
+workflow gives a new document.
 
 ## Related pages
 

@@ -2,6 +2,8 @@
 title: LLM provider
 sources:
   - packages/core/src/llm/
+  - packages/core/src/application.ts  # gives the tools module to the provider
+  - packages/core/src/runtime/hooks.ts  # the run hooks give the workflow name for the usage records
   - SPECS.md  # section "LLM provider"
 ---
 
@@ -15,18 +17,34 @@ flowchart LR
         turn["Turn: a saved sub-step"]
         retry["Call timeout and retries in place"]
         out["Structured output, with one corrective turn"]
+        loop["Tool loop: check, approval, run"]
     end
+    tools["Tools: the model tool set"]
+    wait["Approval wait of a person"]
     runs["Workflow runs: sub-steps"]
     adapter["Model adapter"]
     secrets["Secret store: model keys"]
     logger["Logger: model.call entries"]
+    settings[("model_settings: allowed")]
+    usage[("Usage records: model_calls, model_spend")]
+    ret["Retention job: after 13 months"]
+    access["Access management: model:&lt;name&gt;"]
+    admin["PUT /v1/admin/models/{name}"]
 
     wf -->|"generate"| checks --> turn
     turn -->|"saved by"| runs
     turn --> retry --> adapter
     turn --> out
+    turn -->|"tool calls"| loop
+    loop -->|"check and run"| tools
+    loop -->|"action tool"| wait
     retry --> logger
+    retry -->|"before the save of the turn"| usage
+    ret -->|"deletes old rows"| usage
     secrets -->|"at startup and at each key change"| adapter
+    checks -->|"check 3"| settings
+    checks -->|"check 4"| access
+    admin -->|"setAllowed"| settings
 ```
 
 ## Abstract
@@ -37,16 +55,20 @@ The LLM provider is the only path from a workflow to a model. A workflow asks it
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-The code that exists now is the part that milestone 1 needs. A workflow sends instructions and an input, and it gets text, or output that a schema validates. The provider does not offer tools to a model yet. Permissions on models, the list of allowed models, budgets and usage records come in later milestones.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The provider then runs a tool loop, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. The provider also records the tokens and the cost of each call to the model vendor. Restricted contexts and budgets come in later milestones.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
-- [System store](../system-store/README.md) — the secret store holds the key of each model.
-- [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call.
+- [System store](../system-store/README.md) — the secret store holds the key of each model, and the retention job deletes old usage records.
+- [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
+- [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
+- [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
+- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
-- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter of milestone 1 for the Anthropic API.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the model tool set. It checks and runs each tool call of the model.
+- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description
@@ -63,6 +85,14 @@ At startup, the provider checks the list of models:
 
 If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
 
+### The allowed setting
+
+Each registered model has one row in the table `model_settings`. The row tells whether an administrator allowed the model. This is the first migration of the provider.
+
+At startup, the provider gives a row to each model that has none. A new row is "not allowed", so a deployed instance does not use a new model by itself. Under `zelkova dev` and in the testing module, a new row is "allowed" instead. `zelkova dev` tells the application process with `ZELKOVA_DEV=1`, and the testing module gives the option `allowNewModels`. The variable has no effect when `NODE_ENV` is `production`. A row that exists keeps its value.
+
+An administrator changes the setting with `PUT /v1/admin/models/{name}` and reads it with `GET /v1/admin/models`. The provider method `admin.setAllowed` needs a caller with a session and the permission `zelkova:models`. It writes the row and an admin log entry in one transaction. The Models page of the console comes in milestone 5.
+
 ### A new key for a model
 
 An administrator can replace the key of a model while calls run. The secret store sends a notification, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
@@ -74,10 +104,11 @@ If the fresh adapter does not open, the model keeps its current adapter, and the
 A workflow calls the provider directly from the workflow code, with a name for the call. The provider reserves the name through the run hooks. A step and a model call share the names of the run. So the provider refuses a name that an earlier step or model call of the run used. The provider then does these steps:
 
 1. It checks that the call is not inside a step, that no earlier step or model call of the run used the name, and that the model is in the list.
-2. It refuses a request that offers tools, until a later milestone adds tools.
-3. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
-4. If the reply asks for a tool, the provider tells the model that nobody offered the tool, and the loop continues.
-5. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
+2. If the request offers tools, it gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
+3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
+4. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
+5. If the reply asks for tools, the provider runs the tool loop below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
+6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
 ```mermaid
 sequenceDiagram
@@ -86,7 +117,7 @@ sequenceDiagram
     participant R as Workflow runs
     participant A as Model adapter
     W->>P: generate("draft", request)
-    P->>P: checks
+    P->>P: checks, also the allowed setting and model:<name>
     P->>R: sub-step "draft/turn-1"
     alt a saved reply exists
         R-->>P: the saved reply
@@ -98,6 +129,35 @@ sequenceDiagram
     end
     P-->>W: text, usage, turns
 ```
+
+The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
+
+### The tool loop
+
+The tool loop handles each tool call of a turn, one at a time, in the order of the model. Each call has three parts. The first part and the last part are saved sub-steps, and the approval wait is between them. A wait cannot open inside a step, so the parts are separate.
+
+```mermaid
+flowchart TD
+    reply["Turn k: reply with tool calls"] --> check["Sub-step &lt;call&gt;/tool-k-i/check"]
+    check -->|"problem"| err["Error result to the model"]
+    check -->|"read tool or autoApprove"| run["Sub-step &lt;call&gt;/tool-k-i"]
+    check -->|"other action tool"| wait["Wait &lt;call&gt;/tool-k-i/approval"]
+    wait -->|"declined"| refused["approval_refused, with the note"]
+    wait -->|"approved, with the approver"| run
+    run --> result["Result to the model as JSON"]
+    err --> next["Turn k+1"]
+    refused --> next
+    result --> next
+```
+
+- The check validates the input and the permissions. A problem goes back to the model as a result, so the model can correct the call. A tool that the call did not offer gets "invalid_input".
+- The approval wait is for a person only. By default the starter answers. The request can name a different permission. The run hooks return the account that answered, and the provider gives it to the run part. The tool call entry then holds the approver.
+- If the person declines, the tool does not run. The model gets "approval_refused", with the note as the message.
+- All results of one turn go back to the model in one tool message.
+
+The loop ends when a reply has no tool calls. It also ends after the maximum number of turns, with the stop reason "max_turns". The tool calls of that last turn do not run, because no turn reads their results.
+
+A restart or an answer replays the run from the start. Each saved turn, check and tool run returns its saved value, so the model and the tool do not run again for a finished part. A saved turn keeps its vendor parts, so the replay sends the same messages to the model.
 
 ### Timeouts and retries in place
 
@@ -117,6 +177,29 @@ Each adapter call writes one model call entry. The entry holds the model, the to
 
 Each adapter call that returns a reply also adds its tokens and its cost to the model metrics, by model name.
 
+### Usage records
+
+The provider records each call to the model vendor in two tables. It writes both in one transaction, after the reply arrives and before the run saves the turn.
+
+```mermaid
+flowchart LR
+    reply["Reply of the vendor"] --> tx["One transaction"]
+    tx --> calls[("model_calls: one row for each vendor call")]
+    tx --> spend[("model_spend: totals")]
+    spend --- run["The run"]
+    spend --- wf["The workflow, for this month"]
+    spend --- acc["The account, for this month"]
+    tx --> save["The run saves the turn"]
+```
+
+- A call row holds the run, the sub-step path of the turn, the account, the workflow, the model, the tokens, the cost and the duration. It never holds a prompt or a reply.
+- The cost comes from the price of the model. A model without a price costs 0, and the provider still records its tokens.
+- A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
+- A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.
+- If the instance stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.
+
+The retention job deletes a call row 13 months after the call. It deletes a totals row 13 months after its last change. The budget check of a later milestone reads the totals.
+
 ## Conclusion
 
-The LLM provider gives a workflow one safe path to a model. Each turn is a saved sub-step, so a restart replays the turn and does not call the model again. Read the paper on workflow runs to learn how sub-steps save and replay their values.
+The LLM provider gives a workflow one safe path to a model. Each turn and each part of a tool call is a saved sub-step, so a restart replays it and does not call the model or the tool again. A person approves each call of an action tool, unless the workflow lists the tool in `autoApprove`. Read the paper on workflow runs to learn how sub-steps and waits save and replay their values.

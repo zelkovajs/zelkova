@@ -165,6 +165,39 @@ the process exits:
 [Exit codes](../reference/cli.md#exit-codes) in the reference lists the codes of each
 command.
 
+### Allow the models
+
+A deployed instance does not use a new model until an administrator allows it. Until
+then, each model call fails with `model_not_allowed`. Sign in as an owner or an
+administrator, and send one request for each model:
+
+```sh
+curl -s -b cookies.txt -X PUT -H 'Origin: <public URL>' \
+  -H 'Content-Type: application/json' \
+  -d '{"allowed":true}' \
+  <public URL>/v1/admin/models/default
+```
+
+The request answers with the status 204. `GET /v1/admin/models` lists each model and
+its setting. [Identity and roles](../concepts/identity-and-roles.md#models) explains
+the setting and the permission `model:<name>`.
+
+### The model usage records
+
+The instance records the tokens and the cost of each model turn in PostgreSQL. The
+table `model_calls` holds one row for each call to the model vendor, also for a call
+that failed. The table `model_spend` holds the totals of each run, and of each
+workflow and each account for each month. A turn that a run replays from its saved
+result calls no vendor, so it adds no record.
+
+The cost comes from the `price` of the model in the application module. A model
+without a price costs 0, and the instance still records its tokens. Neither table
+holds the instructions, the input or the reply of a model.
+
+The retention job deletes a `model_calls` row 13 months after the call. It deletes a
+`model_spend` row 13 months after its last change. A later version adds budgets and
+usage reports that read these totals.
+
 ## 5. The health endpoints
 
 The instance answers two endpoints. Neither endpoint needs a sign-in:
@@ -255,6 +288,24 @@ instances can run on the new schema for a short time. Upgrade in this order:
 1. Build the new version.
 2. Run `npx zelkova migrate` once.
 3. Restart the instances one at a time with the new build.
+
+### Upgrade from version 0.6 or earlier
+
+Version 0.6 and earlier did not check two things before a model call: the allowed
+setting of the model, and the permission `model:<name>` of the caller. Later versions
+check both before each model turn. After the upgrade, each model starts as "not
+allowed".
+
+Before the upgrade, check the roles file. Each role of a person who starts a workflow
+with a model call must grant `model:<name>`. Then do these steps:
+
+1. Run `npx zelkova migrate` once. The migration adds the table `model_settings`.
+2. Restart the instances with the new build.
+3. Allow each model with `PUT /v1/admin/models/<name>`.
+   [Allow the models](#allow-the-models) shows the request.
+
+Between steps 2 and 3, each model call fails with `model_not_allowed`, and its run
+fails. So do step 3 immediately after the first instance starts.
 
 ## Next steps
 

@@ -33,7 +33,7 @@ const CONFIG_VARIABLES = ['ZELKOVA_CONFIG', 'ZELKOVA__*'];
 /** The variables of `storeAccess`. A command that opens the store reads them. */
 const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'];
 /** The variables that the application reads at startup. */
-const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
+const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
 
 /** The variables that a command reads, other than the variables of `ENVIRONMENT_VARIABLES`. */
 export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
@@ -67,13 +67,13 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'dev',
     usage: ['Run from source, and restart on changes'],
     description:
-      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change.',
+      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically.',
     options: [
       { name: '--src', value: '<dir>', description: 'The source directory. The default is `src`.' },
       { name: '--entry', value: '<file>', description: 'The entry file in the source directory. The default is `src/main.ts`.' },
     ],
-    // `zelkova dev` sets the master key variables itself, from `.zelkova/dev.key`.
-    variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', ...APP_VARIABLES],
+    // `zelkova dev` sets the master key variables and `ZELKOVA_DEV` itself.
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', ...APP_VARIABLES.filter((name) => name !== 'ZELKOVA_DEV')],
     exitCodes: {
       0: 'zelkova dev stopped after SIGTERM or SIGINT.',
       2: 'The command line or the configuration is not valid, or `NODE_ENV` is `production`.',

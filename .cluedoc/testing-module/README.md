@@ -5,6 +5,7 @@ sources:
   - packages/core/test/testing/
   - packages/core/src/runtime/memory-executor.ts  # the list of executions and their watchers
   - packages/core/src/config.ts               # configuration values in place of the file
+  - packages/core/src/application.ts          # the wrapper of the tool set of each model call, the CIMD transport
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
@@ -30,7 +31,7 @@ flowchart LR
     fakes["Fake contexts"]
     model["Scripted model"]
 
-    test -->|"start, advance, answer, cancel, restart"| tm
+    test -->|"start, advance, answer, approve, decline, cancel, restart"| tm
     tm -->|"test caller, request"| router
     router --> access
     router --> engine
@@ -64,6 +65,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an adapter" shows it.
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
+- [Identity](../identity/README.md) — the test instance gives the OAuth server an in-process transport for Client ID Metadata Documents.
 
 ## Description
 
@@ -112,13 +114,14 @@ A test caller becomes a real account. The account gets the roles of its permissi
 - A fake file context is a real file context with one route to an in-memory storage adapter. The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
 - A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
 - A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
+- The testing module and the test instance allow each registered model, as `zelkova dev` does. The permission `model:<name>` still applies to the caller.
 
 ### What a test can read
 
 | Reader | Content |
 | --- | --- |
 | Step calls | How often the function of each step ran |
-| Tool calls | Each tool call, with its input and its outcome |
+| Tool calls | Each tool call of a workflow or of a model, with its input, its outcome and whether a model made it |
 | Model calls | Each request that a model received |
 | Logs | The log entries in the database, with their data decrypted |
 | Run | The status, the result, the error and the open wait of each run |
@@ -130,6 +133,26 @@ A restart of a run acts as a crash of the instance. The engine abandons the exec
 A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
 
 The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
+
+### Approvals of a model's tool calls
+
+A scripted model can call an action tool. The real tool loop then opens an approval wait, and the run waits, as in production. A test run approves or declines that wait. Each method answers through the real run service, so the approval rule applies.
+
+```mermaid
+flowchart LR
+    m["Scripted model: action tool call"] --> c["Check of the call"]
+    c -->|"refused"| r1["Record: the error code"]
+    c -->|"needs approval"| p["Pending call of the run"]
+    p --> w["Approval wait"]
+    w -->|"approve"| run["Run of the tool"] --> r2["Record: ok or the error code"]
+    w -->|"decline"| r3["Record: approval_refused"]
+```
+
+- The default approver is the starter of the run. The test can give a different caller.
+- Only a person can approve. A caller through a client grant or service credentials gets "permission denied". So does a caller that the rule of the wait does not allow, and the message names the wait.
+- A run without an open approval wait gives "conflict". A wait whose answer is not an approve flag counts as no approval wait.
+
+The application takes an optional wrapper for the tool set of each model call. The testing module gives a wrapper that records each call of a model. A call that waits for its approval stays pending, and it enters the tool calls only after the answer. A check is a saved sub-step, so a restart of the run does not record a call twice.
 
 ### The test instance
 
@@ -155,6 +178,26 @@ The test instance does these steps:
 
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
+### OAuth clients of the test instance
+
+A test never fetches a Client ID Metadata Document from the network. The test instance gives the OAuth server an in-process transport in place of the real one.
+
+```mermaid
+flowchart LR
+    test["Test"] -->|"access token: email, password, resource"| ti["Test instance"]
+    ti -->|"authorize, sign-in, consent, token over HTTP"| auth["OAuth server of identity"]
+    auth -->|"client ID"| tr["In-process transport"]
+    tr -->|"host under .test"| docs["Documents of the test"]
+    tr -.->|"each other host: refused"| net["Network"]
+```
+
+- The transport always serves the document of one test client, on the host `clients.zelkova.test`. A test can add more documents. Each client ID must be an HTTPS URL on a host under `.test`, or the start fails.
+- An unknown client ID on a `.test` host gets "not found". Each other host gets an error, so no test reads the network.
+- The access token method does the flow of an MCP client over HTTP: the authorization request with PKCE, the sign-in, the consent and the token request. It gives a token for the MCP resource or the API resource. If a step fails, the error names that step.
+- The account must exist and have a password. The test invites it and accepts the invitation first.
+
+Node's fetch does not act as a browser navigation. So the authorization endpoint answers with a JSON body that holds the next URL, and the method reads both that body and a redirect.
+
 ## Conclusion
 
-The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 3 adds the approve and decline methods of a test run.
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. A test drives a model through an approval with the same rules as production. A test gets an OAuth access token through the real flow, with no network.

@@ -1,0 +1,23 @@
+{
+  "name": "trial-0003-mcp-oauth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trial": "node client.mjs",
+    "trial:legacy": "TRIAL_LEGACY=stateless node client.mjs",
+    "server": "node server.mjs"
+  },
+  "dependencies": {
+    "@better-auth/cimd": "1.7.29",
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "@modelcontextprotocol/server": "2.4.0",
+    "better-auth": "1.7.29",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

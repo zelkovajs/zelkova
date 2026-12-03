@@ -12,6 +12,8 @@ import { RUNTIME_SETTING_DEFAULTS } from './runtime/index.js';
 import type { RuntimeSettingsInput } from './runtime/index.js';
 import { CONSOLE_SETTING_DEFAULTS, SERVER_SETTING_DEFAULTS } from './server/index.js';
 import type { ConsoleSettingsInput, ServerSettingsInput } from './server/index.js';
+import { MCP_SETTING_DEFAULTS } from './mcp/index.js';
+import type { McpSettingsInput } from './mcp/index.js';
 import { STORE_SETTING_DEFAULTS } from './store/index.js';
 import type { StoreSettingsInput } from './store/index.js';
 import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
@@ -48,6 +50,7 @@ export interface ZelkovaConfigInput {
   data?: DataSettingsInput;
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
+  mcp?: McpSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -130,6 +133,15 @@ export const CONFIG_SCHEMA = z.strictObject({
       duration,
       'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
     ),
+    oauth: z
+      .strictObject({
+        accessTokenTtl: optional(duration, 'How long an OAuth access token for an MCP client or a program stays valid. Use 1 second or more.'),
+        refreshTokenTtl: optional(
+          duration,
+          'How long an OAuth refresh token stays valid. Each use of a refresh token replaces it with a new one. Use 1 second or more.',
+        ),
+      })
+      .optional(),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -172,6 +184,10 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   tools: z.strictObject({
     maxResultBytes: optional(count, 'The most bytes of the JSON text of a tool result.'),
+    approvalInputPreview: optional(
+      count,
+      'The most characters of the input that the approval question of a tool call by a model shows.',
+    ),
   }),
   data: z.strictObject({
     maxFileBytes: optional(count, 'The largest file body that a file context puts, in bytes.'),
@@ -222,6 +238,13 @@ export const CONFIG_SCHEMA = z.strictObject({
         ),
       })
       .optional(),
+  }),
+  mcp: z.strictObject({
+    quickRunWait: optional(
+      duration,
+      'How long an MCP tool call waits for its run. A run that ends in this time returns its result. Each other run returns a task. `0s` always returns a task.',
+    ),
+    toolsListTtl: optional(duration, 'How long an MCP client may keep the list of tools. `0s` lets it keep no list.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -290,6 +313,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
+  ['identity.oauth.accessTokenTtl', 'string'],
+  ['identity.oauth.refreshTokenTtl', 'string'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],
@@ -312,6 +337,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['llm.retry.attempts', 'number'],
   ['llm.credentialDrainTimeout', 'string'],
   ['tools.maxResultBytes', 'number'],
+  ['tools.approvalInputPreview', 'number'],
   ['data.maxFileBytes', 'number'],
   ['data.list.defaultLimit', 'number'],
   ['data.list.maxLimit', 'number'],
@@ -330,6 +356,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.imgSrc', 'list'],
   ['console.csp.fontSrc', 'list'],
   ['console.csp.connectSrc', 'list'],
+  ['mcp.quickRunWait', 'string'],
+  ['mcp.toolsListTtl', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -349,6 +377,7 @@ export function moduleDefaults(): Record<string, unknown> {
     data: DATA_SETTING_DEFAULTS,
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
+    mcp: MCP_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

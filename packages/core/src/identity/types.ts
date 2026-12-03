@@ -1,16 +1,21 @@
-import type { Account, AccountId, AccountStatus, Caller, Permission, SystemRole } from '../contracts/index.js';
+import type { Account, AccountId, AccountStatus, Caller, ClientGrant, GrantId, Permission, SystemRole } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Identity", part
 // "2. Public interface". Milestone 1 builds a part of that interface. The comments
 // name each part that a later milestone adds.
 
-// The core contracts own `Account`, because `GET /v1/me` returns it. Identity exports it again.
-export type { Account, AccountStatus, SystemRole };
+// The core contracts own `Account` and `ClientGrant`, because `/v1/me` and
+// `/v1/me/grants` return them. Identity exports them again.
+export type { Account, AccountStatus, ClientGrant, SystemRole };
+
+/** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
+export type TokenResource = 'api' | 'mcp';
 
 /**
- * Turns credentials into callers. Used only by entry points. Milestone 1 has
- * `session` only. `bearer`, `adapter` and `adapterOnly` arrive in milestones 3 and 4.
+ * Turns credentials into callers. Used only by entry points. `bearer` accepts the
+ * tokens of client grants. The tokens of service accounts, `adapter` and
+ * `adapterOnly` arrive in milestone 4.
  */
 export interface Authenticator {
   /**
@@ -19,6 +24,15 @@ export interface Authenticator {
    * `responseHeaders` as `Set-Cookie`. The entry point sends those headers with its response.
    */
   session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
+  /**
+   * An OAuth access token of a client grant, for the resource `api` (`/v1`) or `mcp`.
+   * Each call reads the grant, so a revoke applies at once. A valid call sets
+   * `last_used_at` of the grant, at most once a minute.
+   * @throws {ZelkovaError} `unauthenticated` for a bad, expired or opaque token, a token
+   *   of a different resource, a grant that is not active, or an account that is not
+   *   active. `permission_denied` with `details.reason = 'suspended'` for a suspended account.
+   */
+  bearer(token: string, resource: TokenResource): Promise<Caller>;
 }
 
 /** Read side, for access management. */
@@ -35,6 +49,31 @@ export interface AccountReader {
    * @throws {ZelkovaError} `not_found` if the account does not exist.
    */
   get(accountId: AccountId): Promise<Account>;
+}
+
+/**
+ * The client grants of OAuth clients. Each method needs a caller that signed in with
+ * a session, so an OAuth client cannot read or revoke a grant.
+ */
+export interface Grants {
+  /**
+   * The grants of the account, the newest first. The list holds the revoked grants
+   * until the retention job deletes them. The grants of a different account need
+   * `zelkova:accounts`.
+   * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
+   *   for a caller without a session.
+   */
+  list(actor: Caller, accountId: AccountId): Promise<ClientGrant[]>;
+  /**
+   * Sets `revoked_at` and `revoked_by`. Deletes the refresh tokens, the access token
+   * rows and the consent of the client for the account, and writes an `admin` log entry
+   * in the same transaction. A revoked grant does not change. The grant of a different
+   * account needs `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown grant, or a grant of a different
+   *   account without `zelkova:accounts`. `permission_denied` with
+   *   `details.reason = 'session_required'` for a caller without a session.
+   */
+  revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
 /** The input of `zelkova accounts create-owner`. */
@@ -108,19 +147,22 @@ export interface IdentityAdmin {
  */
 export interface AdminAccess {
   require(caller: Caller, permissions: readonly Permission[], options?: { attempt?: string }): Promise<void>;
+  /** The consent of an OAuth client reads the permissions of the account. Call it inside a scope. */
+  effectivePermissions(caller: Caller): Promise<ReadonlySet<Permission>>;
   scope<R>(fn: () => Promise<R>): Promise<R>;
   /** The roles file. `admin` reads only the names. */
   roles(): ReadonlyMap<string, unknown>;
 }
 
 /**
- * The identity module of milestones 1 and 2. `links`, `grants` and the other
- * credentials arrive in later milestones.
+ * The identity module of milestones 1 to 3. `links` and the other credentials arrive
+ * in later milestones.
  */
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;
   accounts: AccountReader;
+  grants: Grants;
   admin: IdentityAdmin;
   /**
    * Emits after the commit. The router subscribes to cancel or fail the runs of the

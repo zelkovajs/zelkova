@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -91,6 +91,21 @@ export interface Account {
   createdAt: Timestamp;
 }
 
+/**
+ * The record that a person allowed one OAuth client to act for them. Identity owns it.
+ * `scope` is `'all'` when the grant follows each permission of the account, now and later.
+ */
+export interface ClientGrant {
+  id: GrantId; accountId: AccountId; clientId: string; clientName: string;
+  scope: readonly Permission[] | 'all';
+  createdAt: Timestamp; lastUsedAt: Timestamp | null; revokedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/me/grants`: the grants of the caller, the newest first, revoked grants included. */
+export interface ClientGrantList {
+  items: ClientGrant[];
+}
+
 /** The permissions of a caller and where they come from. Access management owns it. */
 export interface Explanation {
   permissions: Permission[];
@@ -159,4 +174,36 @@ export interface RoleView {
 /** The body of `GET /v1/admin/roles`: each role of the roles file, in name order. */
 export interface RoleList {
   items: RoleView[];
+}
+
+/** The price of a model in USD for each million tokens. */
+export interface ModelPrice {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cachedInputPerMTok?: number;
+}
+
+/** What a model adapter can do. */
+export interface ModelCapabilities {
+  tools: boolean;
+  structuredOutput: boolean;
+  contextTokens: number;
+}
+
+/**
+ * One registered model, in `GET /v1/admin/models`. `capabilities` is `null` for a model
+ * whose adapter did not open. The spec gives no `null` there, so the `null` is an addition.
+ */
+export interface ModelView {
+  name: string;
+  kind: string;
+  allowed: boolean;
+  available: boolean;
+  capabilities: ModelCapabilities | null;
+  price: ModelPrice | null;
+}
+
+/** The body of `GET /v1/admin/models`: each registered model, in name order. */
+export interface ModelList {
+  items: ModelView[];
 }

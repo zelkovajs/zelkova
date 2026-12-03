@@ -192,6 +192,22 @@ two more rules:
   `reason: 'context_too_long'`.
 - If the signal aborts with a `ZelkovaError` as its reason, throw that reason.
 
+### Content parts
+
+A message and a reply hold a list of content parts. Each part has one of these types:
+
+| Type | What it holds |
+| --- | --- |
+| `text` | The text of the message |
+| `tool_call` | A call of the model to a tool: an ID, the tool name and the input |
+| `tool_result` | The result of a tool call, in a message with the role `tool` |
+| `vendor` | A vendor block that only the adapter reads: the vendor name and a JSON value |
+
+Some vendors need a block of the reply again in the next request of the tool loop. An
+example is a thinking block. Put such a block in a `vendor` part, with your `kind` as
+`vendor`. The LLM provider saves the part and sends it back in its place. It does not
+read the part. Ignore a `vendor` part of a different vendor.
+
 ## Register the adapters
 
 Put each adapter in the application module. `configure` takes the configuration of
@@ -270,12 +286,16 @@ The suite deletes each file that it wrote.
 ### The model suite
 
 `modelAdapterConformance(make, fake)` checks a plain reply, the stop reasons, the
-token counts, the response schema, the error map, the abort and a bad key.
+token counts, the response schema, the tool round trip, the error map, the abort and a
+bad key. If `capabilities.tools` is `false`, the suite skips the tool round trip.
 
 <<< ../../../examples/custom-adapter/test/adapters.test.ts#model
 
 The second argument is a `ModelAdapterFake`. Write one for your vendor. The suite
 tells the fake what to answer next, and reads the requests that the fake received.
+For the tool round trip, the fake must answer a `tool_call` reply with the tool calls.
+It must also fill `tools`, `toolCalls` and `toolResults` in each request that it
+received.
 The example implements it in
 [`test/support/fake-service.ts`](https://github.com/KontextMachine/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
 
@@ -291,7 +311,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/core`. The example is a part of the Zelkova
   repository, so it uses `workspace:^`. In your own package, write a version range,
-  for example `^0.6.0`.
+  for example `^0.7.0`.
 - `devDependencies` holds `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
 - `exports` and `files` publish only the built files in `dist`.

@@ -3,15 +3,19 @@ import { describe, expect, it } from 'vitest';
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import { retryDelayMs } from '../llm/index.js';
-import type { AdapterCallContext, ModelAdapter, ModelRequest } from '../llm/index.js';
+import type { AdapterCallContext, ModelAdapter, ModelRequest, ModelResponse } from '../llm/index.js';
 
 // SPECS.md, section "Testing module", part "4. Behavior", states what this suite checks.
-// Milestone 1 has no tool calls, so the tool round trip arrives in milestone 3.
 
 /** What the fake of the vendor API does at the next call to `complete`. */
 export type FakeModelReply =
   | { kind: 'text'; text: string; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } }
   | { kind: 'max_tokens'; text: string }
+  /**
+   * The model calls tools, with the stop reason `tool_calls`. The fake can add parts that
+   * only its adapter reads, for example a thinking block. The suite sends them back.
+   */
+  | { kind: 'tool_call'; calls: Array<{ id: string; name: string; input: unknown }> }
   /** The vendor limits the rate, and asks for a wait in milliseconds. */
   | { kind: 'rate_limited'; retryAfterMs: number }
   | { kind: 'overloaded' }
@@ -30,6 +34,12 @@ export interface FakeReceivedRequest {
   maxOutputTokens: number;
   /** The JSON Schema of the response, if the request sent one. */
   responseSchema: object | undefined;
+  /** The names of the tools that the request offered. A fake of an adapter without tools can omit it. */
+  tools?: string[];
+  /** Each tool call of each message, in order. A fake of an adapter without tools can omit it. */
+  toolCalls?: Array<{ id: string; name: string; input: unknown }>;
+  /** Each tool result of each message, in order. A fake of an adapter without tools can omit it. */
+  toolResults?: Array<{ callId: string; content: string; isError: boolean }>;
 }
 
 /**
@@ -156,6 +166,46 @@ export function modelAdapterConformance(make: () => Promise<ModelAdapter>, fake:
         const [sent] = fake.received();
         if (adapter.capabilities.structuredOutput) expect(sent?.responseSchema).toEqual(schema);
         else expect(sent?.responseSchema).toBeUndefined();
+      } finally {
+        await adapter.close();
+      }
+    });
+
+    it('returns a tool call, and sends its result back in the next request', async ({ skip }) => {
+      const adapter = await opened();
+      try {
+        // An adapter without tools has no tool round trip.
+        if (!adapter.capabilities.tools) skip();
+        const tools = [{
+          name: 'lookup_customer',
+          description: 'Finds a customer by ID.',
+          inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
+        }];
+        const call = { id: 'call_1', name: 'lookup_customer', input: { id: 'c-42' } };
+        fake.reply({ kind: 'tool_call', calls: [call] });
+        const first = await adapter.complete(request({ tools }), ctx());
+        expect(first.stopReason).toBe('tool_calls');
+        expect(first.content.filter((part) => part.type === 'tool_call')).toEqual([{ type: 'tool_call', ...call }]);
+        expect(fake.received()[0]?.tools).toEqual(['lookup_customer']);
+
+        // The provider saves each response as JSON, and replays it after a restart.
+        const saved = JSON.parse(JSON.stringify(first)) as ModelResponse;
+        expect(saved).toEqual(first);
+        const result = { type: 'tool_result' as const, callId: 'call_1', content: '{"name":"Ada"}', isError: false };
+        fake.reply({ kind: 'text', text: 'Ada' });
+        const second = await adapter.complete(request({
+          tools,
+          messages: [
+            ...request().messages,
+            { role: 'assistant', content: saved.content },
+            { role: 'tool', content: [result] },
+          ],
+        }), ctx());
+        expect(second.content).toEqual([{ type: 'text', text: 'Ada' }]);
+        expect(second.stopReason).toBe('end');
+        const sent = fake.received()[1];
+        expect(sent?.toolCalls).toEqual([call]);
+        expect(sent?.toolResults).toEqual([{ callId: 'call_1', content: '{"name":"Ada"}', isError: false }]);
       } finally {
         await adapter.close();
       }

@@ -44,7 +44,7 @@ The suite tells the fake what to reply in neutral terms, for example "rate limit
 The fake has a key that it accepts. Each other key is a rejected key. The fake also has these parts:
 
 - a queue of replies, one for each call to the vendor;
-- a list of the requests that it received, in neutral terms;
+- a list of the requests that it received, in neutral terms, with the offered tools, the tool calls and the tool results;
 - a count of the requests that the client closed before a reply.
 
 ### What the suite checks
@@ -56,6 +56,7 @@ The fake has a key that it accepts. Each other key is a rejected key. The fake a
 | Output limit | A reply that stops at the output limit has the stop reason "max tokens". |
 | Token counts | The input, output and cached input tokens of the vendor reach the response. |
 | Structured output | The adapter sends the schema only if it supports structured output. |
+| Tool round trip | A tool call reply becomes tool call parts with the stop reason "tool calls". The response survives a save as JSON. The next request carries the tool calls and the tool results back to the fake. The suite skips this check for an adapter without tools. |
 | Error map | Rate limit, overload, server error, rejected key and too long request each become their Zelkova error. |
 | Aborted signal | An aborted signal stops the call before it starts. An abort during a call closes the request. |
 | Bad credential | Open fails as "source unavailable" for a rejected key and for a missing key. |
@@ -64,4 +65,4 @@ The suite reads the wait of a rate limit with the same rule as the LLM provider.
 
 ## Conclusion
 
-A new model adapter is ready when it passes this suite against a fake of its vendor. Milestone 3 adds the tool round trip to the suite.
+A new model adapter is ready when it passes this suite against a fake of its vendor. The fake can add vendor blocks to a tool call reply, for example a thinking block. The suite then sends them back, so the test also covers the vendor parts of that adapter.

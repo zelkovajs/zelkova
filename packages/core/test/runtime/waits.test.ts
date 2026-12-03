@@ -395,16 +395,17 @@ describe('runs.answer', () => {
 
   it('opens an approval through RunHooks.approval, for a person only', async () => {
     const h = await start();
-    script = async () => runHooks.approval('Send the email?', APPROVERS);
+    script = async () => runHooks.approval('send-email/approval', 'Send the email?', APPROVERS);
     const id = await submit(h);
     const waitId = await waitingAt(h, id);
-    const { rows } = await h.pg.query<{ answerable_by: object }>('select answerable_by from run_waits where id = $1', [waitId]);
-    expect(rows).toEqual([{ answerable_by: { ...APPROVERS, humanOnly: true } }]);
+    const { rows } = await h.pg.query<{ name: string; answerable_by: object }>('select name, answerable_by from run_waits where id = $1', [waitId]);
+    expect(rows).toEqual([{ name: 'send-email/approval', answerable_by: { ...APPROVERS, humanOnly: true } }]);
 
     expect((await rejection(answer(h, grantCaller(h.bob, ['reports:approve']), id, waitId, { approve: true }))).code).toBe('permission_denied');
     await answer(h, sessionCaller(h.bob), id, waitId, { approve: false, note: 'Not now.' });
     await waitUntil(async () => (await status(h, id)) === 'succeeded');
-    expect((await view(h, sessionCaller(h.alice), id)).result).toEqual({ approve: false, note: 'Not now.' });
+    // The answer holds the account that answered, for the `tool.call` entry of the tool.
+    expect((await view(h, sessionCaller(h.alice), id)).result).toEqual({ approve: false, note: 'Not now.', approver: h.bob });
   });
 });
 

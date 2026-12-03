@@ -85,7 +85,17 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
       case 'text':
       case 'max_tokens': {
         const usage = reply.kind === 'text' ? reply.usage : undefined;
-        json(res, 200, message(body.model as string, reply.text, reply.kind === 'text' ? 'end_turn' : 'max_tokens', usage));
+        json(res, 200, message(body.model as string, [{ type: 'text', text: reply.text, citations: null }], reply.kind === 'text' ? 'end_turn' : 'max_tokens', usage));
+        return;
+      }
+      case 'tool_call': {
+        // A model with extended thinking thinks before it calls a tool. The tool loop must send both blocks back.
+        const blocks = [
+          { type: 'thinking', thinking: 'The user needs the customer.', signature: 'sig_fake' },
+          { type: 'redacted_thinking', data: 'redacted_fake' },
+          ...reply.calls.map((call) => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input, caller: { type: 'direct' } })),
+        ];
+        json(res, 200, message(body.model as string, blocks, 'tool_use', undefined));
         return;
       }
       case 'rate_limited':
@@ -140,23 +150,40 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
   };
 }
 
+interface Block {
+  type: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  tool_use_id?: string;
+  content?: string;
+  is_error?: boolean;
+}
+
 function toReceived(body: Record<string, unknown>): FakeReceivedRequest {
-  const messages = (body.messages as Array<{ role: string; content: string | Array<{ type: string; text?: string }> }>).map((m) => ({
+  const raw = body.messages as Array<{ role: string; content: string | Block[] }>;
+  const blocks = (m: { content: string | Block[] }): Block[] => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content);
+  const messages = raw.map((m) => ({
     role: m.role,
-    text: typeof m.content === 'string' ? m.content : m.content.map((block) => block.text ?? '').join(''),
+    text: blocks(m).map((block) => block.text ?? '').join(''),
   }));
+  const all = raw.flatMap(blocks);
   const format = (body.output_config as { format?: { schema?: object } } | undefined)?.format;
   return {
     system: typeof body.system === 'string' ? body.system : '',
     messages,
     maxOutputTokens: body.max_tokens as number,
     responseSchema: format?.schema,
+    tools: ((body.tools as Array<{ name: string }> | undefined) ?? []).map((tool) => tool.name),
+    toolCalls: all.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id!, name: b.name!, input: b.input })),
+    toolResults: all.filter((b) => b.type === 'tool_result').map((b) => ({ callId: b.tool_use_id!, content: b.content!, isError: b.is_error === true })),
   };
 }
 
 function message(
   model: string,
-  text: string,
+  content: readonly Record<string, unknown>[],
   stopReason: string,
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | undefined,
 ): Record<string, unknown> {
@@ -166,7 +193,7 @@ function message(
     type: 'message',
     role: 'assistant',
     model,
-    content: [{ type: 'text', text, citations: null }],
+    content,
     stop_reason: stopReason,
     stop_sequence: null,
     stop_details: null,

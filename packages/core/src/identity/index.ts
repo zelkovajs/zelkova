@@ -1,5 +1,6 @@
 export { createIdentity } from './identity.js';
 export type { IdentityOptions } from './identity.js';
+export type { ClientMetadataFetch } from './engine/port.js';
 export { OWNER_INVITATION_TTL_MS, OWNER_LOCK } from './accounts.js';
 export {
   ACCOUNTS_PERMISSION,
@@ -9,6 +10,9 @@ export {
   ROLES_PERMISSION,
   SUSPEND_REASON_MAX,
 } from './admin.js';
+export { GRANT_USE_INTERVAL_MS } from './bearer.js';
+export { ACCESS_TOKEN_LEEWAY_SECONDS } from './engine/access-token.js';
+export { CONSENT_PERMISSIONS_FIELD, CONSENT_PERMISSIONS_MAX } from './grants.js';
 export { INVITE_PATH } from './invitations.js';
 export {
   AUTH_SECRET,

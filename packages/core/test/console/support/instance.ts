@@ -34,6 +34,8 @@ import type { TestExecutor } from '../../runtime/support/harness.js';
 import { Payroll, WeeklyDigest } from '../../server/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
+import { testClientMetadataTransport } from '../../../src/testing/oauth.js';
+import type { ClientMetadataDocument } from '../../../src/testing/oauth.js';
 import { APPROVE_PERMISSION, MonthlySalesReport, TeamDigest } from './workflows.js';
 
 export const PASSWORD = 'correct horse battery';
@@ -54,6 +56,45 @@ export const CONSOLE_LINKS = [
   { label: 'Services', href: '/services/' },
   { label: 'Handbook', href: 'https://handbook.example.com/zelkova' },
 ] as const;
+
+/** The redirect URI of the OAuth clients. A route of the browser answers it, because no server listens there. */
+export const OAUTH_REDIRECT_URI = 'http://127.0.0.1:43117/callback';
+
+/**
+ * The OAuth clients of the instance. Better Auth skips the consent page for a client
+ * that has a consent, so each test uses its own client. The name of `hostile` holds
+ * HTML, and its document names a logo on a different host.
+ */
+export const OAUTH_CLIENTS = {
+  allow: 'https://clients.zelkova.test/allow.json',
+  deny: 'https://clients.zelkova.test/deny.json',
+  hostile: 'https://clients.zelkova.test/hostile.json',
+  /** A client that the My account tests revoke. */
+  revoke: 'https://clients.zelkova.test/revoke.json',
+  /** A client of Alice. Bob must not see its grant on My account. */
+  listed: 'https://clients.zelkova.test/listed.json',
+  /** A client with the hostile name, for the list of grants on My account. */
+  named: 'https://clients.zelkova.test/named.json',
+} as const;
+
+const OAUTH_NAMES: Record<keyof typeof OAUTH_CLIENTS, string> = {
+  allow: 'Allow test client',
+  deny: 'Deny test client',
+  hostile: '<img src=x onerror="alert(1)">Hostile client',
+  revoke: 'Revoke test client',
+  listed: 'Listed test client',
+  named: '<img src=x onerror="alert(1)">Hostile client',
+};
+
+const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as (keyof typeof OAUTH_CLIENTS)[]).map((key) => ({
+  client_id: OAUTH_CLIENTS[key],
+  client_name: OAUTH_NAMES[key],
+  ...(key === 'hostile' || key === 'named' ? { logo_uri: 'https://evil.example/logo.png', client_uri: 'https://evil.example/' } : {}),
+  redirect_uris: ['http://127.0.0.1/callback'],
+  grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'],
+  token_endpoint_auth_method: 'none',
+}));
 
 // The directory of the console app: its `index.html` and its `vite.config.ts`.
 const consoleDir = fileURLToPath(new URL('../../../console/', import.meta.url));
@@ -161,7 +202,12 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const store: OpenSystemStore = await openSystemStore(storeOptions);
   const logger: RunningLogger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
-  const identity = await createIdentity({ store, logger, settings: { publicUrl: url } });
+  const identity = await createIdentity({
+    store,
+    logger,
+    settings: { publicUrl: url },
+    clientMetadataFetch: testClientMetadataTransport(OAUTH_DOCUMENTS),
+  });
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
   const access: RunningAccess = await createAccess({
     roles: defineRoles({ reporter: ['reports:run'], payroll: ['finance:run'], approver: [APPROVE_PERMISSION] }),

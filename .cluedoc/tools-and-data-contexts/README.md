@@ -17,7 +17,9 @@ sources:
 ```mermaid
 flowchart TB
     wf["Workflow step"]
+    llm["LLM provider: a tool call by a model"]
     subgraph tools["Tools"]
+        modelset["Model tool set: definitions, check, run"]
         call["Tool call: step check, input check, permission check, log entry"]
         unsafe["Unsafe-call record, for a repeatSafe: false tool"]
         scope["Call scope: tool, effect, caller"]
@@ -34,6 +36,7 @@ flowchart TB
     storage["Storage adapter"]
     system[("Organization system")]
 
+    llm -->|"check, then run after an approval"| modelset --> call
     wf -->|"call a tool by name"| call --> unsafe --> scope --> handler --> proxy
     proxy -->|"permission check"| access
     access -->|"the declared adapters only"| op
@@ -49,7 +52,7 @@ Tools and data contexts are the only road from a run to organization data. A wor
 
 A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. Model tool calls and restricted contexts arrive in later milestones. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
+The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of the LLM provider uses it. Restricted contexts arrive in a later issue. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
 
 ## Related Work
 
@@ -59,6 +62,7 @@ The first milestone builds tools that only expose one operation each. The second
 - [File system adapter](./file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
 - [Google Drive adapter](./google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive or in My Drive.
 - [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
+- [LLM provider](../llm-provider/README.md) — offers the tool set of `tools.forModel` to a model, and opens the approval wait.
 - [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.
 - [Logger](../logger/README.md) — records one tool call entry for each call.
 - [Core contracts](../core-contracts/README.md) — defines the permissions, the error codes and the log entry.
@@ -96,6 +100,30 @@ A workflow calls a tool only inside a step, because a tool call is a side effect
 ```
 
 The tool call entry records the tool, the effect, the caller, the duration and the outcome. It records a refused call too. The input goes into the encrypted part of the entry.
+
+### Tool calls by a model
+
+`tools.forModel(names, options)` gives the LLM provider a model tool set. The set holds the definition of each offered tool: the name, the description and the input schema as JSON Schema. A name that the registry does not have stops the call with "invalid_input".
+
+A wait cannot happen inside a step. So the provider handles a tool call of a model in three parts, and it puts `check` and `run` in sub-steps of their own.
+
+```mermaid
+flowchart LR
+    model["Model tool call"] --> check{"check"}
+    check -->|"unknown tool or invalid input"| invalid["invalid_input to the model"]
+    check -->|"no permission"| denied["permission_denied to the model"]
+    check -->|"read tool, or action tool in autoApprove"| run["run"]
+    check -->|"other action tool"| approval["Approval question and rule"]
+    approval -->|"approved"| run
+    run -->|"permission check again, steps 4 to 6"| result["Result to the model"]
+    run -->|"retryable error"| retry["The sub-step retries"]
+```
+
+`check` does steps 2 and 3 of a tool call. It returns a problem to the model as a result, so the model can correct the call. A tool outside the set is an unknown tool. The tool call entry of a refused check is the one entry of that call.
+
+For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
+
+`run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws, so the sub-step retries it. The tool call entry has `meta.model` as true, and the approver when the provider gives one.
 
 ### Effects
 

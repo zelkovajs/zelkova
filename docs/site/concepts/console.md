@@ -10,23 +10,112 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | --- | --- | --- |
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
+| Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
 after Runs with the setting `console.links`. The next section states how.
 
-The header shows People and Logs after those links. It shows People only to a person
+The header shows People and Logs after those links. The link **My account** is next to
+**Sign out**, for each person. It shows People only to a person
 with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
+
+## Connect an MCP client
+
+An MCP client, such as Claude Code, can run your workflows for you. The client gets a
+token through the OAuth server of the instance.
+[Identity and roles](./identity-and-roles.md#oauth-for-mcp-clients) states the server.
+
+1. Give the client the address `<publicUrl>/mcp`. For Claude Code, run
+   `claude mcp add --transport http zelkova <publicUrl>/mcp`. The client sends your
+   browser to `/auth/oauth2/authorize`, and the instance opens the sign-in page of the
+   console. [Connect an MCP client](../guides/mcp-client.md) states the MCP server.
+2. Look at the address bar. Make sure that the page is on the address of your instance.
+3. Sign in with your email and your password.
+4. The console opens the page **Connect a client**.
+5. Read the name and the metadata URL of the client. Clear the box of each permission
+   that the client must not get.
+6. Click **Allow**. The browser goes back to the client, and the client gets its token.
+
+If you already have a session, the client opens the page **Connect a client** at once.
+To refuse the client, click **Deny**. The client then gets the OAuth error
+`access_denied`, and identity records no grant.
+
+The page shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Client | The name from the metadata document of the client |
+| Metadata URL | The client ID: the HTTPS address of the metadata document |
+| Access to | The resources that the client asks for: `<publicUrl>/mcp`, `<publicUrl>/v1` or both |
+| Returns to | The host of the address that the browser opens after your decision |
+| Permissions | Your permissions, grouped by namespace. Each box is ticked |
+
+The list holds no `zelkova:` permission, because a client never gets one. If you keep
+each box ticked, the grant follows your roles. If you clear a box, the grant holds only
+the ticked permissions. [Consent and client grants](./identity-and-roles.md#consent-and-client-grants)
+states the rule.
+
+The name and the addresses come from the client, so the page shows them as text. The
+page loads no logo of the client and shows no link of the client. Compare the metadata
+URL with the client that you added. If you do not know the client, click **Deny**.
+
+The connection request expires after 10 minutes. If it expires, the page tells you to
+start the connection in the client again.
+
+## My account
+
+The page **My account** shows your account and the MCP clients that have access to
+it. Each person sees the page. Click **My account** in the header to open it.
+
+The page has three sections:
+
+| Section | What it shows |
+| --- | --- |
+| Profile | Your name, your email, your system role and your application roles |
+| Permissions | Your permissions, grouped by namespace |
+| Connected clients | Each client that has an active grant for your account |
+
+A row of **Connected clients** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Client | The name of the client, and its metadata URL |
+| Permissions | **All your permissions**, or the list that you ticked on the page **Connect a client** |
+| Connected | The time of your consent |
+| Last used | The last time that the client called the instance, or **Never** |
+
+The list shows only your own grants. It does not show a revoked grant. The name and
+the metadata URL come from the client, so the page shows them as text. The page
+loads no logo of the client and shows no link of the client.
+
+### Revoke the access of a client
+
+If you do not use a client, revoke its access.
+
+1. Click **Revoke** in the row of the client. A dialog names the client and its
+   metadata URL.
+2. Click **Revoke the access**.
+
+To close the dialog and change nothing, click **Keep the access**. After the revoke,
+the next call of the client gets `401`, also with an access token that has not
+expired. To connect the client again, start the connection in the client.
+
+The page reads `GET /v1/me` and `GET /v1/me/grants`, and it sends
+`DELETE /v1/me/grants/<id>`.
+[Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
+the routes. The page has no password change yet.
 
 ## Links in the header
 
@@ -54,9 +143,10 @@ page path, it sends `index.html`, so the console can route its pages in the brow
 
 The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 `/.well-known`, `/mcp`, `/healthz` and `/readyz`. Put no file and no page under them.
+Identity serves the OAuth metadata under `/.well-known`.
 
-A custom console must serve the pages that identity sends a person to: `/sign-in` and
-`/invite/<token>`. The section "Console" of `SPECS.md` states the values and the
+A custom console must serve the pages that identity sends a person to: `/sign-in`,
+`/invite/<token>` and `/consent`. The section "Console" of `SPECS.md` states the values and the
 calls of each page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 

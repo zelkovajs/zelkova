@@ -9,6 +9,10 @@
 // - ZELKOVA_DATABASE_URL and ZELKOVA_MASTER_KEY: the store.
 // - ZELKOVA_INSTANCE_ID: the ID of the instance.
 // - WORKFLOW_VERSION: the version of the workflow `approve`. The default is 1.
+//
+// The workflow `bill` asks a scripted model, which calls the action tool `send_invoice`.
+// The final text of the model is JSON: the model calls in this process, whether the
+// vendor part of turn 1 came back in its place, and the tool result that the model got.
 // - UPGRADE=1: with `migrate`, the command reads the workflows of this code, as
 //   `zelkova migrate` does. The upgrade hook then cancels the runs of an old version.
 //
@@ -28,6 +32,9 @@ import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../dist/exports/contracts.js';
 import {
+  LlmClient,
+  ModelAdapterKind,
+  Tool,
   Workflow,
   Zelkova,
   ZelkovaModule,
@@ -67,8 +74,61 @@ class Quick {
 }
 Workflow({ name: 'quick', description: 'Runs one step.', input: z.object({}), version: 1, permissions: ['reports:run'] })(Quick);
 
+const VENDOR = { type: 'vendor', vendor: 'scripted', data: { thinking: 'Send the invoice.', signature: 'sig' } };
+let modelCalls = 0;
+
+/** A scripted model. Turn 1 calls `send_invoice`. Turn 2 reports what it received. */
+class ScriptedModel {
+  capabilities = { tools: true, structuredOutput: false, contextTokens: 100_000 };
+  async open() {}
+  async close() {}
+  async complete(request) {
+    modelCalls += 1;
+    const usage = { inputTokens: 1, outputTokens: 1 };
+    if (request.messages.length === 1) {
+      const call = { type: 'tool_call', id: 'call_1', name: 'send_invoice', input: { amount: 120 } };
+      return { content: [VENDOR, call], stopReason: 'tool_calls', usage };
+    }
+    const kept = JSON.stringify(request.messages[1].content[0]) === JSON.stringify(VENDOR);
+    const text = JSON.stringify({ modelCalls, kept, result: request.messages[2].content[0] });
+    return { content: [{ type: 'text', text }], stopReason: 'end', usage };
+  }
+}
+ModelAdapterKind({ kind: 'scripted' })(ScriptedModel);
+
+class SendInvoice {
+  async handle(input) {
+    return { sent: true, amount: input.amount };
+  }
+}
+Tool({
+  name: 'send_invoice',
+  description: 'Send an invoice.',
+  input: z.object({ amount: z.number() }),
+  permissions: ['reports:run'],
+  effect: 'action',
+})(SendInvoice);
+
+class Bill {
+  constructor(llm) {
+    this.llm = llm;
+  }
+
+  run() {
+    return this.llm.generate('bill', { instructions: 'Bill the customer.', input: 'acme', tools: ['send_invoice'] });
+  }
+}
+// Node.js does not compile decorators, so the script gives the constructor type itself.
+Reflect.defineMetadata('design:paramtypes', [LlmClient], Bill);
+Workflow({ name: 'bill', description: 'Asks a model to send an invoice.', input: z.object({}), version: 1, permissions: ['reports:run'] })(Bill);
+
 class WaitModule {}
-ZelkovaModule({ workflows: [Approve, Quick], roles: { analyst: ['reports:run'] } })(WaitModule);
+ZelkovaModule({
+  workflows: [Approve, Quick, Bill],
+  tools: [SendInvoice],
+  models: { default: { target: ScriptedModel, config: {} } },
+  roles: { analyst: ['reports:run', 'model:default'] },
+})(WaitModule);
 
 const silent = () => {};
 
@@ -90,7 +150,7 @@ if (process.argv[2] === 'migrate') {
 }
 
 // The application handles SIGTERM: it stops, and the process exits.
-const app = await Zelkova.create(WaitModule, { env, config, consoleRoot: null, host: '127.0.0.1' });
+const app = await Zelkova.create(WaitModule, { env, config, consoleRoot: null, host: '127.0.0.1', allowNewModels: true });
 await app.start();
 const modules = app.modules();
 const ids = createIdGenerator(systemClock);

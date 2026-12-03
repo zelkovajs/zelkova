@@ -17,27 +17,44 @@ export function webHeaders(request: FastifyRequest): Headers {
   return headers;
 }
 
+/** The prefix of a user adapter credential. User adapters arrive in milestone 4. */
+const ADAPTER_CREDENTIAL_PREFIX = 'zka_';
+
+/** The token of an `Authorization: Bearer <token>` header, or null for a different scheme. */
+export function bearerTokenOf(authorization: string): string | null {
+  const match = /^Bearer +([A-Za-z0-9\-._~+/]+=*) *$/i.exec(authorization);
+  return match?.[1] ?? null;
+}
+
 /**
  * Steps 3 and 4 of "Handling a web request" in SPECS.md, section "Entry points".
- * It tries each credential in the order of the conventions. Milestone 1 has the
- * session cookie only, so a `Bearer` token is refused.
+ * It tries each credential in the order of the conventions: an `Authorization: Bearer`
+ * token for the resource `api`, then the session cookie. A request with an
+ * `Authorization` header does not fall back to the cookie, and it needs no `Origin` check.
  *
  * When the session extends, identity gives a new session cookie. This function puts
  * it on the reply, so the browser keeps the cookie as long as the session row.
  * @throws {ZelkovaError} `unauthenticated` without a valid credential, and
  *   `permission_denied` with `details.reason = 'origin'` for a cookie write from a
- *   different origin.
+ *   different origin. A token of a suspended account gives `permission_denied` with
+ *   `details.reason = 'suspended'`.
  */
 export async function authenticate(
-  authenticator: Pick<Authenticator, 'session'>,
+  authenticator: Pick<Authenticator, 'session' | 'bearer'>,
   origins: ReadonlySet<string>,
   request: FastifyRequest,
   reply: Pick<FastifyReply, 'header'>,
 ): Promise<Caller> {
-  if (request.headers.authorization !== undefined) {
-    throw new ZelkovaError('unauthenticated', 'This version of Zelkova accepts only the session cookie.', {
-      reason: 'unsupported_credential',
-    });
+  const authorization = request.headers.authorization;
+  if (authorization !== undefined) {
+    const token = bearerTokenOf(authorization);
+    if (token === null || token.startsWith(ADAPTER_CREDENTIAL_PREFIX)) {
+      throw new ZelkovaError('unauthenticated', 'This version of Zelkova accepts an OAuth access token or the session cookie.', {
+        reason: 'unsupported_credential',
+      });
+    }
+    // A browser does not send this header by itself, so a bearer request needs no CSRF check.
+    return authenticator.bearer(token, 'api');
   }
   const responseHeaders = new Headers();
   const caller = await authenticator.session(webHeaders(request), responseHeaders);

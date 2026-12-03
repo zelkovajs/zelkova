@@ -188,7 +188,8 @@ async function startAndRun(config: Record<string, unknown>): Promise<{ app: Star
   projects.push(made);
   await migrated(db, made.dir);
   const engine: TestEngine = { memory: null, maxRunning: null };
-  const app = await Zelkova.create(TelemetryModule, testOptions(db, made.dir, {}, engine));
+  // `ZELKOVA_DEV` allows the model, as under `zelkova dev`.
+  const app = await Zelkova.create(TelemetryModule, testOptions(db, made.dir, { ZELKOVA_DEV: '1' }, engine));
   apps.push(app);
   await app.start();
   const modules = app.modules()!;

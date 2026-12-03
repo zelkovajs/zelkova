@@ -1,0 +1,244 @@
+import { z } from 'zod';
+
+import { ACCOUNTS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import type { Permission } from '../contracts/index.js';
+import { ROLES_PERMISSION } from '../identity/index.js';
+import { MODELS_PERMISSION } from '../llm/index.js';
+import { LOG_KINDS } from '../logger/index.js';
+import { RUN_STATUSES } from '../runtime/index.js';
+import type { RunStatus } from '../runtime/index.js';
+
+import type { ApiResponses } from './api.js';
+
+// The schemas of the `/v1` routes. The routes in `api.ts` parse each request with them,
+// and `openapi.ts` writes them into the OpenAPI description. So the description and
+// the routes use the same schemas.
+
+/** The largest `limit` of a `/v1` list. */
+export const API_LIST_LIMIT_MAX = 200;
+/** The permission of the secrets endpoints. */
+export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
+
+/** An `Idempotency-Key` holds 1 to 255 printable ASCII characters. */
+export const IDEMPOTENCY_KEY_PATTERN = /^[\x20-\x7e]{1,255}$/;
+
+export const runParams = z.object({ id: z.string().min(1).max(128) });
+export const workflowParams = z.object({ name: z.string().regex(NAME_PATTERN) });
+export const startBody = z.object({ input: z.unknown() }).strict();
+// runs.answer checks the value against the schema of the wait, and runs.cancel checks the reason.
+export const answerBody = z.object({ waitId: z.string().min(1).max(128), value: z.unknown() }).strict();
+export const cancelBody = z.object({ reason: z.string().optional() }).strict();
+const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
+/** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
+export const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
+export const listRunsQuery = z.object({
+  workflow: z.string().regex(NAME_PATTERN).optional(),
+  status: runStatus.optional(),
+  waiting: z.literal('mine').optional(),
+  all: z.enum(['true', 'false']).optional(),
+  account: z.string().min(1).max(128).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
+/** `kind` comes as one value, as values with commas between them, or as a repeated parameter. */
+const logKinds = z
+  .union([z.string(), z.array(z.string())])
+  .transform((value) => (Array.isArray(value) ? value : [value]).flatMap((item) => item.split(',')).filter((item) => item !== ''))
+  .pipe(z.array(z.enum(LOG_KINDS)).min(1).max(LOG_KINDS.length));
+const isoTime = z.string().min(1).max(64).refine((value) => !Number.isNaN(new Date(value).getTime()), 'Not a valid ISO 8601 time.');
+export const listLogsQuery = z.object({
+  kind: logKinds.optional(),
+  account: z.string().min(1).max(128).optional(),
+  run: z.string().min(1).max(128).optional(),
+  since: isoTime.optional(),
+  until: isoTime.optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
+/** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
+export const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
+export const secretParams = z.object({ name: z.string().min(1).max(256) });
+// The API refuses the kind 'internal'. Modules create those secrets for their own use.
+export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
+// The admin methods of identity check each value again. The schemas only give the form.
+export const accountParams = z.object({ id: z.string().min(1).max(128) });
+export const accountRoleParams = accountParams.extend({ role: z.string().min(1).max(256) });
+export const listAccountsQuery = z.object({
+  status: z.enum(['invited', 'active', 'suspended']).optional(),
+  kind: z.enum(['person', 'service']).optional(),
+  role: z.string().min(1).max(256).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
+export const inviteBody = z
+  .object({
+    email: z.string().min(1).max(320),
+    displayName: z.string().min(1).max(256),
+    systemRole: z.enum(['owner', 'admin', 'member']).optional(),
+    appRoles: z.array(z.string().min(1).max(256)).max(100).optional(),
+  })
+  .strict();
+export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
+export const grantParams = z.object({ id: z.string().min(1).max(128) });
+export const modelParams = z.object({ name: z.string().min(1).max(64) });
+export const modelBody = z.object({ allowed: z.boolean() }).strict();
+
+/** A name of a response schema in `components.schemas` of the OpenAPI description. */
+export type ResponseSchema =
+  | 'StartableWorkflowList'
+  | 'RunView'
+  | 'RunPage'
+  | 'LogPage'
+  | 'StepList'
+  | 'Me'
+  | 'ClientGrantList'
+  | 'SecretList'
+  | 'AdminAccountPage'
+  | 'InvitedAccount'
+  | 'ReissuedInvitation'
+  | 'RoleList'
+  | 'ModelList'
+  | 'OpenApiDocument';
+
+/** What the OpenAPI description states about one `/v1` route. */
+export interface RouteDoc {
+  summary: string;
+  /** True for a route that refuses a caller without a session. */
+  session?: true;
+  /**
+   * The permissions that the route needs, in addition to the session. The description
+   * lists the route only for a caller that holds each of them.
+   */
+  permissions?: readonly Permission[];
+  params?: z.ZodObject;
+  query?: z.ZodObject;
+  body?: z.ZodType;
+  /** The status of a success. */
+  status: 200 | 201 | 204;
+  /** The schema of the success body. It is `null` for a route that answers 204. */
+  response: ResponseSchema | null;
+}
+
+/**
+ * The description of each `/v1` route. The typecheck fails when a route of
+ * `ApiResponses` has no entry here. `POST /workflows/:name/runs` gets one path for
+ * each workflow that the caller may start, so its entry gives only the shared parts.
+ */
+export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
+  'GET /workflows': { summary: 'List the workflows that the caller may start, with their input schemas.', status: 200, response: 'StartableWorkflowList' },
+  'POST /workflows/:name/runs': { summary: 'Start a run of the workflow.', params: workflowParams, body: startBody, status: 200, response: 'RunView' },
+  'GET /runs': { summary: 'List runs.', query: listRunsQuery, status: 200, response: 'RunPage' },
+  'GET /runs/:id': {
+    summary: 'Read a run. With `wait`, the server waits up to that many seconds (at most 30) for a change of the run.',
+    params: runParams,
+    query: getRunQuery,
+    status: 200,
+    response: 'RunView',
+  },
+  'GET /runs/:id/logs': { summary: 'Read the log entries of a run.', params: runParams, query: listRunLogsQuery, status: 200, response: 'LogPage' },
+  'GET /runs/:id/steps': { summary: 'Read the steps of a run.', params: runParams, status: 200, response: 'StepList' },
+  'POST /runs/:id/answer': { summary: 'Answer the open wait of a run.', params: runParams, body: answerBody, status: 200, response: 'RunView' },
+  'POST /runs/:id/cancel': { summary: 'Cancel a run.', params: runParams, body: cancelBody, status: 200, response: 'RunView' },
+  'GET /me': { summary: 'Read the account of the caller and its permissions.', status: 200, response: 'Me' },
+  'GET /me/grants': { summary: 'List the client grants of the caller.', session: true, status: 200, response: 'ClientGrantList' },
+  'DELETE /me/grants/:id': { summary: 'Revoke a client grant of the caller.', session: true, params: grantParams, status: 204, response: null },
+  'GET /admin/logs': {
+    summary: 'Query the log.',
+    session: true,
+    permissions: [LOGS_PERMISSION],
+    query: listLogsQuery,
+    status: 200,
+    response: 'LogPage',
+  },
+  'GET /admin/secrets': { summary: 'List the secrets, without their values.', session: true, permissions: [SECRETS_PERMISSION], status: 200, response: 'SecretList' },
+  'PUT /admin/secrets/:name': {
+    summary: 'Store a secret.',
+    session: true,
+    permissions: [SECRETS_PERMISSION],
+    params: secretParams,
+    body: secretBody,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/secrets/:name': {
+    summary: 'Delete a secret.',
+    session: true,
+    permissions: [SECRETS_PERMISSION],
+    params: secretParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/accounts': {
+    summary: 'List accounts.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    query: listAccountsQuery,
+    status: 200,
+    response: 'AdminAccountPage',
+  },
+  'POST /admin/accounts': {
+    summary: 'Invite a person.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    body: inviteBody,
+    status: 201,
+    response: 'InvitedAccount',
+  },
+  'POST /admin/accounts/:id/suspend': {
+    summary: 'Suspend an account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    body: suspendBody,
+    status: 204,
+    response: null,
+  },
+  'POST /admin/accounts/:id/reactivate': {
+    summary: 'Reactivate a suspended account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 204,
+    response: null,
+  },
+  'POST /admin/accounts/:id/invitation': {
+    summary: 'Give an invited account a new invitation.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 200,
+    response: 'ReissuedInvitation',
+  },
+  'PUT /admin/accounts/:id/roles/:role': {
+    summary: 'Assign a role to an account.',
+    session: true,
+    permissions: [ROLES_PERMISSION],
+    params: accountRoleParams,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/accounts/:id/roles/:role': {
+    summary: 'Remove a role from an account.',
+    session: true,
+    permissions: [ROLES_PERMISSION],
+    params: accountRoleParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/roles': { summary: 'List the roles and the accounts that hold them.', session: true, permissions: [ROLES_PERMISSION, ACCOUNTS_PERMISSION], status: 200, response: 'RoleList' },
+  'GET /admin/models': { summary: 'List the registered models.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'ModelList' },
+  'PUT /admin/models/:name': {
+    summary: 'Allow or refuse a model.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: modelParams,
+    body: modelBody,
+    status: 204,
+    response: null,
+  },
+  'GET /openapi.json': {
+    summary: 'Read this OpenAPI description. It lists only the routes and the workflows that the caller may use.',
+    status: 200,
+    response: 'OpenApiDocument',
+  },
+};

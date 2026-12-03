@@ -2,6 +2,7 @@
 title: Web server
 sources:
   - packages/core/src/server/
+  - packages/core/src/mcp/  # the MCP server; its own paper is mcp-server/
   - SPECS.md  # section "Entry points", section "Console"
   - examples/api-client/  # a program that calls workflows through /v1 with the session cookie
 ---
@@ -14,8 +15,9 @@ flowchart TB
     subgraph server["Web server"]
         hooks["Each request: request ID, security headers, access log"]
         api["/v1: the HTTP API"]
-        auth["/auth: sign-in paths"]
+        auth["/auth and /.well-known: sign-in, OAuth"]
         health["/healthz and /readyz"]
+        mcp["/mcp: the MCP server"]
         console["Console files"]
     end
     identity["Identity"]
@@ -28,6 +30,9 @@ flowchart TB
     hooks --> api
     hooks --> auth
     hooks --> health
+    hooks --> mcp
+    mcp -->|"bearer token for mcp"| identity
+    mcp --> runtime
     hooks --> console
     auth --> identity
     api -->|"caller of the session"| identity
@@ -41,26 +46,27 @@ flowchart TB
 
 ## Abstract
 
-The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the sign-in paths of identity, the health checks and the files of the console. It turns each API call into a call to the core, inside one permission scope.
+The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the sign-in paths and the OAuth paths of identity, the health checks and the files of the console. It turns each API call into a call to the core, inside one permission scope.
 
 ## Introduction
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The MCP server, the chat endpoint, bearer tokens, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request, and it publishes the OpenAPI description of the API. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
 
-Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. In this version, such a program signs in with the session cookie of an account, and it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
+Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the HTTP status of each error code and the internal request.
-- [Identity](../identity/README.md) — serves the sign-in paths, finds the caller of each session cookie, and does each change of the account administration.
+- [Identity](../identity/README.md) — serves the sign-in paths and the OAuth paths, finds the caller of each session cookie, and does each change of the account administration.
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
 - [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
+- [MCP server](./mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
 
 ## Description
 
@@ -75,8 +81,8 @@ sequenceDiagram
     participant M as Module of the core
     C->>S: request to /v1
     S->>S: 1. make the request ID, start the timer
-    S->>I: 2. find the caller of the session cookie
-    S->>S: 3. check the origin of a write
+    S->>I: 2. find the caller of the bearer token, else of the session cookie
+    S->>S: 3. check the origin of a cookie write
     S->>S: 4. parse the path, the query and the body
     S->>A: 5. open one permission scope
     A->>M: call the module
@@ -86,9 +92,11 @@ sequenceDiagram
 ```
 
 - The server makes each request ID. It does not trust an ID from a client.
-- Now the server accepts only the session cookie. It refuses a bearer token.
+- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a user adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
+- A bearer request needs no `Origin` check, because a browser does not send the header by itself.
+- A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
-- A request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
+- A cookie request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
 - The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.
 
@@ -105,6 +113,8 @@ sequenceDiagram
 | POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
 | POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the header of the console |
+| GET /v1/me/grants | identity's `grants.list` for the caller. It needs a session |
+| DELETE /v1/me/grants/{id} | identity's `grants.revoke`. It needs a session, and it answers 204. A grant of a different account gives 404 |
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
@@ -117,6 +127,9 @@ sequenceDiagram
 | PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
 | DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
+| GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
+| PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
+| GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
 
@@ -145,6 +158,29 @@ flowchart LR
 - Only the response of an invitation holds the invitation URL. The list never holds it, and the access log never holds a body.
 - A role that a deploy removed from the roles file stays on the account. The server compares each role of the account with the roles file, and lists each missing name in `unknownRoles`. An administrator can then remove it.
 - The roles endpoint has no module method with a permission check. So the server checks `zelkova:roles` itself. It then reads the holders of each role through `admin.listAccounts`, which checks `zelkova:accounts`.
+
+### The OpenAPI description
+
+`GET /v1/openapi.json` gives each caller its own OpenAPI 3.1 document. The routes and the description use the same Zod schemas from `routes.ts`, so the document cannot drift from the code.
+
+```mermaid
+flowchart LR
+    caller["Caller"] --> explain["access.explain: the permissions"]
+    caller --> startable["router.startable: the workflows"]
+    explain --> routes["routesFor: drop session-only routes without a session, and routes without their zelkova: permission"]
+    routes --> cache{"In the cache?"}
+    startable --> cache
+    cache -->|no| build["buildOpenApiDocument"]
+    cache -->|yes| doc["The document"]
+    build --> doc
+```
+
+- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag and the permissions of each route. The typecheck fails when a route of the API has no entry.
+- Each workflow that the caller may start gets its own path `POST /v1/workflows/<name>/runs`. Its request body holds the input schema of the workflow, and its parameters hold the `Idempotency-Key` header. The document has no start path for any other workflow.
+- A session-only route has the security scheme `session` alone and the extension `x-zelkova-session-only`. A caller without a session does not see it.
+- The document names two security schemes: the session cookie, and the OAuth bearer token for the resource `api`.
+- Each `4XX` and `5XX` response refers to the error body of the core contracts. The response bodies follow the types of the core contracts.
+- The cache key is the list of routes and the name and version of each startable workflow. The cache holds at most 64 documents.
 
 ### Errors
 

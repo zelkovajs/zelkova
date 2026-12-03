@@ -1,10 +1,21 @@
+import { createHash, randomBytes } from 'node:crypto';
+
 import { chromium } from 'playwright';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CONSOLE_LINKS, PASSWORD, buildConsole, removeBuild, startInstance } from './support/instance.js';
+import {
+  CONSOLE_LINKS,
+  OAUTH_CLIENTS,
+  OAUTH_REDIRECT_URI,
+  PASSWORD,
+  buildConsole,
+  removeBuild,
+  startInstance,
+} from './support/instance.js';
 import type { TestWait } from './support/instance.js';
 import type { WaitId } from '../../src/contracts/index.js';
+import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
 
@@ -130,6 +141,46 @@ async function waitRow(waitId: string): Promise<Pick<WaitRow, 'status' | 'answer
   return rows[0];
 }
 
+/** The authorization request of an MCP client, as the client opens it in the browser of the person. */
+function authorizeUrl(clientId: string): string {
+  const verifier = randomBytes(32).toString('base64url');
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: OAUTH_REDIRECT_URI,
+    scope: 'zelkova offline_access',
+    state: 'state-1',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+  });
+  // Two resources: the router of the console must not join a repeated value into one value.
+  query.append('resource', `${instance.url}/mcp`);
+  query.append('resource', `${instance.url}/v1`);
+  return `/auth/oauth2/authorize?${query.toString()}`;
+}
+
+/**
+ * Answers the redirect URI of the client in the browser. `opened` resolves with the URL
+ * that the browser opened. The object keeps `await` from waiting for that URL.
+ */
+async function clientCallback(page: Page): Promise<{ opened: Promise<URL> }> {
+  let resolveOpened: (url: URL) => void = () => {};
+  const opened = new Promise<URL>((resolve) => (resolveOpened = resolve));
+  await page.route(`${new URL(OAUTH_REDIRECT_URI).origin}/**`, async (route) => {
+    resolveOpened(new URL(route.request().url()));
+    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Client</title><h1>Client callback</h1>' });
+  });
+  return { opened };
+}
+
+async function grantScopes(accountId: string, clientId: string): Promise<(string[] | null)[]> {
+  const { rows } = await instance.pg.query<{ scope: string[] | null }>(
+    'select scope from client_grants where account_id = $1 and oauth_client_id = $2 and revoked_at is null',
+    [accountId, clientId],
+  );
+  return rows.map((row) => row.scope);
+}
+
 function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
@@ -157,6 +208,8 @@ describe('console in the browser', () => {
 
     // The instance sets two `console.links`, and the header shows them after Runs.
     expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', 'Services', 'Handbook']);
+    // My account is in the header beside Sign out, for each person.
+    expect(await page.getByRole('banner').getByRole('link', { name: 'My account' }).getAttribute('href')).toBe('/account');
     const hrefs = await Promise.all((await page.locator('a').all()).map(async (link) => (await link.getAttribute('href')) ?? ''));
     expect(hrefs.filter((href) => href.startsWith('/admin') || href.startsWith('/owner'))).toEqual([]);
 
@@ -377,7 +430,7 @@ describe('console in the browser', () => {
   }, BROWSER_TIMEOUT_MS);
 
   it('a return parameter that points outside the console is ignored, and the person goes to Home', async () => {
-    for (const target of ['https://evil.example/', '//evil.example/x', '/v1/me']) {
+    for (const target of ['https://evil.example/', '//evil.example/x', '/v1/me', '/auth/oauth2/authorize?client_id=x', '/mcp']) {
       const { page } = await newTab();
       await page.goto(`/sign-in?return=${encodeURIComponent(target)}`);
       await signIn(page, instance.bob);
@@ -453,10 +506,13 @@ describe('console in the browser', () => {
     await page.goto('/inbox');
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     await check('/inbox');
+    await page.goto('/account');
+    await page.getByRole('heading', { name: 'Connected clients', level: 2 }).waitFor();
+    await check('/account');
     await page.goto('/no-such-page');
     await check('not found');
 
-    expect(visited).toHaveLength(9);
+    expect(visited).toHaveLength(10);
     // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -960,6 +1016,186 @@ describe('console in the browser', () => {
     await page.locator('[data-waiting-count="0"]').waitFor();
     await navLinks(page).getByText('Inbox').click();
     await page.getByText('No run waits for your answer.', { exact: true }).first().waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('consent: a person signs in from /auth/oauth2/authorize, unticks one permission and allows, and the grant holds the ticked list', async () => {
+    // A second role gives Bob a second namespace: finance:run beside reports:run and reports:approve.
+    await instance.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'payroll', $2)`, [
+      instance.bob.id,
+      instance.alice.id,
+    ]);
+    try {
+      const { page, problems, dialogs } = await newTab();
+      const callback = await clientCallback(page);
+      await page.goto(authorizeUrl(OAUTH_CLIENTS.allow));
+      await page.waitForURL((url) => url.pathname === '/sign-in');
+      await signIn(page, instance.bob);
+
+      await page.getByRole('heading', { name: 'Connect a client', level: 1 }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/consent');
+      await page.getByText(OAUTH_CLIENTS.allow, { exact: true }).waitFor();
+      expect(await page.getByText('Allow test client', { exact: true }).count()).toBe(1);
+      await page.getByText(`${instance.url}/v1`, { exact: true }).waitFor();
+      await page.getByText('127.0.0.1:43117', { exact: true }).waitFor();
+      // The checklist groups the permissions by namespace, and each one is ticked.
+      expect(await page.getByRole('region', { name: 'finance' }).getByRole('checkbox').count()).toBe(1);
+      expect(await page.getByRole('region', { name: 'reports' }).getByRole('checkbox').count()).toBe(2);
+      for (const box of await page.getByRole('checkbox').all()) expect(await box.getAttribute('aria-checked')).toBe('true');
+
+      await page.getByRole('checkbox', { name: 'finance:run' }).click();
+      expect(await page.getByRole('checkbox', { name: 'finance:run' }).getAttribute('aria-checked')).toBe('false');
+      await page.getByRole('button', { name: 'Allow' }).click();
+
+      const back = await callback.opened;
+      expect(`${back.origin}${back.pathname}`).toBe(OAUTH_REDIRECT_URI);
+      expect(back.searchParams.get('code')).toBeTruthy();
+      expect(back.searchParams.get('state')).toBe('state-1');
+      expect(await grantScopes(instance.bob.id, OAUTH_CLIENTS.allow)).toEqual([['reports:approve', 'reports:run']]);
+      expect(dialogs).toEqual([]);
+      expect(problems).toEqual([]);
+    } finally {
+      await instance.pg.query(`delete from role_assignments where account_id = $1 and role = 'payroll'`, [instance.bob.id]);
+    }
+  }, BROWSER_TIMEOUT_MS);
+
+  it('consent: a person denies, the client gets access_denied, and no grant exists', async () => {
+    const { page, problems } = await newTab();
+    const callback = await clientCallback(page);
+    await page.goto(authorizeUrl(OAUTH_CLIENTS.deny));
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Connect a client', level: 1 }).waitFor();
+    await page.getByRole('button', { name: 'Deny' }).click();
+
+    const back = await callback.opened;
+    expect(`${back.origin}${back.pathname}`).toBe(OAUTH_REDIRECT_URI);
+    expect(back.searchParams.get('error')).toBe('access_denied');
+    expect(back.searchParams.get('state')).toBe('state-1');
+    expect(back.searchParams.get('code')).toBeNull();
+    expect(await grantScopes(instance.bob.id, OAUTH_CLIENTS.deny)).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('consent: the page shows the client name as text, loads no logo, and shows no zelkova: permission', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.alice);
+    const requested: string[] = [];
+    page.on('request', (request) => requested.push(request.url()));
+    const callback = await clientCallback(page);
+    // Alice has a session, so the authorization opens /consent at once.
+    await page.goto(authorizeUrl(OAUTH_CLIENTS.hostile));
+    await page.getByRole('heading', { name: 'Connect a client', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/consent');
+    await page.getByText('<img src=x onerror="alert(1)">Hostile client', { exact: true }).waitFor();
+    expect(await page.locator('main img, main a').count()).toBe(0);
+    // Alice is an owner. Her zelkova: permissions never go to a client, so the page does not list them.
+    expect(await page.getByRole('checkbox').count()).toBe(1);
+    await page.getByRole('checkbox', { name: 'reports:run' }).waitFor();
+    expect(await page.getByText(/zelkova:/).count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Allow' }).click();
+    const back = await callback.opened;
+    expect(back.searchParams.get('code')).toBeTruthy();
+    // Alice kept each permission, so the grant follows her roles.
+    expect(await grantScopes(instance.alice.id, OAUTH_CLIENTS.hostile)).toEqual([null]);
+    expect(requested.filter((url) => url.includes('evil.example'))).toEqual([]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('consent: a changed signed query on /sign-in shows a message, and /consent without a request shows a message', async () => {
+    const { page } = await newTab();
+    await page.goto(`/sign-in?client_id=${encodeURIComponent(OAUTH_CLIENTS.allow)}&exp=9999999999&sig=forged`);
+    await signIn(page, instance.bob);
+    await page.getByText('The connection request of the client changed or expired. Start the connection in the client again.').waitFor();
+    expect(new URL(page.url()).pathname).toBe('/sign-in');
+
+    // A plain sign-in from this tab signs in, and /consent without a signed query explains the problem.
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await page.goto('/consent');
+    await page.getByText('This page needs a connection request from a client. Start the connection in the client.').waitFor();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: Bob sees his profile and only his own grants, revokes a grant after the confirmation, and its token gets 401', async () => {
+    // Earlier tests possibly gave Bob other grants. This test needs one grant only, so it revokes the others first.
+    await instance.pg.query('update client_grants set revoked_at = now() where account_id = $1 and revoked_at is null', [instance.bob.id]);
+    const tokens = await requestAccessToken(instance.url, {
+      email: instance.bob.email,
+      password: PASSWORD,
+      clientId: OAUTH_CLIENTS.revoke,
+      resource: 'v1',
+    });
+    const bearerMe = (): Promise<Response> =>
+      fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${tokens.accessToken}` } });
+    expect((await bearerMe()).status).toBe(200);
+    // Alice has a grant too. Bob must not see it.
+    await requestAccessToken(instance.url, { email: instance.alice.email, password: PASSWORD, clientId: OAUTH_CLIENTS.listed });
+
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.getByRole('banner').getByRole('link', { name: 'My account' }).click();
+    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/account');
+
+    const profile = page.getByRole('region', { name: 'Profile' });
+    await profile.getByText(instance.bob.email, { exact: true }).waitFor();
+    expect(await profile.locator('[data-system-role]').textContent()).toBe('member');
+    expect((await profile.locator('[data-role]').allTextContents()).sort()).toEqual(['approver', 'reporter']);
+    const permissions = page.getByRole('region', { name: 'Permissions' });
+    expect(await permissions.getByRole('region', { name: 'reports' }).getByRole('listitem').allTextContents()).toEqual([
+      'reports:approve',
+      'reports:run',
+    ]);
+
+    const grants = page.getByRole('region', { name: 'Connected clients' });
+    const row = grants.locator('[data-grant-id]');
+    await row.first().waitFor();
+    expect(await row.count()).toBe(1);
+    expect(await row.getByText('Revoke test client', { exact: true }).count()).toBe(1);
+    expect(await row.getByText(OAUTH_CLIENTS.revoke, { exact: true }).count()).toBe(1);
+    expect(await row.locator('[data-grant-scope="all"]').textContent()).toBe('All your permissions');
+    expect(await grants.getByText('Listed test client').count()).toBe(0);
+
+    // The first confirmation keeps the access. The grant stays.
+    await row.getByRole('button', { name: 'Revoke the access of Revoke test client' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Revoke the access of Revoke test client?' });
+    await dialog.getByText(`The client Revoke test client (${OAUTH_CLIENTS.revoke}) loses its access`).waitFor();
+    await dialog.getByRole('button', { name: 'Keep the access' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect((await bearerMe()).status).toBe(200);
+
+    await row.getByRole('button', { name: 'Revoke the access of Revoke test client' }).click();
+    await dialog.getByRole('button', { name: 'Revoke the access' }).click();
+    await grants.getByText('No client has access to your account.').waitFor();
+    await grants.getByText('You revoked the access of Revoke test client.').waitFor();
+    expect(await row.count()).toBe(0);
+
+    // The next call of the client gets 401.
+    expect((await bearerMe()).status).toBe(401);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: a hostile client name shows as text in the list and in the confirmation, and the page loads no logo', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.alice);
+    const requested: string[] = [];
+    page.on('request', (request) => requested.push(request.url()));
+    await requestAccessToken(instance.url, { email: instance.alice.email, password: PASSWORD, clientId: OAUTH_CLIENTS.named });
+    await page.goto('/account');
+    const hostile = '<img src=x onerror="alert(1)">Hostile client';
+    const grants = page.getByRole('region', { name: 'Connected clients' });
+    await grants.getByText(hostile, { exact: true }).first().waitFor();
+    expect(await page.locator('main img, main a').count()).toBe(0);
+
+    const row = grants.locator('[data-grant-id]').filter({ hasText: OAUTH_CLIENTS.named });
+    await row.getByRole('button', { name: `Revoke the access of ${hostile}` }).click();
+    const dialog = page.getByRole('dialog', { name: `Revoke the access of ${hostile}?` });
+    await dialog.waitFor();
+    expect(await dialog.locator('img, a').count()).toBe(0);
+    await dialog.getByRole('button', { name: 'Keep the access' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect(requested.filter((url) => url.includes('evil.example'))).toEqual([]);
+    expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

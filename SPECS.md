@@ -514,6 +514,7 @@ export interface StoreContribution {
   module: string;                  // e.g. 'runtime'
   migrations: Migration[];
   retention?: { table: string; column: 'purge_after';
+                idColumn?: string;   // the single column that holds the ID of a row; default 'id'
                 /** Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept. */
                 beforeDelete?: (ids: string[]) => Promise<void> }[];
   secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
@@ -825,7 +826,7 @@ It does not decide what a caller may do: access management expands roles into pe
 
 ### 2. Public interface
 
-Package `@zelkovajs/identity`. Sign-in protocols are delegated to Better Auth (1.7 or later, with its `mcp`, `jwt`, `passkey`, and `twoFactor` plugins and the `@better-auth/cimd` package) behind an internal `AuthEngine` port. Nothing outside the module imports Better Auth.
+Package `@zelkovajs/identity`. Sign-in protocols are delegated to Better Auth (1.7 or later, with its `jwt`, `passkey`, and `twoFactor` plugins) behind an internal `AuthEngine` port. The OAuth server comes from three more packages of the same version: `@better-auth/mcp` (`mcp()`), `@better-auth/oauth-provider`, which `mcp()` is built on, and `@better-auth/cimd` (`cimd()`). Nothing outside the module imports Better Auth. Decision record 0003 states the result of the trial with these packages.
 
 ```ts
 // @zelkovajs/identity/index.ts
@@ -903,8 +904,11 @@ export interface ClientGrant {
   createdAt: Timestamp; lastUsedAt: Timestamp | null; revokedAt: Timestamp | null;
 }
 
+/** Each method needs a caller with a session. */
 export interface Grants {
+  /** The newest first, revoked grants included. Another account's grants need `zelkova:accounts`. */
   list(actor: Caller, accountId: AccountId): Promise<ClientGrant[]>;
+  /** Another account's grant needs `zelkova:accounts`; without it the grant is `not_found`. */
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
@@ -938,7 +942,7 @@ export interface IdentityAdmin {
 
 export interface IdentityModule {
   authenticate: Authenticator; roles: RoleReader; accounts: AccountReader; links: Links; grants: Grants; admin: IdentityAdmin;
-  /** Better Auth's HTTP handler, mounted by the web server at /auth/* and /oauth2/* and the .well-known paths. */
+  /** Better Auth's HTTP handler, mounted by the web server at /auth/* and the .well-known paths. */
   httpHandler(request: Request): Promise<Response>;
   /** Emits after commit. The router subscribes to cancel or fail the account's runs. */
   on(event: 'account.suspended', listener: (accountId: AccountId) => void): void;
@@ -951,8 +955,9 @@ export interface IdentityModule {
 | Path | Served by | Method behind it |
 | --- | --- | --- |
 | `/auth/*` | Better Auth | Sign-in, sign-out, passkeys, two-factor, accepting an invitation |
-| `/oauth2/authorize`, `/oauth2/token`, `/oauth2/revoke`, `/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts |
-| `/.well-known/oauth-authorization-server` | Better Auth | Authorization server metadata |
+| `/auth/oauth2/authorize`, `/auth/oauth2/consent`, `/auth/oauth2/token`, `/auth/oauth2/revoke`, `/auth/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts. The issuer is `<publicUrl>/auth` |
+| `/auth/oauth2/public-client`, `/auth/error` | Better Auth `mcp()` | The public fields of a client, for the consent page. The error page of a refused authorization request with a bad client or redirect URI |
+| `/.well-known/oauth-authorization-server/auth` | Better Auth | Authorization server metadata, at the RFC 8414 path for the issuer `<publicUrl>/auth` |
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
@@ -1049,7 +1054,9 @@ create table client_grants (
   created_at       timestamptz not null default now(),
   last_used_at     timestamptz,
   revoked_at       timestamptz,
-  revoked_by       text references accounts(id)
+  revoked_by       text references accounts(id),
+  purge_after      timestamptz generated always as   -- revoked_at plus one year, for the retention job
+                     (((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC') stored
 );
 create unique index client_grants_active on client_grants (account_id, oauth_client_id) where revoked_at is null;
 
@@ -1074,7 +1081,7 @@ create table service_credentials (
 | `verification` | `auth_verifications` | Short-lived tokens Better Auth uses internally |
 | `passkey`, `twoFactor` | `auth_passkeys`, `auth_two_factors` | Second factors |
 | `jwks` | `auth_jwks` | Token signing keys |
-| `oauthClient`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, and the rest of the `mcp()` schema | `auth_oauth_*` | OAuth clients and tokens |
+| `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion` (the `mcp()` schema of `@better-auth/oauth-provider` 1.7.29) | `auth_oauth_*` | OAuth clients, protected resources, tokens, consents, and used client assertions |
 | `rateLimit` | `auth_rate_limits` | Sign-in rate limits |
 
 Better Auth protects its own sensitive columns: passwords are hashed, and two-factor secrets and signing keys are encrypted with the auth secret (see Behavior). The module's own tables hold no sensitive payloads, so none has an `_enc` column; credentials Zelkova issues are stored only as SHA-256 hashes, which is safe because each is 32 random bytes.
@@ -1089,7 +1096,7 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
-**Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires.
+**Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires. `cimd()` uses the profile `mcp-2026-07-28` and the fetch transport `fetchClientMetadataResource` of `@better-auth/cimd/node`, which accepts only a public HTTPS client ID. The client management endpoints of `@better-auth/oauth-provider`, such as `/auth/oauth2/create-client`, are disabled, because a signed-in person could otherwise create a client. The testing module replaces the fetch transport; section Testing module states how.
 
 **Invitations.** Zelkova sends no email in v0: an invitation is a URL that the administrator passes on.
 
@@ -1133,8 +1140,13 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 
 - Clients use the authorization code flow with PKCE (S256 only). The only scopes are `zelkova` and `offline_access`; Zelkova's own permissions are never written as OAuth scopes.
 - The consent page shows the client's name and metadata URL and lists the account's permissions, grouped by namespace, all ticked. If the person keeps every one, the grant's `scope` is null and follows future role changes. If they untick any, `scope` is the ticked list and never grows. Approving again for the same client replaces the scope of the active grant.
+- The page sends the ticked permissions as `zelkova_permissions`, a list, in the body of `POST /auth/oauth2/consent`. A hook of the module on that endpoint checks before the consent that each value is a permission of the account. A missing or wrong list fails with `invalid_input`. After a consent with `accept: true`, the hook writes the grant in the same request. A token for a client with no active grant fails, so a failed write gives no access.
+- The permissions of the account, for the page and for the check, are its permissions in a session without the `zelkova:` namespace. A grant never carries a `zelkova:` permission, so such a value fails with `invalid_input`. A denial (`accept: false`) needs no list and writes no grant.
+- The scope is the ticked list intersected with the permissions of the account at the write. If the list holds each of them, `scope` is null.
+- Better Auth keeps an `auth_oauth_consents` row for each account and client, and it skips the consent page while that row exists. So a revoke deletes the row, and a failed grant write deletes it too. A client then gets the consent page again at its next authorization. A second consent for a client with an active grant needs `prompt=consent`.
 - Access tokens are JWTs that last 1 hour, bound by resource indicator to `<publicUrl>/mcp` or `<publicUrl>/v1`. Refresh tokens last 30 days and rotate on use.
-- Revoking a grant sets `revoked_at` and deletes the client's refresh tokens for that account.
+- Revoking a grant sets `revoked_at` and `revoked_by`. It deletes the client's refresh tokens, access token rows and consent for that account, and it writes an `admin` log entry (`grant.revoke`) in the same transaction. A refresh with a deleted token fails with `invalid_grant`. Revoking a revoked grant changes nothing.
+- A person lists and revokes their own grants at `/v1/me/grants`, with a session only. An OAuth client there gets `permission_denied` with `details.reason = 'session_required'`. An administrator with `zelkova:accounts` can list and revoke the grants of any account through `Grants`. Any other caller gets `permission_denied` for the list of a different account, and `not_found` for its grant.
 
 **Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant; its secret is returned once and stored only by Better Auth, hashed. Service accounts always have the system role `member`.
 
@@ -1837,8 +1849,9 @@ export interface ModelToolSet {
   check(name: string, input: unknown): Promise<
     | { ok: true; approval: { question: string; rule: AnswerRule } | null }
     | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found'; message: string } }>;
-  /** Runs a call that passed check and, where one was needed, was approved. */
-  run(name: string, input: unknown): Promise<
+  /** Runs a call that passed check and, where one was needed, was approved.
+   *  `approver` is the account that answered the approval wait. The `tool.call` entry records it in `meta.approver`. */
+  run(name: string, input: unknown, options?: { approver?: AccountId }): Promise<
     | { ok: true; value: unknown }
     | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found' | 'approval_refused'; message: string } }>;
 }
@@ -1949,9 +1962,9 @@ export function StorageAdapter(options: { kind: string }): ClassDecorator;
 
 ```ts
 export interface RunHooks {
-  current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
+  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, for the usage records of the LLM provider
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
-  approval(question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string }>;
+  approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
@@ -1994,7 +2007,7 @@ Direct calls from workflow code need no approval, whatever the effect.
 **A model calls a tool.** The LLM provider gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step, so each tool call the model makes is handled in three parts, and the provider saves the first and the last as sub-steps of their own:
 
 1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results instead of throwing, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters; its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
-2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run.
+2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run. `RunHooks.approval` also returns the account that answered, and the provider gives it to `run` as `approver`.
 3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned, so the sub-step retries as the runtime spec describes.
 
 **Effects are enforced.** A read tool's call scope refuses write operations: if a read tool, or a context operation called from one, reaches an operation with `effect: 'write'`, the call throws `internal`. `fromOperation` makes a write operation an action tool and a read operation a read tool. A class tool must declare `effect: 'action'` if it calls any write operation.
@@ -2139,7 +2152,10 @@ import type { AdapterLifecycle, AdapterCallContext } from '@zelkovajs/data';
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; content: string; isError: boolean };
+  | { type: 'tool_result'; callId: string; content: string; isError: boolean }
+  // Only the model adapter of `vendor` reads `data`, a JSON value. The provider and the
+  // runtime keep the part in its place, and do not read it.
+  | { type: 'vendor'; vendor: string; data: unknown };
 
 export interface Message { role: 'user' | 'assistant' | 'tool'; content: ContentPart[] }
 
@@ -2153,7 +2169,7 @@ export interface ModelRequest {
 }
 
 export interface ModelResponse {
-  content: ContentPart[];             // text and tool_call parts
+  content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
 }
@@ -2177,8 +2193,8 @@ export interface LlmProvider {
   client(): LlmClient;                // becomes the injected LlmClient
   /** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
   forChat(caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
-  /** Names and settings, for /v1/admin/models and the console. */
-  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities']; price: ModelConfig['price'] | null }>>;
+  /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
+  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
     setBudget(actor: Caller, budget: { scope: 'account' | 'workflow' | 'run'; target: string; limitUsd: number | null }): Promise<void>;
@@ -2217,8 +2233,12 @@ create table model_spend (                         -- running totals checked bef
   input_tokens   bigint not null default 0,
   output_tokens  bigint not null default 0,
   updated_at     timestamptz not null default now(),
+  purge_after    timestamptz not null,           -- updated_at + 13 months; each update moves it
+  key            text generated always as (scope || ':' || period || ':' || target) stored, -- the ID for the retention job
   primary key (scope, target, period)
 );
+create unique index model_spend_by_key on model_spend (key);
+create index model_spend_by_purge on model_spend (purge_after);
 
 create table model_calls (
   id                   text primary key,         -- mcall_...
@@ -2233,21 +2253,23 @@ create table model_calls (
   cached_input_tokens  integer not null default 0,
   cost_usd             numeric(14,6) not null,
   duration_ms          integer not null,
-  error_code           text,
-  created_at           timestamptz not null default now()
+  error_code           text,                     -- set for a failed adapter call, which has no tokens and no cost
+  created_at           timestamptz not null default now(),
+  purge_after          timestamptz not null      -- created_at + 13 months
 );
 create index model_calls_by_run on model_calls (run_id) where run_id is not null;
+create index model_calls_by_purge on model_calls (purge_after);
 ```
 
 Prompts and responses are never stored here. A workflow's model turns are saved as encrypted step results by the runtime, and chat turns are not stored by this module at all.
 
 **Model secrets.** A model's API key is the stored secret `model.<credentials>`, of kind `model`. The provider declares every one in `secretReferences` and swaps instances on replacement the way access management does for connection credentials: a fresh instance is opened with the new key, and the old one closes when its calls finish or after 30 seconds.
 
-**Retention.** `model_calls` `rows, and model_spend rows not updated for 13 months, are deleted, so a full year can be compared. The provider never reads the runs table to decide this`.
+**Retention.** The retention job deletes `model_calls` rows 13 months after their creation, and `model_spend` rows 13 months after their last update, so a full year can be compared. Each row holds this time in `purge_after`. The job deletes a `model_spend` row by its `key`. The provider never reads the runs table to decide this.
 
 ### 4. Behavior
 
-**Startup.** Models come from the application module's `models` field. Each name is valid and unique, each class carries `@ModelAdapterKind`, and `llm.defaultModel` is registered; otherwise the instance exits. A `model_settings` row is created, with `allowed = false`, for any registered model that has none, so a new model is unusable until an administrator allows it. Each model's permission, `model:<name>`, goes to access management's startup check. Each adapter is opened with its key; a missing key or a failed open marks the model unavailable without stopping the instance.
+**Startup.** Models come from the application module's `models` field. Each name is valid and unique, each class carries `@ModelAdapterKind`, and `llm.defaultModel` is registered; otherwise the instance exits. A `model_settings` row is created, with `allowed = false`, for any registered model that has none, so a new model is unusable until an administrator allows it. Under `zelkova dev` and in the testing module the new row has `allowed = true` instead, so a developer needs no administrator step. `zelkova dev` tells the application process through `ZELKOVA_DEV=1`, which has no effect when `NODE_ENV` is `production`. An existing row keeps its value in every environment. Until the Models page of the console exists in milestone 5, an administrator allows a model with `PUT /v1/admin/models/{name}`. Each model's permission, `model:<name>`, goes to access management's startup check. Each adapter is opened with its key; a missing key or a failed open marks the model unavailable without stopping the instance.
 
 **Checks before every model turn.** These run before every adapter call, not once per `generate`, because a tool call during the loop can change the answer:
 
@@ -2267,8 +2289,8 @@ The budget check reads totals before the call and the call adds to them after, s
 2. In the sub-step `<name>/turn-<k>`, call the adapter with the instructions, the input, and the messages so far. The sub-step saves the response.
 3. If the response has no tool calls, the loop ends with `stopReason` from the response.
 4. Otherwise, for each tool call `i` in the order the model gave them: call `ModelToolSet.check` in the sub-step `<name>/tool-<k>-<i>/check`; if it asks for an approval, open the wait `<name>/tool-<k>-<i>/approval` through `RunHooks.approval`, outside any step; then, unless the check failed or the approval was refused, call `ModelToolSet.run` in the sub-step `<name>/tool-<k>-<i>`. Calls run one at a time, so approvals are asked for one at a time.
-5. Append the tool results to the messages: a successful result as JSON, an error as `{ "error": { "code", "message" } }` with `isError: true`.
-6. After `maxTurns` turns, the loop ends with `stopReason: 'max_turns'` and the last turn's text.
+5. Append the tool results to the messages, in one `tool` message: a successful result as JSON, an error as `{ "error": { "code", "message" } }` with `isError: true`. A refusal without a note has a message that names the tool.
+6. After `maxTurns` turns, the loop ends with `stopReason: 'max_turns'` and the last turn's text. The tool calls of the last turn do not run and open no approval, because no turn reads their results.
 
 Because every turn and tool call is saved as a step of its own, a model call that resumes after an approval or a restart replays the same conversation and continues from the first unsaved turn. The model is never asked the same question twice.
 
@@ -2276,11 +2298,11 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Retries and timeouts.** Each adapter call has a timeout of `llm.callTimeout`. A `rate_limited`, `source_unavailable`, or `timeout` error is retried in place, up to `llm.retry.attempts` times, waiting `details.retryAfter` when given (at most 60 seconds) and otherwise backing off from 1 second. Errors that remain go to the step, which retries by the runtime's rules, replaying saved turns. A context-length error from the adapter is `invalid_input` with `details.reason = 'context_too_long'` and is not retried.
 
-**Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
+**Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
 
 **Chat.** `forChat` runs the same checks except those about runs: no step, no restricted models, and only the account budget. It offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. A chat call that is interrupted is simply lost; the chat session manager asks again.
 
-**Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
+**Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry in the transaction of the change. `setAllowed` with a name that is not registered is `not_found`. `PUT /v1/admin/models/{name}` takes the body `{ "allowed": boolean }` and answers 204. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
 
 ### 5. Errors and edge cases
 
@@ -2379,7 +2401,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
-| `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke` |
+| `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke`. The list is `{ items: ClientGrant[] }`; the revoke answers 204. A grant of a different account is `not_found` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
 | `POST /v1/admin/service-accounts` | Session | `admin.createServiceAccount` |
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
@@ -2394,7 +2416,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `since`, `until` |
 | `/v1/admin/schedules` | Session | Specified with scheduled tasks |
 | `GET /v1/openapi.json` | Any caller | The OpenAPI description, listing only the workflows the caller may start |
-| `/auth/*`, `/oauth2/*`, `/jwks`, `/.well-known/*` | Public | `identity.httpHandler` |
+| `/auth/*`, `/.well-known/*` | Public | `identity.httpHandler` |
 | `GET /healthz`, `GET /readyz` | Public | Liveness and readiness |
 | `POST /mcp` | MCP clients | The MCP server |
 | Everything else | Public | The console's static files, with `index.html` for unknown paths. The files come from `console.root`, else from the built-in console; section Console, part 2, states the reserved paths |
@@ -2443,30 +2465,35 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **The MCP server.** Zelkova speaks only MCP 2026-07-28, whose core is stateless: there is no initialize handshake and no `Mcp-Session-Id`, and each request carries its protocol version and client capabilities. So any instance can serve any MCP request.
 
-- **Transport.** `POST /mcp` with one JSON-RPC request per HTTP request; responses are `application/json`. `GET /mcp` answers `405`. A request whose `MCP-Protocol-Version` header is not `2026-07-28` gets a JSON-RPC error naming the supported version, with HTTP `400`.
-- **Authentication.** Every request needs `Authorization: Bearer` with a token for resource `mcp`, checked by `identity.authenticate.bearer(token, 'mcp')`. Without one, the answer is `401` with `WWW-Authenticate: Bearer resource_metadata="<publicUrl>/.well-known/oauth-protected-resource/mcp"`, which starts the client's OAuth flow.
+- **Transport.** `POST /mcp` with one JSON-RPC request per HTTP request; responses are `application/json`. Each other method on `/mcp`, such as `GET`, answers `405` with `Allow: POST` after the token check. A request whose `MCP-Protocol-Version` header is not `2026-07-28` gets a JSON-RPC error naming the supported version, with HTTP `400`.
+- **Authentication.** Every request needs `Authorization: Bearer` with a token for resource `mcp`, checked by `identity.authenticate.bearer(token, 'mcp')`. Without one, the answer is `401` with `WWW-Authenticate: Bearer resource_metadata="<publicUrl>/.well-known/oauth-protected-resource/mcp"`, which starts the client's OAuth flow. A token for `/v1`, an expired token and a token of a revoked grant get the same `401`. The body is the contracts' error body with `unauthenticated`. A token of a suspended account gets `403` with `permission_denied`.
 - **Methods.** `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`, and `ping`. Any other method is JSON-RPC "method not found". Zelkova offers no resources, prompts, or other MCP features in v0.
+- **Implementation.** `createMcpHandler` of `@modelcontextprotocol/server` 2.4 serves the endpoint with `legacy: 'reject'`. The SDK has no Tasks runtime for a server, so the module registers its own handlers for the three `tasks/*` methods. A handler reads the client capabilities from `ctx.mcpReq.envelope`, because the SDK removes the reserved `_meta` keys from the params. `server/discover` advertises the extension under `capabilities.extensions`. The server info is `{ name: 'zelkova', version }`, with the version of the application. The module is `packages/core/src/mcp`, and the web server mounts it in its own scope, which gives the raw body to the SDK.
 
-**`tools/list`.** One tool per workflow the caller may start (`router.startable`), named after the workflow, with its description, input schema, and output schema if declared, and marked as running as a task. The list depends on the caller's permissions, so it is cacheable per token only, for 60 seconds.
+**`tools/list`.** One tool per workflow the caller may start (`router.startable`), named after the workflow, with its description and input schema. An MCP tool takes a JSON object as its arguments. So a workflow whose input schema has `type: "object"` uses that schema as it is. Each other workflow gets the schema `{ type: "object", properties: { input: <schema> }, required: ["input"] }`, and `tools/call` gives the value of `input` to the run. A tool has no output schema in v0, because `router.startable` gives none. A tool also carries no task marker: the 2026-07-28 codec of the SDK removes `execution.taskSupport`, and the server decides per call. The list depends on the caller's permissions, so the result carries `cacheScope: "private"` and `ttlMs` from `mcp.toolsListTtl` (60 seconds).
 
 **`tools/call`.**
 
-1. The client must advertise the Tasks extension (`io.modelcontextprotocol/tasks`) in the request's capabilities; otherwise a tool error with code `unsupported_client` that names the requirement.
+1. The client must advertise the Tasks extension (`io.modelcontextprotocol/tasks`) in the request's capabilities; otherwise the JSON-RPC error `-32021` "Missing required client capability", with `data.requiredCapabilities` that names the extension, as the Tasks extension requires. The error body of the contracts goes in `data.error`, with the code `unsupported_client`.
 2. Build the `InternalRequest` with `trigger: 'mcp'` and submit it. MCP has no idempotency key in v0, so a client that retries a call after a network failure may start a second run.
 3. Call `runs.settle` for up to `mcp.quickRunWait` (10 seconds).
-4. A run that `succeeded` returns its result directly, as text and as structured content. A run that `failed` returns a tool error with the contracts' error body. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
+4. A run that `succeeded` returns its result directly: the result as JSON text, and as `structuredContent` when the result is a JSON object. A run that `failed` returns a tool error with the contracts' error body: the code and the message of the run error, `runId`, and `details.step` when a step failed. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
 
-Errors before the run starts, such as `invalid_input` or `permission_denied`, return as tool errors with the same body.
+The task of step 4 is a `CreateTaskResult` with `resultType: "task"` and the base fields of a task: `taskId`, `status` (the state mapping from the whitepaper), `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
+
+Errors before the run starts, such as `invalid_input`, `permission_denied` or `not_found` for an unknown tool, return as tool errors with the same body, as text and as `structuredContent`. An `internal` error gets the generic message, and the real one goes to the log with the request ID.
 
 **Tasks.**
 
 | Method | Behavior |
 | --- | --- |
-| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A finished task carries the result or the error body. A waiting task carries the question and its answer schema as a form, unless the wait is `humanOnly`: then it carries only a message saying the approval must be given by a person, with a link to the run in the console |
-| `tasks/update` | `runs.answer` for the run's open wait, with the form's values. A `humanOnly` wait refuses it with `permission_denied`, as access management decides |
+| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
+| `tasks/update` | `runs.answer` for the run's open wait, with the values of an `accept` response under the wait ID. A `decline` or a `cancel`, and a response for a wait that is not open, change nothing. On a wait without `mayAnswer`, a response without values only states that the person saw the link, so it changes nothing; a response with values is refused with `permission_denied` |
 | `tasks/cancel` | `runs.cancel`, acknowledged at once; the client confirms by polling |
 
-A task ID that the caller may not see is `not_found`, exactly like an ID that does not exist.
+A task ID that the caller may not see is `not_found`, exactly like an ID that does not exist. An error of a `tasks/*` method is the JSON-RPC error `-32602`, or `-32603` for `internal`, with the error body in `data`.
+
+An elicitation form describes a JSON object. So an answer schema with `type: "object"` is the form as it is. Each other answer schema gets the form `{ type: "object", properties: { answer: <schema> }, required: ["answer"] }`, and `tasks/update` gives the value of `answer` to the wait.
 
 ### 5. Errors and edge cases
 
@@ -2485,8 +2512,9 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | An unlinked platform user on any other endpoint | `401 unauthenticated`, `details.reason = 'not_linked'` |
 | A JSON-RPC batch, or a malformed JSON-RPC body | JSON-RPC "invalid request" |
 | An MCP protocol version other than 2026-07-28 | JSON-RPC error naming the supported version, HTTP `400` |
-| A `tools/call` without the Tasks extension | Tool error, `unsupported_client` |
-| `tasks/update` on a `humanOnly` wait | `permission_denied` |
+| A `tools/call` without the Tasks extension | JSON-RPC error `-32021` with `data.requiredCapabilities` and `data.error.code = 'unsupported_client'` |
+| `tasks/update` with values on a `humanOnly` wait | `permission_denied` |
+| `tasks/update` without values on a `humanOnly` wait, as Claude Code sends after a URL elicitation | Acknowledged; the wait stays open until a person answers in the console |
 | A request during shutdown | New connections are refused; the load balancer has already stopped sending them because `/readyz` failed |
 | An `internal` error | Generic message to the caller; the full error in the log with the request ID |
 
@@ -2501,8 +2529,8 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | `server.maxBodyBytes` | integer | 2 MiB |
 | `server.requestTimeout` | duration | `60s` |
 | `server.shutdownGrace` | duration | `30s` |
-| `mcp.quickRunWait` | duration | `10s` |
-| `mcp.toolsListTtl` | duration | `60s` |
+| `mcp.quickRunWait` | duration; `0s` always returns a task | `10s` |
+| `mcp.toolsListTtl` | duration; `0s` lets a client keep no list | `60s` |
 
 TLS ends at the load balancer or reverse proxy in front of Zelkova. `server.publicUrl` must be `https` except for `localhost`.
 
@@ -2523,8 +2551,8 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 9 | An MCP request without a token | It is sent | `401` with `resource_metadata` pointing at `/.well-known/oauth-protected-resource/mcp` |
 | 10 | An MCP client with the Tasks extension | It calls a workflow that finishes in 2 seconds | The tool call returns the result directly, with no task |
 | 11 | The same client | It calls a workflow that pauses for input | It gets a task; `tasks/get` shows `input_required` with the form; `tasks/update` answers it and the run continues |
-| 12 | A model call paused on a `humanOnly` approval | The MCP client calls `tasks/get`, then `tasks/update` | `tasks/get` shows the message and console link without a form; `tasks/update` is refused |
-| 13 | An MCP client without the Tasks extension | It calls a workflow tool | Tool error `unsupported_client`, and no run exists |
+| 12 | A model call paused on a `humanOnly` approval | The MCP client calls `tasks/get`, then `tasks/update` | `tasks/get` shows the message and console link without a form; `tasks/update` with values is refused, and one without values changes nothing |
+| 13 | An MCP client without the Tasks extension | It calls a workflow tool | JSON-RPC error `-32021` that names `io.modelcontextprotocol/tasks`, and no run exists |
 | 14 | An MCP request with `MCP-Protocol-Version: 2025-11-25` | It is sent | JSON-RPC error naming 2026-07-28, HTTP `400` |
 | 15 | Two instances behind a load balancer | One MCP client's `tools/call` and its later `tasks/get` reach different instances | Both succeed, because nothing is kept per instance |
 | 16 | A caller allowed two of five workflows | They call `tools/list`, `GET /v1/workflows`, and `GET /v1/openapi.json` | Each lists the same two workflows |
@@ -2899,7 +2927,7 @@ Test 1 needs several instances at once, so it is not automated in v0; see the Te
 
 ### 1. Responsibility
 
-The console is the web client every account can sign in to: members start and follow their workflows and answer questions, administrators manage the deployment, and owners appoint administrators. It is a single-page application served as static files by the web server. It reaches Zelkova only through the public `/v1` API and identity's `/auth` and `/oauth2` endpoints, with the same session cookie any web app would use, so it can do nothing a script with the same session could not.
+The console is the web client every account can sign in to: members start and follow their workflows and answer questions, administrators manage the deployment, and owners appoint administrators. It is a single-page application served as static files by the web server. It reaches Zelkova only through the public `/v1` API and identity's `/auth` endpoints, with the same session cookie any web app would use, so it can do nothing a script with the same session could not.
 
 It holds no data and makes no decisions. Hiding a page from someone is a convenience; the API enforces every rule.
 
@@ -2912,7 +2940,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Sign in, two-factor, enrollment | `/sign-in`, `/enroll` | Everyone | `/auth/*` |
 | Accept invitation | `/invite/<token>` | Invited people | `/auth/*` |
 | Link a chat account | `/link/<token>` | Signed-in people | Identity's link confirm endpoint; shows the six-digit code |
-| Approve an MCP client | `/consent` | Signed-in people | `/oauth2/*`; the permission checklist from `GET /v1/me` |
+| Approve an MCP client | `/consent` | Signed-in people | `/auth/oauth2/*`; the permission checklist from `GET /v1/me` |
 | Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
@@ -2965,19 +2993,20 @@ The server reserves these paths and each path under them. A console puts no file
 | `/v1` | Milestone 1 |
 | `/auth` | Milestone 1 |
 | `/healthz`, `/readyz` | Milestone 1 |
-| `/oauth2`, `/jwks`, `/.well-known` | Milestone 3 |
+| `/.well-known` | Milestone 3 |
+| `/oauth2`, `/jwks` | Reserved. No milestone serves them: the OAuth endpoints are under `/auth` |
 | `/mcp` | Milestone 3 |
 
 The server serves a custom console on the origin of `server.publicUrl`. So the console uses the session cookie, as the built-in console does, and needs no token and no CORS. A console on a different origin needs the bearer tokens of milestone 3 or CORS for `server.allowedOrigins`.
 
-**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth`, `/oauth2` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
+**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
 
 | Page | Who sends the person there | Values | Calls of the page | After a success |
 | --- | --- | --- | --- | --- |
-| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in | `POST /auth/sign-in/email` with `{ "email", "password" }`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | Opens `return` if it is a safe console path, else `/` |
+| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/auth/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in. From the OAuth authorization (milestone 3): the signed query that `/consent` also receives, with `sig` | `POST /auth/sign-in/email` with `{ "email", "password" }`. If the query holds `sig`, the body also holds `oauth_query`: the query of the page without the leading `?`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | With `oauth_query`, opens the `url` of the response body `{ "redirect": true, "url" }`: `/consent` or the client. Else opens `return` if it is a safe console path, else `/` |
 | `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length | Opens `/` |
 | `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
-| `/consent` (milestone 3) | Better Auth's `mcp()` at `/oauth2/authorize`, for a signed-in person | Query values that identify the client and the request. Milestone 3 fixes their names | The permission checklist from `GET /v1/me`. The decision goes to `/oauth2/*` | Follows the redirect that `/oauth2` returns |
+| `/consent` (milestone 3) | Better Auth's `mcp()` at `/auth/oauth2/authorize`, for a signed-in person | The signed authorization query. The page reads `client_id` (the URL of the client's metadata document), `scope`, `resource` (one or more) and `redirect_uri`. It also gets `response_type`, `state`, `code_challenge`, `code_challenge_method`, `exp`, `ba_iat`, `ba_param` (one or more) and `sig`, and does not read them. The page must not change the query | The client's name from `GET /auth/oauth2/public-client?client_id=<client_id>`. The permission checklist from `GET /v1/me`. The decision: `POST /auth/oauth2/consent` with `{ "accept", "oauth_query", "zelkova_permissions" }`. `oauth_query` is the query of the page without the leading `?`. `zelkova_permissions` is the list of ticked permissions; identity, part 4, states its rule | Opens the `url` of the response body `{ "redirect": true, "url" }`. A changed or expired query fails with `invalid_signature` |
 
 These rules apply to each page of a console:
 
@@ -3153,7 +3182,7 @@ export interface ZelkovaApplication {
 | Command | Does |
 | --- | --- |
 | `zelkova start` | Runs the built application; the same as running `main` |
-| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It refuses to run when `NODE_ENV` is `production` |
+| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production` |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
@@ -3376,11 +3405,15 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Callers.** A `TestCaller` becomes a real account with a role that grants exactly its permissions, and a `Caller` of the given `via`. Without `roles`, the startup checks on the roles file are skipped; every other check is real, so a test with `via: 'grant'` can show that an OAuth client cannot answer an approval.
 
+**Approvals.** `approve` and `decline` answer the open wait through `runs.answer` with `{ approve: true }` or `{ approve: false, note }`, so the approval rule and `humanOnly` apply. The default caller is the starter. A run whose open wait does not take `{ approve: boolean }`, or that has no open wait, gives `conflict`. `toolCalls` lists each tool call of a model with `byModel: true`. A call that waits for its approval enters the list only after the answer: a decline records it with the outcome `approval_refused`.
+
 **Fakes.** A fake context goes through the real operation proxy: input validation, the access check, effects, failure policy, and restricted-model marking all apply. An operation the fake does not define throws `internal` saying so. `failTimes` throws a `ZelkovaError`, so retry rules apply as in production.
 
-**Models.** `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
+**Models.** The testing module and `startTestInstance` allow each registered model, as `zelkova dev` does. The model permission still applies, so a `TestCaller` that reaches a model call needs `model:<name>`. `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
 
 **A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
+
+**OAuth clients.** A test never fetches a Client ID Metadata Document from the network. `startTestInstance` gives `cimd()` an in-process fetch transport. The transport answers a client ID on a host under `.test` (RFC 6761), such as `https://clients.zelkova.test/<name>.json`, from documents that the test registers. It refuses each other host. A client ID on `http://localhost` fails in each mode, because `cimd()` accepts only a public HTTPS client ID. With such a client ID, a test does the authorization code flow with PKCE through `/auth/oauth2/authorize`, `/auth/sign-in/email`, `/auth/oauth2/consent` and `/auth/oauth2/token`. The transport always serves the document of `TEST_CLIENT_ID`, `https://clients.zelkova.test/test-client.json`, and the option `clientMetadataDocuments` adds more. `instance.accessToken({ email, password, resource })` does that flow for an active account and returns the tokens for `<publicUrl>/mcp` or `<publicUrl>/v1`. Its consent ticks each permission of the account, so the grant has the scope `all`. `trials/0003-mcp-oauth/client.mjs` does the same flow. `zelkova dev` uses the real transport, so a real client such as Claude Code works there when the computer can reach its metadata document.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
@@ -3587,6 +3620,6 @@ export const crmQueries = {
 
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
-**Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`.
+**Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
 
 **Slack.** Built on the adapter kit and Slack's Bolt library, connecting in Socket Mode, so it needs no public URL. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack, which Slack has verified for members of the workspace, and passes it as `verifiedEmail`. Its registration's `tenant` is the Slack team ID. Discord and other channels are not shipped in v0; they are written against the kit the same way.

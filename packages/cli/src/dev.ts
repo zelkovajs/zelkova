@@ -56,8 +56,10 @@ export async function devSetup(context: CliContext, options: DevOptions = {}): P
     throw new StartupError(1, ['zelkova dev does not run when NODE_ENV is "production". Use zelkova start.']);
   }
   const { key, created } = await devKey(context.cwd);
+  // `ZELKOVA_DEV` tells the application to allow each new model. See `devMode` of the core package.
   const env = {
     ...context.env,
+    ZELKOVA_DEV: '1',
     ZELKOVA_MASTER_KEY_PROVIDER: 'env',
     ZELKOVA_MASTER_KEY: key.toString('base64'),
   };
