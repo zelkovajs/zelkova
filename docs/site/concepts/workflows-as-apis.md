@@ -236,7 +236,42 @@ the type of each route.
 The input type of a workflow comes from its zod schema. If the client and the
 application share code, import the schema type, for example `ExpenseInput`. Otherwise,
 `GET /v1/workflows` returns the input schema of each workflow that the caller may
-start, as a JSON Schema.
+start, as a JSON Schema. The [OpenAPI description](#the-openapi-description) holds
+the same schemas.
+
+## The OpenAPI description
+
+`GET /v1/openapi.json` returns an OpenAPI 3.1 description of the API. A tool can make
+a client, a form or a test from it. The request needs a credential, as each other
+`/v1` request does.
+
+The server writes a different document for each caller. The document lists only the
+routes and the workflows that the caller may use:
+
+- Each workflow that the caller may start gets its own path:
+  `POST /v1/workflows/<name>/runs`. The `input` field of the request body holds the
+  JSON Schema of the workflow input. This schema is the same as the `inputSchema` of
+  `GET /v1/workflows`.
+- The document lists no workflow that the caller may not start.
+- A route that needs a session has the extension `x-zelkova-session-only: true`. A
+  caller without a session, such as a program with an OAuth token, does not see these
+  routes.
+- An administration route also needs its `zelkova:` permission. For example, a member
+  without `zelkova:accounts` does not see `/v1/admin/accounts`.
+
+The document states the parts that each route shares:
+
+| Part | Where the document states it |
+| --- | --- |
+| The session cookie | The security scheme `session`, with the name of the cookie |
+| The OAuth access token for the resource `<publicUrl>/v1` | The security scheme `bearer` |
+| The `Idempotency-Key` header | A header parameter of each start path |
+| The error body | `components/responses/Error`, for each `4XX` and `5XX` status |
+| The response bodies | `components/schemas`, with the names of the types of `@zelkovajs/core/contracts` |
+
+The server keeps each document in a cache. Two callers that may start the same
+workflows and use the same routes get the same document. A new deploy with a changed
+workflow gives a new document.
 
 ## Related pages
 
