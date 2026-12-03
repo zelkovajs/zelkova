@@ -22,12 +22,12 @@ WHITEPAPER.md, sections "Runs over MCP" and "Tech stack", and SPECS.md, sections
 | --- | --- |
 | 1. The package of the OAuth server | **Found.** `@better-auth/mcp` 1.7.29, on `@better-auth/oauth-provider` 1.7.29, with `@better-auth/cimd` 1.7.29 and `jwt()` of `better-auth` 1.7.29. |
 | 2. CIMD, no dynamic client registration | **Pass.** |
-| 3. Claude connects, the person signs in and consents, and Claude gets a token for `<url>/mcp` | **Pending the manual run.** A scripted copy of the Claude Code client passes. |
+| 3. Claude connects, the person signs in and consents, and Claude gets a token for `<url>/mcp` | **Pass** with Claude Code 2.1.334. |
 | 4. A token for `<url>/v1` fails on `/mcp` | **Pass.** |
 | 5. MCP SDK v2 serves 2026-07-28 statelessly, one request in each `POST /mcp` | **Pass.** |
 | 6. The SDK Tasks module serves tasks | **Fails: the SDK has no Tasks module for a server.** The fallback, Zelkova's own handlers, passes. |
-| 7. The capabilities that Claude sends with `tools/call` | **Pending the manual run.** |
-| 8. Claude shows `input_required` with a link and polls `tasks/get` | **Pending the manual run.** |
+| 7. The capabilities that Claude sends with `tools/call` | **Pass.** Claude Code sends `io.modelcontextprotocol/tasks` and the protocol 2026-07-28 in each request. |
+| 8. Claude shows `input_required` with a link and polls `tasks/get` | **Pass, with a finding.** The client of Claude Code shows the link and the form to the person, and polls until the task completes. The model does not see them. |
 | 9. A token for an automated test | **Pass,** with a different mechanism: a client ID on a `.test` host and an in-process fetch transport. A client ID on `http://localhost` fails. |
 
 ## Versions
@@ -43,7 +43,7 @@ WHITEPAPER.md, sections "Runs over MCP" and "Tech stack", and SPECS.md, sections
 | `@modelcontextprotocol/ext-tasks` | 0.2.3 (scripted client only) | Apache-2.0 |
 | `zod` | 4.6.7 | MIT |
 | Node.js | v24.22.2 | MIT |
-| Claude Code | pending the manual run (2.1.334 is on the trial computer) | — |
+| Claude Code | 2.1.334 | — |
 
 The trial installs 40 packages. All are under MIT (33), Apache-2.0 (5) or ISC (2).
 
@@ -373,20 +373,30 @@ This pull request writes the rule into SPECS.md, section "Testing module".
 | Claude does not send the Tasks extension | A user decision before #342. Zelkova then refuses each workflow call from Claude with `-32021`. |
 | The URL elicitation for a `humanOnly` wait | If Claude does not show it, the `statusMessage` with the link stays the only place for the link. |
 
-## Checks 3, 7 and 8: pending the manual run
+## Checks 3, 7 and 8: the manual run
 
-These checks need a person and a real Claude client. `trials/0003-mcp-oauth/MANUAL.md`
-states the run. Use Claude Code: the claude.ai website, Claude Desktop and the mobile
-apps connect from the Anthropic cloud, and they cannot reach a tailnet URL.
+The user ran `trials/0003-mcp-oauth/MANUAL.md` on 2026-12-03 with Claude Code 2.1.334, on a computer in the tailnet. The trial server ran at `https://<host>.ts.net:8443` through `tailscale serve`. The claude.ai website, Claude Desktop and the mobile apps connect from the Anthropic cloud, so they cannot reach a tailnet URL. The run did not check them.
 
-| Check | What to record | Result |
-| --- | --- | --- |
-| 3 | The Claude product and version. Whether the sign-in, the consent and the token for `<url>/mcp` work. | Pending |
-| 7 | The capabilities of `tools/call`, and whether they hold `io.modelcontextprotocol/tasks`. The protocol version of each request. | Pending |
-| 8 | Whether Claude shows the `input_required` message and its link, and polls `tasks/get` until the task completes. | Pending |
+| Check | Result |
+| --- | --- |
+| 3 | **Pass.** The first `POST /mcp` got `401`, and Claude Code read the two metadata documents. The server fetched the client ID `https://claude.ai/oauth/claude-code-client-metadata` and made the client. The sign-in, the consent and the token request passed. The `aud` of the token is `<url>/mcp`. |
+| 7 | **Pass.** Each request uses the protocol 2026-07-28 in the header and in `_meta`. The capabilities of `server/discover`, `tools/list` and `tools/call` hold `extensions: { "io.modelcontextprotocol/tasks": {} }`, and `elicitation` with `form` and `url`. |
+| 8 | **Pass, with a finding.** The rows below state each tool. |
 
-If Claude does not send the Tasks extension, the person who runs the check tells the
-user before #342 starts. WHITEPAPER.md requires the extension from each client.
+| Tool | What happened |
+| --- | --- |
+| `quick_report` | The result came in the reply of `tools/call`, with no task. |
+| `slow_report` | `tools/call` returned a task after 10 seconds. Claude Code sent `tasks/get` each 2 seconds, and showed the result after `completed`. |
+| `invoice_reminder` | The task went to `input_required` with a URL elicitation. The client of Claude Code tried to open the link in a browser. On a remote computer it printed the link: "Couldn't open your browser. Open <link> yourself." The person approved in the trial console, and the task completed. Then the client sent `tasks/update` with the key `approval`, the answer of the URL elicitation. |
+| `ask_month` | The task went to `input_required` with a form. The client of Claude Code showed the form to the person, and sent the answer with `tasks/update` (key `month`). The task completed with "Report for November.". |
+
+The scope of the grant held all three permissions, because the person did not clear a box on the consent page. `client.mjs` covers a cleared box.
+
+### Findings for the build
+
+- **The client, not the model, handles `inputRequests`.** The model of Claude Code did not see the link or the form. So it told the person that it "never got a notice" of the wait, and that it did not know where the month came from. The status message and the result of a task must make sense to a model that did not see the wait. For example, the result of an approved run can state who approved the action in the console. #342 and #343 decide the text.
+- **Claude Code answers a URL elicitation with `tasks/update`.** The answer only states that the person opened the link. It is never an approval. On a wait with `humanOnly`, the server must refuse it or ignore it, and the task must stay `input_required` until the person decides in the console. #343 builds this rule.
+- **The browser can fail to open on a remote computer.** Claude Code then prints the link, and the person opens it.
 
 ## Run the trial again
 
