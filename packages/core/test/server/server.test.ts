@@ -34,6 +34,7 @@ import { createWaitStore } from '../../src/runtime/waits.js';
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
+import { API, MCP, flow } from '../identity/support/oauth.js';
 import type { ServerHarness } from './support/harness.js';
 
 const ids = createIdGenerator(systemClock);
@@ -416,11 +417,13 @@ describe('conventions of /v1', () => {
     expect(typeof body.error.message).toBe('string');
   });
 
-  it('refuses a Bearer token in milestone 1', async () => {
+  it('refuses an Authorization header that is not a Bearer token, and a user adapter credential', async () => {
     const h = await open();
-    const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization: 'Bearer abc' } });
-    expect(response.statusCode).toBe(401);
-    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'unsupported_credential' } } });
+    for (const authorization of ['Basic YWxpY2U6c2VjcmV0', 'Bearer zka_adapter-credential']) {
+      const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization } });
+      expect(response.statusCode, authorization).toBe(401);
+      expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'unsupported_credential' } } });
+    }
   });
 
   it('answers not_found for an unknown /v1 path, also with the console', async () => {
@@ -667,7 +670,7 @@ describe('the grant endpoints of /v1/me', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: id as GrantId, clientName: 'Claude' },
     };
-    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
     for (const [method, url] of [['GET', '/v1/me/grants'], ['DELETE', `/v1/me/grants/${id}`]] as const) {
       const response = await send(h, url, { method, server });
       expect(response.statusCode, url).toBe(403);
@@ -715,7 +718,7 @@ describe('the secrets endpoints', () => {
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     };
     const server = h.serverWith({
-      identity: { ...h.identity, authenticate: { session: async () => grant } },
+      identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } },
     });
     const response = await send(h, '/v1/admin/secrets', { server });
     expect(response.statusCode).toBe(403);
@@ -817,7 +820,7 @@ describe('GET /v1/admin/logs', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     };
-    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
     const response = await send(h, '/v1/admin/logs', { server });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
@@ -897,7 +900,7 @@ describe('GET /v1/runs/{id}/logs', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     });
-    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => caller } } });
 
     const starter = await send(h, `/v1/runs/${run}/logs`, { server: serverOf(grantOf(h.bob.id)) });
     expect(starter.statusCode).toBe(200);
@@ -1003,7 +1006,7 @@ describe('GET /v1/runs/{id}/steps', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     });
-    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => caller } } });
+    const serverOf = (caller: Caller) => h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => caller } } });
 
     const starter = await send(h, `/v1/runs/${run}/steps`, { server: serverOf(grantOf(h.bob.id)) });
     expect(starter.statusCode).toBe(200);
@@ -1405,7 +1408,7 @@ describe('the account administration endpoints', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     };
-    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
     const id = h.bob.id;
     const routes: [NonNullable<Parameters<typeof send>[2]>['method'], string, unknown?][] = [
       ['GET', '/v1/admin/accounts'],
@@ -1508,7 +1511,7 @@ describe('the model administration endpoints', () => {
       accountKind: 'person',
       via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' },
     };
-    const server = h.serverWith({ llm: provider!, identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    const server = h.serverWith({ llm: provider!, identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
     const response = await send(h, '/v1/admin/models/default', { server, method: 'PUT', body: { allowed: true } });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
@@ -1830,5 +1833,110 @@ describe('resolveConsoleSettings', () => {
     expect(() => resolveConsoleSettings({ links: [{ label: ' ', href: '/services/' }] })).toThrow(
       'The setting console.links.0.label must be a text that is not empty.',
     );
+  });
+});
+
+describe('OAuth access tokens on /v1', () => {
+  /** An access token through the full flow. The consent ticks `permissions`. */
+  async function tokenOf(h: ServerHarness, email: string, resource: string, permissions: string[]): Promise<string> {
+    const { tokens } = await flow(h, resource, { email, permissions, prompt: 'consent' });
+    return tokens.access_token;
+  }
+
+  /** A request of a program: the token, no cookie and no Origin header. */
+  function bearer(h: ServerHarness, url: string, token: string, options: Omit<Send, 'cookie' | 'origin'> = {}) {
+    return send(h, url, { ...options, origin: null, headers: { ...options.headers, authorization: `Bearer ${token}` } });
+  }
+
+  async function withAnalyst<T>(h: ServerHarness, accountId: string, fn: () => Promise<T>): Promise<T> {
+    await h.pg.query(`insert into role_assignments (account_id, role) values ($1, 'analyst') on conflict do nothing`, [accountId]);
+    try {
+      return await fn();
+    } finally {
+      await h.pg.query(`delete from role_assignments where account_id = $1 and role = 'analyst'`, [accountId]);
+    }
+  }
+
+  it('authenticates a token for the resource api, starts a run without Origin, and records the grant on the run', async () => {
+    const h = await open();
+    const token = await tokenOf(h, 'bob@example.com', API, ['reports:run']);
+    const me = await bearer(h, '/v1/me', token);
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ via: 'grant', account: { id: h.bob.id } });
+
+    const started = await bearer(h, '/v1/workflows/monthly-sales-report/runs', token, {
+      method: 'POST',
+      body: { input: { month: '2026-11' } },
+    });
+    expect(started.statusCode).toBe(202);
+    const { rows } = await h.pg.query<{ caller: { via: Record<string, unknown> } }>('select caller from runs where id = $1', [
+      started.json<{ id: string }>().id,
+    ]);
+    const { rows: grants } = await h.pg.query<{ id: string }>(
+      'select id from client_grants where account_id = $1 and revoked_at is null',
+      [h.bob.id],
+    );
+    expect(rows[0]?.caller.via).toEqual({ kind: 'grant', grantId: grants[0]?.id, clientName: 'Test MCP client' });
+  });
+
+  it('answers 401 with WWW-Authenticate: Bearer for a token of the resource mcp', async () => {
+    const h = await open();
+    const token = await tokenOf(h, 'bob@example.com', MCP, ['reports:run']);
+    const response = await bearer(h, '/v1/me', token);
+    expect(response.statusCode).toBe(401);
+    expect(response.headers['www-authenticate']).toBe('Bearer');
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated' } });
+  });
+
+  it('does not fall back to the session cookie after a bad token', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/me', { cookie: h.alice.cookie, headers: { authorization: 'Bearer not.a.token' } });
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('entry points acceptance 4, access acceptance 6: an owner token on an administration endpoint is 403 session_required', async () => {
+    const h = await open();
+    expect((await send(h, '/v1/admin/accounts', { cookie: h.alice.cookie })).statusCode).toBe(200);
+    const token = await tokenOf(h, 'alice@example.com', API, ['reports:run']);
+    const response = await bearer(h, '/v1/admin/accounts', token);
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+
+  it('access acceptance 4: a grant scoped to crm:read cannot start a workflow that needs reports:run', async () => {
+    const h = await open();
+    await withAnalyst(h, h.bob.id, async () => {
+      const token = await tokenOf(h, 'bob@example.com', API, ['crm:read']);
+      const response = await bearer(h, '/v1/workflows/monthly-sales-report/runs', token, {
+        method: 'POST',
+        body: { input: { month: '2026-11' } },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['reports:run'] } } });
+    });
+  });
+
+  it('access acceptance 5: a grant with the scope all gets a new role at the next request', async () => {
+    const h = await open();
+    const token = await tokenOf(h, 'bob@example.com', API, ['reports:run']);
+    const before = await bearer(h, '/v1/me', token);
+    expect(before.json<{ access: { permissions: string[] } }>().access.permissions).toEqual(['reports:run']);
+    await withAnalyst(h, h.bob.id, async () => {
+      const after = await bearer(h, '/v1/me', token);
+      expect(after.json<{ access: { permissions: string[] } }>().access.permissions.sort()).toEqual(['crm:read', 'reports:run']);
+    });
+  });
+
+  it('core contracts acceptance 1: a grant scope of crm:read and model:default gives exactly crm:read', async () => {
+    const h = await open();
+    await withAnalyst(h, h.bob.id, async () => {
+      const token = await tokenOf(h, 'bob@example.com', API, ['crm:read']);
+      await h.pg.query(`update client_grants set scope = $1 where account_id = $2 and revoked_at is null`, [
+        ['crm:read', 'model:default'],
+        h.bob.id,
+      ]);
+      const me = await bearer(h, '/v1/me', token);
+      expect(me.json()).toMatchObject({ access: { permissions: ['crm:read'], narrowedByGrant: true } });
+    });
   });
 });

@@ -98,6 +98,15 @@ export interface AuthOAuthClientsTable {
   name: string | null;
 }
 
+/** The signing keys of the `jwt` plugin. Identity reads the public keys to check an access token. */
+export interface AuthJwksTable {
+  id: string;
+  /** A public JWK, as JSON text. */
+  public_key: string;
+  alg: string | null;
+  crv: string | null;
+}
+
 /** The columns of the OAuth token and consent rows that a revoke deletes. Better Auth writes them. */
 interface AuthOAuthRowOfUser {
   id: string;
@@ -109,6 +118,7 @@ declare module '../store/index.js' {
   interface Database {
     client_grants: ClientGrantsTable;
     auth_oauth_clients: AuthOAuthClientsTable;
+    auth_jwks: AuthJwksTable;
     auth_oauth_refresh_tokens: AuthOAuthRowOfUser;
     auth_oauth_access_tokens: AuthOAuthRowOfUser;
     auth_oauth_consents: AuthOAuthRowOfUser;

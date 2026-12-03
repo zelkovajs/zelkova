@@ -13,6 +13,20 @@ export interface AuthEngine {
    * When the engine extends the session, `setCookies` holds the new `Set-Cookie` values.
    */
   sessionAccount(headers: Headers): Promise<SessionAccount | null>;
+  /**
+   * Checks a JWT access token: the signature against `auth_jwks`, the issuer, the
+   * audience, and the expiry with 60 seconds of leeway. Resolves null for a token that
+   * fails a check, also for an opaque token.
+   */
+  verifyAccessToken(token: string, audience: string): Promise<VerifiedAccessToken | null>;
+}
+
+/** The claims of a valid access token that identity reads. */
+export interface VerifiedAccessToken {
+  /** `sub`: the account ID. */
+  subject: string;
+  /** `azp`: the client ID of the OAuth client. */
+  clientId: string;
 }
 
 export interface SessionAccount {

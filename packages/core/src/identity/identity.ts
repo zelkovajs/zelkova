@@ -5,6 +5,7 @@ import type { SystemStore } from '../store/index.js';
 
 import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
 import { createIdentityAdmin } from './admin.js';
+import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
 import { createGrants } from './grants.js';
@@ -96,6 +97,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         for (const cookie of found.setCookies) responseHeaders?.append('set-cookie', cookie);
         return { accountId, accountKind: account.kind, via: { kind: 'session' } };
       },
+      bearer: createBearer(deps, engine),
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),

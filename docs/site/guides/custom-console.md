@@ -256,10 +256,11 @@ option is for tests. A deployed application uses the setting `console.root`.
 
 This version does not support a console on a different origin. The server sends no
 CORS headers, so the browser does not let such a console read the responses. The
-server also accepts only the session cookie, and no token.
+server accepts an OAuth access token for `<publicUrl>/v1`, but without CORS a browser
+cannot send it from a different origin.
 
-Milestone 3 plans bearer tokens for such a console, and CORS for the origins in
-`server.allowedOrigins`. Until then, serve the console through `console.root`.
+A later version plans CORS for the origins in `server.allowedOrigins`. Until then,
+serve the console through `console.root`.
 
 ## Related pages
 

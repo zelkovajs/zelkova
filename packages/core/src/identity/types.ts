@@ -9,9 +9,13 @@ import type { StoreContribution } from '../store/index.js';
 // `/v1/me/grants` return them. Identity exports them again.
 export type { Account, AccountStatus, ClientGrant, SystemRole };
 
+/** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
+export type TokenResource = 'api' | 'mcp';
+
 /**
- * Turns credentials into callers. Used only by entry points. Milestone 1 has
- * `session` only. `bearer`, `adapter` and `adapterOnly` arrive in milestones 3 and 4.
+ * Turns credentials into callers. Used only by entry points. `bearer` accepts the
+ * tokens of client grants. The tokens of service accounts, `adapter` and
+ * `adapterOnly` arrive in milestone 4.
  */
 export interface Authenticator {
   /**
@@ -20,6 +24,15 @@ export interface Authenticator {
    * `responseHeaders` as `Set-Cookie`. The entry point sends those headers with its response.
    */
   session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
+  /**
+   * An OAuth access token of a client grant, for the resource `api` (`/v1`) or `mcp`.
+   * Each call reads the grant, so a revoke applies at once. A valid call sets
+   * `last_used_at` of the grant, at most once a minute.
+   * @throws {ZelkovaError} `unauthenticated` for a bad, expired or opaque token, a token
+   *   of a different resource, a grant that is not active, or an account that is not
+   *   active. `permission_denied` with `details.reason = 'suspended'` for a suspended account.
+   */
+  bearer(token: string, resource: TokenResource): Promise<Caller>;
 }
 
 /** Read side, for access management. */

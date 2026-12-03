@@ -216,10 +216,25 @@ cannot get a new access token. At the next authorization, the person sees the
 consent page again. Identity writes an `admin` log entry for each revoke. The
 retention job deletes a revoked grant one year after the revoke.
 
+### Access tokens on each request
+
+An entry point checks an access token on each request. The token must have a valid
+signature from `/auth/jwks`, and it must not be expired. Identity allows 60 seconds of
+clock leeway. The audience of the token must be the resource of the entry point:
+`<publicUrl>/v1` for the HTTP API, and `<publicUrl>/mcp` for MCP.
+
+Identity then reads the active client grant of the person for the client. So a revoke
+applies at once, also to an access token that has not expired. A suspended account
+gets `403` with `details.reason = 'suspended'`. After a reactivation, the same token
+works again. A valid request sets the last use time of the grant, at most once a
+minute.
+
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each
-of its application roles. A suspended account has no permissions. The suspension also
+of its application roles. For a caller with an OAuth token, access management keeps
+only the permissions of the client grant, and no `zelkova:` permission. A suspended
+account has no permissions. The suspension also
 cancels each unfinished run of the account.
 
 If a caller lacks a permission, access management refuses the action with the error

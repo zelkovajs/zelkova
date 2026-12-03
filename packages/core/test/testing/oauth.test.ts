@@ -82,6 +82,20 @@ describe('startTestInstance and OAuth', () => {
     expect(claimsOf(tokens.accessToken)['aud']).toBe(`${instance.url}/v1`);
   });
 
+  it('gives a token for v1 that the web server accepts on /v1, and a token for mcp that it refuses there', async () => {
+    const instance = await start();
+    await activeOwner(instance, 'ada@example.com', 'correct horse battery');
+    const api = await instance.accessToken({ email: 'ada@example.com', password: 'correct horse battery', resource: 'v1' });
+    const me = await fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${api.accessToken}` } });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ via: 'grant' });
+
+    const mcp = await instance.accessToken({ email: 'ada@example.com', password: 'correct horse battery', resource: 'mcp' });
+    const refused = await fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${mcp.accessToken}` } });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get('www-authenticate')).toBe('Bearer');
+  });
+
   it('serves a client of the option clientMetadataDocuments', async () => {
     const clientId = 'https://clients.zelkova.test/second.json';
     const instance = await start({

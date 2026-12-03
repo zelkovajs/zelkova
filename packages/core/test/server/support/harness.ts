@@ -29,6 +29,7 @@ import type { TestExecutor } from '../../runtime/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
 import { createServer } from '../../../src/server/index.js';
+import { testTransport } from '../../identity/support/oauth.js';
 import type { RunningServer, ServerOptions } from '../../../src/server/index.js';
 
 export const PUBLIC_URL = 'https://zelkova.test';
@@ -132,7 +133,8 @@ export async function newServerHarness(): Promise<ServerHarness> {
   const store = await openSystemStore(storeOptions);
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
-  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+  // The in-process transport serves the client of the OAuth tests: `CLIENT_ID` of the identity tests.
+  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL }, clientMetadataFetch: testTransport });
 
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, CrmExport, Payroll, CrmReport], { out: () => {} });
   const access = await createAccess({
