@@ -71,16 +71,16 @@ export interface PermissionGroup {
 }
 
 /**
- * The permissions that a person can give to a client, grouped by namespace. The list
- * leaves out the `zelkova:` namespace, because a grant never carries it.
+ * The permissions, grouped by namespace. The groups and the permissions in each group
+ * are in alphabetical order. A value without a namespace is not a permission, so the
+ * list leaves it out.
  */
-export function grantableGroups(permissions: readonly string[]): PermissionGroup[] {
+export function permissionGroups(permissions: readonly string[]): PermissionGroup[] {
   const groups = new Map<string, Set<string>>();
   for (const permission of permissions) {
     const at = permission.indexOf(':');
     if (at <= 0) continue;
     const namespace = permission.slice(0, at);
-    if (namespace === SESSION_ONLY_NAMESPACE) continue;
     const group = groups.get(namespace) ?? new Set<string>();
     group.add(permission);
     groups.set(namespace, group);
@@ -88,6 +88,14 @@ export function grantableGroups(permissions: readonly string[]): PermissionGroup
   return [...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([namespace, group]) => ({ namespace, permissions: [...group].sort() }));
+}
+
+/**
+ * The permissions that a person can give to a client, grouped by namespace. The list
+ * leaves out the `zelkova:` namespace, because a grant never carries it.
+ */
+export function grantableGroups(permissions: readonly string[]): PermissionGroup[] {
+  return permissionGroups(permissions).filter((group) => group.namespace !== SESSION_ONLY_NAMESPACE);
 }
 
 /** The body `{ "redirect": true, "url" }` of the OAuth steps of `/auth`. */
