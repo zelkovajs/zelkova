@@ -185,6 +185,37 @@ it works once. Each use gives a new refresh token. The settings
 `identity.oauth.accessTokenTtl` and `identity.oauth.refreshTokenTtl` change these
 times. [Configuration](../reference/configuration.md#identity) lists the settings.
 
+### Consent and client grants
+
+At the consent page, the person sees the name of the client and a list of their own
+permissions. Each box is ticked. The list holds no `zelkova:` permission, because a
+client never gets one. The person can clear a box, and then allow or deny the client.
+
+If the person allows the client, identity records a client grant. The grant holds the
+permissions that the client can use for the person:
+
+- If the person keeps each box ticked, the grant follows the roles of the person. A
+  new role later gives the client the new permissions too.
+- If the person clears a box, the grant holds only the ticked permissions. A new
+  role later does not add a permission to the grant.
+
+Each account has one active grant for each client. A second consent for the same
+client replaces the permissions of the active grant.
+
+A person reads and revokes their own grants through the HTTP API. These routes need a
+session. A caller with an OAuth token gets `403` with
+`details.reason = 'session_required'`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/me/grants` | Lists the grants of the caller, the newest first. The list also holds the revoked grants. |
+| `DELETE /v1/me/grants/<id>` | Revokes the grant, and answers `204`. A grant of a different person gives `404`. |
+
+A revoke deletes the refresh tokens of the client for the person, so the client
+cannot get a new access token. At the next authorization, the person sees the
+consent page again. Identity writes an `admin` log entry for each revoke. The
+retention job deletes a revoked grant one year after the revoke.
+
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each

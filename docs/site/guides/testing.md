@@ -177,7 +177,8 @@ a password. This function invites an owner, and accepts the invitation:
 ### Request the token
 
 `accessToken` does the authorization request with PKCE, the sign-in, the consent and
-the token request. The account accepts the consent:
+the token request. The account accepts the consent with each permission ticked. So
+the client grant follows the roles of the account:
 
 <<< ../../../packages/core/test/testing/oauth.test.ts#access-token
 

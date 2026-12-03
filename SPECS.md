@@ -904,8 +904,11 @@ export interface ClientGrant {
   createdAt: Timestamp; lastUsedAt: Timestamp | null; revokedAt: Timestamp | null;
 }
 
+/** Each method needs a caller with a session. */
 export interface Grants {
+  /** The newest first, revoked grants included. Another account's grants need `zelkova:accounts`. */
   list(actor: Caller, accountId: AccountId): Promise<ClientGrant[]>;
+  /** Another account's grant needs `zelkova:accounts`; without it the grant is `not_found`. */
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
@@ -1051,7 +1054,9 @@ create table client_grants (
   created_at       timestamptz not null default now(),
   last_used_at     timestamptz,
   revoked_at       timestamptz,
-  revoked_by       text references accounts(id)
+  revoked_by       text references accounts(id),
+  purge_after      timestamptz generated always as   -- revoked_at plus one year, for the retention job
+                     (((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC') stored
 );
 create unique index client_grants_active on client_grants (account_id, oauth_client_id) where revoked_at is null;
 
@@ -1136,8 +1141,12 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 - Clients use the authorization code flow with PKCE (S256 only). The only scopes are `zelkova` and `offline_access`; Zelkova's own permissions are never written as OAuth scopes.
 - The consent page shows the client's name and metadata URL and lists the account's permissions, grouped by namespace, all ticked. If the person keeps every one, the grant's `scope` is null and follows future role changes. If they untick any, `scope` is the ticked list and never grows. Approving again for the same client replaces the scope of the active grant.
 - The page sends the ticked permissions as `zelkova_permissions`, a list, in the body of `POST /auth/oauth2/consent`. A hook of the module on that endpoint checks before the consent that each value is a permission of the account. A missing or wrong list fails with `invalid_input`. After a consent with `accept: true`, the hook writes the grant in the same request. A token for a client with no active grant fails, so a failed write gives no access.
+- The permissions of the account, for the page and for the check, are its permissions in a session without the `zelkova:` namespace. A grant never carries a `zelkova:` permission, so such a value fails with `invalid_input`. A denial (`accept: false`) needs no list and writes no grant.
+- The scope is the ticked list intersected with the permissions of the account at the write. If the list holds each of them, `scope` is null.
+- Better Auth keeps an `auth_oauth_consents` row for each account and client, and it skips the consent page while that row exists. So a revoke deletes the row, and a failed grant write deletes it too. A client then gets the consent page again at its next authorization. A second consent for a client with an active grant needs `prompt=consent`.
 - Access tokens are JWTs that last 1 hour, bound by resource indicator to `<publicUrl>/mcp` or `<publicUrl>/v1`. Refresh tokens last 30 days and rotate on use.
-- Revoking a grant sets `revoked_at` and deletes the client's refresh tokens for that account.
+- Revoking a grant sets `revoked_at` and `revoked_by`. It deletes the client's refresh tokens, access token rows and consent for that account, and it writes an `admin` log entry (`grant.revoke`) in the same transaction. A refresh with a deleted token fails with `invalid_grant`. Revoking a revoked grant changes nothing.
+- A person lists and revokes their own grants at `/v1/me/grants`, with a session only. An OAuth client there gets `permission_denied` with `details.reason = 'session_required'`. An administrator with `zelkova:accounts` can list and revoke the grants of any account through `Grants`. Any other caller gets `permission_denied` for the list of a different account, and `not_found` for its grant.
 
 **Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant; its secret is returned once and stored only by Better Auth, hashed. Service accounts always have the system role `member`.
 
@@ -2392,7 +2401,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
-| `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke` |
+| `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke`. The list is `{ items: ClientGrant[] }`; the revoke answers 204. A grant of a different account is `not_found` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
 | `POST /v1/admin/service-accounts` | Session | `admin.createServiceAccount` |
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
@@ -3399,7 +3408,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
 
-**OAuth clients.** A test never fetches a Client ID Metadata Document from the network. `startTestInstance` gives `cimd()` an in-process fetch transport. The transport answers a client ID on a host under `.test` (RFC 6761), such as `https://clients.zelkova.test/<name>.json`, from documents that the test registers. It refuses each other host. A client ID on `http://localhost` fails in each mode, because `cimd()` accepts only a public HTTPS client ID. With such a client ID, a test does the authorization code flow with PKCE through `/auth/oauth2/authorize`, `/auth/sign-in/email`, `/auth/oauth2/consent` and `/auth/oauth2/token`. The transport always serves the document of `TEST_CLIENT_ID`, `https://clients.zelkova.test/test-client.json`, and the option `clientMetadataDocuments` adds more. `instance.accessToken({ email, password, resource })` does that flow for an active account and returns the tokens for `<publicUrl>/mcp` or `<publicUrl>/v1`. `trials/0003-mcp-oauth/client.mjs` does the same flow. `zelkova dev` uses the real transport, so a real client such as Claude Code works there when the computer can reach its metadata document.
+**OAuth clients.** A test never fetches a Client ID Metadata Document from the network. `startTestInstance` gives `cimd()` an in-process fetch transport. The transport answers a client ID on a host under `.test` (RFC 6761), such as `https://clients.zelkova.test/<name>.json`, from documents that the test registers. It refuses each other host. A client ID on `http://localhost` fails in each mode, because `cimd()` accepts only a public HTTPS client ID. With such a client ID, a test does the authorization code flow with PKCE through `/auth/oauth2/authorize`, `/auth/sign-in/email`, `/auth/oauth2/consent` and `/auth/oauth2/token`. The transport always serves the document of `TEST_CLIENT_ID`, `https://clients.zelkova.test/test-client.json`, and the option `clientMetadataDocuments` adds more. `instance.accessToken({ email, password, resource })` does that flow for an active account and returns the tokens for `<publicUrl>/mcp` or `<publicUrl>/v1`. Its consent ticks each permission of the account, so the grant has the scope `all`. `trials/0003-mcp-oauth/client.mjs` does the same flow. `zelkova dev` uses the real transport, so a real client such as Claude Code works there when the computer can reach its metadata document.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 

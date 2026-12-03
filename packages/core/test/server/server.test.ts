@@ -11,6 +11,7 @@ import type {
   AdminAccountPage,
   Caller,
   Clock,
+  GrantId,
   HttpRequestRecord,
   InvitedAccount,
   LogPage,
@@ -605,6 +606,73 @@ describe('GET /v1/me', () => {
     expect(Object.keys(response.json<{ account: object }>().account).sort()).toEqual(
       ['appRoles', 'createdAt', 'displayName', 'email', 'id', 'kind', 'serviceName', 'status', 'systemRole'],
     );
+  });
+});
+
+describe('the grant endpoints of /v1/me', () => {
+  /** A grant row for the account. The consent writes it in the real flow. */
+  async function grantOf(h: ServerHarness, accountId: string, clientId: string): Promise<string> {
+    const id = ids('grant');
+    await h.pg.query(`insert into client_grants (id, account_id, oauth_client_id, client_name, scope) values ($1, $2, $3, 'Claude', $4)`, [
+      id,
+      accountId,
+      clientId,
+      ['reports:run'],
+    ]);
+    return id;
+  }
+
+  it('lists the grants of the caller and revokes one with 204', async () => {
+    const h = await open();
+    const clientId = `https://clients.zelkova.test/${ids('req')}.json`;
+    const id = await grantOf(h, h.alice.id, clientId);
+    await grantOf(h, h.bob.id, clientId);
+
+    const listed = await send(h, '/v1/me/grants', { cookie: h.alice.cookie });
+    expect(listed.statusCode).toBe(200);
+    const items = listed.json<{ items: { id: string; accountId: string }[] }>().items.filter((g) => g.id === id);
+    expect(items).toEqual([
+      {
+        id,
+        accountId: h.alice.id,
+        clientId,
+        clientName: 'Claude',
+        scope: ['reports:run'],
+        createdAt: expect.any(String),
+        lastUsedAt: null,
+        revokedAt: null,
+      },
+    ]);
+    expect(listed.json<{ items: { accountId: string }[] }>().items.every((g) => g.accountId === h.alice.id)).toBe(true);
+
+    const revoked = await send(h, `/v1/me/grants/${id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(revoked.statusCode).toBe(204);
+    const { rows } = await h.pg.query<{ revoked_by: string }>('select revoked_by from client_grants where id = $1', [id]);
+    expect(rows).toEqual([{ revoked_by: h.alice.id }]);
+  });
+
+  it('answers 404 when Bob revokes a grant of Alice', async () => {
+    const h = await open();
+    const id = await grantOf(h, h.alice.id, `https://clients.zelkova.test/${ids('req')}.json`);
+    const response = await send(h, `/v1/me/grants/${id}`, { method: 'DELETE', cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: { code: 'not_found' } });
+  });
+
+  it('refuses an OAuth client with 403 and details.reason session_required', async () => {
+    const h = await open();
+    const id = await grantOf(h, h.alice.id, `https://clients.zelkova.test/${ids('req')}.json`);
+    const grant: Caller = {
+      accountId: h.alice.id,
+      accountKind: 'person',
+      via: { kind: 'grant', grantId: id as GrantId, clientName: 'Claude' },
+    };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { session: async () => grant } } });
+    for (const [method, url] of [['GET', '/v1/me/grants'], ['DELETE', `/v1/me/grants/${id}`]] as const) {
+      const response = await send(h, url, { method, server });
+      expect(response.statusCode, url).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
   });
 });
 

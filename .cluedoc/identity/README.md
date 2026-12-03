@@ -19,6 +19,7 @@ flowchart TB
     reader["Account reader, for GET /v1/me"]
     admin["Administration: invite, roles, suspend"]
     oauth["OAuth server: code and tokens for an MCP client"]
+    grants["Client grants: the ticked permissions of each consent"]
 
     owner --> invite --> accept --> session
     admin --> invite
@@ -27,11 +28,13 @@ flowchart TB
     caller -.-> roles
     caller -.-> reader
     session -->|"sign-in and consent"| oauth
+    oauth -->|"accepted consent"| grants
+    session -->|"list and revoke"| grants
 ```
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles and suspends accounts through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -39,7 +42,7 @@ Each run in Zelkova acts as an account, so each request needs a caller. Identity
 
 Identity uses a sign-in library for passwords and sessions. Only one small internal port touches that library. A different library needs a new adapter at that port and no other change.
 
-Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. The check of these tokens, the system-role change, linked channel accounts, client grants and service credentials arrive in later milestones.
+Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants: the permissions that a person gives to a client at the consent. The check of these tokens, the system-role change, linked channel accounts and service credentials arrive in later milestones.
 
 ## Related Work
 
@@ -48,7 +51,7 @@ Zelkova has no public sign-up. A person gets an account only through an invitati
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, asks identity for the caller of each request, and maps the `/v1/admin/accounts` routes onto the admin methods.
+- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, asks identity for the caller of each request, and maps the `/v1/admin/accounts` and `/v1/me/grants` routes onto the methods of identity.
 
 ## Description
 
@@ -180,7 +183,35 @@ sequenceDiagram
 - **Lifetimes.** An access token lasts 1 hour, and a refresh token lasts 30 days. Two settings change these times. A refresh token works once, and each use gives a new one.
 - **Keys and secrets.** The library signs each access token with a key that it keeps encrypted with the sign-in secret. It stores a hash of each refresh token. An access token makes no row.
 
-The tables of the OAuth server are ordinary migrations of identity, with the `auth_` prefix and a column name in snake case for each field. A test gives identity an in-process transport for the client metadata documents, so no test reads the network. The consent page, the client grants and the check of a token on each request arrive later.
+The tables of the OAuth server are ordinary migrations of identity, with the `auth_` prefix and a column name in snake case for each field. A test gives identity an in-process transport for the client metadata documents, so no test reads the network. The consent page and the check of a token on each request arrive later.
+
+### Client grants
+
+A client grant is the record that a person allowed one client to act for them. The consent page sends the ticked permissions in the field `zelkova_permissions` of the consent request. Two hooks of identity on the consent path decide the grant.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant I as Identity
+    participant M as Access management
+    participant L as Library
+    P->>I: consent: accept, signed query, ticked permissions
+    I->>M: the permissions of the account
+    I->>I: before hook: each ticked value is a permission of the account
+    I->>L: store the consent, make the code
+    I->>I: after hook: write or replace the grant
+    I-->>P: redirect to the client with the code
+```
+
+- **The list.** The permissions of the account are its permissions in a session, without the `zelkova:` namespace. A missing list, or a value outside these permissions, gives "invalid input". The library then stores no consent.
+- **The scope.** If the person keeps each permission, the scope is null and follows the roles of the account. If the person clears one, the scope is the ticked list, and a later role does not widen it.
+- **One active grant.** Each account has one active grant for each client. A second consent replaces the scope of that grant.
+- **The consent row.** The library skips the consent page while its consent row exists. So a revoke deletes that row, and a failed grant write deletes it too. The next authorization then shows the consent page again.
+- **A denial.** A denial needs no list and writes no grant.
+
+`Grants` lists and revokes the grants. Each method needs a session. A person acts on their own grants, and an administrator with `zelkova:accounts` acts on any grant. For other callers, a list of a different account gives "permission denied", and a revoke of its grant gives "not found".
+
+A revoke sets the revoke time and the actor. In the same transaction, it deletes the refresh tokens, the access token rows and the consent row of the client for the account, and writes an admin entry. A refresh with a deleted token then fails.
 
 ### The limit of failed sign-ins
 
@@ -192,13 +223,14 @@ The library signs its cookies with a secret. On the first migrate, the upgrade h
 
 ### Retention
 
-Identity gives three retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+Identity gives four retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
 
 | Table | Purge time | Deleted |
 | --- | --- | --- |
 | Invitations | 30 days after the expiry, only if nobody used the invitation | An unused invitation, 30 days after it expires |
 | Library sessions | The expiry | An expired session, at once |
 | Library verifications | The expiry | An expired verification, at once |
+| Client grants | One year after the revoke, only for a revoked grant | A revoked grant, one year after the revoke |
 
 ```mermaid
 flowchart LR
@@ -208,8 +240,8 @@ flowchart LR
 
 The library writes its own tables, so neither identity nor the library sets the purge time. When the library extends a session, the purge time moves with the expiry. A used invitation has no purge time, so it stays. The job never deletes an account, because runs and logs refer to accounts.
 
-SPECS.md also names link challenges, revoked grants, revoked service credentials and revoked adapter registrations. These have no tables yet, so they have no target.
+SPECS.md also names link challenges, revoked service credentials and revoked adapter registrations. These have no tables yet, so they have no target.
 
 ## Conclusion
 
-Identity turns a session cookie into a caller, keeps the accounts and their roles, and gives tokens to MCP clients. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie into a caller, keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

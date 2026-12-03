@@ -8,7 +8,9 @@ import type {
   AdminAccount,
   AdminAccountPage,
   Caller,
+  ClientGrantList,
   Clock,
+  GrantId,
   InternalRequest,
   InvitedAccount,
   LogKind,
@@ -75,6 +77,8 @@ export interface ApiResponses {
   'POST /runs/:id/answer': RunView;
   'POST /runs/:id/cancel': RunView;
   'GET /me': Me;
+  'GET /me/grants': ClientGrantList;
+  'DELETE /me/grants/:id': null;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
   'PUT /admin/secrets/:name': null;
@@ -185,6 +189,7 @@ const inviteBody = z
   })
   .strict();
 const suspendBody = z.object({ reason: z.string().min(1) }).strict();
+const grantParams = z.object({ id: z.string().min(1).max(128) });
 const modelParams = z.object({ name: z.string().min(1).max(64) });
 const modelBody = z.object({ allowed: z.boolean() }).strict();
 
@@ -303,6 +308,20 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       access: await access.explain(caller),
       console: { links: options.consoleLinks },
     };
+  });
+
+  // The grant routes need a session, so an OAuth client cannot read or revoke a grant.
+  route('GET /me/grants', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await identity.grants.list(caller, caller.accountId) };
+  });
+
+  route('DELETE /me/grants/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(grantParams, request.params, 'path');
+    await identity.grants.revoke(caller, id as GrantId);
+    reply.code(204);
+    return null;
   });
 
   route('GET /admin/logs', async ({ request, caller }) => {
