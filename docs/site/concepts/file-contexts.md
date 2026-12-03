@@ -230,7 +230,9 @@ the scope `drive.file` needs no verification by Google. At the login, Google
 shows a warning that it did not verify the app. Select "Advanced", and then go to the
 app.
 
-Then run the login command on a computer with a browser:
+Then run the login command. If the browser runs on a different computer, read
+[Log in on a remote computer](#log-in-on-a-remote-computer) below.
+
 
 ```sh
 npx @zelkovajs/adapter-gdrive login --client client-secret.json > gdrive-secret.json
@@ -254,6 +256,35 @@ with the same name, the adapter does not see it, and makes its own folder.
 
 If the person removes the access of the app in the Google account, Google rejects the
 refresh token. Run the login command again, and store the new JSON.
+
+#### Log in on a remote computer
+
+The command waits for the browser on `127.0.0.1` of its own computer. If you connect
+to the computer remotely, the browser runs on a different computer. Then the browser
+cannot reach the command. Use one of these two ways.
+
+- Add `--manual`. The command then starts no server on `127.0.0.1`.
+- Forward the port of the command with an SSH tunnel. The command prints the port and
+  the `ssh -L` command when it waits.
+
+```sh
+npx @zelkovajs/adapter-gdrive login --client client-secret.json --manual > gdrive-secret.json
+```
+
+With `--manual`, do these steps:
+
+1. Open the URL that the command prints. Sign in, and allow the access.
+2. Google sends the browser to `http://127.0.0.1:<port>`. No server listens there, so
+   the browser shows an error page. This is correct.
+3. Copy the full address from the address bar of the browser.
+4. Paste the address into the command, and press Enter.
+
+The command reads the code from the address, and writes the `authorized_user` JSON to
+its standard output. The redirect address stays on `127.0.0.1`, because a client of
+the type "Desktop app" allows only a loopback address. The command refuses an address
+from a different login, an address with an error and an address with no code. Each
+login has a new address, so paste the address of the current login. Then store the
+JSON with the steps above.
 
 ### Rules of the adapter
 
