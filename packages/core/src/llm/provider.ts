@@ -739,11 +739,23 @@ function normalize(response: unknown): ModelResponse {
   return JSON.parse(text) as ModelResponse;
 }
 
-/** The time after which the retention job deletes a usage record of `at`: 13 calendar months later, in UTC. */
+/**
+ * The time after which the retention job deletes a usage record of `at`: 13 calendar
+ * months later, in UTC. If the target month has no such day, the time goes to the last
+ * day of that month. So January 31 goes to the last day of February, not to March.
+ */
 export function usagePurgeAfter(at: Date): Date {
-  const purge = new Date(at.getTime());
-  purge.setUTCMonth(purge.getUTCMonth() + USAGE_RETENTION_MONTHS);
-  return purge;
+  const month = at.getUTCMonth() + USAGE_RETENTION_MONTHS;
+  const lastDay = new Date(Date.UTC(at.getUTCFullYear(), month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(
+    at.getUTCFullYear(),
+    month,
+    Math.min(at.getUTCDate(), lastDay),
+    at.getUTCHours(),
+    at.getUTCMinutes(),
+    at.getUTCSeconds(),
+    at.getUTCMilliseconds(),
+  ));
 }
 
 /** The cost in USD of the tokens. A model without a price costs 0. */

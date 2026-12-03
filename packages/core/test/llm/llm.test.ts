@@ -947,6 +947,9 @@ describe('usage records', () => {
     // The retention job deletes the row 13 months later.
     expect(row!.purge_after.toISOString()).toBe(usagePurgeAfter(row!.created_at).toISOString());
     expect(usagePurgeAfter(new Date('2026-11-26T00:00:00.000Z')).toISOString()).toBe('2027-12-26T00:00:00.000Z');
+    // A day that the target month lacks goes to the last day of that month.
+    expect(usagePurgeAfter(new Date('2027-01-31T10:20:30.400Z')).toISOString()).toBe('2028-02-29T10:20:30.400Z');
+    expect(usagePurgeAfter(new Date('2026-01-31T00:00:00.000Z')).toISOString()).toBe('2027-02-28T00:00:00.000Z');
 
     const spend = await spendRows(h);
     expect(spend.map((r) => [r.scope, r.target, r.period, r.input_tokens, r.output_tokens])).toEqual([
