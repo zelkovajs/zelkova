@@ -1,6 +1,7 @@
+import { sql } from 'kysely';
 import { z } from 'zod';
 
-import { ZelkovaError, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import { ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
@@ -18,7 +19,7 @@ import type {
 } from '../store/index.js';
 
 import { modelAdapterKindOf } from './adapter.js';
-import { llmMigrations } from './migrations.js';
+import { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
 import type { ConfiguredModel } from './adapter.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
@@ -61,7 +62,8 @@ export function modelSecretName(credentials: string): string {
 }
 
 /**
- * The store contribution of the LLM provider. Its migrations create `model_settings`. Its
+ * The store contribution of the LLM provider. Its migrations create `model_settings`,
+ * `model_spend` and `model_calls`, and its retention targets clear the last two. Its
  * `secretReferences` names the key of each model, so the store refuses to delete a key
  * that a model uses. The store opens before the provider starts, so the application
  * calls this function with the models of the application module.
@@ -70,6 +72,7 @@ export function llmContribution(models: Readonly<Record<string, ConfiguredModel>
   return {
     module: LLM_MODULE,
     migrations: llmMigrations,
+    retention: llmRetention,
     secretReferences() {
       const references: Record<string, string[]> = {};
       for (const [name, model] of Object.entries(models)) {
@@ -133,7 +136,7 @@ export interface LlmOptions {
   tools?: Pick<ToolsModule, 'forModel'>;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
-  /** The system store, for the `model_settings` table. */
+  /** The system store, for the `model_settings`, `model_calls` and `model_spend` tables. */
   store: Pick<SystemStore, 'db' | 'transaction'>;
   /** Access management, for check 4 and for the permission of `admin.setAllowed`. */
   access: Pick<AccessManagement, 'require' | 'scope'>;
@@ -202,6 +205,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const out = options.out ?? standardOutput;
   const { hooks, secrets, logger, store, access } = options;
   const metrics = options.metrics ?? noMetrics;
+  const newId = createIdGenerator(clock);
 
   const problems = checkModels(options.models, settings);
   if (problems.length > 0) {
@@ -480,10 +484,26 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     });
   };
 
-  /** One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with retries in place. */
+  /**
+   * One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with
+   * retries in place. It records the usage of each adapter call before the sub-step
+   * saves the response. A replay of a saved turn does not run this body, so it records nothing.
+   */
   async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
     const current = hooks.current();
     const idempotencyKey = `${current.runId}:${current.step ?? step}`;
+    const record = (usage: ModelResponse['usage'], costUsd: number, durationMs: number, errorCode: ErrorCode | null): Promise<void> =>
+      recordUsage({
+        runId: current.runId,
+        step,
+        accountId: current.accountId,
+        workflow: current.workflow,
+        model: model.name,
+        usage,
+        costUsd,
+        durationMs,
+        errorCode,
+      });
     for (let attempt = 1; ; attempt += 1) {
       // Check 2, second part: the model is available. The error goes to the step, which retries it.
       // Each attempt takes the current adapter, so an attempt after a key change uses the new key.
@@ -492,41 +512,112 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         throw new ZelkovaError('source_unavailable', `The model "${model.name}" is unavailable.`, { model: model.name });
       }
       const startedAt = clock.now().getTime();
+      let response: ModelResponse;
       try {
-        const response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
-        const cost = costOf(response.usage, model.config.price);
-        metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
-        logger.write({
-          kind: 'model.call',
-          name: model.name,
-          outcome: 'ok',
-          durationMs: clock.now().getTime() - startedAt,
-          usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
-          meta: {
-            call,
-            step,
-            attempt,
-            stopReason: response.stopReason,
-            cachedInputTokens: response.usage.cachedInputTokens ?? 0,
-          },
-        });
-        return response;
+        response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
       } catch (raw) {
         if (current.signal.aborted) throw raw;
         const error = toZelkovaError(raw);
+        const durationMs = clock.now().getTime() - startedAt;
         const retry = RETRY_IN_PLACE.includes(error.code) && attempt < settings.retry.attempts;
+        // A failed call gets a row too, with its error code. It has no tokens and no cost.
+        await record({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }, 0, durationMs, error.code);
         logger.write({
           kind: 'model.call',
           name: model.name,
           outcome: 'error',
           errorCode: error.code,
-          durationMs: clock.now().getTime() - startedAt,
+          durationMs,
           meta: { call, step, attempt, retry },
         });
         if (!retry) throw error;
         await clock.sleep(retryDelayMs(attempt, error.details), current.signal);
+        continue;
       }
+      const durationMs = clock.now().getTime() - startedAt;
+      const cost = costOf(response.usage, model.config.price);
+      // If the instance stops after this commit and before the sub-step saves the
+      // response, the turn runs again and records again. The vendor got two calls.
+      await record(response.usage, cost, durationMs, null);
+      metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
+      logger.write({
+        kind: 'model.call',
+        name: model.name,
+        outcome: 'ok',
+        durationMs,
+        usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
+        meta: {
+          call,
+          step,
+          attempt,
+          stopReason: response.stopReason,
+          cachedInputTokens: response.usage.cachedInputTokens ?? 0,
+        },
+      });
+      return response;
     }
+  }
+
+  /**
+   * Records one adapter call of a workflow in one transaction: a `model_calls` row, and
+   * the cost and the tokens on three `model_spend` rows. The rows are the run, the
+   * workflow for this month and the account for this month. A failed call adds no spend.
+   */
+  async function recordUsage(entry: {
+    runId: string;
+    step: string;
+    accountId: string;
+    workflow: string;
+    model: string;
+    usage: ModelResponse['usage'];
+    costUsd: number;
+    durationMs: number;
+    errorCode: ErrorCode | null;
+  }): Promise<void> {
+    const now = clock.now();
+    const purgeAfter = usagePurgeAfter(now);
+    const period = now.toISOString().slice(0, 7);
+    await store.transaction(async (tx) => {
+      await tx
+        .insertInto('model_calls')
+        .values({
+          id: newId('mcall'),
+          run_id: entry.runId,
+          step: entry.step,
+          account_id: entry.accountId,
+          workflow: entry.workflow,
+          purpose: 'workflow',
+          model: entry.model,
+          input_tokens: entry.usage.inputTokens,
+          output_tokens: entry.usage.outputTokens,
+          cached_input_tokens: entry.usage.cachedInputTokens ?? 0,
+          cost_usd: entry.costUsd,
+          duration_ms: Math.max(0, Math.round(entry.durationMs)),
+          error_code: entry.errorCode,
+          created_at: now,
+          purge_after: purgeAfter,
+        })
+        .execute();
+      if (entry.errorCode !== null) return;
+      const totals = { cost_usd: entry.costUsd, input_tokens: entry.usage.inputTokens, output_tokens: entry.usage.outputTokens, updated_at: now, purge_after: purgeAfter };
+      await tx
+        .insertInto('model_spend')
+        .values([
+          { scope: 'run', target: entry.runId, period: '', ...totals },
+          { scope: 'workflow', target: entry.workflow, period, ...totals },
+          { scope: 'account', target: entry.accountId, period, ...totals },
+        ])
+        .onConflict((conflict) =>
+          conflict.columns(['scope', 'target', 'period']).doUpdateSet({
+            cost_usd: sql`model_spend.cost_usd + excluded.cost_usd`,
+            input_tokens: sql`model_spend.input_tokens + excluded.input_tokens`,
+            output_tokens: sql`model_spend.output_tokens + excluded.output_tokens`,
+            updated_at: sql`excluded.updated_at`,
+            purge_after: sql`excluded.purge_after`,
+          }),
+        )
+        .execute();
+    });
   }
 
   /**
@@ -646,6 +737,13 @@ function normalize(response: unknown): ModelResponse {
   if (!parsed.success) throw new ZelkovaError('internal', 'The model adapter returned a response that is not a ModelResponse.');
   const text = JSON.stringify(parsed.data);
   return JSON.parse(text) as ModelResponse;
+}
+
+/** The time after which the retention job deletes a usage record of `at`: 13 calendar months later, in UTC. */
+export function usagePurgeAfter(at: Date): Date {
+  const purge = new Date(at.getTime());
+  purge.setUTCMonth(purge.getUTCMonth() + USAGE_RETENTION_MONTHS);
+  return purge;
 }
 
 /** The cost in USD of the tokens. A model without a price costs 0. */

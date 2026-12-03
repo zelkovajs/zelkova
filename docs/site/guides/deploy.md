@@ -182,6 +182,22 @@ The request answers with the status 204. `GET /v1/admin/models` lists each model
 its setting. [Identity and roles](../concepts/identity-and-roles.md#models) explains
 the setting and the permission `model:<name>`.
 
+### The model usage records
+
+The instance records the tokens and the cost of each model turn in PostgreSQL. The
+table `model_calls` holds one row for each call to the model vendor, also for a call
+that failed. The table `model_spend` holds the totals of each run, and of each
+workflow and each account for each month. A turn that a run replays from its saved
+result calls no vendor, so it adds no record.
+
+The cost comes from the `price` of the model in the application module. A model
+without a price costs 0, and the instance still records its tokens. Neither table
+holds the instructions, the input or the reply of a model.
+
+The retention job deletes a `model_calls` row 13 months after the call. It deletes a
+`model_spend` row 13 months after its last change. A later version adds budgets and
+usage reports that read these totals.
+
 ## 5. The health endpoints
 
 The instance answers two endpoints. Neither endpoint needs a sign-in:
