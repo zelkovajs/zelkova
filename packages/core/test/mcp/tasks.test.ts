@@ -8,9 +8,11 @@ import { z } from 'zod';
 import { NonRetryableError, Workflow, ZelkovaModule } from '../../src/index.js';
 import type { AccountId, Caller, RunId, WaitId } from '../../src/contracts/index.js';
 import type { WorkflowContext } from '../../src/index.js';
-import { MCP_PROTOCOL_VERSION, RUN_FAILED_CODE, TASKS_EXTENSION } from '../../src/mcp/index.js';
+import { RUN_FAILED_CODE } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
+
+import { PASSWORD, acceptInvite, mcpRpc } from './support.js';
 
 // SPECS.md, section "Entry points": the methods tasks/get, tasks/update and tasks/cancel
 // of the MCP Tasks extension. The tests send raw JSON-RPC over HTTP, as Claude Code does.
@@ -52,23 +54,11 @@ class Broken {
 @ZelkovaModule({ workflows: [AskMonth, AskPeriod, SendReminder, Broken] })
 class TasksModule {}
 
-const PASSWORD = 'correct horse battery';
 let dir: string;
 let instance: TestInstance;
 let adaId: AccountId;
 let adaToken: string;
 let bobToken: string;
-let nextId = 1;
-
-/** Accepts an invitation, so that the person can sign in with `PASSWORD`. */
-async function accept(inviteUrl: string): Promise<void> {
-  const accepted = await fetch(`${instance.url}/auth/invite/${inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1)}`, {
-    method: 'POST',
-    headers: { origin: instance.url, 'content-type': 'application/json' },
-    body: JSON.stringify({ password: PASSWORD }),
-  });
-  expect(accepted.status).toBe(200);
-}
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'zelkova-test-mcp-tasks-'));
@@ -78,8 +68,8 @@ beforeAll(async () => {
   const ada = await identity.createOwner({ email: 'ada@example.com', displayName: 'Ada' });
   const bob = await identity.createOwner({ email: 'bob@example.com', displayName: 'Bob' });
   adaId = ada.account.id;
-  await accept(ada.inviteUrl);
-  await accept(bob.inviteUrl);
+  await acceptInvite(instance.url, ada.inviteUrl);
+  await acceptInvite(instance.url, bob.inviteUrl);
   adaToken = (await instance.accessToken({ email: 'ada@example.com', password: PASSWORD, resource: 'mcp' })).accessToken;
   bobToken = (await instance.accessToken({ email: 'bob@example.com', password: PASSWORD, resource: 'mcp' })).accessToken;
 }, 60_000);
@@ -89,35 +79,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** Sends one JSON-RPC request to /mcp, with the headers and the `_meta` envelope of 2026-07-28. */
+/** Sends one JSON-RPC request to /mcp, and returns its JSON-RPC body. */
 async function rpc(method: string, params: Record<string, unknown>, token = adaToken) {
-  const name = typeof params['name'] === 'string' ? params['name'] : typeof params['taskId'] === 'string' ? params['taskId'] : undefined;
-  const response = await fetch(`${instance.url}/mcp`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      'mcp-protocol-version': MCP_PROTOCOL_VERSION,
-      'mcp-method': method,
-      ...(name !== undefined ? { 'mcp-name': name } : {}),
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: nextId++,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION,
-          'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '0.0.0' },
-          'io.modelcontextprotocol/clientCapabilities': { extensions: { [TASKS_EXTENSION]: {} } },
-        },
-      },
-    }),
-  });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test reads the JSON-RPC fields that it checks.
-  return (await response.json()) as Record<string, any>;
+  return (await mcpRpc(instance.url, method, params, { token })).body;
 }
 
 /** Calls a tool and returns the ID of its task. */
