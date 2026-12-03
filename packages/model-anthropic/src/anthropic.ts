@@ -141,7 +141,8 @@ export function toParams(model: string, request: ModelRequest, structuredOutput:
     const last = messages.at(-1);
     // The API alternates the roles. A tool message and a user message after it become one user message.
     if (last !== undefined && last.role === role) (last.content as Anthropic.ContentBlockParam[]).push(...blocks);
-    else messages.push({ role, content: blocks });
+    // A message with only a vendor part of a different vendor has no block. The API refuses an empty message.
+    else if (blocks.length > 0) messages.push({ role, content: blocks });
   }
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,

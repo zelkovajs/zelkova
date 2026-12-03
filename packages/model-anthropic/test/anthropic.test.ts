@@ -186,6 +186,16 @@ describe('the Anthropic adapter', () => {
       maxOutputTokens: 10,
     }, true);
     expect(params.messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'Hi' }] }]);
+    const emptied = toParams(MODEL, {
+      system: '',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'A' }] },
+        { role: 'assistant', content: [{ type: 'vendor', vendor: 'other', data: {} }] },
+        { role: 'user', content: [{ type: 'text', text: 'B' }] },
+      ],
+      maxOutputTokens: 10,
+    }, true);
+    expect(emptied.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] }]);
     const refused = (content: Parameters<typeof toParams>[1]['messages'][number]) => () => toParams(MODEL, { system: '', messages: [content], maxOutputTokens: 10 }, true);
     const invalid = expect.objectContaining({ code: 'invalid_input' });
     expect(refused({ role: 'user', content: [{ type: 'tool_call', id: 'c', name: 'n', input: {} }] })).toThrow(invalid);
