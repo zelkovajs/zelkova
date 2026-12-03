@@ -172,7 +172,11 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
 export async function createBetterAuthEngine(options: BetterAuthEngineOptions): Promise<AuthEngine> {
   const accessTokens = createAccessTokenCheck(options.deps);
   // A key that this instance writes works at once, without the reload interval.
-  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated: () => accessTokens.keysChanged() }));
+  const onKeyCreated = (): void => {
+    accessTokens.keysChanged();
+    options.onKeyCreated?.();
+  };
+  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated }));
   await auth.$context;
   return {
     async handler(request) {
