@@ -27,7 +27,7 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** Headers that belong to one connection. The server does not copy them into the request for identity. */
-const HOP_HEADERS: ReadonlySet<string> = new Set([
+export const HOP_HEADERS: ReadonlySet<string> = new Set([
   'connection',
   'keep-alive',
   'transfer-encoding',

@@ -6,6 +6,7 @@ import { ZelkovaError, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { Caller, Clock, InternalRequest, OutputLine, RequestId, RunView } from '../contracts/index.js';
 import { bearerTokenOf, webHeaders } from '../server/authenticate.js';
 import { errorBody } from '../server/errors.js';
+import { HOP_HEADERS } from '../server/server.js';
 import type { ErrorBody } from '../server/errors.js';
 import type { ServerModules } from '../server/types.js';
 
@@ -41,9 +42,6 @@ interface RequestContext {
   caller: Caller;
   requestId: RequestId;
 }
-
-/** Headers that belong to one connection. The endpoint does not copy them into the request for the SDK. */
-const HOP_HEADERS: ReadonlySet<string> = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'upgrade', 'host']);
 
 /**
  * Registers `/mcp`: the MCP server of SPECS.md, section "Entry points", part "4. Behavior".
