@@ -56,6 +56,9 @@ cannot answer the wait. A person answers in the console, or with
 - If the person declines, the tool does not run. The model gets the error
   `approval_refused`, with the note as the message. The run continues.
 
+A unit test approves with `run.approve()` and declines with `run.decline(note)`.
+[Testing](./testing.md#test-a-model-call-that-needs-an-approval) shows how.
+
 If the instance stops during the wait, the run waits again after the restart. Zelkova
 saves each model turn and each tool call. So after the answer, the run does not ask
 the model again for a finished turn.

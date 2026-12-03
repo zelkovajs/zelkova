@@ -16,7 +16,7 @@ import type {} from '../logger/index.js';
 import { memoryExecutor, runHooks, workflowOptionsOf } from '../runtime/index.js';
 import type { MemoryExecutor, RunStatus, RunView, WorkflowClass, WorkflowContext, WorkflowInstance } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
-import type { ToolDefinition } from '../tools/index.js';
+import type { ModelToolSet, ToolDefinition } from '../tools/index.js';
 
 import { TestClock } from './clock.js';
 import { fakeFileContextOf, isFakeContext } from './fakes.js';
@@ -24,8 +24,7 @@ import type { FakeContext } from './fakes.js';
 import { pgliteConnection } from './pglite.js';
 
 // The types in this file follow SPECS.md, section "Testing module", part "2. Public
-// interface". Milestone 2 leaves out `approve` and `decline` of `TestRun`, because
-// approvals arrive in milestone 3. `TestingModule.run` is an addition.
+// interface". `TestingModule.run` is an addition.
 
 export interface TestCaller {
   /** The account gets exactly these permissions. */
@@ -76,6 +75,20 @@ export interface TestRun {
    */
   answer(value: unknown, options?: { as?: TestCaller }): Promise<void>;
   /**
+   * Approves the open approval wait of the run, for example the approval of a model's
+   * action call, then drives the runs. The default caller is the starter of the run.
+   * @throws {ZelkovaError} `conflict` when the run has no open approval wait, or the
+   *   error of `runs.answer`, for example `permission_denied` for a caller that the
+   *   approval rule does not allow.
+   */
+  approve(options?: { as?: TestCaller }): Promise<void>;
+  /**
+   * Declines the open approval wait of the run, then drives the runs. A model receives
+   * `approval_refused`, with the note as the message. The default caller is the starter.
+   * @throws {ZelkovaError} the errors of `approve`.
+   */
+  decline(note?: string, options?: { as?: TestCaller }): Promise<void>;
+  /**
    * Cancels the run with `runs.cancel`, then drives the runs. The default caller is the
    * starter of the run.
    * @throws {ZelkovaError} the error of `runs.cancel`, for example `permission_denied`.
@@ -90,6 +103,11 @@ export interface TestingModule {
   readonly clock: { now(): Date; advance(by: Duration): Promise<void> };
   /** How often the function of each step ran. */
   stepCalls(run?: TestRun): Array<{ step: string; calls: number }>;
+  /**
+   * Each tool call of `ctx.tools.call` and of a model, in order. `byModel` is true for a
+   * call of a model. `outcome` is `ok` or the error code, for example `approval_refused`.
+   * A model's call that waits for its approval is not in the list until a person answers.
+   */
   toolCalls(run?: TestRun): Array<{ tool: string; input: unknown; byModel: boolean; outcome: string }>;
   modelCalls(run?: TestRun): Array<{ model: string; request: ModelRequest }>;
   logs(filter?: { kind?: LogKind[]; run?: TestRun }): Promise<LogEntry[]>;
@@ -176,7 +194,9 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
       changes.bump();
     },
   };
-  const tools: Array<{ runId: RunId; tool: string; input: unknown; byModel: boolean; outcome: string }> = [];
+  const tools: ToolRecord[] = [];
+  // The model's tool call that waits for its approval, by run. A decline adds it to `tools`.
+  const approvals = new Map<RunId, { tool: string; input: unknown }>();
   const modelCalls: Array<{ runId: RunId | undefined; model: string; request: ModelRequest }> = [];
 
   const configuredModels: Record<string, ConfiguredModel> = {};
@@ -216,6 +236,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     handleSignals: false,
     // The testing module allows each registered model, as `zelkova dev` does.
     allowNewModels: true,
+    modelTools: (toolSet: ModelToolSet) => recordModelTools(toolSet, tools, approvals),
     clock,
     // The drive fires each timer of the test clock and then waits for the runs. A check
     // of the lock on the instance ID is not a step of a run, so it uses the system clock.
@@ -318,11 +339,30 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
           await engine.restart(id);
           await drive();
         },
-        answer: async (value, as) => {
-          const run = runs.get(id)!;
-          const caller = as !== undefined ? await callerOf(as) : await starterOf(run);
-          await modules.access.scope(() => modules.runtime.runs.answer(caller, id, { waitId: run.wait?.id as WaitId, value }));
-          await drive();
+        answer: (value, as) => answer(id, value, as),
+        approval: async (value, as) => {
+          const wait = runs.get(id)!.wait;
+          if (wait === undefined || !isApprovalWait(wait)) {
+            throw new ZelkovaError(
+              'conflict',
+              wait === undefined
+                ? `The run ${id} has no open approval wait. Its status is "${runs.get(id)!.status}".`
+                : `The run ${id} has no open approval wait. Its open wait "${wait.name}" does not take { approve: boolean }. Use answer.`,
+              { runId: id, ...(wait !== undefined ? { wait: wait.name } : {}) },
+            );
+          }
+          try {
+            await answer(id, value, as);
+          } catch (error) {
+            if (!(error instanceof ZelkovaError) || error.code !== 'permission_denied') throw error;
+            throw new ZelkovaError(
+              'permission_denied',
+              `The caller may not answer the approval "${wait.name}". Only a person who arrives through a session or a user adapter can approve, ` +
+                'and the approval rule must allow that person: by default the starter of the run, or a holder of the permission in approval.from.',
+              { ...error.details, wait: wait.name },
+              { cause: error },
+            );
+          }
         },
         cancel: async (as) => {
           const caller = as !== undefined ? await callerOf(as) : await starterOf(runs.get(id)!);
@@ -334,6 +374,20 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     }
     if (starter !== undefined && state.starter === undefined) state.starter = starter;
     return state;
+  };
+
+  /** Answers the open wait of the run as the caller, or as the starter, then drives the runs. */
+  const answer = async (id: RunId, value: unknown, as: TestCaller | undefined): Promise<void> => {
+    const run = runs.get(id)!;
+    const caller = as !== undefined ? await callerOf(as) : await starterOf(run);
+    await modules.access.scope(() => modules.runtime.runs.answer(caller, id, { waitId: run.wait?.id as WaitId, value }));
+    // A decline of a model's call: the tool does not run, so the record of the call starts here.
+    const pending = approvals.get(id);
+    if (pending !== undefined && run.wait !== undefined && isApprovalWait(run.wait) && (value as { approve?: unknown }).approve === false) {
+      approvals.delete(id);
+      tools.push({ runId: id, ...pending, byModel: true, outcome: 'approval_refused' });
+    }
+    await drive();
   };
 
   /**
@@ -473,6 +527,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
 interface TestRunActions {
   restart(): Promise<void>;
   answer(value: unknown, as: TestCaller | undefined): Promise<void>;
+  /** Answers the open approval wait with the value. */
+  approval(value: { approve: boolean; note?: string }, as: TestCaller | undefined): Promise<void>;
   cancel(as: TestCaller | undefined): Promise<void>;
 }
 
@@ -491,6 +547,14 @@ class TestRunState implements TestRun {
 
   answer(value: unknown, options: { as?: TestCaller } = {}): Promise<void> {
     return this.actions.answer(value, options.as);
+  }
+
+  approve(options: { as?: TestCaller } = {}): Promise<void> {
+    return this.actions.approval({ approve: true }, options.as);
+  }
+
+  decline(note?: string, options: { as?: TestCaller } = {}): Promise<void> {
+    return this.actions.approval(note !== undefined ? { approve: false, note } : { approve: false }, options.as);
   }
 
   cancel(options: { as?: TestCaller } = {}): Promise<void> {
@@ -724,11 +788,62 @@ function countSteps(instance: WorkflowInstance, steps: Array<{ runId: RunId; ste
   };
 }
 
+/** One entry of `toolCalls`, with the run of the call. */
+interface ToolRecord {
+  runId: RunId;
+  tool: string;
+  input: unknown;
+  byModel: boolean;
+  outcome: string;
+}
+
+/**
+ * The tool set of a model call, which records each call and its outcome. A call that
+ * waits for its approval goes into `approvals`. The run of the call, or a decline, then
+ * records it.
+ */
+function recordModelTools(inner: ModelToolSet, calls: ToolRecord[], approvals: Map<RunId, { tool: string; input: unknown }>): ModelToolSet {
+  return {
+    definitions: inner.definitions,
+    async check(name, input) {
+      const checked = await inner.check(name, input);
+      const runId = currentRunId();
+      if (runId !== undefined) {
+        // A refused check is the end of the call: the tool does not run.
+        if (!checked.ok) calls.push({ runId, tool: name, input: structuredCloneOr(input), byModel: true, outcome: checked.error.code });
+        else if (checked.approval !== null) approvals.set(runId, { tool: name, input: structuredCloneOr(input) });
+      }
+      return checked;
+    },
+    async run(name, input, options) {
+      const runId = currentRunId();
+      if (runId === undefined) return inner.run(name, input, options);
+      approvals.delete(runId);
+      const record: ToolRecord = { runId, tool: name, input: structuredCloneOr(input), byModel: true, outcome: 'ok' };
+      calls.push(record);
+      try {
+        const outcome = await inner.run(name, input, options);
+        if (!outcome.ok) record.outcome = outcome.error.code;
+        return outcome;
+      } catch (error) {
+        record.outcome = toZelkovaError(error).code;
+        throw error;
+      }
+    },
+  };
+}
+
+/** True when the answer of the wait is `{ approve: boolean, note?: string }`, as for the approval of a model's action call. */
+function isApprovalWait(wait: NonNullable<RunView['wait']>): boolean {
+  const schema = wait.answerSchema as { properties?: { approve?: { type?: unknown } } };
+  return schema.properties?.approve?.type === 'boolean';
+}
+
 /** `ctx.tools` of a run, which records each call and its outcome. */
 function recordTools(
   runId: RunId,
   inner: { call(name: string, input: unknown): Promise<unknown> },
-  calls: Array<{ runId: RunId; tool: string; input: unknown; byModel: boolean; outcome: string }>,
+  calls: ToolRecord[],
 ): { call(name: string, input: unknown): Promise<unknown> } {
   return {
     async call(name, input) {

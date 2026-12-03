@@ -22,7 +22,7 @@ import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
-import type { ToolRegistry, ToolsModule } from './tools/index.js';
+import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
 import { moduleContributions, storeAccess } from './bootstrap.js';
@@ -110,6 +110,11 @@ export interface CreateOptions {
    * different clock here.
    */
   instanceLockClock?: Clock;
+  /**
+   * Wraps the tool set of each model call. The testing module gives a wrapper that records
+   * each tool call of a model. The default is no wrapper.
+   */
+  modelTools?: (toolSet: ModelToolSet) => ModelToolSet;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
   /** Replaces the OTLP exporter of the metrics. A test gives an exporter that keeps each export. */
@@ -550,7 +555,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             tools: {
               forModel(names, toolOptions) {
                 if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
-                return late.tools.forModel(names, toolOptions);
+                const toolSet = late.tools.forModel(names, toolOptions);
+                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
               },
             },
             secrets: store.secrets,
