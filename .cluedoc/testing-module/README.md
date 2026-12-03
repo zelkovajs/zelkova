@@ -5,7 +5,7 @@ sources:
   - packages/core/test/testing/
   - packages/core/src/runtime/memory-executor.ts  # the list of executions and their watchers
   - packages/core/src/config.ts               # configuration values in place of the file
-  - packages/core/src/application.ts          # the wrapper of the tool set of each model call
+  - packages/core/src/application.ts          # the wrapper of the tool set of each model call, the CIMD transport
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
@@ -65,6 +65,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an adapter" shows it.
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
+- [Identity](../identity/README.md) — the test instance gives the OAuth server an in-process transport for Client ID Metadata Documents.
 
 ## Description
 
@@ -177,6 +178,26 @@ The test instance does these steps:
 
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
+### OAuth clients of the test instance
+
+A test never fetches a Client ID Metadata Document from the network. The test instance gives the OAuth server an in-process transport in place of the real one.
+
+```mermaid
+flowchart LR
+    test["Test"] -->|"access token: email, password, resource"| ti["Test instance"]
+    ti -->|"authorize, sign-in, consent, token over HTTP"| auth["OAuth server of identity"]
+    auth -->|"client ID"| tr["In-process transport"]
+    tr -->|"host under .test"| docs["Documents of the test"]
+    tr -.->|"each other host: refused"| net["Network"]
+```
+
+- The transport always serves the document of one test client, on the host `clients.zelkova.test`. A test can add more documents. Each client ID must be an HTTPS URL on a host under `.test`, or the start fails.
+- An unknown client ID on a `.test` host gets "not found". Each other host gets an error, so no test reads the network.
+- The access token method does the flow of an MCP client over HTTP: the authorization request with PKCE, the sign-in, the consent and the token request. It gives a token for the MCP resource or the API resource. If a step fails, the error names that step.
+- The account must exist and have a password. The test invites it and accepts the invitation first.
+
+Node's fetch does not act as a browser navigation. So the authorization endpoint answers with a JSON body that holds the next URL, and the method reads both that body and a redirect.
+
 ## Conclusion
 
-The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. A test drives a model through an approval with the same rules as production.
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. A test drives a model through an approval with the same rules as production. A test gets an OAuth access token through the real flow, with no network.

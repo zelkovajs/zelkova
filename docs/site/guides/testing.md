@@ -7,7 +7,7 @@ A test needs no database server and no model.
 | Tool | Use it for |
 | --- | --- |
 | `createTestingModule` | A test of workflows, tools and contexts. The test starts each run, and the test moves the clock. The module starts no web server |
-| `startTestInstance` | A test through HTTP, for example a browser test of a custom console. The instance serves the console and the API on a local URL |
+| `startTestInstance` | A test through HTTP, for example a browser test of a custom console or a test of an MCP client. The instance serves the console and the API on a local URL |
 
 Both tools allow each registered model, as `zelkova dev` does. A model call still
 checks the permission `model:<name>` of the caller. So a `TestCaller` that calls a
@@ -133,6 +133,7 @@ These are the options:
 | `cwd` | The project root. The instance reads `zelkova.config.ts` there, if the file exists. The default is the current directory |
 | `consoleRoot` | The directory of the console files. A relative path starts at `cwd`. The directory must hold `index.html`, and startup does not check `console.root`. `null` serves no console. Without the option, the settings `console.enabled` and `console.root` decide |
 | `env` | The `ZELKOVA__` variables of the instance, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`. The instance does not read `process.env` |
+| `clientMetadataDocuments` | More Client ID Metadata Documents of OAuth clients. The section [Get an access token for an OAuth client](#get-an-access-token-for-an-oauth-client) states the rules |
 
 The instance sets `server.publicUrl` and `server.port` itself. The property `url`
 gives the public URL, for example `http://localhost:41234`.
@@ -155,6 +156,54 @@ stops the application and closes the database. The example builds the console wi
 Vite, and it drives the console in Chromium with Playwright:
 
 <<< ../../../examples/custom-console/test/console.browser.test.ts#lifecycle
+
+## Get an access token for an OAuth client
+
+An MCP client gets an access token through OAuth. A test can do the same flow
+against a test instance. The test reads no network outside the instance.
+
+The OAuth server finds each client through its Client ID Metadata Document. In a
+test, the instance serves these documents in process. The instance always serves the
+document of a test client. Its client ID is in `TEST_CLIENT_ID` and in the property
+`clientId`: `https://clients.zelkova.test/test-client.json`.
+
+### Make an account that can sign in
+
+The flow signs in with an email and a password. So the account must exist and have
+a password. This function invites an owner, and accepts the invitation:
+
+<<< ../../../packages/core/test/testing/oauth.test.ts#active-owner
+
+### Request the token
+
+`accessToken` does the authorization request with PKCE, the sign-in, the consent and
+the token request. The account accepts the consent:
+
+<<< ../../../packages/core/test/testing/oauth.test.ts#access-token
+
+These are the options of `accessToken`:
+
+| Option | What it does |
+| --- | --- |
+| `email` | The email of an active account |
+| `password` | The password of the account |
+| `resource` | `mcp` for a token for `<url>/mcp`, or `v1` for a token for `<url>/v1`. The default is `mcp` |
+| `clientId` | The client ID. The default is `TEST_CLIENT_ID` |
+
+The result holds `accessToken`, `refreshToken`, `expiresIn`, `scope` and `resource`.
+Send the access token in the header `Authorization: Bearer <accessToken>`. If a step
+fails, the error names the step, for example `sign-in`.
+
+### Add a different client
+
+The option `clientMetadataDocuments` of `startTestInstance` adds more documents. Each
+`client_id` must be an HTTPS URL on a host under `.test`, for example
+`https://clients.zelkova.test/my-client.json`. Otherwise `startTestInstance` fails
+with `invalid_input`.
+
+The instance refuses a client ID on each other host. A client ID on
+`http://localhost` also fails, because the OAuth server accepts only an HTTPS client
+ID.
 
 ## How the instance runs the workflows
 
