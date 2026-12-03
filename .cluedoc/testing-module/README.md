@@ -5,6 +5,7 @@ sources:
   - packages/core/test/testing/
   - packages/core/src/runtime/memory-executor.ts  # the list of executions and their watchers
   - packages/core/src/config.ts               # configuration values in place of the file
+  - packages/core/src/application.ts          # the wrapper of the tool set of each model call
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
@@ -30,7 +31,7 @@ flowchart LR
     fakes["Fake contexts"]
     model["Scripted model"]
 
-    test -->|"start, advance, answer, cancel, restart"| tm
+    test -->|"start, advance, answer, approve, decline, cancel, restart"| tm
     tm -->|"test caller, request"| router
     router --> access
     router --> engine
@@ -119,7 +120,7 @@ A test caller becomes a real account. The account gets the roles of its permissi
 | Reader | Content |
 | --- | --- |
 | Step calls | How often the function of each step ran |
-| Tool calls | Each tool call, with its input and its outcome |
+| Tool calls | Each tool call of a workflow or of a model, with its input, its outcome and whether a model made it |
 | Model calls | Each request that a model received |
 | Logs | The log entries in the database, with their data decrypted |
 | Run | The status, the result, the error and the open wait of each run |
@@ -131,6 +132,26 @@ A restart of a run acts as a crash of the instance. The engine abandons the exec
 A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
 
 The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
+
+### Approvals of a model's tool calls
+
+A scripted model can call an action tool. The real tool loop then opens an approval wait, and the run waits, as in production. A test run approves or declines that wait. Each method answers through the real run service, so the approval rule applies.
+
+```mermaid
+flowchart LR
+    m["Scripted model: action tool call"] --> c["Check of the call"]
+    c -->|"refused"| r1["Record: the error code"]
+    c -->|"needs approval"| p["Pending call of the run"]
+    p --> w["Approval wait"]
+    w -->|"approve"| run["Run of the tool"] --> r2["Record: ok or the error code"]
+    w -->|"decline"| r3["Record: approval_refused"]
+```
+
+- The default approver is the starter of the run. The test can give a different caller.
+- Only a person can approve. A caller through a client grant or service credentials gets "permission denied". So does a caller that the rule of the wait does not allow, and the message names the wait.
+- A run without an open approval wait gives "conflict". A wait whose answer is not an approve flag counts as no approval wait.
+
+The application takes an optional wrapper for the tool set of each model call. The testing module gives a wrapper that records each call of a model. A call that waits for its approval stays pending, and it enters the tool calls only after the answer. A check is a saved sub-step, so a restart of the run does not record a call twice.
 
 ### The test instance
 
@@ -158,4 +179,4 @@ The runs execute in the background on the in-memory engine, with the system cloc
 
 ## Conclusion
 
-The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. Milestone 3 adds the approve and decline methods of a test run.
+The testing module gives a test the real rules of Zelkova, with only the edges replaced. Two modules in one test file share nothing. A test drives a model through an approval with the same rules as production.

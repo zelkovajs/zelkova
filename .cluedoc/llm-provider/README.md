@@ -60,7 +60,7 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
 - [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
-- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically.
+- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the model tool set. It checks and runs each tool call of the model.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.

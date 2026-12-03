@@ -64,6 +64,58 @@ run with `timeout`:
 
 <<< ../../../packages/core/test/testing/waits.test.ts#timeout
 
+## Test a model call that needs an approval
+
+A scripted model returns tool calls in place of a real model. A call to an action
+tool waits for the approval of a person, as in production. The
+[model tools guide](./model-tools.md#when-a-person-must-approve) states the rules.
+
+This testing module gives a fake `crm` context and a scripted model. The model calls
+`lookup_customer`, then `send_invoice`, and then answers with text:
+
+<<< ../../../packages/core/test/testing/approvals.test.ts#testing-module
+
+### Approve the call
+
+`approve` answers the open approval wait, and then drives the runs. The default
+caller is the starter of the run. `toolCalls` shows each call of the model with
+`byModel: true`:
+
+<<< ../../../packages/core/test/testing/approvals.test.ts#approve
+
+### Decline the call
+
+`decline` takes an optional note. The tool does not run. The model gets the error
+`approval_refused`, with the note as the message, and the run continues:
+
+<<< ../../../packages/core/test/testing/approvals.test.ts#decline
+
+### Approve as a different caller
+
+The workflow `invoice-customer` takes its approvals from the permission
+`invoices:approve`. So the starter cannot approve, and Bob can:
+
+<<< ../../../packages/core/test/testing/approvals.test.ts#approve-as
+
+These are the members for an approval:
+
+| Member | What it does |
+| --- | --- |
+| `approve({ as })` | Answers the open approval wait with `{ approve: true }`, and then drives the runs. The default caller is the starter |
+| `decline(note, { as })` | Answers the open approval wait with `{ approve: false, note }`, and then drives the runs. The default caller is the starter |
+| `toolCalls(run)` | Each tool call of the run: `tool`, `input`, `byModel` and `outcome`. `outcome` is `ok` or the error code. A call that waits for its approval is not in the list until a person answers |
+
+`approve` and `decline` use the real approval rule:
+
+- A caller who arrives with `via: 'grant'` or `via: 'service-credentials'` gets
+  `permission_denied`, because only a person can approve.
+- A caller who does not match the rule of the wait also gets `permission_denied`.
+  The message names the wait.
+- A run that has no open approval wait gets `conflict`. For a different wait, use
+  `answer`.
+
+After an error, the run still waits.
+
 ## Test a custom console in a browser
 
 `startTestInstance` takes the application module and starts it on a free local port.
