@@ -1953,7 +1953,7 @@ export function StorageAdapter(options: { kind: string }): ClassDecorator;
 
 ```ts
 export interface RunHooks {
-  current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
+  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, for the usage records of the LLM provider
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
