@@ -150,10 +150,12 @@ async function errorOf(response: Response, path: string): Promise<ApiError> {
   const inner = record(outer?.['error']) ?? outer;
   const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
   const requestId = text(inner?.['requestId']) ?? response.headers.get(REQUEST_ID_HEADER) ?? undefined;
+  // An OAuth error of `/auth/oauth2` has the body `{ "error", "error_description" }` of RFC 6749.
+  const oauthCode = text(outer?.['error']);
   return new ApiError(
     response.status,
-    text(inner?.['code']),
-    text(inner?.['message']) ?? `The request failed with the status ${response.status}.`,
+    text(inner?.['code']) ?? oauthCode,
+    text(inner?.['message']) ?? text(outer?.['error_description']) ?? `The request failed with the status ${response.status}.`,
     record(inner?.['details']),
     requestId,
     path,

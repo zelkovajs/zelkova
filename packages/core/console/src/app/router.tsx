@@ -1,10 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { Outlet, createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router';
+import type { ParsedLocation } from '@tanstack/react-router';
 
 import { meQuery, onUnauthorized } from './client.js';
 import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
+import { ConsentPage } from './pages/consent.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
@@ -52,18 +54,38 @@ const inviteRoute = createRoute({
   },
 });
 
+/** Reads `GET /v1/me`. A `401` sends the person to sign-in, with the page as `return`. */
+async function requireSession({ context, location }: { context: RouterContext; location: ParsedLocation }): Promise<void> {
+  try {
+    await context.queryClient.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isUnauthenticated(error)) throw redirect({ to: '/sign-in', search: { return: location.href }, replace: true });
+    throw error;
+  }
+}
+
+/**
+ * `/consent` needs a session, but it has no header and no navigation. The page reads
+ * the signed query of its first page load, so the route reads no search value.
+ */
+const consentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/consent',
+  beforeLoad: requireSession,
+  component: ConsentPage,
+  pendingComponent: Loading,
+  errorComponent: ({ error }) => (
+    <main>
+      <ErrorMessage error={error} />
+    </main>
+  ),
+});
+
 /** The pages after sign-in. Each one first reads `GET /v1/me`. A `401` sends the person to sign-in. */
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
-  beforeLoad: async ({ context, location }) => {
-    try {
-      await context.queryClient.ensureQueryData(meQuery);
-    } catch (error) {
-      if (isUnauthenticated(error)) throw redirect({ to: '/sign-in', search: { return: location.href }, replace: true });
-      throw error;
-    }
-  },
+  beforeLoad: requireSession,
   component: Layout,
   pendingComponent: Loading,
   errorComponent: ({ error }) => (
@@ -106,6 +128,7 @@ const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/lo
 const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
+  consentRoute,
   appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, peopleRoute, logsRoute]),
 ]);
 

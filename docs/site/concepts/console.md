@@ -10,6 +10,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | --- | --- | --- |
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
+| Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
@@ -27,6 +28,47 @@ with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
+
+## Connect an MCP client
+
+An MCP client, such as Claude Code, can run your workflows for you. The client gets a
+token through the OAuth server of the instance.
+[Identity and roles](./identity-and-roles.md#oauth-for-mcp-clients) states the server.
+
+1. Start the connection in the client. The client sends your browser to
+   `/auth/oauth2/authorize`, and the instance opens the sign-in page of the console.
+2. Look at the address bar. Make sure that the page is on the address of your instance.
+3. Sign in with your email and your password.
+4. The console opens the page **Connect a client**.
+5. Read the name and the metadata URL of the client. Clear the box of each permission
+   that the client must not get.
+6. Click **Allow**. The browser goes back to the client, and the client gets its token.
+
+If you already have a session, the client opens the page **Connect a client** at once.
+To refuse the client, click **Deny**. The client then gets the OAuth error
+`access_denied`, and identity records no grant.
+
+The page shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Client | The name from the metadata document of the client |
+| Metadata URL | The client ID: the HTTPS address of the metadata document |
+| Access to | The resources that the client asks for: `<publicUrl>/mcp`, `<publicUrl>/v1` or both |
+| Returns to | The host of the address that the browser opens after your decision |
+| Permissions | Your permissions, grouped by namespace. Each box is ticked |
+
+The list holds no `zelkova:` permission, because a client never gets one. If you keep
+each box ticked, the grant follows your roles. If you clear a box, the grant holds only
+the ticked permissions. [Consent and client grants](./identity-and-roles.md#consent-and-client-grants)
+states the rule.
+
+The name and the addresses come from the client, so the page shows them as text. The
+page loads no logo of the client and shows no link of the client. Compare the metadata
+URL with the client that you added. If you do not know the client, click **Deny**.
+
+The connection request expires after 10 minutes. If it expires, the page tells you to
+start the connection in the client again.
 
 ## Links in the header
 
@@ -56,8 +98,8 @@ The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 `/.well-known`, `/mcp`, `/healthz` and `/readyz`. Put no file and no page under them.
 Identity serves the OAuth metadata under `/.well-known`.
 
-A custom console must serve the pages that identity sends a person to: `/sign-in` and
-`/invite/<token>`. The section "Console" of `SPECS.md` states the values and the
+A custom console must serve the pages that identity sends a person to: `/sign-in`,
+`/invite/<token>` and `/consent`. The section "Console" of `SPECS.md` states the values and the
 calls of each page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 

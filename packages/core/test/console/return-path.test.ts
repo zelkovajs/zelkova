@@ -7,6 +7,7 @@ describe('safeReturnPath', () => {
     expect(safeReturnPath('/runs')).toBe('/runs');
     expect(safeReturnPath('/runs/run_01J?x=1#top')).toBe('/runs/run_01J?x=1#top');
     expect(safeReturnPath('/workflows/monthly-sales-report')).toBe('/workflows/monthly-sales-report');
+    expect(safeReturnPath('/consent?client_id=x&sig=y')).toBe('/consent?client_id=x&sig=y');
   });
 
   it('gives Home for a return parameter that points outside the console', () => {
@@ -21,6 +22,10 @@ describe('safeReturnPath', () => {
       '/v1/me',
       '/auth/sign-out',
       '/oauth2/authorize',
+      '/auth/oauth2/authorize?client_id=x',
+      '/mcp',
+      '/jwks',
+      '/.well-known/oauth-authorization-server',
       '/healthz',
       '/sign-in',
       '/sign-in?return=/runs',
