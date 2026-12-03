@@ -206,7 +206,7 @@ flowchart TB
     used --> caller["caller: via grant, grant ID, client name, grant scope"]
 ```
 
-- **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again. An opaque token is not a JWT, so it fails.
+- **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again, at most once in 30 seconds of the Clock. Within that interval, an unknown key ID fails without a query, so random key IDs cannot flood the store. When the library writes a new key in this instance, the next unknown key ID reloads at once. A key from a different instance works after 30 seconds at the latest. An opaque token is not a JWT, so it fails.
 - **Clock.** The expiry check takes the time from the Clock of identity, so a test can move it.
 - **Grant.** Each request reads the grant, so a revoke applies at once. The caller gets the grant scope only when the scope is not "all".
 - **Last use.** One conditional update sets the last use time. The condition skips the write when the last use is less than a minute old.
