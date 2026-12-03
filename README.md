@@ -89,14 +89,18 @@ application module.
 
 ## Examples
 
-`examples/monthly-sales-report` is the example project of milestones 1 and 2. Its
+`examples/monthly-sales-report` is the example project of milestones 1 to 3. Its
 `monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
-the report. A report approver approves the report, and then the run saves it as a file.
+the report. The model can look up a customer and ask for an invoice reminder, which the
+starter approves. A report approver approves the report, and then the run saves it as
+a file.
 
-`docs/milestones/1-first-run.md` and `docs/milestones/2-approval.md` state how to run
-the example by hand, against a real instance and a real model.
+`docs/milestones/1-first-run.md`, `docs/milestones/2-approval.md` and
+`docs/milestones/3-from-an-ai-assistant.md` state how to run the example by hand,
+against a real instance and a real model.
 `examples/monthly-sales-report/test/scenario.test.ts` runs the same scenarios as a
-test.
+test. `examples/monthly-sales-report/test/mcp-scenario.test.ts` runs the milestone 3
+scenario over MCP.
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The
