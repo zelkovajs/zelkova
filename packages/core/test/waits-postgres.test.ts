@@ -15,7 +15,8 @@ import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.j
 
 // The test of issue #275 on a real PostgreSQL server with the real DBOS. A run waits in
 // `ctx.waitForInput`, and `runs.answer` wakes it with `DBOS.send`. A second case runs
-// the upgrade cancel of `zelkova migrate` (#227) through `DBOSClient`.
+// the upgrade cancel of `zelkova migrate` (#227) through `DBOSClient`. A third case
+// runs the tool loop of a model call (#339) through an approval wait and a restart.
 //
 // The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this computer.
 // Never give it a cloud database. The test creates its own database on the server, and
@@ -218,6 +219,38 @@ describe.skipIf(SERVER_URL === undefined)('waits on a real PostgreSQL server', (
       await expect.poll(() => dbosStatus(db, runId), poll).toBe('SUCCESS');
 
       expect(await again.stop()).toBe(0);
+    } finally {
+      await db.end();
+    }
+  }, 180_000);
+
+  it('a model call that waits for the approval of an action tool replays its saved turn after a restart', async () => {
+    const { db, base, alice } = await setUp();
+    try {
+      const env = { ...base, ZELKOVA_INSTANCE_ID: 'instance-a' };
+      const a = await start(env);
+      const runId = await submit(a, alice, 'bill');
+      const waitId = await waitingAt(a, db, alice, runId);
+      expect((await view(a, alice, runId)).wait?.name).toBe('bill/tool-1-1/approval');
+
+      // SIGTERM stops the process during the approval wait.
+      expect(await a.stop()).toBe(0);
+      const again = await start(env);
+      const answered = await again.send({ op: 'answer', account: alice, runId, waitId, value: { approve: true } });
+      expect(answered.error).toBeUndefined();
+      await expect.poll(() => runStatus(db, runId), poll).toBe('succeeded');
+
+      // The new process asked the model only for turn 2. Turn 1, with its vendor part, came from the saved sub-step.
+      const result = (await view(again, alice, runId)).result as { text: string; turns: number };
+      expect(result.turns).toBe(2);
+      expect(JSON.parse(result.text)).toEqual({
+        modelCalls: 1,
+        kept: true,
+        result: { type: 'tool_result', callId: 'call_1', content: '{"sent":true,"amount":120}', isError: false },
+      });
+      expect(await again.stop()).toBe(0);
+      const logs = await db.query<{ meta: Record<string, unknown> }>(`select meta from logs where run_id = $1 and kind = 'tool.call'`, [runId]);
+      expect(logs.rows.map((row) => row.meta.approver)).toEqual([alice]);
     } finally {
       await db.end();
     }

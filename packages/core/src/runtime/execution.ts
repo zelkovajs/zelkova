@@ -106,8 +106,8 @@ interface RunFrame {
   step(name: string, fn: () => Promise<unknown>, options?: StepOptions): Promise<unknown>;
   /** Reserves a name in this execution of the run. A step and a model call share these names. */
   reserve(name: string): void;
-  /** Opens a wait with this answer rule, and returns the answer. `ctx.waitForInput` and `RunHooks.approval` use it. */
-  wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown>;
+  /** Opens a wait with this answer rule, and returns the answer and its account. `ctx.waitForInput` and `RunHooks.approval` use it. */
+  wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer>;
   /** Records a `repeatSafe: false` tool of the current step in `run_unsafe_calls`. */
   markUnsafe(tool: string): Promise<void>;
   /** Set inside a step. `unsafe` becomes true when the attempt starts a `repeatSafe: false` tool. */
@@ -125,8 +125,14 @@ class Abandoned extends Error {}
  */
 class Ended extends Error {}
 
-/** The answer schema of an approval: `RunHooks.approval` returns this value. */
-export const APPROVAL_SCHEMA = z.object({ approve: z.boolean(), note: z.string().optional() });
+/** The answer schema of an approval. `RunHooks.approval` returns this value and the account that answered. */
+export const APPROVAL_SCHEMA = z.object({ approve: z.boolean(), note: z.string().max(500).optional() });
+
+/** The parsed answer of a wait, and the account that answered it. A default answer has no account. */
+interface WaitAnswer {
+  value: unknown;
+  answeredBy: AccountId | null;
+}
 
 function currentFrame(what: string): RunFrame {
   const frame = frames.getStore();
@@ -175,11 +181,12 @@ export const runHooks: RunHooks = {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
   },
   markUnsafe: (tool) => currentFrame('RunHooks.markUnsafe').markUnsafe(tool),
-  async approval(question, answerable) {
+  async approval(name, question, answerable) {
     const frame = currentFrame('RunHooks.approval');
-    // An approval of an action tool always comes from a person.
-    const value = await frame.wait({ question, schema: APPROVAL_SCHEMA }, { ...answerable, humanOnly: true });
-    return value as z.infer<typeof APPROVAL_SCHEMA>;
+    // An approval of an action tool always comes from a person. It has no default answer, so a person answered it.
+    const { value, answeredBy } = await frame.wait({ name, question, schema: APPROVAL_SCHEMA }, { ...answerable, humanOnly: true });
+    if (answeredBy === null) throw new ZelkovaError('internal', `The approval "${name}" has no account that answered it.`, { wait: name });
+    return { ...(value as z.infer<typeof APPROVAL_SCHEMA>), approver: answeredBy };
   },
   restrictModels: () => later('RunHooks.restrictModels'),
   restrictedModels: () => later('RunHooks.restrictedModels'),
@@ -551,7 +558,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
      * limit (decision 0002). The engine names of its steps start with `$wait:`. A user
      * step always has `#<attempt>` after its name, so the names never collide.
      */
-    const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<unknown> => {
+    const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer> => {
       checkStopped();
       if (frames.getStore()?.current !== undefined) {
         throw new ZelkovaError('internal', 'A wait cannot open inside a step.', { step: frames.getStore()!.current!.name });
@@ -622,7 +629,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       mark = clock.now().getTime();
 
       // Step 5: parse the saved answer again with the zod schema of the code.
-      const parsed = schema.safeParse(await waits.answer(waitId as WaitId));
+      const answer = await waits.answer(waitId as WaitId);
+      const parsed = schema.safeParse(answer.value);
       if (!parsed.success) {
         const error = new ZelkovaError('invalid_input', `The answer of the wait "${name}" does not match its schema.`, {
           wait: name,
@@ -631,7 +639,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         errorSteps.set(error, name);
         throw error;
       }
-      return parsed.data;
+      return { value: parsed.data, answeredBy: answer.answeredBy };
     };
 
     const ctx: WorkflowContext = {
@@ -661,7 +669,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           );
         }
         const rule: AnswerRule = { ...(from ?? { starter: true as const }), ...(humanOnly === true ? { humanOnly: true } : {}) };
-        return wait(waitOptions, rule) as Promise<z.infer<S>>;
+        return wait(waitOptions, rule).then((answer) => answer.value as z.infer<S>);
       },
       tools: options.tools?.(runId) ?? noTools,
     };

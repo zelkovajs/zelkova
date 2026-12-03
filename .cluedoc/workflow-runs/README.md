@@ -146,7 +146,7 @@ sequenceDiagram
 
 ### Waits
 
-`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
+`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The LLM provider gives the wait its name, and the hook returns the answer and the account that answered it. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
 
 ```mermaid
 sequenceDiagram

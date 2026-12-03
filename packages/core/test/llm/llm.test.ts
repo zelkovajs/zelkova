@@ -316,18 +316,6 @@ describe('LLM provider', () => {
     expect(entered).toBe(2);
   });
 
-  it('done means: a request with tools fails with invalid_input until milestone 3', async () => {
-    const config = scripted([{ text: 'unused' }]);
-    const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
-    script = caught((_ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x', tools: ['lookup_customer'] }));
-
-    const id = await submit(h);
-    await finished(h, id);
-
-    expect((await view(h, id)).result).toEqual({ code: 'invalid_input', details: { model: 'default' } });
-    expect(config.calls).toHaveLength(0);
-  });
-
   it('acceptance 10: fails with non_retryable and reason invalid_model_output after exactly two turns', async () => {
     const config = scripted([{ text: 'not json' }, { text: '{"total": "many"}' }]);
     const { h } = await start({ models: { default: ScriptedModel.configure(config) } });

@@ -1838,8 +1838,9 @@ export interface ModelToolSet {
   check(name: string, input: unknown): Promise<
     | { ok: true; approval: { question: string; rule: AnswerRule } | null }
     | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found'; message: string } }>;
-  /** Runs a call that passed check and, where one was needed, was approved. */
-  run(name: string, input: unknown): Promise<
+  /** Runs a call that passed check and, where one was needed, was approved.
+   *  `approver` is the account that answered the approval wait. The `tool.call` entry records it in `meta.approver`. */
+  run(name: string, input: unknown, options?: { approver?: AccountId }): Promise<
     | { ok: true; value: unknown }
     | { ok: false; error: { code: 'invalid_input' | 'permission_denied' | 'not_found' | 'approval_refused'; message: string } }>;
 }
@@ -1952,7 +1953,7 @@ export function StorageAdapter(options: { kind: string }): ClassDecorator;
 export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; step: string | null; signal: AbortSignal };
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
-  approval(question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string }>;
+  approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
   restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
@@ -1995,7 +1996,7 @@ Direct calls from workflow code need no approval, whatever the effect.
 **A model calls a tool.** The LLM provider gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step, so each tool call the model makes is handled in three parts, and the provider saves the first and the last as sub-steps of their own:
 
 1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results instead of throwing, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters; its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
-2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run.
+2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run. `RunHooks.approval` also returns the account that answered, and the provider gives it to `run` as `approver`.
 3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned, so the sub-step retries as the runtime spec describes.
 
 **Effects are enforced.** A read tool's call scope refuses write operations: if a read tool, or a context operation called from one, reaches an operation with `effect: 'write'`, the call throws `internal`. `fromOperation` makes a write operation an action tool and a read operation a read tool. A class tool must declare `effect: 'action'` if it calls any write operation.
@@ -2271,8 +2272,8 @@ The budget check reads totals before the call and the call adds to them after, s
 2. In the sub-step `<name>/turn-<k>`, call the adapter with the instructions, the input, and the messages so far. The sub-step saves the response.
 3. If the response has no tool calls, the loop ends with `stopReason` from the response.
 4. Otherwise, for each tool call `i` in the order the model gave them: call `ModelToolSet.check` in the sub-step `<name>/tool-<k>-<i>/check`; if it asks for an approval, open the wait `<name>/tool-<k>-<i>/approval` through `RunHooks.approval`, outside any step; then, unless the check failed or the approval was refused, call `ModelToolSet.run` in the sub-step `<name>/tool-<k>-<i>`. Calls run one at a time, so approvals are asked for one at a time.
-5. Append the tool results to the messages: a successful result as JSON, an error as `{ "error": { "code", "message" } }` with `isError: true`.
-6. After `maxTurns` turns, the loop ends with `stopReason: 'max_turns'` and the last turn's text.
+5. Append the tool results to the messages, in one `tool` message: a successful result as JSON, an error as `{ "error": { "code", "message" } }` with `isError: true`. A refusal without a note has a message that names the tool.
+6. After `maxTurns` turns, the loop ends with `stopReason: 'max_turns'` and the last turn's text. The tool calls of the last turn do not run and open no approval, because no turn reads their results.
 
 Because every turn and tool call is saved as a step of its own, a model call that resumes after an approval or a restart replays the same conversation and continues from the first unsaved turn. The model is never asked the same question twice.
 

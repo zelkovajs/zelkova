@@ -7,7 +7,7 @@ export type {
   WorkflowInstance,
   WorkflowOptions,
 } from './workflow.js';
-export type { RunHooks, ToolCaller } from './hooks.js';
+export type { ApprovalAnswer, RunHooks, ToolCaller } from './hooks.js';
 // Access management defines `AnswerRule`. The runtime exports it again, so that a
 // workflow can import it from the runtime.
 export type { AnswerRule } from '../access/index.js';

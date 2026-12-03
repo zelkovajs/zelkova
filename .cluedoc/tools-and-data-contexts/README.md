@@ -52,7 +52,7 @@ Tools and data contexts are the only road from a run to organization data. A wor
 
 A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls. The tool loop of the LLM provider and restricted contexts arrive in later issues. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
+The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of the LLM provider uses it. Restricted contexts arrive in a later issue. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
 
 ## Related Work
 
