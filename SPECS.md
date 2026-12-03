@@ -825,7 +825,7 @@ It does not decide what a caller may do: access management expands roles into pe
 
 ### 2. Public interface
 
-Package `@zelkovajs/identity`. Sign-in protocols are delegated to Better Auth (1.7 or later, with its `mcp`, `jwt`, `passkey`, and `twoFactor` plugins and the `@better-auth/cimd` package) behind an internal `AuthEngine` port. Nothing outside the module imports Better Auth.
+Package `@zelkovajs/identity`. Sign-in protocols are delegated to Better Auth (1.7 or later, with its `jwt`, `passkey`, and `twoFactor` plugins) behind an internal `AuthEngine` port. The OAuth server comes from three more packages of the same version: `@better-auth/mcp` (`mcp()`), `@better-auth/oauth-provider`, which `mcp()` is built on, and `@better-auth/cimd` (`cimd()`). Nothing outside the module imports Better Auth. Decision record 0003 states the result of the trial with these packages.
 
 ```ts
 // @zelkovajs/identity/index.ts
@@ -938,7 +938,7 @@ export interface IdentityAdmin {
 
 export interface IdentityModule {
   authenticate: Authenticator; roles: RoleReader; accounts: AccountReader; links: Links; grants: Grants; admin: IdentityAdmin;
-  /** Better Auth's HTTP handler, mounted by the web server at /auth/* and /oauth2/* and the .well-known paths. */
+  /** Better Auth's HTTP handler, mounted by the web server at /auth/* and the .well-known paths. */
   httpHandler(request: Request): Promise<Response>;
   /** Emits after commit. The router subscribes to cancel or fail the account's runs. */
   on(event: 'account.suspended', listener: (accountId: AccountId) => void): void;
@@ -951,8 +951,8 @@ export interface IdentityModule {
 | Path | Served by | Method behind it |
 | --- | --- | --- |
 | `/auth/*` | Better Auth | Sign-in, sign-out, passkeys, two-factor, accepting an invitation |
-| `/oauth2/authorize`, `/oauth2/token`, `/oauth2/revoke`, `/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts |
-| `/.well-known/oauth-authorization-server` | Better Auth | Authorization server metadata |
+| `/auth/oauth2/authorize`, `/auth/oauth2/consent`, `/auth/oauth2/token`, `/auth/oauth2/revoke`, `/auth/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts. The issuer is `<publicUrl>/auth` |
+| `/.well-known/oauth-authorization-server/auth` | Better Auth | Authorization server metadata, at the RFC 8414 path for the issuer `<publicUrl>/auth` |
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
@@ -1074,7 +1074,7 @@ create table service_credentials (
 | `verification` | `auth_verifications` | Short-lived tokens Better Auth uses internally |
 | `passkey`, `twoFactor` | `auth_passkeys`, `auth_two_factors` | Second factors |
 | `jwks` | `auth_jwks` | Token signing keys |
-| `oauthClient`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, and the rest of the `mcp()` schema | `auth_oauth_*` | OAuth clients and tokens |
+| `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion` (the `mcp()` schema of `@better-auth/oauth-provider` 1.7.29) | `auth_oauth_*` | OAuth clients, protected resources, tokens, consents, and used client assertions |
 | `rateLimit` | `auth_rate_limits` | Sign-in rate limits |
 
 Better Auth protects its own sensitive columns: passwords are hashed, and two-factor secrets and signing keys are encrypted with the auth secret (see Behavior). The module's own tables hold no sensitive payloads, so none has an `_enc` column; credentials Zelkova issues are stored only as SHA-256 hashes, which is safe because each is 32 random bytes.
@@ -1089,7 +1089,7 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
-**Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires.
+**Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires. `cimd()` uses the profile `mcp-2026-07-28` and the fetch transport `fetchClientMetadataResource` of `@better-auth/cimd/node`, which accepts only a public HTTPS client ID. The client management endpoints of `@better-auth/oauth-provider`, such as `/auth/oauth2/create-client`, are disabled, because a signed-in person could otherwise create a client. The testing module replaces the fetch transport; section Testing module states how.
 
 **Invitations.** Zelkova sends no email in v0: an invitation is a URL that the administrator passes on.
 
@@ -1133,6 +1133,7 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 
 - Clients use the authorization code flow with PKCE (S256 only). The only scopes are `zelkova` and `offline_access`; Zelkova's own permissions are never written as OAuth scopes.
 - The consent page shows the client's name and metadata URL and lists the account's permissions, grouped by namespace, all ticked. If the person keeps every one, the grant's `scope` is null and follows future role changes. If they untick any, `scope` is the ticked list and never grows. Approving again for the same client replaces the scope of the active grant.
+- The page sends the ticked permissions as `zelkova_permissions`, a list, in the body of `POST /auth/oauth2/consent`. A hook of the module on that endpoint checks before the consent that each value is a permission of the account. A missing or wrong list fails with `invalid_input`. After a consent with `accept: true`, the hook writes the grant in the same request. A token for a client with no active grant fails, so a failed write gives no access.
 - Access tokens are JWTs that last 1 hour, bound by resource indicator to `<publicUrl>/mcp` or `<publicUrl>/v1`. Refresh tokens last 30 days and rotate on use.
 - Revoking a grant sets `revoked_at` and deletes the client's refresh tokens for that account.
 
@@ -2394,7 +2395,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `since`, `until` |
 | `/v1/admin/schedules` | Session | Specified with scheduled tasks |
 | `GET /v1/openapi.json` | Any caller | The OpenAPI description, listing only the workflows the caller may start |
-| `/auth/*`, `/oauth2/*`, `/jwks`, `/.well-known/*` | Public | `identity.httpHandler` |
+| `/auth/*`, `/.well-known/*` | Public | `identity.httpHandler` |
 | `GET /healthz`, `GET /readyz` | Public | Liveness and readiness |
 | `POST /mcp` | MCP clients | The MCP server |
 | Everything else | Public | The console's static files, with `index.html` for unknown paths. The files come from `console.root`, else from the built-in console; section Console, part 2, states the reserved paths |
@@ -2446,12 +2447,13 @@ The entry points have no tables and keep nothing between requests. Each request 
 - **Transport.** `POST /mcp` with one JSON-RPC request per HTTP request; responses are `application/json`. `GET /mcp` answers `405`. A request whose `MCP-Protocol-Version` header is not `2026-07-28` gets a JSON-RPC error naming the supported version, with HTTP `400`.
 - **Authentication.** Every request needs `Authorization: Bearer` with a token for resource `mcp`, checked by `identity.authenticate.bearer(token, 'mcp')`. Without one, the answer is `401` with `WWW-Authenticate: Bearer resource_metadata="<publicUrl>/.well-known/oauth-protected-resource/mcp"`, which starts the client's OAuth flow.
 - **Methods.** `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`, and `ping`. Any other method is JSON-RPC "method not found". Zelkova offers no resources, prompts, or other MCP features in v0.
+- **Implementation.** `createMcpHandler` of `@modelcontextprotocol/server` 2.4 serves the endpoint with `legacy: 'reject'`. The SDK has no Tasks runtime for a server, so the module registers its own handlers for the three `tasks/*` methods. A handler reads the client capabilities from `ctx.mcpReq.envelope`, because the SDK removes the reserved `_meta` keys from the params. `server/discover` advertises the extension under `capabilities.extensions`.
 
 **`tools/list`.** One tool per workflow the caller may start (`router.startable`), named after the workflow, with its description, input schema, and output schema if declared, and marked as running as a task. The list depends on the caller's permissions, so it is cacheable per token only, for 60 seconds.
 
 **`tools/call`.**
 
-1. The client must advertise the Tasks extension (`io.modelcontextprotocol/tasks`) in the request's capabilities; otherwise a tool error with code `unsupported_client` that names the requirement.
+1. The client must advertise the Tasks extension (`io.modelcontextprotocol/tasks`) in the request's capabilities; otherwise the JSON-RPC error `-32021` "Missing required client capability", with `data.requiredCapabilities` that names the extension, as the Tasks extension requires. The error body of the contracts goes in `data.error`, with the code `unsupported_client`.
 2. Build the `InternalRequest` with `trigger: 'mcp'` and submit it. MCP has no idempotency key in v0, so a client that retries a call after a network failure may start a second run.
 3. Call `runs.settle` for up to `mcp.quickRunWait` (10 seconds).
 4. A run that `succeeded` returns its result directly, as text and as structured content. A run that `failed` returns a tool error with the contracts' error body. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
@@ -2462,7 +2464,7 @@ Errors before the run starts, such as `invalid_input` or `permission_denied`, re
 
 | Method | Behavior |
 | --- | --- |
-| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A finished task carries the result or the error body. A waiting task carries the question and its answer schema as a form, unless the wait is `humanOnly`: then it carries only a message saying the approval must be given by a person, with a link to the run in the console |
+| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A finished task carries the result or the error body. The `result` of a completed task holds `resultType: "complete"`, as a 2026-07-28 `CallToolResult` does. A waiting task carries the question and its answer schema as a form, unless the wait is `humanOnly`: then it carries only a message saying the approval must be given by a person, with a link to the run in the console |
 | `tasks/update` | `runs.answer` for the run's open wait, with the form's values. A `humanOnly` wait refuses it with `permission_denied`, as access management decides |
 | `tasks/cancel` | `runs.cancel`, acknowledged at once; the client confirms by polling |
 
@@ -2485,7 +2487,7 @@ A task ID that the caller may not see is `not_found`, exactly like an ID that do
 | An unlinked platform user on any other endpoint | `401 unauthenticated`, `details.reason = 'not_linked'` |
 | A JSON-RPC batch, or a malformed JSON-RPC body | JSON-RPC "invalid request" |
 | An MCP protocol version other than 2026-07-28 | JSON-RPC error naming the supported version, HTTP `400` |
-| A `tools/call` without the Tasks extension | Tool error, `unsupported_client` |
+| A `tools/call` without the Tasks extension | JSON-RPC error `-32021` with `data.requiredCapabilities` and `data.error.code = 'unsupported_client'` |
 | `tasks/update` on a `humanOnly` wait | `permission_denied` |
 | A request during shutdown | New connections are refused; the load balancer has already stopped sending them because `/readyz` failed |
 | An `internal` error | Generic message to the caller; the full error in the log with the request ID |
@@ -2524,7 +2526,7 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 10 | An MCP client with the Tasks extension | It calls a workflow that finishes in 2 seconds | The tool call returns the result directly, with no task |
 | 11 | The same client | It calls a workflow that pauses for input | It gets a task; `tasks/get` shows `input_required` with the form; `tasks/update` answers it and the run continues |
 | 12 | A model call paused on a `humanOnly` approval | The MCP client calls `tasks/get`, then `tasks/update` | `tasks/get` shows the message and console link without a form; `tasks/update` is refused |
-| 13 | An MCP client without the Tasks extension | It calls a workflow tool | Tool error `unsupported_client`, and no run exists |
+| 13 | An MCP client without the Tasks extension | It calls a workflow tool | JSON-RPC error `-32021` that names `io.modelcontextprotocol/tasks`, and no run exists |
 | 14 | An MCP request with `MCP-Protocol-Version: 2025-11-25` | It is sent | JSON-RPC error naming 2026-07-28, HTTP `400` |
 | 15 | Two instances behind a load balancer | One MCP client's `tools/call` and its later `tasks/get` reach different instances | Both succeed, because nothing is kept per instance |
 | 16 | A caller allowed two of five workflows | They call `tools/list`, `GET /v1/workflows`, and `GET /v1/openapi.json` | Each lists the same two workflows |
@@ -2899,7 +2901,7 @@ Test 1 needs several instances at once, so it is not automated in v0; see the Te
 
 ### 1. Responsibility
 
-The console is the web client every account can sign in to: members start and follow their workflows and answer questions, administrators manage the deployment, and owners appoint administrators. It is a single-page application served as static files by the web server. It reaches Zelkova only through the public `/v1` API and identity's `/auth` and `/oauth2` endpoints, with the same session cookie any web app would use, so it can do nothing a script with the same session could not.
+The console is the web client every account can sign in to: members start and follow their workflows and answer questions, administrators manage the deployment, and owners appoint administrators. It is a single-page application served as static files by the web server. It reaches Zelkova only through the public `/v1` API and identity's `/auth` endpoints, with the same session cookie any web app would use, so it can do nothing a script with the same session could not.
 
 It holds no data and makes no decisions. Hiding a page from someone is a convenience; the API enforces every rule.
 
@@ -2912,7 +2914,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Sign in, two-factor, enrollment | `/sign-in`, `/enroll` | Everyone | `/auth/*` |
 | Accept invitation | `/invite/<token>` | Invited people | `/auth/*` |
 | Link a chat account | `/link/<token>` | Signed-in people | Identity's link confirm endpoint; shows the six-digit code |
-| Approve an MCP client | `/consent` | Signed-in people | `/oauth2/*`; the permission checklist from `GET /v1/me` |
+| Approve an MCP client | `/consent` | Signed-in people | `/auth/oauth2/*`; the permission checklist from `GET /v1/me` |
 | Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
@@ -2965,19 +2967,20 @@ The server reserves these paths and each path under them. A console puts no file
 | `/v1` | Milestone 1 |
 | `/auth` | Milestone 1 |
 | `/healthz`, `/readyz` | Milestone 1 |
-| `/oauth2`, `/jwks`, `/.well-known` | Milestone 3 |
+| `/.well-known` | Milestone 3 |
+| `/oauth2`, `/jwks` | Reserved. No milestone serves them: the OAuth endpoints are under `/auth` |
 | `/mcp` | Milestone 3 |
 
 The server serves a custom console on the origin of `server.publicUrl`. So the console uses the session cookie, as the built-in console does, and needs no token and no CORS. A console on a different origin needs the bearer tokens of milestone 3 or CORS for `server.allowedOrigins`.
 
-**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth`, `/oauth2` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
+**The contract between identity and a console.** Identity and the other modules send a person to the pages below. Each console, the built-in one or a custom one, serves them at these paths. Each page calls only `/auth` and `/v1`, with the session cookie and with JSON bodies. A browser adds the `Origin` header to each `POST`, and the server checks it.
 
 | Page | Who sends the person there | Values | Calls of the page | After a success |
 | --- | --- | --- | --- | --- |
-| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in | `POST /auth/sign-in/email` with `{ "email", "password" }`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | Opens `return` if it is a safe console path, else `/` |
+| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/auth/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in. From the OAuth authorization (milestone 3): the signed query that `/consent` also receives, with `sig` | `POST /auth/sign-in/email` with `{ "email", "password" }`. If the query holds `sig`, the body also holds `oauth_query`: the query of the page without the leading `?`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | With `oauth_query`, opens the `url` of the response body `{ "redirect": true, "url" }`: `/consent` or the client. Else opens `return` if it is a safe console path, else `/` |
 | `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length | Opens `/` |
 | `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
-| `/consent` (milestone 3) | Better Auth's `mcp()` at `/oauth2/authorize`, for a signed-in person | Query values that identify the client and the request. Milestone 3 fixes their names | The permission checklist from `GET /v1/me`. The decision goes to `/oauth2/*` | Follows the redirect that `/oauth2` returns |
+| `/consent` (milestone 3) | Better Auth's `mcp()` at `/auth/oauth2/authorize`, for a signed-in person | The signed authorization query. The page reads `client_id` (the URL of the client's metadata document), `scope`, `resource` (one or more) and `redirect_uri`. It also gets `response_type`, `state`, `code_challenge`, `code_challenge_method`, `exp`, `ba_iat`, `ba_param` (one or more) and `sig`, and does not read them. The page must not change the query | The client's name from `GET /auth/oauth2/public-client?client_id=<client_id>`. The permission checklist from `GET /v1/me`. The decision: `POST /auth/oauth2/consent` with `{ "accept", "oauth_query", "zelkova_permissions" }`. `oauth_query` is the query of the page without the leading `?`. `zelkova_permissions` is the list of ticked permissions; identity, part 4, states its rule | Opens the `url` of the response body `{ "redirect": true, "url" }`. A changed or expired query fails with `invalid_signature` |
 
 These rules apply to each page of a console:
 
@@ -3381,6 +3384,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 **Models.** `scriptedLlm` returns its turns in order to whichever calls arrive, with token counts of zero, and throws `internal` when a call arrives after the script ends, so an unexpected extra model call fails the test. `recordedLlm` keys each response by a hash of the request. In `replay`, the default in CI, a request with no recording fails the test; in `record`, every call goes to the real adapter and is saved; `auto` records only what is missing. Tests against a live model pass the real adapter directly and belong in a separate evaluation suite.
 
 **A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
+
+**OAuth clients.** A test never fetches a Client ID Metadata Document from the network. `startTestInstance` gives `cimd()` an in-process fetch transport. The transport answers a client ID on a host under `.test` (RFC 6761), such as `https://clients.zelkova.test/<name>.json`, from documents that the test registers. It refuses each other host. A client ID on `http://localhost` fails in each mode, because `cimd()` accepts only a public HTTPS client ID. With such a client ID, a test does the authorization code flow with PKCE through `/auth/oauth2/authorize`, `/auth/sign-in/email`, `/auth/oauth2/consent` and `/auth/oauth2/token`. `trials/0003-mcp-oauth/client.mjs` does the same flow. `zelkova dev` uses the real transport, so a real client such as Claude Code works there when the computer can reach its metadata document.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
