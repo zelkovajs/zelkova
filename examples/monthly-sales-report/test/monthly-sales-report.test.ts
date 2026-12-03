@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
-import type { TestCaller, TestingModule } from '@zelkovajs/core/testing';
+import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
 
 import { CrmContext } from '../src/contexts/crm.context.js';
+import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
 import { DRAFT_INSTRUCTIONS, MonthlySalesReport } from '../src/workflows/monthly-sales-report.workflow.js';
@@ -12,26 +13,45 @@ const DRAFT = '# Sales summary\nAcme led November.';
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
 const BOB: TestCaller = { name: 'bob', permissions: roles['report-approver'] };
 
+const ACME: Customer = {
+  id: 1,
+  name: 'Acme',
+  email: 'billing@acme.example',
+  region: 'kr',
+  overdueInvoice: 'INV-2026-0912',
+  overdueAmount: 15_000,
+};
+const REMINDER: ReminderRequest = { customerId: 1, invoice: 'INV-2026-0912', message: 'Please pay the invoice INV-2026-0912.' };
+
 let t: TestingModule | undefined;
+/** The input of each reminder that the fake crm context received. */
+let reminders: ReminderRequest[] = [];
 
 afterEach(async () => {
   await t?.close();
   t = undefined;
+  reminders = [];
 });
 
 /** A testing module with a fake crm context, a fake reports context and a scripted model. */
-async function testing(reports = fakeFileContext({ permissions: { read: 'reports:read', write: 'reports:write' } })) {
+async function testing(turns: ScriptedTurn[] = [{ text: DRAFT }]) {
+  const reports = fakeFileContext({ permissions: { read: 'reports:read', write: 'reports:write' } });
   t = await createTestingModule({
     workflows: [MonthlySalesReport],
     tools,
     roles,
     contexts: {
       crm: fakeContext(CrmContext, {
-        salesByMonth: async () => [{ customer: 'Acme', total: 120_000 }],
+        salesByMonth: async () => [{ customer: 'Acme', total: 120_000, email: ACME.email }],
+        customerByEmail: async ({ email }) => (email === ACME.email ? ACME : null),
+        sendInvoiceReminder: async (input) => {
+          reminders.push(input);
+          return { id: reminders.length, customerId: input.customerId, invoice: input.invoice, createdAt: '2026-12-01 09:00:00+00' };
+        },
       }),
       reports,
     },
-    llm: scriptedLlm([{ text: DRAFT }]),
+    llm: scriptedLlm(turns),
     caller: ALICE,
   });
   return { t, reports };
@@ -64,6 +84,63 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(calls).toHaveLength(1);
     expect(JSON.stringify(calls[0]?.request)).toContain(DRAFT_INSTRUCTIONS);
     expect(JSON.stringify(calls[0]?.request)).toContain('Acme');
+  });
+
+  it('the model looks up a customer and asks for a reminder, Alice approves it, Bob approves the report, and the run completes', async () => {
+    // #region tool-approval-test
+    const { t, reports } = await testing([
+      { toolCalls: [{ name: 'lookup_customer', input: { email: ACME.email } }] },
+      { toolCalls: [{ name: 'send_invoice_reminder', input: REMINDER }] },
+      { text: DRAFT },
+    ]);
+
+    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' }, { as: ALICE });
+
+    // The read tool ran at once. The action tool waits for the approval of Alice, the starter.
+    expect(run.status).toBe('waiting');
+    expect(run.wait?.question).toContain('send_invoice_reminder');
+    expect(run.wait?.question).toContain('INV-2026-0912');
+    expect(reminders).toEqual([]);
+    await expect(run.approve({ as: BOB })).rejects.toMatchObject({ code: 'permission_denied' });
+
+    await run.approve({ as: ALICE });
+    expect(reminders).toEqual([REMINDER]);
+
+    // The model wrote the draft. The run now waits for the report approver.
+    expect(run.status).toBe('waiting');
+    expect(run.wait?.name).toBe('approve');
+    await run.answer({ approve: true }, { as: BOB });
+
+    expect(run.status).toBe('succeeded');
+    expect(run.result).toEqual({ status: 'published', path: 'monthly/kr/2026-11.md' });
+    expect(await reports.read('monthly/kr/2026-11.md')).toBe(DRAFT);
+    expect(t.toolCalls(run).map(({ tool, byModel, outcome }) => ({ tool, byModel, outcome }))).toEqual([
+      { tool: 'sales_by_month', byModel: false, outcome: 'ok' },
+      { tool: 'lookup_customer', byModel: true, outcome: 'ok' },
+      { tool: 'send_invoice_reminder', byModel: true, outcome: 'ok' },
+      { tool: 'save_report', byModel: false, outcome: 'ok' },
+    ]);
+    // #endregion tool-approval-test
+    const calls = t.modelCalls(run);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.request.tools?.map((tool) => tool.name)).toEqual(['lookup_customer', 'send_invoice_reminder']);
+    // The model read the customer, with the overdue invoice, in its second turn.
+    expect(JSON.stringify(calls[1]?.request)).toContain('INV-2026-0912');
+  });
+
+  it('sends no reminder when Alice declines it, and the model gets approval_refused', async () => {
+    const { t } = await testing([
+      { toolCalls: [{ name: 'send_invoice_reminder', input: REMINDER }] },
+      { text: DRAFT },
+    ]);
+
+    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' }, { as: ALICE });
+    await run.decline('Acme paid yesterday.', { as: ALICE });
+
+    expect(reminders).toEqual([]);
+    expect(run.wait?.name).toBe('approve');
+    expect(t.toolCalls(run).find((call) => call.tool === 'send_invoice_reminder')?.outcome).toBe('approval_refused');
+    expect(JSON.stringify(t.modelCalls(run)[1]?.request)).toContain('Acme paid yesterday.');
   });
 
   it('saves no file when Bob rejects the report', async () => {

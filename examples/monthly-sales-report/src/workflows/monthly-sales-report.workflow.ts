@@ -9,7 +9,13 @@ import type { CustomerTotal } from '../queries/crm.js';
 export type MonthlySalesReportResult = { status: 'published'; path: string } | { status: 'rejected' };
 
 export const DRAFT_INSTRUCTIONS =
-  'Write a one-page sales summary for the leadership team. Use Markdown. Name the customers with the largest totals.';
+  'Write a one-page sales summary for the leadership team. Use Markdown. Name the customers with the largest totals. ' +
+  'Look up each customer of the month by email with lookup_customer. ' +
+  'If a customer has an overdue invoice, send one reminder for that invoice with send_invoice_reminder, ' +
+  'and state the reminder in the summary. A person approves each reminder before it goes out.';
+
+/** The tools that the model may call in `draft-report`. */
+export const DRAFT_TOOLS = ['lookup_customer', 'send_invoice_reminder'] as const;
 
 /** The answer of the approver. */
 export const Approval = z.object({ approve: z.boolean().describe('Publish the report') });
@@ -23,15 +29,17 @@ export function reportPath(input: SalesQuery): string {
  * Loads the sales of one region and month, and lets a model draft the summary. Then a
  * report approver approves the draft, and the run saves it in the `reports` context.
  *
- * Version 2 added the wait `approve` and the step `save-report` of milestone 2. A tool
- * call by the model arrives in milestone 3.
+ * Version 2 added the wait `approve` and the step `save-report` of milestone 2. Version 3
+ * offers two tools to the model in `draft-report`: `lookup_customer` and the action tool
+ * `send_invoice_reminder`. The starter of the run approves each reminder in the console.
+ * Then the report approver approves the report.
  */
 // #region workflow
 @Workflow({
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region and file the report',
   input: SalesQuery,
-  version: 2,
+  version: 3,
   permissions: ['reports:run'],
   answerPermissions: ['reports:approve'],
   timeout: '2h',
@@ -44,10 +52,13 @@ export class MonthlySalesReport {
       ctx.tools.call('sales_by_month', { month: input.month, region: input.region }),
     )) as CustomerTotal[];
 
-    // The LLM provider saves the model turn as a step, so this call is not inside ctx.step.
+    // The LLM provider saves each model turn and each tool call as a step, so this call
+    // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
+    // the starter, because the call has no `approval` field.
     const draft = await this.llm.generate('draft-report', {
       instructions: DRAFT_INSTRUCTIONS,
       input: { month: input.month, region: input.region, sales: rows },
+      tools: DRAFT_TOOLS,
     });
 
     // A report approver answers. The analyst who started the run cannot approve it.

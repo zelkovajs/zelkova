@@ -56,7 +56,9 @@ approving the own run:
 - `answerPermissions` declares `reports:approve`, so a role can grant it.
 - The wait fails the run with `timeout` if nobody answers within 3 days.
 - The step `save-report` runs only after the approval.
-- The workflow has `version: 2`, because the wait and the step are new.
+- The workflow of this page had `version: 2`, because the wait and the step were new.
+  The example now has `version: 3`, because [From an AI assistant](./from-an-ai-assistant.md)
+  offers tools to the model. Leave out the `tools` field until you do that page.
 
 [Workflows and runs](../concepts/workflows-and-runs.md#waits) explains each option of
 a wait.

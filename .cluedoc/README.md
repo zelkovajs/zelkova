@@ -6,7 +6,7 @@ sources:
   - WHITEPAPER.md
   - docs/decisions/
   - trials/
-  - examples/monthly-sales-report/  # the scenarios of milestones 1 and 2
+  - examples/monthly-sales-report/  # the scenarios of milestones 1 to 3
   - examples/custom-console/  # an example of a custom console
   - examples/custom-adapter/  # an example of three adapters that a user writes
   - examples/api-client/  # an example of a program that calls workflows through the HTTP API
@@ -166,27 +166,32 @@ The automated tests use an embedded PostgreSQL in memory. By default, they never
 
 Two opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, and the waits. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
-### The scenarios of milestones 1 and 2
+### The scenarios of milestones 1 to 3
 
-The example project `monthly-sales-report` holds the scenarios of the first two milestones. It has the `crm` data context over a PostgreSQL table of sales, the `reports` file context, three tools, two roles and two workflows.
+The example project `monthly-sales-report` holds the scenarios of the first three milestones. It has the `crm` data context over the PostgreSQL tables `sales`, `customers` and `invoice_reminders`, the `reports` file context, five tools, two roles and two workflows.
 
 ```
- Alice (sales-analyst)                         Bob (report-approver)
-   | start                                          |
-   v                                                |
- load-sales --> draft-report/turn-1 --> wait "approve" <-- answer { approve }
-   (crm-db)       (model)              excludeStarter, 3d   |
-                                          | approve         | no answer in 3d
-                                          v                 v
-                                    save-report         failed: timeout
-                                  (reports-store)
+ Alice (sales-analyst), in the console or from Claude over MCP
+   | start
+   v
+ load-sales --> draft-report (model, up to 10 turns)
+   (crm-db)       | lookup_customer        (read tool: runs at once)
+                  | send_invoice_reminder  (action tool)
+                  |    wait ".../approval" <-- Alice approves in the console (humanOnly)
+                  v
+                wait "approve" <-- Bob (report-approver) answers { approve }
+                excludeStarter, 3d   |
+                  | approve          | no answer in 3d
+                  v                  v
+                save-report      failed: timeout
+                (reports-store)
 ```
 
-The workflow `monthly-sales-report` has version 2. It loads the sales of one month in a step, and a model drafts the summary. Then it waits for a person with `reports:approve`, but not the starter. After the approval, the action tool `save_report` saves the draft as `monthly/<region>/<month>.md`. The workflow `read-report` reads the file back.
+The workflow `monthly-sales-report` has version 3. It loads the sales of one month in a step, and a model drafts the summary. The model can call `lookup_customer` and `send_invoice_reminder`. The reminder tool adds a row to `invoice_reminders`, with the idempotency key of the call, so a repeat adds no second row. The starter approves each reminder in the console. An MCP client cannot approve it. Then it waits for a person with `reports:approve`, but not the starter. After the approval, the action tool `save_report` saves the draft as `monthly/<region>/<month>.md`. The workflow `read-report` reads the file back.
 
 The `reports` context routes `monthly/` to the adapter `reports-store`. `AppModule` puts the file system adapter there, and `GoogleDriveAppModule` puts the Google Drive adapter there. The script `dev:gdrive` starts the second module.
 
-Two tests run the example. The unit test uses fake contexts and a scripted model: Alice starts, Bob approves, and the file exists. The scenario test uses the real contexts, the real PostgreSQL adapter on the embedded database and the file system adapter on a temporary directory. It checks each sentence of the scenario: the restart while the run waits, the starter who cannot approve, the approver who cannot start, and the timeout after three days. Two checklists in `docs/milestones/` repeat the scenarios by hand, with a PostgreSQL server in Docker, a real model and, for milestone 2, a real Google Drive.
+Two tests run the example. The unit test uses fake contexts and a scripted model: Alice starts, Bob approves, and the file exists. The scenario test uses the real contexts, the real PostgreSQL adapter on the embedded database and the file system adapter on a temporary directory. It checks each sentence of the scenario: the restart while the run waits, the starter who cannot approve, the approver who cannot start, and the timeout after three days. The scenario test also runs milestone 3 with `createTestingModule`: the lookup, the reminder approval and a restart while the run waits for Bob. The MCP scenario test starts the example on `startTestInstance`. It acts as Claude Code on `/mcp` with a bearer token, and as the console with a session. It also checks that `tasks/update` cannot approve, that a revoked grant gets `401`, and that a disallowed model gives `model_not_allowed`. Three checklists in `docs/milestones/` repeat the scenarios by hand, with a PostgreSQL server in Docker, a real model, a real Google Drive for milestone 2, and Claude Code for milestone 3.
 
 ## Conclusion
 

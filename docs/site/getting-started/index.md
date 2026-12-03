@@ -8,6 +8,8 @@ the pages in this order:
    run the workflow from the console.
 3. [Add an approval](./approval.md): add a second person, who approves each run before
    the run saves a file.
+4. [From an AI assistant](./from-an-ai-assistant.md): start the run from Claude Code,
+   and give the model two tools. A person approves the action of the model.
 
 ## What you need
 
@@ -18,6 +20,7 @@ the pages in this order:
 | A PostgreSQL 16 server or later, with `createdb` and `psql` | the instance and the data of the workflow |
 | An Anthropic API key | the model of the workflow |
 | `curl` | the storage of the two secrets |
+| Claude Code | the page From an AI assistant |
 
 The test of the new project needs no database and no API key. The test uses an
 embedded PostgreSQL in memory.
