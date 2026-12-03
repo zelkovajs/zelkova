@@ -226,7 +226,7 @@ Do these steps as Alice:
 
 1. Open `http://localhost:8080/workflows`.
 2. Open `monthly-sales-report`. The page shows the version 2.
-3. Enter `2026-11` as the month and `kr` as the region.
+3. Enter `2026-11` as the month. Select `kr` as the region.
 4. Start the run.
 
 - [ ] The console opens the run page.
@@ -309,7 +309,7 @@ Do these steps as Alice:
 Then read the file back with the adapter. Do these steps as Alice:
 
 1. Open `read-report` on the Workflows page.
-2. Enter `2026-11` as the month and `kr` as the region.
+2. Enter `2026-11` as the month. Select `kr` as the region.
 3. Start the run.
 
 - [ ] The run succeeds. The result holds the path `monthly/kr/2026-11.md` and the
