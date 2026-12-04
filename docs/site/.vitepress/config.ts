@@ -77,10 +77,10 @@ export default defineConfig({
       { text: 'Reference', link: '/reference/' },
     ],
     sidebar,
-    socialLinks: [{ icon: 'github', link: 'https://github.com/KontextMachine/zelkova' }],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/zelkovajs/zelkova' }],
     search: { provider: 'local' },
     editLink: {
-      pattern: 'https://github.com/KontextMachine/zelkova/edit/staging/docs/site/:path',
+      pattern: 'https://github.com/zelkovajs/zelkova/edit/staging/docs/site/:path',
       text: 'Edit this page on GitHub',
     },
   },

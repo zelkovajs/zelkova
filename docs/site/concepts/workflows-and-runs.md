@@ -7,7 +7,7 @@ workflow, with its own input and its own result.
 
 A workflow is a class with the `@Workflow` decorator. This workflow comes from the
 example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report):
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report):
 
 <<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#workflow
 
@@ -73,7 +73,7 @@ a step, it fails with `internal`.
 A role can grant only a permission that the application declares. So the workflow
 declares each permission of `from` in `answerPermissions`. A permission in
 `permissions` needs no second declaration. This workflow from the example project
-[`examples/api-client`](https://github.com/KontextMachine/zelkova/tree/staging/examples/api-client)
+[`examples/api-client`](https://github.com/zelkovajs/zelkova/tree/staging/examples/api-client)
 lets an approver answer:
 
 <<< ../../../examples/api-client/src/workflows/expense-approval.workflow.ts#workflow

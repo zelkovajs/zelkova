@@ -21,7 +21,7 @@ const reference = fileURLToPath(new URL('../reference/', import.meta.url));
 
 /** The heading of a generated page. Each page says where its content comes from. */
 function header(title: string, sources: readonly string[]): string[] {
-  const links = sources.map((s) => `[\`${s}\`](https://github.com/KontextMachine/zelkova/blob/staging/${s})`);
+  const links = sources.map((s) => `[\`${s}\`](https://github.com/zelkovajs/zelkova/blob/staging/${s})`);
   return [
     '---',
     'editLink: false',

@@ -21,7 +21,7 @@ uses a model adapter.
 ## The example project
 
 The example project
-[`examples/custom-adapter`](https://github.com/KontextMachine/zelkova/tree/staging/examples/custom-adapter)
+[`examples/custom-adapter`](https://github.com/zelkovajs/zelkova/tree/staging/examples/custom-adapter)
 holds one adapter of each kind. All three reach one system: an example service with
 an HTTP API. The service has a key-value store, a file store and a model.
 
@@ -297,7 +297,7 @@ For the tool round trip, the fake must answer a `tool_call` reply with the tool 
 It must also fill `tools`, `toolCalls` and `toolResults` in each request that it
 received.
 The example implements it in
-[`test/support/fake-service.ts`](https://github.com/KontextMachine/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
+[`test/support/fake-service.ts`](https://github.com/zelkovajs/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
 
 ## Publish the adapter
 
