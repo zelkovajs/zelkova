@@ -240,40 +240,112 @@ report its own absence. `check-hooks` checks each hook in the index instead.
 Do not bypass a hook with `--no-verify`. No GitHub check repeats the lint, the tests
 or the typecheck.
 
+## Coding
+
+Follow the `ponytail` skill for each coding task. The skill asks for the smallest
+change that solves the full task.
+
+- If your agent does not load skills, read `.agents/skills/ponytail/SKILL.md`. Follow
+  its rules.
+- If `ponytail` conflicts with a rule in this file, the rule in this file wins.
+- The Writing style section governs each reply, comment and document. `ponytail` does
+  not change it.
+
+## Code review
+
+Review each change before you open its pull request. The author of a change does not
+see the wrong assumptions in it. So a fresh reviewer agent reviews the change, not
+you.
+
+1. Commit the work on the task branch.
+2. Start a new reviewer agent. Do not reuse an agent that saw your work.
+3. Give the reviewer only the inputs in the first list below.
+4. Wait for the report of the reviewer.
+5. Check each finding against the code. A finding is real if its failure scenario can
+   occur.
+6. Fix each real finding. Commit the fix.
+7. If you changed the code in step 6, go back to step 2 with a new reviewer agent.
+
+Do not give the reviewer your plan, your reasons or your opinion of the change. That
+context makes the review less objective.
+
+Stop after three rounds. If a real finding remains, do not open or merge the pull
+request. If the fix from the third round has no review, do not open or merge the pull
+request. Tell the user. If you are a sub-agent, tell the parent agent.
+
+Give the reviewer these inputs:
+
+- the issue number;
+- the absolute path of the worktree;
+- the diff command: `git diff origin/staging...HEAD`. For a hotfix branch, use
+  `origin/main` in place of `origin/staging`;
+- the instructions in the next list.
+
+Give the reviewer these instructions:
+
+- Run each command in the worktree path.
+- Read the issue and its comments with `gh issue view <number> --comments`.
+- Read the diff, the code around it and `AGENTS.md`.
+- Review with the `ponytail-review` skill. If your agent does not load skills, read
+  `.agents/skills/ponytail-review/SKILL.md`. Follow its method and its report format.
+- If the skill conflicts with this list, this list wins.
+- Look for a bug, a gap between the change and the issue, a broken `AGENTS.md` rule
+  and a missing test.
+- For each finding, report the file, the line, the defect and a concrete failure
+  scenario.
+- Do not report a finding that has no failure scenario.
+- If you find no defect, say so. Do not invent a finding.
+- Do not edit a file. Do not commit or push.
+
+If your tool cannot start a reviewer agent, do not review the change yourself. If you
+are a sub-agent, open the pull request. State in your report that the review did not
+run. Otherwise, do not open the pull request. Tell the user.
+
+If you change the code after the pull request opens, review the new commits before the
+merge. A conflict resolution and a fix for a failed check are two examples. Use the
+same steps with a new reviewer agent. Push each fix before the merge. Update the
+`Review` part of the pull-request body.
+
+In the pull-request body, add a `Review` part. State the number of rounds. List each
+real finding and its fix. List each finding that you rejected, and give the reason.
+
 ## Pull requests
 
 Follow these steps for each issue.
 
 1. Commit the work on the task branch. The pre-commit hook runs lint and the tests.
-2. Push the task branch to `origin`. The pre-push hook runs the slower checks.
-3. Open a pull request that targets `staging`.
-4. If the pull request has checks, wait for them:
+2. Review the change. The Code review section above states the steps.
+3. Push the task branch to `origin`. The pre-push hook runs the slower checks.
+4. Open a pull request that targets `staging`.
+5. If the pull request has checks, wait for them:
    `gh pr checks <number> --watch --required`.
-5. When all the required checks pass, squash-merge the pull request on GitHub. If
+6. When all the required checks pass, squash-merge the pull request on GitHub. If
    the branch conflicts with `staging`, the Conflicts subsection below states the
    steps.
-6. Fetch `origin`. Fast-forward the local `staging` from `origin/staging` with
+7. Fetch `origin`. Fast-forward the local `staging` from `origin/staging` with
    `git pull --ff-only`.
-7. Remove the task worktree. The Worktrees section above states how.
-8. Delete the task branch on `origin` and in the local checkout. The next section
+8. Remove the task worktree. The Worktrees section above states how.
+9. Delete the task branch on `origin` and in the local checkout. The next section
    states the steps.
-9. Release the claim: delete the claim ref, and remove the `in-progress` label. The
-   Claim subsection above states the commands.
+10. Release the claim: delete the claim ref, and remove the `in-progress` label. The
+    Claim subsection above states the commands.
 
-Merge a task pull request when all its required checks pass. You do not need a
-request from the user. If the user asks you to hold a pull request, do not merge it.
-If you are a sub-agent, do not merge. The parent agent merges each pull request.
+Merge a task pull request when all its required checks pass and its code review
+leaves no real finding. You do not need a request from the user. If the user asks you
+to hold a pull request, do not merge it. If you are a sub-agent, do not merge. The
+parent agent merges each pull request.
 
 This rule applies only to a task pull request that targets `staging`. A release pull
 request and the two hotfix pull requests are not task pull requests. Merge each one
 only when the user asks for the merge.
 
-If a check fails, do not merge. Fix the branch, push it again, and wait for the checks
-on the new head.
+If a check fails, do not merge. Fix the branch. Review the fix, as the Code review
+section states. Push the branch again, and wait for the checks on the new head.
 
 Write the pull-request title in the form `<type>: <summary> (#<issue>)`. In the body,
-state what changed, why it changed and how you tested it. A release pull request
-uses the title `Release vX.Y.Z` instead.
+state what changed, why it changed and how you tested it. Add the `Review` part that
+the Code review section states. A release pull request uses the title
+`Release vX.Y.Z` instead.
 
 ### Conflicts between pull requests
 
@@ -296,8 +368,10 @@ check again. If `mergeable` is `CONFLICTING`, update the branch with these steps
    branch.
 4. Commit the merge with `git commit --no-edit`. The pre-commit hook runs lint and the
    tests.
-5. Push the branch. The pre-push hook runs the slower checks.
-6. Wait for the required checks on the new head. Then merge the pull request.
+5. Review the branch again. The Code review section states the steps.
+6. Push the branch. The pre-push hook runs the slower checks.
+7. Wait for the required checks on the new head. Step 5 of the Pull requests section
+   states how. Then merge the pull request.
 
 Use a merge, not a rebase. A merge does not rewrite the pushed branch, so it needs no
 force push. The squash merge then keeps the merge commit out of `staging`.
@@ -350,8 +424,12 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
 6. Wait for each sub-agent to end. Read its report.
 7. Merge the pull requests one at a time. Before each merge, check the merge state.
    The Conflicts subsection above states how.
-8. After each merge, do steps 6 to 9 of the Pull requests section.
+8. After each merge, do steps 7 to 10 of the Pull requests section.
 
+- If a sub-agent reports that the code review did not run, start a reviewer agent
+  before the merge. The Code review section states the steps. Fix each real finding
+  in the worktree of the sub-agent. Push the fix. Add the `Review` part to the
+  pull-request body.
 - If a pull request conflicts after an earlier merge, resolve the conflict yourself in
   its worktree. The sub-agent has ended, so it cannot resolve it.
 - If a sub-agent reports a question for the user, ask the user. Then continue the
@@ -369,8 +447,10 @@ at a time" does not apply to the parent agent. It applies to each sub-agent.
 - Work only on the issue that the parent agent gives you.
 - Work only in the worktree that the parent agent gives you. Do not create a worktree.
 - Do not claim an issue. The parent agent claimed it.
-- Commit, push and open the pull request. Then wait for the required checks.
-- If a check fails, fix the branch and push it again.
+- Commit the change. Then review it.
+- Push the branch. Then open the pull request.
+- Wait for the required checks.
+- If a check fails, fix the branch. Review the fix. Then push the branch again.
 - Do not merge the pull request. The parent agent merges it.
 - Do not remove the worktree, the branch or the label. The parent agent does the
   cleanup.
@@ -388,7 +468,7 @@ rules apply to each background process that you start.
 - Before you send your report, stop each background process that you started.
 
 End with a report to the parent agent. State the pull-request number, the result of
-the required checks, and each open question.
+the code review, the result of the required checks, and each open question.
 
 ## Releases
 
@@ -413,7 +493,7 @@ Follow these steps for each release.
 4. Open a pull request from `staging` to `main`. Use the title `Release vX.Y.Z`.
 5. In the body, list the changes in four groups: breaking changes, added, changed and
    fixed. `docs/releasing.md` states the group of breaking changes.
-6. Wait for the required checks.
+6. Wait for the required checks. Step 5 of the Pull requests section states how.
 7. When the user asks for the merge, merge with a merge commit. Do not squash.
 8. Fetch `origin`. Fast-forward the local `main` with `git pull --ff-only`.
 9. Tag the merge commit and push the tag.
@@ -446,36 +526,65 @@ and stages them on npm. `docs/releasing.md` states the steps after the tag push.
 A hotfix repairs `main` before the next normal release.
 
 1. Create the task branch from `origin/main`. Name it `hotfix/<issue>-<slug>`.
-2. Open a pull request that targets `main`.
-3. When the user asks for the merge, squash-merge it. Then tag a `PATCH` release.
-4. Open a second pull request from `main` to `staging`. Use the title
+2. Commit the fix. Then review it. The Code review section states the steps.
+3. Open a pull request that targets `main`.
+4. When the user asks for the merge, squash-merge it. Then tag a `PATCH` release.
+5. Open a second pull request from `main` to `staging`. Use the title
    `Merge hotfix vX.Y.Z into staging`.
-5. When the user asks for the merge, merge it with a merge commit. Do not squash.
+6. When the user asks for the merge, merge it with a merge commit. Do not squash.
 
-Step 5 puts the hotfix commit itself into `staging`. A squash there makes `main` and
+Step 6 puts the hotfix commit itself into `staging`. A squash there makes `main` and
 `staging` diverge.
 
 ## Continuous integration
 
 No GitHub workflow runs on a pull request, and the ruleset requires no status check.
-The git hooks are the only checks before a merge. So do not bypass a hook.
+The git hooks are the only automatic checks before a merge. So do not bypass a hook.
+A reviewer agent also reviews each change. The Code review section states the steps.
 
 ## Skills
 
-The repository tracks its agent skills in `.claude/skills/`.
+The repository tracks its agent skills in two directories. Claude Code reads
+`.claude/skills/`. Codex, Cline and other agents read `.agents/skills/`.
 
-| Skill | Source | Version |
-| --- | --- | --- |
-| `cluedoc` | [KeunwooPark/cluedoc](https://github.com/KeunwooPark/cluedoc) | tag `v1.1.0` |
+| Skill | Source | Version | Directories |
+| --- | --- | --- | --- |
+| `cluedoc` | [KeunwooPark/cluedoc](https://github.com/KeunwooPark/cluedoc) | tag `v1.1.0` | `.claude/skills/` |
+| `ponytail` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.3.3` | both |
+| `ponytail-review` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.3.3` | both |
 
-The `cluedoc` skill writes feature documentation, the papers, into `.cluedoc/`. Each
-skill directory holds an exact copy of the upstream `SKILL.md`. Do not edit the copy.
-A local edit is lost at the next update.
+The `cluedoc` skill writes feature documentation, the papers, into `.cluedoc/`. The
+Coding section and the Code review section state how agents use the `ponytail`
+skills.
+
+Each skill directory holds an exact copy of the upstream `SKILL.md`. Do not edit the
+copy. A local edit is lost at the next update. A `ponytail` skill directory also holds
+the upstream MIT `LICENSE`. Keep it with the copy.
 
 To update `cluedoc`, open an issue first. Then copy the file from the new tag:
 
     gh api "repos/KeunwooPark/cluedoc/contents/SKILL.md?ref=<tag>" --jq .content \
       | base64 -d > .claude/skills/cluedoc/SKILL.md
+
+To update the `ponytail` skills, open an issue first. Check that the new tag exists.
+A wrong tag empties each file that the loop below writes.
+
+    gh api "repos/DietrichGebert/ponytail/git/ref/tags/<tag>" --jq .ref
+
+Then copy the files from the new tag into both directories:
+
+    for dir in .claude/skills .agents/skills; do
+      for s in ponytail ponytail-review; do
+        mkdir -p "$dir/$s"
+        gh api "repos/DietrichGebert/ponytail/contents/skills/$s/SKILL.md?ref=<tag>" \
+          --jq .content | base64 -d > "$dir/$s/SKILL.md"
+        gh api "repos/DietrichGebert/ponytail/contents/LICENSE?ref=<tag>" \
+          --jq .content | base64 -d > "$dir/$s/LICENSE"
+      done
+    done
+
+Read the new `SKILL.md` files before you commit them. An agent follows each rule in
+them.
 
 Change the version in the table above in the same commit.
 
@@ -539,6 +648,20 @@ tool.
   Do not poll its output file.
 - If the work of a sub-agent goes wrong, stop the sub-agent with `TaskStop`.
 
+### Code review in Claude Code
+
+The Code review section above states the steps. These rules apply to the reviewer
+agent.
+
+- Start the reviewer with the `Agent` tool and `subagent_type: "general-purpose"`.
+- Do not use `subagent_type: "fork"`. A fork gets your conversation, so its review is
+  not objective.
+- Do not set `isolation` on the reviewer. The reviewer reads the task worktree.
+- Wait for the report of the reviewer before you continue. If the harness runs the
+  reviewer in the background, wait for its notice. Do not poll its output file.
+- If a sub-agent has no `Agent` tool, it cannot start a reviewer. The Code review
+  section states what to do then.
+
 ## Setup for a new repository
 
 A repository made from this template needs these steps once. Until they are complete,
@@ -569,6 +692,7 @@ step runs it.
 Give the ruleset these settings:
 
 - Require a pull request before a merge.
+- If the project adds a CI workflow, require its job as a status check.
 - Allow the squash method and the merge-commit method.
 - Do not require an up-to-date branch. After each release, `main` holds a merge
   commit that `staging` lacks.
