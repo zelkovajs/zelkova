@@ -338,6 +338,13 @@ describe('the credential of an adapter with oauth', () => {
     expectNoSecret(error);
   });
 
+  it('keeps the header form with an extra OAuth key without oauth in the configuration', async () => {
+    api.accept = (authorization) => authorization === 'Key abc';
+    const adapter = new HttpApiAdapter(config({ oauth: undefined }));
+    await adapter.open(JSON.stringify({ header: 'Authorization', value: 'Key abc', clientId: 'tenant-1' }));
+    await expect(adapter.execute('customerById', { id: 'c1' }, context())).resolves.toBeDefined();
+  });
+
   it('sends no credential without a secret', async () => {
     const adapter = new HttpApiAdapter(config({ credentials: undefined }));
     await adapter.open(null);

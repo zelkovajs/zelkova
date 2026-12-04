@@ -371,7 +371,8 @@ function parseCredential(credential: string | null): AuthHeader | null {
     } catch {
       throw invalid('it starts with "{", and it is not JSON.');
     }
-    if (typeof value === 'object' && value !== null && OAUTH_KEYS.some((key) => key in value)) {
+    // JSON with "header" is the header form. Extra keys do not change that form.
+    if (typeof value === 'object' && value !== null && !('header' in value) && OAUTH_KEYS.some((key) => key in value)) {
       throw invalid('it is the OAuth form, and the adapter configuration has no "oauth".');
     }
     const { header, value: secret } = (value ?? {}) as { header?: unknown; value?: unknown };
