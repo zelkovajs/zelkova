@@ -73,6 +73,12 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 
 ## Description
 
+### Its place in the core
+
+The whitepaper puts the LLM provider in the outbound group of the core, beside the data contexts. The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
+
+The tool loop still runs in the provider now. So the provider imports the run hooks of the [workflow runs](../workflow-runs/README.md) and the model tool set of the [tools](../tools-and-data-contexts/README.md). These are the only imports from an outbound part into the runtime. Issue #405 moves the tool loop into the runtime.
+
 ### Models and their adapters
 
 The application module lists the models. Each model has a name, an adapter class and a configuration. The adapter class carries a kind, for example "anthropic". The configuration can name a stored key and a price per million tokens.
