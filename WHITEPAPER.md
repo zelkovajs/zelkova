@@ -325,7 +325,7 @@ Some services have no API, such as a supplier portal or an old internal web app.
 
 Each operation runs in a durable step, so it runs at least once. If a tool calls a write operation that is unsafe to repeat, the tool declares `repeatSafe: false`. A retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
 
-**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. A successful login answers the question, and the step runs again.
+**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again.
 
 **Check before a run.** The check setting of a connection, such as each morning, makes the scheduler run the session check. The setting is part of the connection record, not code, because schedules are records. If the check fails, the status changes to `expired` and the owner gets a re-login notice. The owner can then log in before the next run needs the session.
 
@@ -1227,6 +1227,8 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - How a failed session check in a tool step becomes the re-login wait, before the retry rule of the step and the `onSourceFailure` policy of the context see the error.
 - Whether a tool with `repeatSafe: false` also gets the re-login wait. The session check runs before the operation script, but the guard of such a tool does not retry its step.
 - How the browser worker accepts connections only from the core.
+- How long a re-login wait lasts before it fails the run.
+- How the browser worker reaches a web app in the office network in arrangement A.
 
 ## Limitations and future work
 
