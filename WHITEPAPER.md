@@ -274,7 +274,7 @@ The console has three groups of pages: pages every account uses, management page
 | Workflows | Everyone | Lists the workflows the user may run, with descriptions and versions, and starts a run from a form built from the workflow's input schema |
 | Runs | Everyone | Lists runs, filtered by workflow, status, or account |
 | Run detail | The run's starter, administrators | Status, each step and its result, the final result or error, any pending question with its answer form, cancellation, and the run's logs |
-| Inbox | Everyone | Waiting runs the user may answer, such as approvals assigned by permission |
+| Inbox | Everyone | Waiting runs the user may answer, such as approvals assigned by permission, and the re-login notices of the browser connections that the user owns (milestone 7) |
 | My account | Everyone | Profile, sign-in methods, linked channel accounts, and client grants, each revocable |
 | People | Administrators | Accounts and service accounts: invite, create, suspend, and assign roles |
 | Roles | Administrators | Read-only view of the roles defined in code, their permissions, and who holds each |
@@ -292,7 +292,7 @@ Workflows, tools, contexts, and roles are defined in code, so the console shows 
 
 ## Data sources
 
-Organizations keep data in many places — several databases, a warehouse, internal APIs. Zelkova reaches all of them through one database module.
+Organizations keep data in many places — several databases, a warehouse, internal APIs. Zelkova reaches all of them through one database module. From milestone 7, a browser module also reaches websites that have no API.
 
 ![Workflows ask a context; adapters reach the systems](docs/whitepaper/data-sources.svg)
 
@@ -318,12 +318,12 @@ Some services have no API, such as a supplier portal or an old internal web app.
 
 **How a person logs in.** The owner gives the first session, and each new one, in one of two ways:
 
-- **CLI login.** `zelkova-browser login <connection>` opens a headed browser on the person's own computer. After the login, the command uploads the session through the API. The HTTP API adapter uses the same pattern for `zelkova-http login`. The CLI login ships first.
+- **CLI login.** `zelkova-browser login <connection>` opens a headed browser on the person's own computer. After the login, the command sends the session to Zelkova. Like `zelkova-http login` of the HTTP API adapter, it runs on the person's own computer. The CLI login ships first.
 - **Login view.** The login view is a console page. It streams the screen of a worker browser to the owner, and it sends clicks and keys back. The core relays the stream with the CDP method `Page.startScreencast`, so the login view works only with Chromium. The person logs in there, with 2FA and a CAPTCHA if the site asks for them. When the session check passes, Zelkova saves the session.
 
 **A run through a browser operation.** A workflow calls a tool, and the tool calls a data context. Access management checks the permission of the caller on the connection. The browser adapter then opens a new browser context on the worker and loads the session into it. It runs the session check and then the operation script. After the script, it saves the refreshed session and closes the browser context.
 
-Each operation runs in a durable step, so it runs at least once. An action operation that is unsafe to repeat declares `repeatSafe: false`, and a retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
+Each operation runs in a durable step, so it runs at least once. An action operation that is unsafe to repeat declares `repeatSafe: false`, and a retry then fails the run, as Runs describes. The session check runs before the operation script, so the re-login wait below also applies to such an operation. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
 
 **Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. A successful login answers the question, and the step runs again.
 
@@ -897,13 +897,10 @@ export class SupplierPortalAdapter {
   }
 
   @BrowserOperation({ input: z.object({ month: z.string() }), effect: 'read' })
-  async monthlyStatement(page: Page, { month }: { month: string }) {
+  async monthlyTotals(page: Page, { month }: { month: string }) {
     await page.goto(`${portal}/statements?month=${month}`);
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByRole('link', { name: 'Download CSV' }).click(),
-    ]);
-    return { name: download.suggestedFilename(), body: await download.createReadStream() };
+    const rows = await page.locator('table#totals tr').allInnerTexts();
+    return rows.map((row) => row.split('\t'));
   }
 }
 ```
@@ -1207,19 +1204,26 @@ After milestone 6, Zelkova is v0.
 
 Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milestone 4.
 
-**Scenario.** The sales report also needs the monthly numbers from a supplier portal. The portal has no API. The organization adds a browser connection to the portal and makes Alice its owner. Alice logs in once in the login view, and Zelkova saves the session. Each night the scheduled report run downloads the monthly file from the portal. One morning the session check fails, and Alice gets a Slack notice. She logs in again in the login view, and the waiting run continues.
+**Scenario.** The sales report also needs the monthly numbers from a supplier portal. The portal has no API. The organization adds a browser connection to the portal and makes Alice its owner. Alice logs in once in the login view, and Zelkova saves the session. Each night the scheduled report run downloads the monthly file from the portal. One night the session check of the run fails. The run waits, and Alice gets a Slack notice. In the morning she logs in again in the login view, and the run continues.
 
 **Builds.**
 
 - Data: the browser adapter in `@zelkovajs/adapter-browser`, browser connections with their status and owner, sessions saved with a version check, the session check, allowed origins, and the limit of live browser contexts.
 - Deployment: the browser worker on the official Playwright image, reached over WebSocket.
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
-- Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox and through the outbox to Slack.
+- Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
 
-**Leaves out.** A session for each person, AI browsing, stealth and anti-bot bypass, a live view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
+**Leaves out.** A session for each person, AI browsing, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
-**Settles.** Plain Playwright `run-server` or Steel Browser as the browser worker; the CDP screencast or noVNC for the login view; and the licence and the features of each library.
+**Settles.**
+
+- Plain Playwright `run-server` or Steel Browser as the browser worker, the CDP screencast or noVNC for the login view, and the licence and the features of each library.
+- Who creates and edits a browser connection, and through which API endpoint and console page.
+- How the CLI login and the login view store a session, with which credential, when the owner is not an administrator.
+- Which code declares the permission of a connection, such as `connections:supplier-portal`, so that the startup check of the roles file accepts it.
+- Whether the browser adapter registers in the database module or in a module of its own.
+- How an operation hands a download to a file context.
 
 ## Limitations and future work
 
@@ -1244,5 +1248,5 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | MCP retries | An MCP client that retries a tool call after a network failure may start a second run | MCP tool calls carry no idempotency key; the web API's do |
 | Email | Zelkova sends no email; invitations and password resets are links an administrator passes on | No mail service to configure or secure |
 | Browser sessions (milestone 7) | One shared session for each browser connection, which the organization owns; no session for each person | One owner renews one session, and scheduled runs work with nobody signed in |
-| Browser live view (milestone 7) | The login view works only with Chromium; Zelkova keeps only `storageState`, not a full browser profile; one browser worker, not a pool across hosts | The CDP screencast is a Chromium feature; the smallest set that the scenario needs |
+| Browser login view (milestone 7) | The login view works only with Chromium; Zelkova keeps only `storageState`, not a full browser profile; one browser worker, not a pool across hosts | The CDP screencast is a Chromium feature; the smallest set that the scenario needs |
 | Testing | Behavior that depends on several instances using the database at the same moment, such as two instances recovering the same run, has no automated test | Tests run only on an embedded database with a single connection, so they never face a real database |
