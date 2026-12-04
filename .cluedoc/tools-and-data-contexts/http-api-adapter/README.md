@@ -2,7 +2,9 @@
 title: HTTP API adapter
 sources:
   - packages/adapter-http/src/
-  - packages/adapter-http/test/  # the conformance run and the in-process fake of a REST API
+  - packages/adapter-http/src/oauth.ts  # the access token from a refresh token, and its cache
+  - packages/adapter-http/src/login.ts  # the login command that gives the first refresh token
+  - packages/adapter-http/test/  # the conformance run, and the in-process fakes of a REST API and of an OAuth provider
   - packages/core/src/testing/database.ts  # the database conformance suite
   - SPECS.md  # section "Shipped adapters", part "HTTP API"
 ---
@@ -16,6 +18,7 @@ flowchart TB
         listed{"A listed operation?"}
         check{"Input passes the schema?"}
         url["Make the URL: fixed base URL, encoded path values, query fields, fixed query fields"]
+        token["Access token: from the cache, or from the token endpoint"]
         send["Send the request: credential header, idempotency key for a write"]
         reply{"Status 2xx?"}
         parse["Parse the JSON body, check the output schema"]
@@ -27,7 +30,8 @@ flowchart TB
     listed -->|"no: internal"| client
     listed -->|"yes"| check
     check -->|"no: invalid input"| client
-    check -->|"yes"| url --> send --> api --> reply
+    check -->|"yes"| url --> token --> send --> api --> reply
+    token -.->|"with OAuth only"| idp[("Token endpoint")]
     reply -->|"yes"| parse --> client
     reply -->|"no"| map --> client
 ```
@@ -46,7 +50,7 @@ A workflow must not send a request of its own, and it must not reach a different
 
 - [Tools and data contexts](../README.md) — the parent paper: the data contexts and the data adapter clients that call this adapter.
 - [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: the other database adapter, and the database conformance suite.
-- [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a separate adapter package that also maps HTTP replies to contract errors.
+- [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a separate adapter package that also maps HTTP replies to contract errors, and the model of the login command.
 - [Access management](../../access-management/README.md) — opens the adapter with its stored credential, and holds the instance.
 - [Testing module](../../testing-module/README.md) — the database conformance suite that the adapter passes.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter returns.
@@ -55,10 +59,11 @@ A workflow must not send a request of its own, and it must not reach a different
 
 ### The configuration
 
-The configuration has four values:
+The configuration has five values:
 
 - the fixed base URL;
 - an optional name of the stored secret that holds the credential;
+- optional OAuth settings with the fixed URL of the token endpoint;
 - an optional timeout of one request, with the default 30 seconds;
 - the operations.
 
@@ -98,7 +103,55 @@ An empty path value, or a value that a URL reads as "." or "..", is invalid inpu
 
 ### The credential
 
-The open step reads the credential and sends no request. The credential is a bearer token, or a JSON object with a header name and a value. An empty credential or a JSON object that is not valid fails the open step as source unavailable. Without a secret name, the adapter sends no credential.
+The open step reads the credential and sends no request. Without OAuth settings, the credential is a bearer token, or a JSON object with a header name and a value. With OAuth settings, the credential is a JSON object with a client ID, a client secret and a refresh token. An empty credential, or a form that does not match the configuration, fails the open step as source unavailable. Without a secret name, the adapter sends no credential.
+
+### The OAuth access token
+
+Some APIs accept only a short-lived access token. For such an API, the adapter gets the access token from the refresh token of the secret. The URL of the token endpoint is in the configuration, not in the secret. So a person who can change the secret cannot send the refresh token to a different host.
+
+```mermaid
+sequenceDiagram
+    participant C1 as Call 1
+    participant C2 as Call 2
+    participant T as Token cache
+    participant E as Token endpoint
+    participant A as REST API
+    C1->>T: ask for a token
+    C2->>T: ask for a token
+    T->>E: one refresh for both calls
+    E-->>T: access token and its life
+    T-->>C1: token
+    T-->>C2: token
+    C1->>A: request with the token
+    A-->>C1: 401 for a kept token
+    C1->>T: remove the token, ask again
+    T->>E: refresh
+    C1->>A: the same request, once again
+```
+
+The token cache follows these rules:
+
+- It keeps a token until one minute before its expiry. For a token with a short life, it keeps the token for half of its life.
+- Calls at the same time share one request to the token endpoint. An abort of one call stops only the wait of that call.
+- The cache does not keep a failed refresh. The next call tries again.
+- If the token endpoint sends a new refresh token, the cache uses it until the adapter closes. The stored secret does not change.
+- If the API rejects a kept token with 401, the adapter gets a new token once, and sends the request once again. It does not repeat the request for a new token.
+
+| Reply of the token endpoint | Contract error |
+| --- | --- |
+| 400, 401 or 403 | source unavailable, with the reason "credential rejected" |
+| 429 | rate limited, with the retry delay when the endpoint sends one |
+| 5xx, or a network error | source unavailable |
+| No reply before the timeout | timeout |
+| A redirect, or a reply with no valid bearer token | internal |
+
+An error quotes only the status and a standard OAuth error code. It holds no access token, no client secret and no refresh token.
+
+### The login command
+
+The login command of the package gives the first refresh token. It takes the URL of the consent page, the URL of the token endpoint and the scopes. It starts a server on the loopback address, and the browser of the person returns there with a code. The command then exchanges the code for a refresh token, and prints the secret.
+
+The flow uses PKCE and a random state. A manual mode starts no server, and the person pastes the redirect address instead. This mode helps when the browser runs on a different computer. The command follows the login command of the Google Drive adapter.
 
 ### The request
 
@@ -110,6 +163,7 @@ A write operation sends the idempotency key of the call in a header, so the API 
 | --- | --- |
 | 400 or 422 | invalid input |
 | 401 or 403 | source unavailable, with the reason "credential rejected" |
+| The token endpoint refuses the refresh token | source unavailable, with the reason "credential rejected" |
 | 404 | not found |
 | 408, or the timeout | timeout |
 | 409 | conflict |
@@ -122,8 +176,8 @@ An error holds the operation name and the status only. It holds no URL, no query
 
 ### Tests
 
-The tests use an in-process fake of a REST API on the local host, so no test calls a real API. The adapter passes the database conformance suite against the fake. Its own tests cover each row of the error map, the path encoding, the fixed base URL, the idempotency key and errors that hold no token.
+The tests use an in-process fake of a REST API and an in-process fake of an OAuth provider on the local host. So no test calls a real API or a real provider. The adapter passes the database conformance suite against the fake API. Its own tests cover each row of the error map, the path encoding, the fixed base URL, the idempotency key and errors that hold no token. The OAuth tests cover the refresh, the cache, the shared refresh, the refusal, the retry after a 401 and the login command with its manual mode.
 
 ## Conclusion
 
-The HTTP API adapter turns a REST API into a list of named, reviewed requests below one fixed base URL. Read [Tools and data contexts](../README.md) next for the checks that run before a call reaches the adapter.
+The HTTP API adapter turns a REST API into a list of named, reviewed requests below one fixed base URL. With OAuth settings, it also gets and keeps a short-lived access token. Read [Tools and data contexts](../README.md) next for the checks that run before a call reaches the adapter.

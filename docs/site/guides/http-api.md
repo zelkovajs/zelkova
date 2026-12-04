@@ -14,6 +14,7 @@ npm install @zelkovajs/adapter-http
 | --- | --- |
 | `baseUrl` | The fixed base URL of the API, for example `https://api.example.com/v1`. Each operation path goes below it |
 | `credentials` | Optional. The name of the stored secret `connection.<credentials>`. Without it, the adapter sends no credential |
+| `oauth` | Optional. `{ tokenUrl }`: the fixed URL of the OAuth token endpoint. Use it for an API that accepts only a short-lived access token |
 | `timeout` | Optional. The longest time of one request, for example `10s`. The default is `30s` |
 | `operations` | The named requests. The next table states the fields of each one |
 
@@ -55,13 +56,106 @@ The adapter returns the parsed JSON body of the reply. An empty body is `null`.
 
 Store the credential as the secret of the connection, for example
 `connection.vercel`. [Secrets and connections](../concepts/secrets-and-connections.md)
-states how. The secret holds one of two forms:
+states how. Without `oauth`, the secret holds one of two forms:
 
 - A token. The adapter sends it as `Authorization: Bearer <token>`.
 - JSON `{ "header": "X-Api-Key", "value": "<key>" }`. The adapter sends the value in
   that header.
 
+With `oauth`, the secret holds a third form:
+
+- JSON `{ "clientId": "...", "clientSecret": "...", "refreshToken": "..." }`. The
+  adapter gets an access token from the refresh token, and sends it as
+  `Authorization: Bearer <token>`. The next section states how.
+
 `open` sends no request. If the API rejects the credential, the first call fails.
+
+## An OAuth access token
+
+Some APIs accept only a short-lived OAuth access token. The YouTube Analytics API is
+one. For such an API, give `oauth` with the URL of the token endpoint:
+
+<<< ../../../packages/adapter-http/test/oauth.test.ts#http-oauth
+
+The token URL is in the code, not in the secret. So a person who can change the secret
+cannot send the refresh token to a different host.
+
+The adapter does these steps:
+
+1. At the first call, it sends the refresh token to the token endpoint. It gets an
+   access token.
+2. It keeps the access token until shortly before the `expires_in` of the reply. Then
+   it gets a new one. Calls at the same time share one request to the token endpoint.
+3. If the API answers `401` to a kept token, the adapter gets a new token once. Then
+   it sends the request once again.
+4. If the token endpoint sends a new refresh token, the adapter uses it until the
+   adapter closes. It does not change the stored secret.
+
+If the token endpoint refuses the refresh token, the call fails with
+`source_unavailable` and the reason `credential_rejected`. Run the login command
+again, and store the new secret. An error holds no access token, no client secret and
+no refresh token.
+
+### Get the refresh token
+
+The command `zelkova-http login` gets the first refresh token. First, make an OAuth
+client at the provider. Write its client ID and its client secret in a JSON file:
+
+```json
+{ "clientId": "<client ID>", "clientSecret": "<client secret>" }
+```
+
+The command also reads the client secret file of a Google client of the type "Desktop
+app". Then run the command. This example asks Google for the YouTube Analytics scope:
+
+```sh
+npx @zelkovajs/adapter-http login --client client.json \
+  --authorize-url 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent' \
+  --token-url https://oauth2.googleapis.com/token \
+  --scope https://www.googleapis.com/auth/yt-analytics.readonly > http-secret.json
+```
+
+| Option | What it does |
+| --- | --- |
+| `--client` | The JSON file of the OAuth client |
+| `--authorize-url` | The URL of the consent page. The command keeps its query, and adds the fields of the flow |
+| `--token-url` | The URL of the token endpoint. Use the same URL as `oauth.tokenUrl` |
+| `--scope` | Optional. One scope. Give the option once for each scope |
+| `--port` | Optional. The port of the redirect address `http://127.0.0.1:<port>`. Give it if the provider accepts only a registered redirect address |
+| `--manual` | Optional. Read the redirect address from the standard input. The next section states how |
+
+Google sends a refresh token only with `access_type=offline` in the authorize URL. A
+different provider can need a different field. Read the documentation of the provider.
+
+The command prints a URL. Open the URL in a browser, sign in, and allow the access.
+The browser then returns to the command on `127.0.0.1`. The command writes the secret
+JSON to its standard output.
+
+1. Store the content of `http-secret.json` as the secret of the connection, for
+   example `connection.youtube`.
+2. Delete `http-secret.json` and `client.json` from your computer.
+
+### Log in on a remote computer
+
+The command waits for the browser on `127.0.0.1` of its own computer. If you connect
+to the computer remotely, the browser cannot reach the command. Then use one of these
+two ways:
+
+- Add `--manual`. The command then starts no server on `127.0.0.1`.
+- Forward the port of the command with an SSH tunnel. The command prints the port and
+  the `ssh -L` command when it waits.
+
+With `--manual`, do these steps:
+
+1. Open the URL that the command prints. Sign in, and allow the access.
+2. The provider sends the browser to `http://127.0.0.1:<port>`. No server listens
+   there, so the browser shows an error page. This is correct.
+3. Copy the full address from the address bar of the browser.
+4. Paste the address into the command, and press Enter.
+
+The command reads the code from the address, and writes the secret JSON to its
+standard output. It refuses an address from a different login, an address with an
+error and an address with no code.
 
 ## Rules of the adapter
 
@@ -81,6 +175,7 @@ states how. The secret holds one of two forms:
 | --- | --- |
 | `400` or `422` | `invalid_input` |
 | `401` or `403` | `source_unavailable`, with the reason `credential_rejected` |
+| The token endpoint refuses the refresh token or the client | `source_unavailable`, with the reason `credential_rejected` |
 | `404` | `not_found` |
 | `408`, or no reply before `timeout` | `timeout` |
 | `409` | `conflict` |
