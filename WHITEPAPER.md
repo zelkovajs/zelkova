@@ -54,7 +54,7 @@ Work flows down through the groups in the order of the table. A module can also 
 
 **One gate for each path out.** The runtime decides what to do, but it holds no credential. The system store keeps each credential, and each outbound module asks access management before it calls outside. A data context asks before each operation, the LLM provider asks before each model turn, and the browser module asks before each browser operation. This check does not replace the check of the router. The router checks who may start a workflow, and access management checks each call that the run makes.
 
-Two paths out of the core do not go through the outbound group. The system store reaches the key store itself, only to wrap and unwrap data keys. From milestone 7, the login view reaches the browser worker to show the screen of a browser. Only the owner of the browser connection and administrators can open the login view.
+Three paths out of the core do not go through the outbound group. The system store reaches the key store itself, only to wrap and unwrap data keys. If the configuration names an OTLP endpoint, each instance sends its metrics there. From milestone 7, the login view reaches the browser worker to show the screen of a browser. Only the owner of the browser connection and administrators can open the login view.
 
 ### Intake
 
@@ -210,7 +210,7 @@ A data context gives tools one domain-shaped view of data that an organization k
 
 #### LLM provider
 
-Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps. The LLM provider sends one model turn at a time. The runtime runs the tool loop around the turns.
+Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps. The LLM provider sends one model turn at a time. The runtime runs the tool loop around the turns. Until issue #405, the code of v0 runs the tool loop in the LLM provider.
 
 Centralizing model access gives one place to:
 

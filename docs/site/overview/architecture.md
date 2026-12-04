@@ -54,8 +54,9 @@ The diagram draws only the paths that the order of the groups does not show.
 
 The router checks who may start each workflow. After that, each call out of the core
 goes through access management. A data context asks access management before each
-operation, and the LLM provider asks before each model turn. The system store is the
-one exception. It reaches the key store itself, only to wrap and unwrap the data keys.
+operation, and the LLM provider asks before each model turn. Two paths are exceptions.
+The system store reaches the key store itself, only to wrap and unwrap the data keys.
+If the configuration names an OTLP endpoint, each instance sends its metrics there.
 
 The system store is a PostgreSQL database. It holds the runs, the steps, the
 accounts, the secrets and the logs. It never sits behind an adapter of the

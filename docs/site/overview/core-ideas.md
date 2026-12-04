@@ -40,8 +40,8 @@ data adapter runs only its named operations. So a workflow or a model cannot sen
 or an HTTP request of its own.
 
 The runtime that runs a workflow holds no credential. Only the outbound modules reach
-the systems outside: the data contexts and the LLM provider. Each one asks access
-management before each call.
+the data of the organization and the models: the data contexts and the LLM provider.
+Each one asks access management before each call.
 
 [Identity and roles](../concepts/identity-and-roles.md) explains the permissions.
 [File contexts](../concepts/file-contexts.md) shows a context over files.
