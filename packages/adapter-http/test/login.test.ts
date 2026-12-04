@@ -127,6 +127,11 @@ describe('login', () => {
     await expect(login({ ...base(), open, timeoutMs: 200 })).rejects.toThrow('waited too long');
   });
 
+  it('stops at the end of the wait when the browser step does not end', async () => {
+    const open = (): Promise<void> => new Promise<void>(() => undefined);
+    await expect(login({ ...base(), open, timeoutMs: 100 })).rejects.toThrow('waited too long');
+  });
+
   it('refuses a URL or a client that is not valid, and opens no browser', async () => {
     const open = (): void => {
       throw new Error('The login must not open a browser.');

@@ -96,7 +96,8 @@ export async function login(options: LoginOptions): Promise<string> {
     const scopes = options.scopes ?? [];
     if (scopes.length > 0) fields['scope'] = scopes.join(' ');
     for (const [key, value] of Object.entries(fields)) url.searchParams.set(key, value);
-    await options.open(url.toString());
+    // The wait also covers `open`, so an `open` that does not end cannot stop the login.
+    await Promise.race([options.open(url.toString()), timeout]);
     const grant = await Promise.race([redirect.code(), timeout]);
 
     let response: Response;
