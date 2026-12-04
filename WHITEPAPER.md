@@ -54,6 +54,8 @@ Work flows down through the groups in the order of the table. A module can also 
 
 **One gate for each path out.** The runtime decides what to do, but it holds no credential. The system store keeps each credential, and each outbound module asks access management before it calls outside. A data context asks before each operation, the LLM provider asks before each model turn, and the browser module asks before each browser operation. This check does not replace the check of the router. The router checks who may start a workflow, and access management checks each call that the run makes.
 
+Two paths out of the core do not go through the outbound group. The system store reaches the key store itself, only to wrap and unwrap data keys. From milestone 7, the login view reaches the browser worker to show the screen of a browser. Only the owner of the browser connection and administrators can open the login view.
+
 ### Intake
 
 Intake turns everything that starts work into one kind of request for the router: a call to the web server or MCP server, a conversation, or a schedule coming due. The two entry points are described under Users.
@@ -327,7 +329,7 @@ Each source is backed by an adapter that declares the named operations it suppor
 
 Some services have no API, such as a supplier portal or an old internal web app. Zelkova automates them through a real browser. A person logs in once, and Zelkova keeps the session for later runs. When the session expires, Zelkova asks that person to log in again. Milestone 7 adds this module, after v0.
 
-The browser module is a module of its own in the outbound group, beside the database module and the LLM provider. Like the database module, it is a registry of named adapters, and data contexts call its adapters by name.
+The browser module is a module of its own in the outbound group, beside the database module and the storage module. Like the database module, it is a registry of named adapters, and data contexts call its adapters by name.
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
 - **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
