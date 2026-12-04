@@ -10,6 +10,17 @@ const base = '/';
 // file under docs/site/, without the `.md` extension.
 const sidebar: DefaultTheme.Sidebar = [
   {
+    text: 'Overview',
+    link: '/overview/',
+    items: [
+      { text: 'Why Zelkova', link: '/overview/why' },
+      { text: 'The structure', link: '/overview/architecture' },
+      { text: 'Core ideas', link: '/overview/core-ideas' },
+      { text: 'Compared with other tools', link: '/overview/comparison' },
+      { text: 'Status and limits', link: '/overview/status' },
+    ],
+  },
+  {
     text: 'Getting started',
     link: '/getting-started/',
     items: [
@@ -71,6 +82,7 @@ export default defineConfig({
   srcExclude: ['README.md'],
   themeConfig: {
     nav: [
+      { text: 'Overview', link: '/overview/' },
       { text: 'Getting started', link: '/getting-started/' },
       { text: 'Concepts', link: '/concepts/' },
       { text: 'Guides', link: '/guides/' },

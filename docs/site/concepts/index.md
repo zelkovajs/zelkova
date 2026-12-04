@@ -1,6 +1,7 @@
 # Concepts
 
-This section explains the main parts of Zelkova, and how they work together.
+This section explains the main parts of Zelkova, and how they work together. If you
+are new to Zelkova, read the [Overview](../overview/index.md) first.
 
 | Page | What it explains |
 | --- | --- |
