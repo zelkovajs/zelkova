@@ -323,7 +323,7 @@ Some services have no API, such as a supplier portal or an old internal web app.
 
 **A run through a browser operation.** A workflow calls a tool, and the tool calls a data context. Access management checks the permission of the caller on the connection. The browser adapter then opens a new browser context on the worker and loads the session into it. It runs the session check and then the operation script. After the script, it saves the refreshed session and closes the browser context.
 
-Each operation runs in a durable step, so it runs at least once. An action operation that is unsafe to repeat declares `repeatSafe: false`, and a retry then fails the run, as Runs describes. The session check runs before the operation script, so the re-login wait below also applies to such an operation. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
+Each operation runs in a durable step, so it runs at least once. If a tool calls a write operation that is unsafe to repeat, the tool declares `repeatSafe: false`. A retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
 
 **Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. A successful login answers the question, and the step runs again.
 
@@ -335,7 +335,7 @@ Each operation runs in a durable step, so it runs at least once. An action opera
 
 - Each browser context can open only the allowed origins of its connection. The adapter blocks each request to a different origin.
 - Each run gets its own browser context. Runs never share live browser state.
-- Each connection has a limit of live browser contexts, 1 by default, because many sites end the other sessions of one account. Extra runs wait in a queue.
+- Each connection has a limit of live browser contexts across all instances, 1 by default, because many sites end the other sessions of one account. Extra runs wait in a queue.
 - Only the owner of the connection and administrators can open its login view.
 - A download goes to a file context, not to the disk of the worker.
 - The session secret never appears in logs, in run results or in the API.
@@ -511,7 +511,7 @@ What the competitors do better today: Mastra and LangGraph have mature developer
 - **Long-term memory.** An organization's knowledge lives in its workflows and its data sources. A separate memory file would be one more entity to manage and keep consistent.
 - **Skills.** A skill — reusable instructions for a task — overlaps with a workflow, so Zelkova has only workflows.
 - **Machine-level sandboxing.** Container sandboxes isolate local resources such as CPU, memory, and files. Zelkova runs on enterprise machines where the data sources are external, so it sandboxes data instead: access management bounds what every run can read and write.
-- **AI browsing.** A browser operation is a deterministic Playwright script, not a model that drives the browser, as in Stagehand or browser-use. A script does the same thing in each run, and a person can review it like other code. A model in the browser would also read untrusted page text with a live session in its hands.
+- **A model that drives the browser.** A browser operation is a deterministic Playwright script. Zelkova does not use a tool such as Stagehand or browser-use, where a model drives the browser. A script does the same thing in each run, and a person can review it like other code. A model in the browser would also read untrusted page text with a live session in its hands.
 - **Stealth and anti-bot bypass.** Zelkova does not hide its browser from a site, and it does not solve bot checks. These tools can break the terms of service of a site and bring legal risk. The real session of a person usually does not need them. A developer can add such a plugin in their own adapter code, at their own risk.
 - **Sub-agents and context compression.** These serve long, open-ended conversations. Zelkova delegates general chat to chat providers, which call its workflows through the MCP server. For its own messaging channels it keeps only a chat session manager, whose job ends when a workflow starts.
 
@@ -893,7 +893,7 @@ export class SupplierPortalAdapter {
   // The session check: cheap, and it opens one page
   async isLoggedIn(page: Page) {
     await page.goto(`${portal}/account`);
-    return page.getByRole('button', { name: 'Log out' }).isVisible();
+    return page.getByRole('button', { name: 'Log out' }).waitFor({ timeout: 5_000 }).then(() => true, () => false);
   }
 
   @BrowserOperation({ input: z.object({ month: z.string() }), effect: 'read' })
@@ -1214,7 +1214,7 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
 
-**Leaves out.** A session for each person, AI browsing, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
+**Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
 **Settles.**
 
@@ -1224,6 +1224,9 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Which code declares the permission of a connection, such as `connections:supplier-portal`, so that the startup check of the roles file accepts it.
 - Whether the browser adapter registers in the database module or in a module of its own.
 - How an operation hands a download to a file context.
+- How a failed session check in a tool step becomes the re-login wait, before the retry rule of the step and the `onSourceFailure` policy of the context see the error.
+- Whether a tool with `repeatSafe: false` also gets the re-login wait. The session check runs before the operation script, but the guard of such a tool does not retry its step.
+- How the browser worker accepts connections only from the core.
 
 ## Limitations and future work
 
