@@ -3581,7 +3581,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | Adapter | Package | Kind | Credential |
 | --- | --- | --- | --- |
 | PostgreSQL | `@zelkovajs/adapter-postgres` | Database | The database user's password |
-| HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
+| HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }`; with `oauth`, JSON `{ clientId, clientSecret, refreshToken }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
 | Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, or the `authorized_user` JSON of a person |
 | File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
@@ -3613,6 +3613,7 @@ export const crmQueries = {
 - The credential is optional. Without it, the adapter sends no credential. `open` sends no request, so the API rejects a wrong token at the first call.
 - The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. `408` and the adapter's own timeout are `timeout`. `400` and `422` are `invalid_input`. Each other status is `internal`.
 - An error holds the operation name and the status only: no URL, no query value, no header and no body.
+- OAuth access token (issue #351). With `oauth: { tokenUrl }`, the secret holds JSON `{ clientId, clientSecret, refreshToken }`. The token URL is in the code, not in the secret, so a changed secret cannot send the refresh token to a different host. The adapter gets an access token from the refresh token at the first call, and keeps it until shortly before `expires_in`. Concurrent calls share one refresh. If the token endpoint refuses the refresh token or the client (`400`, `401`, `403`), the call fails with `source_unavailable` and `credential_rejected`. If the API answers `401` to a cached token, the adapter refreshes once and sends the request once again. No error holds the access token, the client secret or the refresh token. The command `zelkova-http login` gives the first refresh token with the loopback flow of OAuth and PKCE, and `--manual` reads a pasted redirect address.
 
 **S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 

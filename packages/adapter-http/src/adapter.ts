@@ -4,6 +4,8 @@ import { DatabaseAdapter, ZelkovaError, isZodSchema, parseDuration } from '@zelk
 import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter, Duration } from '@zelkovajs/core/contracts';
 
 import { toHttpError } from './errors.js';
+import { OAuthTokenSource } from './oauth.js';
+import type { OAuthClient } from './oauth.js';
 import { compilePath, expandPath } from './path.js';
 import type { CompiledPath } from './path.js';
 
@@ -49,12 +51,28 @@ export interface HttpConfig {
   /**
    * The name of the stored secret `connection.<credentials>`. The secret holds a bearer
    * token, or JSON `{ "header": "...", "value": "..." }` for a different header.
+   * With `oauth`, the secret holds JSON `{ "clientId", "clientSecret", "refreshToken" }`.
    * Without `credentials`, the adapter sends no credential.
    */
   credentials?: string;
+  /**
+   * The OAuth settings of an API that accepts only a short-lived access token. The
+   * adapter gets the access token from the refresh token of the secret.
+   */
+  oauth?: HttpOAuthConfig;
   /** The longest time of one request, with the reply body. Default `30s`. */
   timeout?: Duration;
   operations: HttpOperations;
+}
+
+/** The OAuth settings of `HttpConfig`. */
+export interface HttpOAuthConfig {
+  /**
+   * The fixed URL of the token endpoint, for example `https://oauth2.googleapis.com/token`.
+   * The URL is in the code, not in the secret. So a person who can change the secret
+   * cannot send the refresh token to a different host.
+   */
+  tokenUrl: string;
 }
 
 interface CompiledOperation {
@@ -83,6 +101,7 @@ const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]+$/;
 const configSchema = z.object({
   baseUrl: z.string().min(1),
   credentials: z.string().optional(),
+  oauth: z.object({ tokenUrl: z.string().min(1) }).optional(),
   timeout: z.string().optional(),
   operations: z.record(z.string(), z.unknown()),
 });
@@ -103,8 +122,9 @@ export class HttpApiAdapter implements DataAdapter {
   readonly #timeoutMs: number;
   readonly #compiled: ReadonlyMap<string, CompiledOperation>;
   readonly #operations: Readonly<Record<string, AdapterOperation>>;
+  readonly #tokenUrl: URL | null;
   /** `undefined` before `open`. `null` after `open` without a credential. */
-  #auth: AuthHeader | null | undefined = undefined;
+  #auth: AuthHeader | OAuthTokenSource | null | undefined = undefined;
 
   constructor(config: HttpConfig) {
     const problems: string[] = [];
@@ -113,6 +133,7 @@ export class HttpApiAdapter implements DataAdapter {
       problems.push(...parsed.error.issues.map((issue) => `The setting "${issue.path.join('.')}" is not valid: ${issue.message}`));
     }
     const base = parseBaseUrl(config?.baseUrl, problems);
+    const tokenUrl = config?.oauth === undefined ? null : parseTokenUrl(config.oauth?.tokenUrl, problems);
     let timeoutMs = 30_000;
     if (config?.timeout !== undefined) {
       try {
@@ -130,10 +151,11 @@ export class HttpApiAdapter implements DataAdapter {
       else compiled.set(name, result);
     }
 
-    if (problems.length > 0 || base === null) {
+    if (problems.length > 0 || base === null || (config.oauth !== undefined && tokenUrl === null)) {
       throw new ZelkovaError('invalid_input', `The HTTP API adapter has problems:\n- ${problems.join('\n- ')}`, { problems });
     }
     this.#base = base;
+    this.#tokenUrl = tokenUrl;
     this.#timeoutMs = timeoutMs;
     this.#compiled = compiled;
     this.#operations = Object.freeze(Object.fromEntries([...compiled].map(([name, op]) => [name, op.spec])));
@@ -146,11 +168,18 @@ export class HttpApiAdapter implements DataAdapter {
   /**
    * Reads the credential. It sends no request, because an API has no common request
    * that checks a credential. The API rejects a wrong credential at the first call.
+   * With `oauth`, the first call also gets the first access token.
    * @throws {ZelkovaError} with the code `source_unavailable` and the reason
    *   `credential_invalid` if the credential is empty, or if its JSON form is not valid.
+   *   With `oauth`, the credential must be the OAuth form, and without `oauth` it must not be.
    */
   async open(credential: string | null): Promise<void> {
-    this.#auth = parseCredential(credential);
+    if (this.#tokenUrl === null) {
+      this.#auth = parseCredential(credential);
+      return;
+    }
+    const client = parseOAuthCredential(credential);
+    this.#auth = client === null ? null : new OAuthTokenSource(this.#tokenUrl, client, this.#timeoutMs);
   }
 
   async close(): Promise<void> {
@@ -181,7 +210,7 @@ export class HttpApiAdapter implements DataAdapter {
     const data = (parsed.data ?? {}) as Record<string, unknown>;
     const url = this.#url(operation, compiled, data);
     const headers = new Headers({ accept: 'application/json' });
-    if (auth !== null) headers.set(auth.name, auth.value);
+    if (auth !== null && !(auth instanceof OAuthTokenSource)) headers.set(auth.name, auth.value);
     if (compiled.spec.effect === 'write') headers.set('idempotency-key', ctx.idempotencyKey);
     let body: string | undefined;
     if (compiled.body !== null) {
@@ -189,7 +218,23 @@ export class HttpApiAdapter implements DataAdapter {
       headers.set('content-type', 'application/json');
     }
 
-    const { status, replyHeaders, text } = await this.#send(operation, url, { method: compiled.method, headers, body }, ctx.signal);
+    let reply: { status: number; replyHeaders: Headers; text: string };
+    if (auth instanceof OAuthTokenSource) {
+      const token = await accessToken(auth, operation, ctx.signal);
+      headers.set('authorization', `Bearer ${token.value}`);
+      reply = await this.#send(operation, url, { method: compiled.method, headers, body }, ctx.signal);
+      // The API can reject a cached token before its expiry, for example after a revocation.
+      // The adapter then gets a new token once, and sends the request once again.
+      if (reply.status === 401 && token.cached) {
+        auth.invalidate(token.value);
+        const next = await accessToken(auth, operation, ctx.signal);
+        headers.set('authorization', `Bearer ${next.value}`);
+        reply = await this.#send(operation, url, { method: compiled.method, headers, body }, ctx.signal);
+      }
+    } else {
+      reply = await this.#send(operation, url, { method: compiled.method, headers, body }, ctx.signal);
+    }
+    const { status, replyHeaders, text } = reply;
     if (status < 200 || status >= 300) throw toHttpError(operation, status, replyHeaders);
 
     let result: unknown = null;
@@ -273,6 +318,16 @@ export class HttpApiAdapter implements DataAdapter {
   }
 }
 
+/** Gets an access token for one call. An abort of the signal gives the abort error of the call. */
+async function accessToken(source: OAuthTokenSource, operation: string, signal: AbortSignal): Promise<{ value: string; cached: boolean }> {
+  try {
+    return await source.token(signal);
+  } catch (error) {
+    if (signal.aborted) throw abortError(signal, operation);
+    throw error;
+  }
+}
+
 /** The error of an aborted call: the reason of the signal if it is a Zelkova error, else `cancelled`. */
 function abortError(signal: AbortSignal, operation: string): ZelkovaError {
   const reason: unknown = signal.reason;
@@ -296,11 +351,17 @@ function parseBaseUrl(value: unknown, problems: string[]): URL | null {
   return problems.length === before ? url : null;
 }
 
+/** The error of a stored credential that is not valid. The text quotes no part of the credential. */
+const invalidCredential = (text: string): ZelkovaError =>
+  new ZelkovaError('source_unavailable', `The credential of the HTTP API adapter is not valid: ${text}`, { reason: 'credential_invalid' });
+
+/** The keys of the OAuth form of the credential. */
+const OAUTH_KEYS = ['clientId', 'clientSecret', 'refreshToken'] as const;
+
 /** Reads the stored credential: a bearer token, or JSON `{ header, value }`. */
 function parseCredential(credential: string | null): AuthHeader | null {
   if (credential === null) return null;
-  const invalid = (text: string): ZelkovaError =>
-    new ZelkovaError('source_unavailable', `The credential of the HTTP API adapter is not valid: ${text}`, { reason: 'credential_invalid' });
+  const invalid = invalidCredential;
   const trimmed = credential.trim();
   if (trimmed === '') throw invalid('it is empty.');
   if (trimmed.startsWith('{')) {
@@ -310,6 +371,10 @@ function parseCredential(credential: string | null): AuthHeader | null {
     } catch {
       throw invalid('it starts with "{", and it is not JSON.');
     }
+    // JSON with "header" is the header form. Extra keys do not change that form.
+    if (typeof value === 'object' && value !== null && !('header' in value) && OAUTH_KEYS.some((key) => key in value)) {
+      throw invalid('it is the OAuth form, and the adapter configuration has no "oauth".');
+    }
     const { header, value: secret } = (value ?? {}) as { header?: unknown; value?: unknown };
     if (typeof header !== 'string' || !HEADER_NAME.test(header)) throw invalid('the JSON form needs a "header" with a valid header name.');
     if (typeof secret !== 'string' || !HEADER_VALUE.test(secret)) throw invalid('the JSON form needs a "value" with a valid header value.');
@@ -317,6 +382,44 @@ function parseCredential(credential: string | null): AuthHeader | null {
   }
   if (!HEADER_VALUE.test(trimmed)) throw invalid('the token holds a character that a header cannot hold.');
   return { name: 'authorization', value: `Bearer ${trimmed}` };
+}
+
+/** Reads the stored credential of an adapter with `oauth`: JSON `{ clientId, clientSecret, refreshToken }`. */
+function parseOAuthCredential(credential: string | null): OAuthClient | null {
+  if (credential === null) return null;
+  const trimmed = credential.trim();
+  if (trimmed === '') throw invalidCredential('it is empty.');
+  const form = 'the adapter configuration has "oauth", so the credential must be JSON { "clientId", "clientSecret", "refreshToken" }.';
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    throw invalidCredential(form);
+  }
+  if (typeof value !== 'object' || value === null) throw invalidCredential(form);
+  const record = value as Record<string, unknown>;
+  for (const key of OAUTH_KEYS) {
+    const item = record[key];
+    if (typeof item !== 'string' || item === '') throw invalidCredential(`${form} The value "${key}" is missing or empty.`);
+  }
+  return { clientId: record['clientId'] as string, clientSecret: record['clientSecret'] as string, refreshToken: record['refreshToken'] as string };
+}
+
+/** Reads `oauth.tokenUrl`. The URL holds no user, no password and no fragment. */
+function parseTokenUrl(value: unknown, problems: string[]): URL | null {
+  if (typeof value !== 'string' || value === '') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    problems.push(`The setting "oauth.tokenUrl" is not a URL: "${value}".`);
+    return null;
+  }
+  const before = problems.length;
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') problems.push('The setting "oauth.tokenUrl" must use https or http.');
+  if (url.username !== '' || url.password !== '') problems.push('The setting "oauth.tokenUrl" must not hold a user or a password.');
+  if (url.hash !== '') problems.push('The setting "oauth.tokenUrl" must not hold a fragment.');
+  return problems.length === before ? url : null;
 }
 
 /** The text values of one query field, or `null` for a value that a query cannot hold. `undefined` and `null` send nothing. */
