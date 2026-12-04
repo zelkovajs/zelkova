@@ -247,8 +247,8 @@ Follow these steps for each issue.
 1. Commit the work on the task branch. The pre-commit hook runs lint and the tests.
 2. Push the task branch to `origin`. The pre-push hook runs the slower checks.
 3. Open a pull request that targets `staging`.
-4. Wait for the required checks: `gh pr checks <number> --watch --required`.
-   `staging` requires `Review`.
+4. If the pull request has checks, wait for them:
+   `gh pr checks <number> --watch --required`.
 5. When all the required checks pass, squash-merge the pull request on GitHub. If
    the branch conflicts with `staging`, the Conflicts subsection below states the
    steps.
@@ -431,9 +431,6 @@ merge.
     git push origin vX.Y.Z
     gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <notes-file>
 
-The `Review` check reads the full release diff again. A large release can take
-several minutes.
-
 A workflow on `main` or on a `v*` tag can deploy or publish the release. If a deploy
 fails, tell the user. Do not move or delete a pushed tag without the user's approval.
 
@@ -460,12 +457,8 @@ Step 5 puts the hotfix commit itself into `staging`. A squash there makes `main`
 
 ## Continuous integration
 
-The `Hawky` workflow in `.github/workflows/hawky.yml` reviews each pull request. Its
-job name is `Review`, and the ruleset on `staging` and `main` requires it.
-`.github/hawky.yml` holds the rest of the review settings.
-
-If Hawky fails on an incomplete review, do not lower the gate. Read
-`.github/hawky.yml` for the reason.
+No GitHub workflow runs on a pull request, and the ruleset requires no status check.
+The git hooks are the only checks before a merge. So do not bypass a hook.
 
 ## Skills
 
@@ -525,23 +518,6 @@ imports this file.
 - The same rules apply to the pre-push hook. A push that returns at once possibly did
   not run it.
 
-### Replies to Hawky
-
-The auto mode classifier refuses a `gh api` call that posts `@hawky ignore`. So
-`.claude/settings.json` allows one script for that reply, and no other `gh api` call.
-
-- Use only `scripts/hawky-reply.sh <pr> <comment-id> <body-file>` to reply to a Hawky
-  finding.
-- Run the script from the root of the checkout or the worktree. The allow rule
-  matches only the relative path `scripts/hawky-reply.sh`.
-- Start the body with `@hawky ignore`. Then give the evidence: the commit, the lines
-  and the command output that show why the finding is wrong.
-- Give the ID of the first comment of the thread, not the ID of a reply.
-
-The script refuses a comment that Hawky did not write. It also refuses a body that
-has no evidence. This evidence is the check that remains, because no person reads the
-reply before Hawky acts on it.
-
 ### The Agent tool
 
 The Sub-agents section above states the roles. These rules apply to the `Agent`
@@ -587,20 +563,12 @@ then gives `main` and `staging` one common history.
 The template itself holds no `.cluedoc/` papers. Papers about the template would be
 wrong for each new repository.
 
-`HAWKY_API_KEY` is an organization secret in `KontextMachine`, so a new repository
-needs no secret of its own. If the `Review` check fails without a key, tell the user.
-An organization admin must then give the repository access to the secret.
-
-The workflow holds the Hawky base URL as a literal. Do not move it into a repository
-variable. The comment in `.github/workflows/hawky.yml` states the reason.
-
 Each clone also needs `git config core.hooksPath .githooks` once, unless the install
 step runs it.
 
 Give the ruleset these settings:
 
 - Require a pull request before a merge.
-- Require the `Review` status check.
 - Allow the squash method and the merge-commit method.
 - Do not require an up-to-date branch. After each release, `main` holds a merge
   commit that `staging` lacks.
