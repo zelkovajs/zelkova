@@ -6,7 +6,7 @@ to send an invoice reminder. The person approves the reminder in the console, an
 report approver approves the report. Then the assistant shows the result.
 
 The code comes from the example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report).
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report).
 Do [Add an approval](./approval.md) before this page.
 
 ## 1. Add the customers to the database

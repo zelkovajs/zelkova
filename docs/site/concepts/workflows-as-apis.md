@@ -6,7 +6,7 @@ server for many workflows at the same time.
 
 This page explains the concept, and it shows a client program in TypeScript. The code
 samples come from the example
-[`examples/api-client`](https://github.com/KontextMachine/zelkova/tree/staging/examples/api-client).
+[`examples/api-client`](https://github.com/zelkovajs/zelkova/tree/staging/examples/api-client).
 A test runs that client against a real instance, so each sample works with this
 version.
 

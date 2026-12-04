@@ -6,7 +6,7 @@ explains the settings `console.root` and `console.enabled`, and the paths that t
 server keeps.
 
 The code samples come from the
-[example console](https://github.com/KontextMachine/zelkova/tree/staging/examples/custom-console).
+[example console](https://github.com/zelkovajs/zelkova/tree/staging/examples/custom-console).
 A browser test drives that console, so each sample works with this version. The
 example uses Vite and TypeScript, and no framework. Any tool that writes static files
 works too.

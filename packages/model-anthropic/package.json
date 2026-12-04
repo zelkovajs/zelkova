@@ -5,12 +5,12 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
     "directory": "packages/model-anthropic"
   },
-  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/model-anthropic#readme",
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/model-anthropic#readme",
   "bugs": {
-    "url": "https://github.com/KontextMachine/zelkova/issues"
+    "url": "https://github.com/zelkovajs/zelkova/issues"
   },
   "type": "module",
   "files": [

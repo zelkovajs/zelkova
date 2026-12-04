@@ -56,7 +56,7 @@ describe('the published packages', () => {
       expect(pkg.license).toBe('Apache-2.0');
       expect(pkg.repository).toEqual({
         type: 'git',
-        url: 'git+https://github.com/KontextMachine/zelkova.git',
+        url: 'git+https://github.com/zelkovajs/zelkova.git',
         directory: `packages/${dir}`,
       });
       expect(pkg.engines?.node).toBe(rootPackage.engines?.node);

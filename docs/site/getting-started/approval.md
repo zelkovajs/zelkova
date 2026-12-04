@@ -3,7 +3,7 @@
 This page adds a second person to a workflow. One person starts a run, and the run
 waits. A different person approves it, and then the run saves a file. The code comes
 from the example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report).
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report).
 
 Do [the first run](./first-run.md) before this page. Then add the parts below to your
 project, and start the instance again. The owner of the first run invites the two
