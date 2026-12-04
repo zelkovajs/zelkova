@@ -101,6 +101,19 @@ Each part of the core depends only on the parts below it in this table. The core
 | 9 | Console | the web server, through the API only |
 | 10 | Application and command line | every part above |
 
+### The four groups of the core
+
+The whitepaper sorts the parts of the core in four groups. The groups exist only in the documents. The code has one folder for each part and no folder for a group. No lint rule checks the imports between the groups.
+
+| Group | Parts | Job |
+| --- | --- | --- |
+| Intake | the web server, with the MCP server | Turns each call into a request for the router |
+| Runtime | the workflow runs, with the router and the workflows; the tools | Decides what to do. It holds no credential |
+| Governance | identity, access management, the logger, the system store | Checks each call out of the core, and keeps the state and the secrets |
+| Outbound | the data contexts and their adapters; the LLM provider | Reaches outside with a credential |
+
+The paper [Tools and data contexts](./tools-and-data-contexts/README.md) covers two groups. The tools are in the runtime, and the data contexts are in the outbound group. A data context and the LLM provider each ask access management before each call out of the core.
+
 ### The npm packages
 
 One npm package holds every part of the core in the table above. It also holds the console and the testing module. Each part of the core is a folder in that package, so a new part adds no package.

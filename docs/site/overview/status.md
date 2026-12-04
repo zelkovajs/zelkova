@@ -14,6 +14,7 @@ also states the main limits of this version, and the reason for each limit.
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Planned |
 | 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Planned. Some parts are available |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
+| 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
 milestones 1 to 3.
@@ -49,6 +50,7 @@ This version does not have these features. They come in later milestones.
 | Passkeys and a second factor for administrators | 5 |
 | More adapters: a model adapter for OpenAI-compatible APIs, and S3 | 5 |
 | Deployments that an operator runs for an organization | 6 |
+| The browser module, which uses a real browser to automate a website that has no API | 7 |
 
 ## Production use
 

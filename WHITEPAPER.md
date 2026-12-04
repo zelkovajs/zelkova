@@ -29,21 +29,38 @@ Zelkova is a core surrounded by five external entities: users, data sources, sto
 
 Shaded boxes are outside Zelkova. Web apps and MCP clients reach the core directly; every other channel, database, file system, model, and key service goes through an adapter.
 
+From milestone 7, the browser module also reaches websites that have no API. Such a website is a data source. The browser module reaches it through a browser adapter and the browser worker. Dotted boxes come in milestone 7.
+
 **The key store.** Everything sensitive that Zelkova keeps — connection credentials, model API keys, run inputs and results, and the data in logs — is encrypted in the system store with data keys, and the data keys are encrypted with one master key. The key store holds that master key and never hands it out: the system store sends it data keys to wrap and unwrap, at startup and when keys rotate. Keeping it apart from the database is what makes the encryption worth having. A copy of the database, or one of its backups, reveals nothing without the key store, and whoever controls the key store can shut every copy out at once. A cloud key service such as AWS KMS or Google Cloud KMS, or a Vault server, fills the role; Deployment describes who runs it.
 
 One deployment serves one organization. Zelkova is multi-user but single-tenant: accounts, connection credentials, the system store, the master key, and logs all belong to that organization, and they run on infrastructure dedicated to it, whether the organization runs it or an operator runs it on the organization's behalf, as Deployment describes. Serving several organizations means running several deployments.
 
 ## The core
 
-The core is everything Zelkova owns and runs. It meets the outside world at three edges: the web server and MCP server on the user side, access management on the data side, and the LLM provider on the model side. Its own state lives in a system store, described under Data, whose master key is held in the key store.
+The core is everything Zelkova owns and runs. Users reach it through intake, and it reaches each outside system through the outbound group. The system store keeps the state of the core, and the key store holds its master key.
 
-![The core in four groups, with every path between modules](docs/whitepaper/core.svg)
+The core has four groups of modules:
 
-Work flows down through the groups: intake turns calls, conversations, and schedules into requests, the runtime runs them, and governance stands between the runtime and the data. The web server also reaches identity directly, for creating accounts and linking channel accounts. The router, chat session manager, scheduler, and workflows also keep their own state in the system store; those writes are not drawn.
+| Group | Modules | Job |
+| --- | --- | --- |
+| Intake | Web server, MCP server, chat session manager, scheduled tasks, login view | Turns each call, message and schedule into a request for the router |
+| Runtime | Router, workflows, tools | Decides what to do. It holds no credential |
+| Governance | Identity, access management, logger, system store | One gate for each path out of the core: data calls, model calls and browser operations |
+| Outbound | Data contexts, database module, storage module, browser module, LLM provider | Reaches outside with a credential |
+
+![The core in four groups: intake, runtime, governance and outbound](docs/whitepaper/core.svg)
+
+Work flows down through the groups in the order of the table. A module can also call a module in a lower group directly. For example, the web server calls identity to create accounts and to link channel accounts, and the chat session manager calls the LLM provider. The diagram draws only the paths that the order does not show. The router, the chat session manager, the scheduler and the workflows also keep their own state in the system store. The diagram does not draw these writes.
+
+**One gate for each path out.** The runtime decides what to do, but it holds no credential. The system store keeps each credential, and each outbound module asks access management before it calls outside. A data context asks before each operation, the LLM provider asks before each model turn, and the browser module asks before each browser operation. This check does not replace the check of the router. The router checks who may start a workflow, and access management checks each call that the run makes.
+
+Three paths out of the core do not go through the outbound group. The system store reaches the key store itself, only to wrap and unwrap data keys. If the configuration names an OTLP endpoint, each instance sends its metrics there. From milestone 7, the login view reaches the browser worker to show the screen of a browser. Only the owner of the browser connection and administrators can open the login view.
 
 ### Intake
 
 Intake turns everything that starts work into one kind of request for the router: a call to the web server or MCP server, a conversation, or a schedule coming due. The two entry points are described under Users.
+
+From milestone 7, intake also holds the login view. In the login view, a person logs in to a website for the browser module. Browser module describes it.
 
 #### Chat session manager
 
@@ -75,7 +92,9 @@ Design rules for the module:
 
 ### Runtime
 
-The runtime does the work. The router dispatches each request to a workflow, and workflows call tools and the LLM provider.
+The runtime decides what to do. The router dispatches each request to a workflow, and the workflow calls tools and models. The runtime holds no credential, so each call out of the core goes through governance to the outbound group.
+
+The runtime also runs the tool loop of a model. It sends each model turn to the LLM provider. For each tool call that the model asks for, it checks the call and runs it. If the tool needs an approval, the run first waits for a person. In the code of v0, the tool loop still runs in the LLM provider. Issue #405 moves it into the runtime.
 
 #### Router
 
@@ -114,22 +133,9 @@ This carries over the web's rule that the server mediates all data access: workf
 
 Workflow code that calls an action tool directly needs no approval, because that code is deterministic and reviewed. A workflow can exempt a tool from approval with `autoApprove`; every exemption is listed in the log at startup. Approval applies to the tool call rather than to the data that reached the model, because Zelkova cannot reliably track which untrusted text influenced a model.
 
-#### LLM provider
-
-Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps.
-
-Centralizing model access gives one place to:
-
-- choose and swap models and vendors
-- hold API keys
-- apply retries, timeouts, and rate limits
-- record token usage and cost per run
-
-The LLM provider is also the only path to model providers. Before each call it checks, through access management, that the run's account may use the requested model, and checks from its own records that the account is within its budget, as described under Model providers.
-
 ### Governance
 
-Governance applies to every other group. Identity says who a request is for, access management decides what it may touch, and the logger records what happened.
+Governance is one gate for each path out of the core. Identity says who a request is for, access management decides what it may touch, and the logger records what happened. The system store keeps the state of Zelkova, with the credentials and the sessions that the outbound modules use after a check.
 
 #### Identity
 
@@ -175,19 +181,21 @@ An access management module is the only path to the database and storage. Tools 
 
 It checks each operation against the permissions of the run's caller and rejects anything outside them. This keeps the safeguard in one place, so a faulty workflow or a misbehaving agent cannot reach data its caller is not allowed to see.
 
+Access management also checks each model turn of the LLM provider, as Model providers describes. From milestone 7, it also checks each browser operation against the permission of its browser connection.
+
 With many adapters behind it, access management also holds each adapter's connection credential: the one sign-in that adapter uses to reach its system, in whatever form the system needs — a database user, an API key, a Google service account key, or a NAS login. Connection credentials are stored by access management, never in code, and are not tied to a person. Zelkova's own permissions are therefore the only per-user check; reaching a source with each user's own access there is future work.
 
 #### Logger
 
 A logger module records what happens in each run: routing decisions, workflow steps, tool calls, and model calls. The router, workflows, and tools all log through it, and it writes every entry to the system store, keyed by run ID. Writing is never checked against the caller's permissions, so even a refused attempt is recorded. Reading always is, through access management: a run's logs are visible only to the account that started it and to administrators, and other logs only to administrators. Run logs follow the run's retention period; administrative changes, such as role assignments, are kept for one year. An administrative change and its log entry are written in the same transaction, so no change goes unrecorded; every other entry is written in the background, so logging never slows a run, and a crash can lose the last second of entries.
 
-### Data
-
-The data group keeps Zelkova's own state in the system store and reaches organization data through data contexts. The database and storage modules are described under Data sources and Storage.
-
 #### System store
 
 Zelkova's own state — runs, logs, schedules, and identities — lives in a system store that Zelkova controls. It never sits behind an organization's adapter, so a slow or unavailable customer database cannot stop runs from being recorded or logged. Saved step results and logs can contain organization data, so the system store governs them like that data, as described under Runs.
+
+### Outbound
+
+The outbound group reaches the systems outside Zelkova, each with its credential. Data contexts reach organization data through the database module and the storage module. From milestone 7, they also reach websites through the browser module. The LLM provider reaches the model providers. Data sources, Storage and Model providers describe these modules.
 
 #### Data contexts
 
@@ -199,6 +207,19 @@ A data context gives tools one domain-shaped view of data that an organization k
 - **Partial failure.** Each operation declares what happens when one of its sources is unavailable: fail, or return partial results marked as incomplete.
 - **Access check.** Access management checks the context's domain permission, such as `crm:read` for the run's account before any adapter is called. Adapters then connect with their connection credential, so the source sees Zelkova, not the individual user.
 - **Row-level rules.** Permissions apply to whole operations. Finer rules, such as a sales representative seeing only their own customers, are written in the context operation itself, which filters by the run's account; the framework provides that account to every operation.
+
+#### LLM provider
+
+Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps. The LLM provider sends one model turn at a time. The runtime runs the tool loop around the turns. Until issue #405, the code of v0 runs the tool loop in the LLM provider.
+
+Centralizing model access gives one place to:
+
+- choose and swap models and vendors
+- hold API keys
+- apply retries, timeouts, and rate limits
+- record token usage and cost per run
+
+The LLM provider is also the only path to model providers. Before each call it checks, through access management, that the run's account may use the requested model, and checks from its own records that the account is within its budget, as described under Model providers.
 
 ## Users
 
@@ -307,6 +328,8 @@ Each source is backed by an adapter that declares the named operations it suppor
 ### Browser module
 
 Some services have no API, such as a supplier portal or an old internal web app. Zelkova automates them through a real browser. A person logs in once, and Zelkova keeps the session for later runs. When the session expires, Zelkova asks that person to log in again. Milestone 7 adds this module, after v0.
+
+The browser module is a module of its own in the outbound group, beside the database module and the storage module. Like the database module, it is a registry of named adapters, and data contexts call its adapters by name.
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
 - **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
@@ -1111,9 +1134,9 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Application: the application module, `zelkova.config.ts`, `zelkova dev` with a local database and a development key, and `zelkova migrate`.
-- Data: the system store with migrations and encryption; the logger's best-effort entries; one data context and the PostgreSQL adapter with named operations.
-- Runtime: the router's admission, runs on DBOS with steps and retries, `fromOperation` tools and `ctx.tools.call`, and the LLM provider with one model adapter and `generate` without tools.
-- Governance: the first owner with password sign-in and sessions; the roles file, with permission checks on starting a workflow and on every operation.
+- Outbound: one data context and the PostgreSQL adapter with named operations; the LLM provider with one model adapter and `generate` without tools.
+- Runtime: the router's admission, runs on DBOS with steps and retries, `fromOperation` tools and `ctx.tools.call`.
+- Governance: the system store with migrations and encryption; the logger's best-effort entries; the first owner with password sign-in and sessions; the roles file, with permission checks on starting a workflow and on every operation.
 - Users: the web API for starting, reading, and listing runs; console pages for sign-in, workflows, and run detail.
 - Testing: `createTestingModule`, fake contexts, scripted models, and the controlled clock.
 
@@ -1128,8 +1151,8 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Governance: invitations, application role assignment, and suspension, each with an admin log entry written in the change's transaction.
-- Runtime: waits with answer rules, a waiting run that continues after an answer, wait and run timeouts, cancellation, and workflow versions, with `zelkova migrate` cancelling runs of an old version.
-- Data: the Google Drive and file system storage adapters, file contexts with routes, action tools with the effect check, and `repeatSafe`.
+- Runtime: waits with answer rules, a waiting run that continues after an answer, wait and run timeouts, cancellation, and workflow versions, with `zelkova migrate` cancelling runs of an old version; action tools with the effect check, and `repeatSafe`.
+- Outbound: the Google Drive and file system storage adapters, and file contexts with routes.
 - Console: the inbox, answer forms built from JSON Schema, the People page, cancelling, and steps and logs on the run page.
 
 **Leaves out.** Tool calls by models, MCP, chat, schedules, and budgets. These later milestones also build:
@@ -1177,7 +1200,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Governance: restricted contexts and per-run model restriction, budgets and usage reports, managing secrets and replacing credentials while running, passkeys and two-factor sign-in required for administrators, and the rules for reading logs.
-- Data: the key services (Google Cloud KMS, AWS KMS, and Vault), `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
+- System store: the key services (Google Cloud KMS, AWS KMS, and Vault), `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
 - Adapters: the OpenAI-compatible model adapter, the HTTP API adapter, and S3.
 - Console: the Secrets, Models, Logs, and Data contexts pages.
 
@@ -1208,7 +1231,7 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 
 **Builds.**
 
-- Data: the browser adapter in `@zelkovajs/adapter-browser`, browser connections with their status and owner, sessions saved with a version check, the session check, allowed origins, and the limit of live browser contexts.
+- Outbound: the browser module, a module of its own beside the database module and the storage module; the browser adapter in `@zelkovajs/adapter-browser`; browser connections with their status and owner, sessions saved with a version check, the session check, allowed origins, and the limit of live browser contexts.
 - Deployment: the browser worker on the official Playwright image, reached over WebSocket.
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
@@ -1222,7 +1245,6 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Who creates and edits a browser connection, and through which API endpoint and console page.
 - How the CLI login and the login view store a session, with which credential, when the owner is not an administrator.
 - Which code declares the permission of a connection, such as `connections:supplier-portal`, so that the startup check of the roles file accepts it.
-- Whether the browser adapter registers in the database module or in a module of its own.
 - How an operation hands a download to a file context.
 - How a failed session check in a tool step becomes the re-login wait, before the retry rule of the step and the `onSourceFailure` policy of the context see the error.
 - Whether a tool with `repeatSafe: false` also gets the re-login wait. The session check runs before the operation script, but the guard of such a tool does not retry its step.

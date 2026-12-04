@@ -36,20 +36,27 @@ its kind. [Write an adapter](../guides/write-an-adapter.md) states how.
 
 ## The four groups of the core
 
-The core has four groups of modules. Work goes down through the groups: intake makes
-requests, the runtime runs them, and governance stands between the runtime and the
-data.
+The core has four groups of modules. Work goes down through the groups. Intake makes
+requests, and the runtime decides what to do. Governance checks each call out of the
+core, and the outbound group reaches the systems outside.
 
-![The core in four groups, with each path between the modules](./core.svg)
+![The core in four groups: intake, runtime, governance and outbound](./core.svg)
 
 In the diagram, a dotted box or arrow is a planned part. It is not in this version.
+The diagram draws only the paths that the order of the groups does not show.
 
 | Group | Modules in this version | What the group does |
 | --- | --- | --- |
 | Intake | The web server and the MCP server | Turns each call into one internal request for the router |
-| Runtime | The router, the workflows, the tools and the LLM provider | Admits each request, and runs each workflow with its steps |
-| Governance | Identity, access management and the logger | Knows the caller, checks each access, and records what happens |
-| Data | The system store, the data contexts, and the data and storage adapters | Keeps the state of Zelkova, and reaches the data of the organization |
+| Runtime | The router, the workflows and the tools | Decides what to do. It holds no credential |
+| Governance | Identity, access management, the logger and the system store | Knows the caller, checks each call out of the core, records what happens, and keeps the state and the secrets |
+| Outbound | The data contexts, the data and storage adapters, and the LLM provider | Reaches the data of the organization and the model providers, each with its credential |
+
+The router checks who may start each workflow. After that, each call out of the core
+goes through access management. A data context asks access management before each
+operation, and the LLM provider asks before each model turn. Two paths are exceptions.
+The system store reaches the key store itself, only to wrap and unwrap the data keys.
+If the configuration names an OTLP endpoint, each instance sends its metrics there.
 
 The system store is a PostgreSQL database. It holds the runs, the steps, the
 accounts, the secrets and the logs. It never sits behind an adapter of the
