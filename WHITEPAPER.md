@@ -274,12 +274,13 @@ The console has three groups of pages: pages every account uses, management page
 | Workflows | Everyone | Lists the workflows the user may run, with descriptions and versions, and starts a run from a form built from the workflow's input schema |
 | Runs | Everyone | Lists runs, filtered by workflow, status, or account |
 | Run detail | The run's starter, administrators | Status, each step and its result, the final result or error, any pending question with its answer form, cancellation, and the run's logs |
-| Inbox | Everyone | Waiting runs the user may answer, such as approvals assigned by permission |
+| Inbox | Everyone | Waiting runs the user may answer, such as approvals assigned by permission, and the re-login notices of the browser connections that the user owns (milestone 7) |
 | My account | Everyone | Profile, sign-in methods, linked channel accounts, and client grants, each revocable |
 | People | Administrators | Accounts and service accounts: invite, create, suspend, and assign roles |
 | Roles | Administrators | Read-only view of the roles defined in code, their permissions, and who holds each |
 | Schedules | Administrators | Create, edit, pause, and reassign schedules, with their missed-run and overlap policies |
 | Adapters | Administrators | User adapter registrations, and each data, storage, and model adapter with its connection status and the name of the secret it uses |
+| Login view | The owner of a browser connection, administrators | Shows a worker browser on the website of the connection, so a person can log in and renew the session (milestone 7) |
 | Secrets | Administrators | Every stored secret by name — connection credentials, model API keys, provider client secrets — with what uses it and when and by whom it was last changed. Create, replace, and delete secrets; values are write-only and never shown. Also shows which master key provider is in use |
 | Data contexts | Administrators | Read-only view of contexts, their operations, required permissions, and model restrictions |
 | Models | Administrators | Registered models and which are allowed, budgets per account, workflow, and run, and current usage and cost |
@@ -291,7 +292,7 @@ Workflows, tools, contexts, and roles are defined in code, so the console shows 
 
 ## Data sources
 
-Organizations keep data in many places — several databases, a warehouse, internal APIs. Zelkova reaches all of them through one database module.
+Organizations keep data in many places — several databases, a warehouse, internal APIs. Zelkova reaches all of them through one database module. From milestone 7, a browser module also reaches websites that have no API.
 
 ![Workflows ask a context; adapters reach the systems](docs/whitepaper/data-sources.svg)
 
@@ -302,6 +303,43 @@ The adapters shown are examples; each declares the operations it supports.
 The database module is a registry of database adapters, each configured for one system and given a name, such as `crm-db` or `warehouse`. Data contexts call adapters by name.
 
 Each source is backed by an adapter that declares the named operations it supports, such as salesByMonth or customerByEmail, with typed inputs and outputs. The module is not a universal query language: a SQL warehouse and a REST API expose different operations, and the adapter says which.
+
+### Browser module
+
+Some services have no API, such as a supplier portal or an old internal web app. Zelkova automates them through a real browser. A person logs in once, and Zelkova keeps the session for later runs. When the session expires, Zelkova asks that person to log in again. Milestone 7 adds this module, after v0.
+
+- **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
+- **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
+- **Browser connection.** A browser connection is the record of one website login. It holds a name, the adapter, the allowed origins, the owner account, the status, the last check time, the check setting and the session secret. The status is `needs-login`, `active` or `expired`.
+- **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova stores it like every connection credential, encrypted with a data key under the master key.
+- **Session check.** Each browser adapter declares an `isLoggedIn(page)` function. The function is cheap and opens one page.
+
+**One session for each connection.** The organization owns each browser connection, and the connection has one shared session. The owner account gets the re-login notices. A permission, such as `connections:supplier-portal`, decides whose runs can use the connection. A session for each person is future work.
+
+**How a person logs in.** The owner gives the first session, and each new one, in one of two ways:
+
+- **CLI login.** `zelkova-browser login <connection>` opens a headed browser on the person's own computer. After the login, the command sends the session to Zelkova. Like `zelkova-http login` of the HTTP API adapter, it runs on the person's own computer. The CLI login ships first.
+- **Login view.** The login view is a console page. It streams the screen of a worker browser to the owner, and it sends clicks and keys back. The core relays the stream with the CDP method `Page.startScreencast`, so the login view works only with Chromium. The person logs in there, with 2FA and a CAPTCHA if the site asks for them. When the session check passes, Zelkova saves the session.
+
+**A run through a browser operation.** A workflow calls a tool, and the tool calls a data context. Access management checks the permission of the caller on the connection. The browser adapter then opens a new browser context on the worker and loads the session into it. It runs the session check and then the operation script. After the script, it saves the refreshed session and closes the browser context.
+
+Each operation runs in a durable step, so it runs at least once. If a tool calls a write operation that is unsafe to repeat, the tool declares `repeatSafe: false`. A retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
+
+**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again.
+
+**Check before a run.** The check setting of a connection, such as each morning, makes the scheduler run the session check. The setting is part of the connection record, not code, because schedules are records. If the check fails, the status changes to `expired` and the owner gets a re-login notice. The owner can then log in before the next run needs the session.
+
+**Re-login notice.** The notice goes to the console Inbox of the owner. It also goes to the linked chat account of the owner, such as Slack, through the outbox. Zelkova sends no email.
+
+**Safety rules.**
+
+- Each browser context can open only the allowed origins of its connection. The adapter blocks each request to a different origin.
+- Each run gets its own browser context. Runs never share live browser state.
+- Each connection has a limit of live browser contexts across all instances, 1 by default, because many sites end the other sessions of one account. Extra runs wait in a queue.
+- Only the owner of the connection and administrators can open its login view.
+- A download goes to a file context, not to the disk of the worker.
+- The session secret never appears in logs, in run results or in the API.
+- Zelkova has no stealth mode and no anti-bot bypass. Deliberate omissions gives the reason.
 
 ## Storage
 
@@ -383,6 +421,7 @@ A Zelkova application is one container image with one process type, deployed on 
 
 - **Packaging.** The developer's TypeScript project — workflows, tools, contexts, roles, and the application module — builds into one image. Every instance serves requests and runs workflows. To scale, run more identical instances behind a load balancer. The scheduler runs on every instance; each firing's idempotency key stops two instances from starting the same scheduled run.
 - **System store.** PostgreSQL is required in v0. The run engine keeps its queue and saved steps there, notifications and advisory locks coordinate instances, and stored results rely on its encryption and retention jobs. A managed PostgreSQL service must be reached through a direct connection, not a transaction-mode pooler, which drops notifications and session advisory locks.
+- **Browser worker.** From milestone 7, an application with a browser adapter also runs a browser worker: a separate container on the official Playwright image. Browser module describes it.
 - **Configuration.** The application module is identical in every environment. Values that differ, such as hostnames, ports, and model endpoints, come from environment variables or a per-environment config file. Neither ever holds a secret; configuration only names secrets, as in `credentials: 'crm-db'`.
 
 ### Secrets
@@ -472,6 +511,8 @@ What the competitors do better today: Mastra and LangGraph have mature developer
 - **Long-term memory.** An organization's knowledge lives in its workflows and its data sources. A separate memory file would be one more entity to manage and keep consistent.
 - **Skills.** A skill — reusable instructions for a task — overlaps with a workflow, so Zelkova has only workflows.
 - **Machine-level sandboxing.** Container sandboxes isolate local resources such as CPU, memory, and files. Zelkova runs on enterprise machines where the data sources are external, so it sandboxes data instead: access management bounds what every run can read and write.
+- **A model that drives the browser.** A browser operation is a deterministic Playwright script. Zelkova does not use a tool such as Stagehand or browser-use, where a model drives the browser. A script does the same thing in each run, and a person can review it like other code. A model in the browser would also read untrusted page text with a live session in its hands.
+- **Stealth and anti-bot bypass.** Zelkova does not hide its browser from a site, and it does not solve bot checks. These tools can break the terms of service of a site and bring legal risk. The real session of a person usually does not need them. A developer can add such a plugin in their own adapter code, at their own risk.
 - **Sub-agents and context compression.** These serve long, open-ended conversations. Zelkova delegates general chat to chat providers, which call its workflows through the MCP server. For its own messaging channels it keeps only a chat session manager, whose job ends when a workflow starts.
 
 ### Sources
@@ -751,6 +792,7 @@ Each kind of adapter implements a small interface; Zelkova supplies everything a
 | Database adapter | The operations it supports and how to run them on the system | Source registry, credentials, permission checks, logging |
 | Storage adapter | get, put, list, and delete on the system | Location registry, credentials, permission checks, logging |
 | Model adapter | Sending a request to one vendor or self-hosted runtime and returning its response | Model registry, API keys, allowed-model and restricted-context checks, usage logging |
+| Browser adapter | Operations as Playwright scripts, and a session check | The browser worker, one browser context for each run, the session load and save, allowed origins, the re-login wait, permission checks, logging |
 
 **User adapter.** It runs as a separate service, outside the core. The author implements two methods; the kit handles the conversation with Zelkova.
 
@@ -836,6 +878,40 @@ export class S3Adapter implements FileAdapter {
   async delete(path: string, ctx: AdapterCallContext) { /* DeleteObject */ }
 }
 ```
+
+**Browser adapter.** It declares a session check and its operations. Each operation gets a page in a new browser context, with the session of the connection already loaded. Zelkova opens and closes the browser context, saves the refreshed session, and blocks the origins that the connection does not allow.
+
+```ts
+import { BrowserAdapter, BrowserOperation } from '@zelkovajs/adapter-browser';
+import type { Page } from 'playwright';
+import { z } from 'zod';
+
+const portal = 'https://portal.supplier.example';
+
+@BrowserAdapter({ kind: 'supplier-portal' })
+export class SupplierPortalAdapter {
+  // The session check: cheap, and it opens one page
+  async isLoggedIn(page: Page) {
+    await page.goto(`${portal}/account`);
+    return page.getByRole('button', { name: 'Log out' }).waitFor({ timeout: 5_000 }).then(() => true, () => false);
+  }
+
+  @BrowserOperation({ input: z.object({ month: z.string() }), effect: 'read' })
+  async monthlyTotals(page: Page, { month }: { month: string }) {
+    await page.goto(`${portal}/statements?month=${month}`);
+    const rows = await page.locator('table#totals tr').allInnerTexts();
+    return rows.map((row) => row.split('\t'));
+  }
+}
+```
+
+The application module names the browser connection, not a secret:
+
+```ts
+'supplier-portal': SupplierPortalAdapter.configure({ connection: 'supplier-portal' }),
+```
+
+The connection record holds the allowed origins, the owner and the check setting, so a change to them needs no deploy.
 
 ### Declaring roles
 
@@ -985,6 +1061,7 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 | Operational logs | pino | Fast JSON lines on standard output, alongside the logger's records | None needed | MIT |
 | Console | React, Vite, TanStack Query and Router, react-jsonschema-form | A static single-page app, with forms generated from workflow and wait schemas | Any framework that builds to static files | MIT; react-jsonschema-form: Apache-2.0 |
 | First adapters | `@slack/bolt` and discord.js for chat; googleapis, the AWS S3 client, and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, S3, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Bolt: MIT. discord.js, googleapis, AWS: Apache-2.0 |
+| Browser automation (milestone 7) | Playwright, with `run-server` in the browser worker and its official Docker image | Playwright gives the scripts, `storageState` for sessions, and a server that the core reaches over WebSocket | Steel Browser as the worker, with its own sessions and live view; noVNC for the login view if the CDP screencast is not enough. Browserless is under SSPL or a commercial licence, so it is not a dependency. A spike compares the choices and confirms each licence | Playwright, Steel Browser: Apache-2.0. noVNC: MPL-2.0 |
 | Testing | Vitest with its SWC transform; PGlite, an embedded PostgreSQL, inside the testing module; Playwright for the console | Tests never connect to a database server, so they need nothing installed and cannot touch real data | Jest | Vitest, unplugin-swc: MIT. PGlite, Playwright, SWC: Apache-2.0 |
 | Repository and image | pnpm workspaces built with tsc; Changesets; the public npm registry under the @zelkovajs scope, from a GitHub Actions workflow with trusted publishing; a distroless Node.js image | One package per module, all on one version, and one image per application. tsc keeps the decorator metadata that injection reads, which bundlers built on esbuild, such as tsup, drop | Turborepo or Nx; GitHub Packages, which requires the GitHub owner's name as the scope | pnpm, Changesets: MIT. TypeScript: Apache-2.0. Distroless: Apache-2.0, with Debian packages inside under their own licences |
 
@@ -1025,6 +1102,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Scheduled runs, service accounts, chat channels |
 | 5. Safe with real data | Restricted data stays with an approved model, budgets hold, secrets stay secret | The governance an organization needs before real data goes in |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Production deployment in arrangements A and B; this is v0 |
+| 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Automate a website through a real browser, with a shared session that a person renews |
 
 ### 1. First run
 
@@ -1122,6 +1200,36 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 
 After milestone 6, Zelkova is v0.
 
+### 7. Websites without an API
+
+Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milestone 4.
+
+**Scenario.** The sales report also needs the monthly numbers from a supplier portal. The portal has no API. The organization adds a browser connection to the portal and makes Alice its owner. Alice logs in once in the login view, and Zelkova saves the session. Each night the scheduled report run downloads the monthly file from the portal. One night the session check of the run fails. The run waits, and Alice gets a Slack notice. In the morning she logs in again in the login view, and the run continues.
+
+**Builds.**
+
+- Data: the browser adapter in `@zelkovajs/adapter-browser`, browser connections with their status and owner, sessions saved with a version check, the session check, allowed origins, and the limit of live browser contexts.
+- Deployment: the browser worker on the official Playwright image, reached over WebSocket.
+- Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
+- Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
+- Console: the login view.
+
+**Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
+
+**Settles.**
+
+- Plain Playwright `run-server` or Steel Browser as the browser worker, the CDP screencast or noVNC for the login view, and the licence and the features of each library.
+- Who creates and edits a browser connection, and through which API endpoint and console page.
+- How the CLI login and the login view store a session, with which credential, when the owner is not an administrator.
+- Which code declares the permission of a connection, such as `connections:supplier-portal`, so that the startup check of the roles file accepts it.
+- Whether the browser adapter registers in the database module or in a module of its own.
+- How an operation hands a download to a file context.
+- How a failed session check in a tool step becomes the re-login wait, before the retry rule of the step and the `onSourceFailure` policy of the context see the error.
+- Whether a tool with `repeatSafe: false` also gets the re-login wait. The session check runs before the operation script, but the guard of such a tool does not retry its step.
+- How the browser worker accepts connections only from the core.
+- How long a re-login wait lasts before it fails the run.
+- How the browser worker reaches a web app in the office network in arrangement A.
+
 ## Limitations and future work
 
 Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with the reason for it. The features Zelkova leaves out by design, such as memory and skills, are covered under Related work.
@@ -1144,4 +1252,6 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | Budgets | Model calls running at the same moment can push spending slightly past a limit | Checking before and recording after avoids reserving budget for every call |
 | MCP retries | An MCP client that retries a tool call after a network failure may start a second run | MCP tool calls carry no idempotency key; the web API's do |
 | Email | Zelkova sends no email; invitations and password resets are links an administrator passes on | No mail service to configure or secure |
+| Browser sessions (milestone 7) | One shared session for each browser connection, which the organization owns; no session for each person | One owner renews one session, and scheduled runs work with nobody signed in |
+| Browser login view (milestone 7) | The login view works only with Chromium; Zelkova keeps only `storageState`, not a full browser profile; one browser worker, not a pool across hosts | The CDP screencast is a Chromium feature; the smallest set that the scenario needs |
 | Testing | Behavior that depends on several instances using the database at the same moment, such as two instances recovering the same run, has no automated test | Tests run only on an embedded database with a single connection, so they never face a real database |
