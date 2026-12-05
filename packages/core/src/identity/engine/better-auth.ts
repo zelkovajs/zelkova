@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import { betterAuth } from 'better-auth';
 import type { BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api';
@@ -17,7 +19,7 @@ import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
 import { createAccessTokenCheck } from './access-token.js';
-import { OAUTH_DISABLED_PATHS, oauthPlugins } from './oauth.js';
+import { OAUTH_DISABLED_PATHS, apiResource, oauthPlugins } from './oauth.js';
 import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
 /** Better Auth serves the paths under this base path. */
@@ -66,7 +68,15 @@ export interface BetterAuthEngineOptions {
   clientMetadataFetch?: ClientMetadataFetch | undefined;
   /** Runs after Better Auth writes a new signing key. */
   onKeyCreated?: (() => void) | undefined;
+  /** Resolves true if the account may create an OAuth client: an administrator with `zelkova:accounts`. */
+  clientPrivileges?: ((accountId: string) => Promise<boolean>) | undefined;
 }
+
+/** The server-only endpoint of `@better-auth/oauth-provider` that creates a client. The plugin list has no static type. */
+type AdminCreateClient = (input: { headers: Headers; body: Record<string, unknown> }) => Promise<{
+  client_id: string;
+  client_secret?: string;
+}>;
 
 /**
  * The options of Better Auth that SPECS.md requires: no public sign-up, no cookie
@@ -83,7 +93,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
     baseURL: settings.publicUrl,
     basePath: AUTH_BASE_PATH,
     secret,
-    plugins: [...oauthPlugins({ settings, clientMetadataFetch: options.clientMetadataFetch, onKeyCreated: options.onKeyCreated }), zelkovaPlugin(options)],
+    plugins: [
+      ...oauthPlugins({
+        settings,
+        clientMetadataFetch: options.clientMetadataFetch,
+        onKeyCreated: options.onKeyCreated,
+        clientPrivileges: options.clientPrivileges,
+      }),
+      zelkovaPlugin(options),
+    ],
     disabledPaths: [...OAUTH_DISABLED_PATHS],
     // Better Auth gets the Kysely instance of the system store. The `db` type of
     // Better Auth takes any schema.
@@ -200,6 +218,37 @@ export async function createBetterAuthEngine(options: BetterAuthEngineOptions): 
     },
 
     verifyAccessToken: (token, audience) => accessTokens.verify(token, audience),
+
+    async createServiceClient(actorId, name) {
+      // `adminCreateOAuthClient` reads the administrator from a session cookie, and it
+      // serves no HTTP route (decision 0004). So the engine starts a session for the
+      // administrator, signs its cookie as Better Auth does, and deletes the session after
+      // the call. The cookie leaves no process.
+      const context = await auth.$context;
+      const session = await context.internalAdapter.createSession(actorId, false);
+      try {
+        const signature = createHmac('sha256', context.secret).update(session.token).digest('base64');
+        const cookie = `${context.authCookies.sessionToken.name}=${encodeURIComponent(`${session.token}.${signature}`)}`;
+        const create = (auth.api as unknown as { adminCreateOAuthClient: AdminCreateClient }).adminCreateOAuthClient;
+        const created = await create({
+          headers: new Headers({ cookie }),
+          body: {
+            client_name: name,
+            grant_types: ['client_credentials'],
+            response_types: [],
+            token_endpoint_auth_method: 'client_secret_basic',
+            client_credentials_scopes: ['zelkova'],
+            resources: [apiResource(options.deps.settings.publicUrl)],
+          },
+        });
+        if (typeof created.client_secret !== 'string') {
+          throw new ZelkovaError('internal', 'Better Auth created a client without a secret.');
+        }
+        return { clientId: created.client_id, clientSecret: created.client_secret };
+      } finally {
+        await context.internalAdapter.deleteSession(session.token);
+      }
+    },
   };
 }
 

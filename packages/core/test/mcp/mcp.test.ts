@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import { NonRetryableError, Workflow, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { WorkflowContext } from '../../src/index.js';
+import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { MCP_PROTOCOL_VERSION, TASKS_EXTENSION } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
@@ -109,6 +110,26 @@ describe('the MCP server', () => {
   it('refuses a token for /v1 with the same 401', async () => {
     const api = await instance.accessToken({ email: 'ada@example.com', password: PASSWORD, resource: 'v1' });
     const response = await rpc('tools/list', {}, { token: api.accessToken });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('resource_metadata=');
+  });
+
+  it('refuses a token of the client credentials of a service account for /v1 with the same 401', async () => {
+    const { identity } = instance.app.modules()!;
+    const db = instance.app.modules()!.store.db;
+    const ada = await db.selectFrom('accounts').select('id').where('email', '=', 'ada@example.com').executeTakeFirstOrThrow();
+    const actor: Caller = { accountId: ada.id as AccountId, accountKind: 'person', via: { kind: 'session' } };
+    const account = await identity.admin.createServiceAccount(actor, { serviceName: 'mcp-ci', displayName: 'MCP CI' });
+    const credential = await identity.admin.issueServiceCredential(actor, account.id);
+    const basic = Buffer.from(`${encodeURIComponent(credential.clientId)}:${encodeURIComponent(credential.clientSecret)}`).toString('base64');
+    const issued = await fetch(`${instance.url}/auth/oauth2/token`, {
+      method: 'POST',
+      headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', resource: `${instance.url}/v1` }).toString(),
+    });
+    expect(issued.status).toBe(200);
+    const { access_token: api } = (await issued.json()) as { access_token: string };
+    const response = await rpc('tools/list', {}, { token: api });
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('resource_metadata=');
   });

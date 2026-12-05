@@ -24,6 +24,7 @@ flowchart TB
     adapters["Adapter registrations: zka_ credential, hash only"]
     adaptercheck["Adapter check: registration, link, account"]
     links["Links: URL from the bot, six-digit code, or verified email"]
+    services["Service accounts: up to two client credentials each"]
 
     owner --> invite --> accept --> session
     admin --> invite
@@ -42,11 +43,14 @@ flowchart TB
     adaptercheck -->|"adapter caller"| caller
     links -->|"linked identity"| adaptercheck
     session -->|"confirm, list and remove"| links
+    admin --> services
+    services -->|"client_credentials token"| bearer
+    bearer -.->|"each request reads"| services
 ```
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a user adapter credential into a caller. It is also the OAuth authorization server for MCP clients. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts and registers user adapters through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a user adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers user adapters through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -56,7 +60,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The link with an OAuth sign-in to the platform, the tokens of service accounts and the system-role change arrive in later issues.
+The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform and the system-role change arrive in later issues.
 
 ## Related Work
 
@@ -137,6 +141,7 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
 | `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
+| `createServiceAccount`, `issueServiceCredential`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
 
 - A target with the system role admin or owner also needs `zelkova:admins`. An invitation of an admin or an owner needs it too. Only an owner holds it.
 - An invitation with application roles also needs `zelkova:roles`.
@@ -207,18 +212,22 @@ The tables of the OAuth server are ordinary migrations of identity, with the `au
 flowchart TB
     token["Bearer token"] --> jwt{"JWT signature, issuer, audience, expiry with 60 s leeway?"}
     jwt -->|no| unauth["unauthenticated"]
-    jwt -->|yes| grant{"Active grant for the subject and the client?"}
+    jwt -->|"yes, sub differs from azp"| grant{"Active grant for the subject and the client?"}
+    jwt -->|"yes, sub equals azp"| cred{"Active service credential for the client?"}
+    cred -->|no| unauth
+    cred -->|yes| account
     grant -->|no| unauth
     grant -->|yes| account{"Account status"}
     account -->|invited or unknown| unauth
     account -->|suspended| denied["permission_denied, reason suspended"]
     account -->|active| used["last use time, at most once a minute"]
-    used --> caller["caller: via grant, grant ID, client name, grant scope"]
+    used --> caller["caller: via grant with its scope, or via service-credentials"]
 ```
 
 - **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again, at most once in 30 seconds of the Clock. Within that interval, an unknown key ID fails without a query, so random key IDs cannot flood the store. When the library writes a new key in this instance, the next unknown key ID reloads at once. A key from a different instance works after 30 seconds at the latest. An opaque token is not a JWT, so it fails.
 - **Clock.** The expiry check takes the time from the Clock of identity, so a test can move it.
-- **Grant.** Each request reads the grant, so a revoke applies at once. The caller gets the grant scope only when the scope is not "all".
+- **Two kinds of token.** A token of a client grant names the account in `sub` and the client in `azp`. A token of client credentials names the client in both. So the check reads a service credential when the two are equal, and a grant otherwise.
+- **Grant or credential.** Each request reads the grant or the credential, so a revoke applies at once. The caller gets the grant scope only when the scope is not "all".
 - **Last use.** One conditional update sets the last use time. The condition skips the write when the last use is less than a minute old.
 
 ### Client grants
@@ -248,6 +257,33 @@ sequenceDiagram
 `Grants` lists and revokes the grants. Each method needs a session. A person acts on their own grants, and an administrator with `zelkova:accounts` acts on any grant. For other callers, a list of a different account gives "permission denied", and a revoke of its grant gives "not found".
 
 A revoke sets the revoke time and the actor. In the same transaction, it deletes the refresh tokens, the access token rows and the consent row of the client for the account, and writes an admin entry. A refresh with a deleted token then fails.
+
+### Service accounts
+
+A service account is an account for a program, such as a CI job. It is active at once and always has the system role "member". An administrator with `zelkova:accounts` creates it in a session, with a unique service name and optional application roles.
+
+Each credential is an OAuth client of the library with only the `client_credentials` grant, for the resource `<publicUrl>/v1`. The library returns the secret once and stores only its hash. A service account holds at most two active credentials, so one can replace the other without a gap.
+
+```mermaid
+sequenceDiagram
+    participant A as Administrator
+    participant I as Identity
+    participant L as Library
+    participant D as Database
+    A->>I: issue a credential
+    I->>I: check zelkova:accounts and the limit of two
+    I->>L: start a short session for the administrator
+    I->>L: create the client with that session cookie
+    L-->>I: client ID and secret
+    I->>L: delete the session
+    I->>D: in one transaction: lock the account, count again, write the credential row and the admin entry
+    I-->>A: credential ID, client ID, secret
+```
+
+- **The session.** The server-only endpoint of the library reads the administrator from a session cookie. The admin methods get a caller, not the request headers, so identity starts a session for the call and deletes it after.
+- **The privilege hook.** The library asks a hook of identity for each client action. The hook allows only an account with `zelkova:accounts`.
+- **A failed write.** If the transaction fails, for example for a third credential at the same moment, identity deletes the new client.
+- **A revoke.** A revoke sets the revoke time and disables the client, so the token endpoint gives it no new token. The check of a token reads the credential, so a token that has not expired fails too.
 
 ### User adapter registrations
 
@@ -323,7 +359,7 @@ The library signs its cookies with a secret. On the first migrate, the upgrade h
 
 ### Retention
 
-Identity gives six retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+Identity gives seven retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
 
 | Table | Purge time | Deleted |
 | --- | --- | --- |
@@ -331,6 +367,7 @@ Identity gives six retention targets to the retention job of the [system store](
 | Library sessions | The expiry | An expired session, at once |
 | Library verifications | The expiry | An expired verification, at once |
 | Client grants | One year after the revoke, only for a revoked grant | A revoked grant, one year after the revoke |
+| Service credentials | One year after the revoke, only for a revoked credential | A revoked credential, one year after the revoke |
 | Adapter registrations | One year after the revoke, only for a revoked registration | A revoked registration, one year after the revoke |
 | Link challenges | One day after the expiry | A link challenge, one day after it expires |
 
@@ -342,8 +379,6 @@ flowchart LR
 
 The library writes its own tables, so neither identity nor the library sets the purge time. When the library extends a session, the purge time moves with the expiry. A used invitation has no purge time, so it stays. The job never deletes an account, because runs and logs refer to accounts.
 
-SPECS.md also names revoked service credentials. They have no table yet, so they have no target.
-
 ## Conclusion
 
-Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

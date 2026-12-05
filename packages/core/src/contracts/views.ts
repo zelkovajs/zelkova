@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, ServiceCredentialId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -250,6 +250,16 @@ export interface InvitedAccount {
 /** The body of `POST /v1/admin/accounts/{id}/invitation`: the URL of the new invitation. */
 export interface ReissuedInvitation {
   inviteUrl: string;
+}
+
+/**
+ * The body of `POST /v1/admin/accounts/{id}/credentials`: a new client credential of a
+ * service account. Only this response holds `clientSecret`.
+ */
+export interface IssuedServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  clientSecret: string;
 }
 
 /** An account that holds a role, in `RoleView.accounts`. */

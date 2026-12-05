@@ -91,6 +91,24 @@ export interface ClientGrantsTable {
   purge_after: ColumnType<Date | null, never, never>;
 }
 
+/**
+ * A row of `service_credentials`: one client credential of a service account. The
+ * OAuth client has only the `client_credentials` grant. Better Auth stores the hash of
+ * its secret, and identity stores no secret.
+ */
+export interface ServiceCredentialsTable {
+  id: string;
+  account_id: string;
+  /** `auth_oauth_clients.client_id`. */
+  oauth_client_id: string;
+  created_by: string;
+  created_at: CreatedAt;
+  last_used_at: OptionalTime;
+  revoked_at: OptionalTime;
+  /** A generated column: `revoked_at` plus one year. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date | null, never, never>;
+}
+
 /** A row of `adapter_registrations`: one user adapter, such as a Slack bot, and the hash of its credential. */
 export interface AdapterRegistrationsTable {
   id: string;
@@ -145,11 +163,16 @@ export interface LinkChallengesTable {
   purge_after: ColumnType<Date, never, never>;
 }
 
-/** The OAuth client rows that identity reads. Better Auth writes them. */
+/**
+ * The OAuth client rows that identity reads. Better Auth writes them. Identity sets
+ * `disabled` when it revokes a service credential, and removes the client of a
+ * credential that it could not record.
+ */
 export interface AuthOAuthClientsTable {
   id: string;
   client_id: string;
   name: string | null;
+  disabled: ColumnType<boolean | null, never, boolean>;
 }
 
 /** The signing keys of the `jwt` plugin. Identity reads the public keys to check an access token. */
@@ -171,6 +194,7 @@ interface AuthOAuthRowOfUser {
 declare module '../store/index.js' {
   interface Database {
     client_grants: ClientGrantsTable;
+    service_credentials: ServiceCredentialsTable;
     adapter_registrations: AdapterRegistrationsTable;
     linked_identities: LinkedIdentitiesTable;
     link_challenges: LinkChallengesTable;
