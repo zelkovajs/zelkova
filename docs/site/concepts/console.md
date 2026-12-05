@@ -19,14 +19,16 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| Adapters | `/admin/adapters` | The user adapters and the data and storage connections. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
 after Runs with the setting `console.links`. The next section states how.
 
-The header shows People and Logs after those links. The link **My account** is next to
-**Sign out**, for each person. It shows People only to a person
-with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
+The header shows People, Adapters and Logs after those links. The link **My account** is
+next to **Sign out**, for each person. It shows People only to a person with the
+permission `zelkova:accounts`. It shows Adapters only to a person with
+`zelkova:adapters`, and Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
@@ -179,6 +181,65 @@ and their application roles. An owner and an administrator have the permission
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+## Adapters
+
+The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
+shows the state of each data and storage connection of the application. An owner and an
+administrator have the permission `zelkova:adapters`, so they see the page. If a person
+without the permission opens `/admin/adapters`, the page names the missing permission.
+
+A row of **User adapters** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Name | The name of the registration |
+| Provider | The chat platform, for example `slack` |
+| Tenant | The workspace on the platform, or a dash for no tenant |
+| Link by email | **Yes** if the adapter can link a platform user by a verified email |
+| Status | **Active** or **Revoked** |
+| Last used | The last time that the adapter called the instance, or **Never** |
+
+### Register a user adapter
+
+1. Type the name and the provider. If the platform has a tenant, type it too.
+2. To link a platform user by a verified email, tick the box **Link by verified email
+   automatically**.
+3. Click **Register**. A dialog shows the credential of the adapter.
+4. Click **Copy**, and put the credential in the configuration of the adapter.
+5. Click **Close**.
+
+The console shows the credential only once. After you close the dialog, no page and no
+response of the API holds it. If you lose the credential, rotate it.
+
+### Rotate a credential
+
+Click **Rotate** in the row of the adapter. The dialog shows the new credential once, in
+the same way. The old credential fails at the next request of the adapter. So give the
+new credential to the adapter at once.
+
+### Revoke a user adapter
+
+1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
+   provider.
+2. Click **Revoke** with the name of the adapter in the dialog.
+
+To close the dialog and change nothing, click **Cancel**. After the revoke, the next
+request of the adapter fails. You cannot undo a revoke.
+
+### Data and storage connections
+
+The section **Data and storage connections** shows each data and storage adapter of the
+application. A row holds the adapter name, its kind and the name of its connection
+secret. It also holds the status, **Available** or **Unavailable**, and the last error
+code with its time. This section only shows the state. To change a connection
+credential, send `PUT /v1/admin/secrets/<name>` through the API.
+
+The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
+`POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
+`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
+states the adapter routes. `GET /v1/admin/connections` needs a session and
+`zelkova:adapters`.
 
 ## Logs
 

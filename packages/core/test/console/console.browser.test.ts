@@ -181,6 +181,34 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
   return rows.map((row) => row.scope);
 }
 
+/** Registers a user adapter on the Adapters page, closes the dialog, and returns the credential. */
+async function registerAdapter(page: Page, name: string): Promise<string> {
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Provider').fill('slack');
+  await page.getByLabel('Tenant').fill(name);
+  await page.getByRole('button', { name: 'Register', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `The credential of ${name}` });
+  await dialog.waitFor();
+  const credential = await dialog.getByLabel('Credential').inputValue();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('tr', { hasText: name }).locator('[data-adapter-status="active"]').waitFor();
+  return credential;
+}
+
+/** Links the platform user to Bob on the provider `slack` and the tenant. */
+async function linkBob(tenant: string, user: string): Promise<void> {
+  await instance.pg.query(
+    `insert into linked_identities (id, account_id, provider, tenant, external_id, verified_via, verified_at)
+     values ($1, $2, 'slack', $3, $4, 'channel-code', now())`,
+    [`lnk_${randomBytes(8).toString('hex')}`, instance.bob.id, tenant, user],
+  );
+}
+
+/** A request of the adapter: `GET /v1/me` with its credential and the platform user. */
+function adapterMe(credential: string, user: string): Promise<Response> {
+  return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
+}
+
 function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
@@ -804,7 +832,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-2)).toEqual(['People', 'Logs']);
+    expect(items.slice(-3)).toEqual(['People', 'Adapters', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -912,6 +940,120 @@ describe('console in the browser', () => {
     expect(await page.getByRole('form').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('acceptance 7: the credential of a new adapter registration shows once, and no later network response holds it', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    // Each response of /v1 after the response of the registration, as text.
+    const bodies: Promise<string>[] = [];
+    let recording = false;
+    page.on('response', (response) => {
+      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
+    });
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/admin/adapters') recording = true;
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await navLinks(page).getByText('Adapters').click();
+    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+
+    // The connections of access management show with their state.
+    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
+    const files = page.locator('[data-connection="files"]');
+    await files.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await files.textContent()).toContain('connection.files');
+
+    await page.getByLabel('Name', { exact: true }).fill('slack-main');
+    await page.getByLabel('Provider').fill('slack');
+    await page.getByLabel('Tenant').fill('T-main');
+    await page.getByLabel('Link by verified email automatically').click();
+    await page.getByRole('button', { name: 'Register', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The credential of slack-main' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console shows this credential only once.', { exact: false }).count()).toBe(1);
+    const credential = await dialog.getByLabel('Credential').inputValue();
+    expect(credential).toMatch(/^zka_[A-Za-z0-9_-]+$/);
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await dialog.getByRole('button', { name: 'Copied' }).waitFor();
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe(credential);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+
+    const row = page.locator('tr', { hasText: 'slack-main' });
+    await row.locator('[data-adapter-status="active"]').waitFor();
+    expect(await row.textContent()).toContain('T-main');
+    expect(await row.textContent()).toContain('Yes');
+    expect(await page.content()).not.toContain(credential);
+
+    // A reload and the list refresh read the registrations again. No response holds the credential.
+    await page.reload();
+    await row.locator('[data-adapter-status="active"]').waitFor();
+    await page.locator('[data-connection="crm-db"]').waitFor();
+    expect(await page.content()).not.toContain(credential);
+    const secret = credential.slice('zka_'.length);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of await Promise.all(bodies)) expect(body).not.toContain(secret);
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: an owner rotates a credential, and the old one fails at the next request of the adapter', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    const credential = await registerAdapter(page, 'slack-rotate');
+    await linkBob('slack-rotate', 'U-rotate');
+    expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
+
+    const row = page.locator('tr', { hasText: 'slack-rotate' });
+    await row.getByRole('button', { name: 'Rotate the credential of slack-rotate' }).click();
+    const dialog = page.getByRole('dialog', { name: 'The credential of slack-rotate' });
+    await dialog.waitFor();
+    const next = await dialog.getByLabel('Credential').inputValue();
+    expect(next).not.toBe(credential);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await page.content()).not.toContain(next);
+
+    expect((await adapterMe(credential, 'U-rotate')).status).toBe(401);
+    expect((await adapterMe(next, 'U-rotate')).status).toBe(200);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: an owner revokes a registration after the confirmation that names it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    const credential = await registerAdapter(page, 'slack-revoke');
+    await linkBob('slack-revoke', 'U-revoke');
+    const row = page.locator('tr', { hasText: 'slack-revoke' });
+
+    // Cancel changes nothing.
+    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Revoke slack-revoke?' });
+    await confirm.waitFor();
+    expect(await confirm.textContent()).toContain('slack-revoke (slack)');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect((await adapterMe(credential, 'U-revoke')).status).toBe(200);
+
+    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await confirm.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await row.locator('[data-adapter-status="revoked"]').waitFor();
+    expect(await row.getByRole('button').count()).toBe(0);
+    expect((await adapterMe(credential, 'U-revoke')).status).toBe(401);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: a member who opens /admin/adapters sees the message with zelkova:adapters', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('Adapters');
+    await page.goto('/admin/adapters');
+    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    expect(await page.getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('table').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 4: an approver opens the inbox and approves, and the run continues, recorded as answered by them', async () => {
     const { id, waitId } = await aliceWaitingRun();
 
