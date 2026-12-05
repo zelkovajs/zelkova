@@ -369,7 +369,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'Schedule',
   },
   'PATCH /admin/schedules/:id': {
-    summary: 'Change a schedule. The next due time starts from now.',
+    summary: 'Change a schedule. A change of `when` or `enabled` computes the next due time from now.',
     session: true,
     permissions: [SCHEDULES_PERMISSION],
     params: scheduleParams,

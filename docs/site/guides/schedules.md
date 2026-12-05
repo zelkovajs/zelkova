@@ -40,7 +40,7 @@ These routes manage the schedules:
 | --- | --- |
 | `GET /v1/admin/schedules` | Lists the schedules |
 | `GET /v1/admin/schedules/{id}` | Reads one schedule |
-| `PATCH /v1/admin/schedules/{id}` | Changes some fields. The next due time starts from now |
+| `PATCH /v1/admin/schedules/{id}` | Changes some fields. A change of `when` or `enabled` computes the next due time from now |
 | `DELETE /v1/admin/schedules/{id}` | Deletes the schedule and its firings |
 | `POST /v1/admin/schedules/{id}/fire` | Starts one run now. The overlap policy does not apply, and the next due time does not change |
 | `GET /v1/admin/schedules/{id}/firings` | Lists the firings, newest first, with the run ID or the error code |

@@ -119,8 +119,9 @@ describe('saving a schedule', () => {
     const update = (changes: object) => h.modules.access.scope(() => h.modules.scheduler.admin.update(h.alice, schedule.id, changes));
     const error = await errorOf(update({ input: { region: 'us' } }));
     expect(error).toMatchObject({ code: 'conflict', details: { reason: 'firing_pending' } });
-    // A change that leaves the run alone passes.
-    expect(await update({ overlap: 'parallel' })).toMatchObject({ overlap: 'parallel' });
+    // A change that leaves the run alone passes, and it keeps next_due_at.
+    h.clock.set('2027-01-10T11:00:05.000Z');
+    expect(await update({ overlap: 'parallel' })).toMatchObject({ overlap: 'parallel', nextDueAt: '2027-01-10T11:00:00.000Z' });
   });
 
   it('lists, reads, changes and removes a schedule', async () => {

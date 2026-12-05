@@ -527,6 +527,8 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       const full = withDefaults({ ...before, ...changes } as ScheduleInput);
       await check(id, full, now);
       const columns = await columnsOf(id, full, now);
+      // A change that keeps the timetable keeps next_due_at, so a due time that waits for the next tick still fires.
+      if (changes.when === undefined && full.enabled === before.enabled) columns.next_due_at = before.nextDueAt === null ? null : new Date(before.nextDueAt);
       const row = await store.transaction(async (tx) => {
         const locked = await tx.selectFrom('schedules').select('id').where('id', '=', id).forUpdate().executeTakeFirst();
         if (locked === undefined) notFound(id);

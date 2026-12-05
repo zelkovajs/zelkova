@@ -2905,6 +2905,8 @@ With `queue`, one tick starts one run at most. When the previous run has ended a
 
 A change of `workflow`, `input` or `runAs` fails with `conflict` while a firing of the schedule has no run ID. The retry of such a firing reads these fields from the schedule.
 
+A change that keeps `when` and `enabled` keeps `next_due_at`, so a due time that waits for the next tick still fires.
+
 **Time.** Cron expressions follow the usual five fields, evaluated in the schedule's time zone. When a clock change skips a local time, that firing happens at the next valid minute; when a local time repeats, it fires once.
 
 **Failures.** A firing the router refuses, for example because the workflow was removed in a deploy or the account lost a permission, is recorded as `failed` with the code, and the schedule keeps its timetable. The console shows the latest firings, so repeated failures are visible.
