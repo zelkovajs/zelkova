@@ -15,6 +15,10 @@ import type {
   GrantId,
   InternalRequest,
   InvitedAccount,
+  LinkChallenge,
+  LinkCode,
+  LinkId,
+  LinkedIdentityList,
   LogKind,
   LogPage,
   Me,
@@ -52,6 +56,8 @@ import {
   getRunQuery,
   grantParams,
   inviteBody,
+  linkParams,
+  linkTokenParams,
   listAccountsQuery,
   listLogsQuery,
   listRunLogsQuery,
@@ -105,6 +111,10 @@ export interface ApiResponses {
   'GET /me': Me;
   'GET /me/grants': ClientGrantList;
   'DELETE /me/grants/:id': null;
+  'GET /me/link-challenges/:token': LinkChallenge;
+  'POST /me/link-challenges/:token/confirm': LinkCode;
+  'GET /me/links': LinkedIdentityList;
+  'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
   'PUT /admin/secrets/:name': null;
@@ -295,6 +305,26 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const { id } = parse(grantParams, request.params, 'path');
     await identity.grants.revoke(caller, id as GrantId);
+    reply.code(204);
+    return null;
+  });
+
+  // The link page of the console calls the two challenge routes. Identity refuses a caller without a session.
+  route('GET /me/link-challenges/:token', async ({ request, caller }) => {
+    const { token } = parse(linkTokenParams, request.params, 'path');
+    return identity.links.challenge(caller, token);
+  });
+
+  route('POST /me/link-challenges/:token/confirm', async ({ request, caller }) => {
+    const { token } = parse(linkTokenParams, request.params, 'path');
+    return identity.links.confirmOnWeb(caller, token);
+  });
+
+  route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
+
+  route('DELETE /me/links/:id', async ({ request, reply, caller }) => {
+    const { id } = parse(linkParams, request.params, 'path');
+    await identity.links.remove(caller, id as LinkId);
     reply.code(204);
     return null;
   });

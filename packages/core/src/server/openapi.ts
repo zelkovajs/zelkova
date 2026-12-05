@@ -176,6 +176,33 @@ const SCHEMAS: Json = {
       revokedAt: nullableTimestamp,
     },
   }),
+  LinkedIdentityList: list({
+    type: 'object',
+    required: ['id', 'accountId', 'provider', 'tenant', 'externalId', 'displayName', 'verifiedVia', 'verifiedAt'],
+    properties: {
+      id: { type: 'string' },
+      accountId: { type: 'string' },
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      externalId: { type: 'string', description: 'The user ID on the platform.' },
+      displayName: { type: ['string', 'null'] },
+      verifiedVia: { type: 'string', enum: ['oauth', 'channel-code', 'email-policy'] },
+      verifiedAt: timestamp,
+    },
+  }),
+  LinkChallenge: {
+    type: 'object',
+    required: ['provider', 'displayName', 'expiresAt'],
+    properties: { provider: { type: 'string' }, displayName: { type: ['string', 'null'] }, expiresAt: timestamp },
+  },
+  LinkCode: {
+    type: 'object',
+    required: ['code', 'expiresAt'],
+    properties: {
+      code: { type: 'string', description: 'The six-digit code to send to the bot. No later response holds it.' },
+      expiresAt: timestamp,
+    },
+  },
   SecretList: list({
     type: 'object',
     required: ['name', 'kind', 'usedBy', 'updatedAt', 'updatedBy'],

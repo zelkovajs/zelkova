@@ -124,6 +124,27 @@ export interface LinkedIdentitiesTable {
   created_at: CreatedAt;
 }
 
+/**
+ * A row of `link_challenges`: one open link of a platform user, from `startFromChannel`
+ * to `confirmFromChannel`. Identity stores only the hashes of the token and the code.
+ */
+export interface LinkChallengesTable {
+  /** The SHA-256 of the token in the link URL. */
+  token_hash: Buffer;
+  adapter_id: string;
+  platform_user_id: string;
+  display_name: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The account of the person who confirmed on the web. Null until the confirm. */
+  account_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The SHA-256 of the six-digit code. Set together with `account_id`. */
+  code_hash: ColumnType<Buffer | null, Buffer | null | undefined, Buffer | null>;
+  attempts: ColumnType<number, number | undefined, number>;
+  expires_at: Date;
+  created_at: CreatedAt;
+  /** A generated column: `expires_at` plus one day. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date, never, never>;
+}
+
 /** The OAuth client rows that identity reads. Better Auth writes them. */
 export interface AuthOAuthClientsTable {
   id: string;
@@ -152,6 +173,7 @@ declare module '../store/index.js' {
     client_grants: ClientGrantsTable;
     adapter_registrations: AdapterRegistrationsTable;
     linked_identities: LinkedIdentitiesTable;
+    link_challenges: LinkChallengesTable;
     auth_oauth_clients: AuthOAuthClientsTable;
     auth_jwks: AuthJwksTable;
     auth_oauth_refresh_tokens: AuthOAuthRowOfUser;

@@ -207,6 +207,31 @@ export const identityMigrations: Migration[] = [
       `create index linked_identities_by_account on linked_identities (account_id)`,
     ],
   },
+  {
+    // The open links from a chat channel of milestone 4. The retention job deletes a
+    // challenge one day after it expires, so `purge_after` adds the day in UTC, as the
+    // invitation column does. The new table is empty, so a database of an earlier
+    // version migrates.
+    id: '202612050280_identity_link-challenges',
+    sql: [
+      `create table link_challenges (
+        token_hash        bytea primary key,
+        adapter_id        text not null references adapter_registrations(id),
+        platform_user_id  text not null,
+        display_name      text,
+        account_id        text references accounts(id),
+        code_hash         bytea,
+        attempts          integer not null default 0,
+        expires_at        timestamptz not null,
+        created_at        timestamptz not null default now(),
+        purge_after       timestamptz generated always as (
+          ((expires_at at time zone 'UTC') + interval '1 day') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index link_challenges_by_user on link_challenges (adapter_id, platform_user_id)`,
+      `create index link_challenges_by_purge on link_challenges (purge_after)`,
+    ],
+  },
 ];
 
 /**
@@ -215,10 +240,10 @@ export const identityMigrations: Migration[] = [
  * expired Better Auth session or verification goes at once.
  *
  * A revoked client grant and a revoked adapter registration go one year after
- * `revoked_at`.
+ * `revoked_at`. A link challenge goes one day after it expires.
  *
- * SPECS.md also names link challenges and revoked service credentials. They have no
- * tables yet, so they have no rule. The job
+ * SPECS.md also names revoked service credentials. They have no table yet, so they
+ * have no rule. The job
  * never deletes an account, because runs and logs refer to accounts.
  */
 export const identityRetention: RetentionTarget[] = [
@@ -227,6 +252,7 @@ export const identityRetention: RetentionTarget[] = [
   { table: 'auth_verifications', column: 'purge_after' },
   { table: 'client_grants', column: 'purge_after' },
   { table: 'adapter_registrations', column: 'purge_after' },
+  { table: 'link_challenges', column: 'purge_after', idColumn: 'token_hash' },
 ];
 
 /**

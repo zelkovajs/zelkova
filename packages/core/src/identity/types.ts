@@ -7,8 +7,13 @@ import type {
   Caller,
   ClientGrant,
   GrantId,
+  LinkChallenge,
+  LinkCode,
+  LinkId,
+  LinkedIdentity,
   Permission,
   SystemRole,
+  Timestamp,
 } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
@@ -18,7 +23,7 @@ import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own `Account`, `ClientGrant` and `AdapterRegistration`, because
 // `/v1` routes return them. Identity exports them again.
-export type { Account, AccountStatus, AdapterRegistration, ClientGrant, SystemRole };
+export type { Account, AccountStatus, AdapterRegistration, ClientGrant, LinkChallenge, LinkCode, LinkedIdentity, SystemRole };
 
 /** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
 export type TokenResource = 'api' | 'mcp';
@@ -47,8 +52,11 @@ export interface Authenticator {
    * A registered user adapter that acts for one platform user. The checks, in order:
    * an active registration for the credential, a link of the platform user on the
    * provider and the tenant of the registration, and an active account. A valid call
-   * sets `last_used_at` of the registration, at most once a minute. The link flows
-   * read `hints` in a later issue.
+   * sets `last_used_at` of the registration, at most once a minute.
+   *
+   * If the platform user has no link, the registration has `autoLinkByEmail`, and
+   * `hints.verifiedEmail` matches exactly one active person account, the call links the
+   * platform user to that account with `verified_via: 'email-policy'` first.
    * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential, or an
    *   account that is not active. `unauthenticated` with `details.reason = 'not_linked'`
    *   for a platform user without a link. `permission_denied` with
@@ -103,6 +111,62 @@ export interface Grants {
    *   `details.reason = 'session_required'` for a caller without a session.
    */
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
+}
+
+/**
+ * The links of chat accounts to Zelkova accounts. A link needs proof that the person
+ * holds both accounts. `startFromWeb` and the link with an OAuth sign-in to the
+ * platform arrive in a later milestone.
+ */
+export interface Links {
+  /**
+   * The chat session manager calls it for a platform user without a link. It returns a
+   * one-time URL `<publicUrl>/link/<token>` that is valid for `identity.linkChallengeTtl`.
+   * The URL replaces each older open URL of the same platform user. Identity stores
+   * only the SHA-256 of the token.
+   * @throws {ZelkovaError} `not_found` for an unknown or revoked registration.
+   *   `invalid_input` for a bad platform user ID or display name.
+   */
+  startFromChannel(adapterId: AdapterRegistrationId, platformUserId: string, displayName?: string):
+    Promise<{ url: string; expiresAt: Timestamp }>;
+  /**
+   * The chat session manager calls it with each six-digit message of a platform user.
+   * A code of the challenge of the same platform user creates the link with
+   * `verified_via: 'channel-code'`, deletes the challenge and writes an `admin` log
+   * entry. Each other code gives `no-match`. A wrong code counts against the challenge
+   * of the platform user, and the fifth wrong code deletes the challenge.
+   * @throws {ZelkovaError} `conflict` if the platform user has a link to a different
+   *   account. The message does not name that account.
+   */
+  confirmFromChannel(adapterId: AdapterRegistrationId, platformUserId: string, code: string):
+    Promise<'linked' | 'no-match'>;
+  /**
+   * What the `/link/<token>` page shows before the person confirms. Needs a session.
+   * @throws {ZelkovaError} `not_found` for an unknown or expired token, or a challenge
+   *   that a different account confirmed. `permission_denied` with
+   *   `details.reason = 'session_required'` for a caller without a session.
+   */
+  challenge(actor: Caller, token: string): Promise<LinkChallenge>;
+  /**
+   * The signed-in person confirms the challenge. Identity records the account on the
+   * challenge and returns a new six-digit code. Identity stores only the SHA-256 of the
+   * code. The errors are the same as for `challenge`.
+   */
+  confirmOnWeb(actor: Caller, token: string): Promise<LinkCode>;
+  /**
+   * The links of the account, the newest first. The links of a different account need
+   * `zelkova:accounts`.
+   * @throws {ZelkovaError} `permission_denied` for the links of a different account.
+   */
+  list(actor: Caller, accountId: AccountId): Promise<LinkedIdentity[]>;
+  /**
+   * Deletes the link and writes an `admin` log entry. The next request of the adapter
+   * for that platform user gives `not_linked`. The link of a different account needs
+   * `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown link, or a link of a different
+   *   account without `zelkova:accounts`.
+   */
+  remove(actor: Caller, linkId: LinkId): Promise<void>;
 }
 
 /** The input of `zelkova accounts create-owner`. */
@@ -210,14 +274,12 @@ export interface AdminAccess {
   roles(): ReadonlyMap<string, unknown>;
 }
 
-/**
- * The identity module of milestones 1 to 4. `links` and the service credentials arrive
- * in later milestones.
- */
+/** The identity module of milestones 1 to 4. The service credentials arrive in a later milestone. */
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;
   accounts: AccountReader;
+  links: Links;
   grants: Grants;
   admin: IdentityAdmin;
   /**

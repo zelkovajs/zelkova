@@ -12,6 +12,10 @@ import type {
   ConsoleLink,
   Explanation,
   InvitedAccount,
+  LinkChallenge,
+  LinkCode,
+  LinkedIdentity,
+  LinkedIdentityList,
   LogPage,
   Me,
   ModelList,
@@ -28,7 +32,12 @@ import type {
   StepView,
 } from '../../src/contracts/index.js';
 import type { Explanation as AccessExplanation } from '../../src/access/index.js';
-import type { Account as IdentityAccount, ClientGrant as IdentityClientGrant, IdentityAdmin } from '../../src/identity/index.js';
+import type {
+  Account as IdentityAccount,
+  ClientGrant as IdentityClientGrant,
+  IdentityAdmin,
+  LinkedIdentity as IdentityLinkedIdentity,
+} from '../../src/identity/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
@@ -52,6 +61,10 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /me': true,
   'GET /me/grants': true,
   'DELETE /me/grants/:id': true,
+  'GET /me/link-challenges/:token': true,
+  'POST /me/link-challenges/:token/confirm': true,
+  'GET /me/links': true,
+  'DELETE /me/links/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
   'PUT /admin/secrets/:name': true,
@@ -92,6 +105,9 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
+    expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
+    expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
   });
@@ -109,6 +125,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
     expectTypeOf<IdentityClientGrant>().toEqualTypeOf<ClientGrant>();
+    expectTypeOf<IdentityLinkedIdentity>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['registerAdapter']>>>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();

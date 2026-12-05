@@ -270,6 +270,48 @@ permission. So an adapter on a `/v1/admin/` route gets `403` with
 `details.reason = 'session_required'`, also for an owner. A run that an adapter starts
 records `via.kind = 'adapter'` and the linked account.
 
+### Link a chat account
+
+A link connects one platform user, such as a Slack user, to one Zelkova account.
+Identity creates a link only when the person proves that they hold both accounts.
+
+A person links a chat account from the chat in these steps:
+
+1. Send a message to the bot. The bot replies with a link URL `<publicUrl>/link/<token>`.
+2. Open the URL, and sign in to Zelkova.
+3. Make sure that the page names your chat account. Then confirm.
+4. Send the six-digit code from the page to the bot, from the same chat account.
+
+The URL stays valid for 15 minutes. The setting `identity.linkChallengeTtl` changes
+this time. A new URL for the same platform user stops the old URL. An expired or used
+URL gives `404`.
+
+A code from a different platform user does not link. After five wrong codes, the URL
+stops, and the person must ask the bot for a new URL. Identity stores only a hash of
+the token and of the code.
+
+A registration with `autoLinkByEmail` links a platform user without these steps. The
+adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
+header. If one active person account has that email, identity links the platform user
+on that request. Otherwise the answer is `401` with `details.reason = 'not_linked'`.
+
+A platform user has a link to one account only. If it has a link to a different
+account, the new link gives `409` with the code `conflict`. The error does not name
+the other account.
+
+A person reads and removes their own links through the HTTP API:
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/me/links` | Lists the links of the caller, the newest first |
+| `DELETE /v1/me/links/<id>` | Removes the link, and answers `204`. A link of a different person gives `404`. |
+| `GET /v1/me/link-challenges/<token>` | Reads the chat account of a link URL. It needs a session. |
+| `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
+
+After a removal, the next request of the adapter for that platform user gives `401`
+with `details.reason = 'not_linked'`. Identity writes an `admin` log entry for each
+link and for each removal.
+
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each

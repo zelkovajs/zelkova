@@ -10,6 +10,7 @@ import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
 import { createGrants } from './grants.js';
+import { createLinks } from './links.js';
 import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
@@ -105,6 +106,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
+    links: createLinks({ deps, access: accessOf }),
     grants,
     admin,
     on(_event, listener) {
