@@ -131,7 +131,11 @@ sequenceDiagram
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
-| GET /v1/admin/connections | access management's `connections()`, after a check of the session and `zelkova:adapters`: each data and storage adapter with its secret name, its status and its last error |
+| GET /v1/admin/adapters | identity's `admin.listAdapters`: the user adapter registrations, the newest first, with the revoked ones |
+| POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
+| POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
+| DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
+| GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
 | POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
 | GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 

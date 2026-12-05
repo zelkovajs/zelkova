@@ -253,12 +253,14 @@ const SCHEMAS: Json = {
   }),
   ModelList: list({
     type: 'object',
-    required: ['name', 'kind', 'allowed', 'available', 'capabilities', 'price'],
+    required: ['name', 'kind', 'allowed', 'available', 'lastErrorCode', 'lastErrorAt', 'capabilities', 'price'],
     properties: {
       name: { type: 'string' },
       kind: { type: 'string' },
       allowed: { type: 'boolean' },
       available: { type: 'boolean' },
+      lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+      lastErrorAt: nullableTimestamp,
       capabilities: { type: ['object', 'null'] },
       price: { type: ['object', 'null'] },
     },
@@ -291,18 +293,41 @@ const SCHEMAS: Json = {
     required: ['credential'],
     properties: { credential: { type: 'string', description: 'The new credential. The old one fails at once.' } },
   },
-  ConnectionList: list({
+  ConnectionList: {
     type: 'object',
-    required: ['adapter', 'kind', 'secret', 'status', 'lastErrorCode', 'lastErrorAt'],
+    required: ['items', 'models'],
     properties: {
-      adapter: { type: 'string' },
-      kind: { type: 'string' },
-      secret: { type: ['string', 'null'], description: 'The name of the connection secret. `null` when the adapter needs no credential.' },
-      status: { type: 'string', enum: ['available', 'unavailable'] },
-      lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
-      lastErrorAt: nullableTimestamp,
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['adapter', 'kind', 'secret', 'status', 'lastErrorCode', 'lastErrorAt'],
+          properties: {
+            adapter: { type: 'string' },
+            kind: { type: 'string' },
+            secret: { type: ['string', 'null'], description: 'The name of the connection secret. `null` when the adapter needs no credential.' },
+            status: { type: 'string', enum: ['available', 'unavailable'] },
+            lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+            lastErrorAt: nullableTimestamp,
+          },
+        },
+      },
+      models: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'kind', 'status', 'lastErrorCode', 'lastErrorAt'],
+          properties: {
+            name: { type: 'string' },
+            kind: { type: 'string' },
+            status: { type: 'string', enum: ['available', 'unavailable'] },
+            lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+            lastErrorAt: nullableTimestamp,
+          },
+        },
+      },
     },
-  }),
+  },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 

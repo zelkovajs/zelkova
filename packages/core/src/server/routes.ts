@@ -311,7 +311,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/connections': {
-    summary: 'List the data and storage adapters and the state of each connection.',
+    summary: 'List the data and storage adapters and the models, and the state of each one.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     status: 200,

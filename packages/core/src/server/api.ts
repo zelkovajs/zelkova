@@ -549,7 +549,17 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     // access.connections() checks no permission, so the server checks zelkova:adapters.
     await access.require(caller, [ADAPTERS_PERMISSION], { attempt: 'admin:connections' });
-    return { items: access.connections() };
+    const models = llm !== undefined && llm !== null ? await llm.models() : [];
+    return {
+      items: access.connections(),
+      models: models.map(({ name, kind, available, lastErrorCode, lastErrorAt }) => ({
+        name,
+        kind,
+        status: available ? 'available' : 'unavailable',
+        lastErrorCode,
+        lastErrorAt,
+      })),
+    };
   });
 
   // The chat endpoint takes user adapters and session callers. A platform user without a

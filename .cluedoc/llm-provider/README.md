@@ -91,7 +91,7 @@ At startup, the provider checks the list of models:
 - Each adapter class carries a kind.
 - The default model is in the list.
 
-If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
+If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the secret store has no key, or the adapter does not open, the model becomes unavailable. The provider keeps the error code and its time for `models()`. The other models start as usual.
 
 ### The allowed setting
 

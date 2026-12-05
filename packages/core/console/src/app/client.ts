@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { ClientGrantList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -175,5 +175,23 @@ export function grantsPath(id?: string): string {
 export const grantsQuery = queryOptions({
   queryKey: ['me-grants'],
   queryFn: async ({ signal }) => (await api.request<ClientGrantList>(grantsPath(), { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
+
+/** The path of `GET /v1/me/link-challenges/<token>`, or of its `confirm` route. */
+export function linkChallengePath(token: string, action?: 'confirm'): string {
+  const base = `/v1/me/link-challenges/${encodeURIComponent(token)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `GET /v1/me/links`, or of `DELETE /v1/me/links/<id>` with an ID. */
+export function linksPath(id?: string): string {
+  return id === undefined ? '/v1/me/links' : `/v1/me/links/${encodeURIComponent(id)}`;
+}
+
+/** The chat accounts that are linked to the person, the newest first. */
+export const linksQuery = queryOptions({
+  queryKey: ['me-links'],
+  queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(linksPath(), { signal })).items,
   refetchInterval: LIST_REFRESH_MS,
 });

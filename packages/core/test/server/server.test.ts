@@ -12,6 +12,7 @@ import type {
   AdminAccountPage,
   Caller,
   Clock,
+  ConnectionList,
   ConnectionView,
   GrantId,
   HttpRequestRecord,
@@ -1478,6 +1479,8 @@ describe('the model administration endpoints', () => {
           kind: 'still',
           allowed: false,
           available: true,
+          lastErrorCode: null,
+          lastErrorAt: null,
           capabilities: { tools: false, structuredOutput: true, contextTokens: 1_000 },
           price: { inputPerMTok: 1, outputPerMTok: 2 },
         },
@@ -2083,11 +2086,29 @@ describe('GET /v1/admin/connections', () => {
   const withConnections = (h: ServerHarness, changes: Partial<ServerOptions> = {}): RunningServer =>
     h.serverWith({ access: { ...h.access, connections: () => CONNECTIONS }, ...changes });
 
-  it('returns access.connections() to an owner with zelkova:adapters', async () => {
+  it('returns access.connections() to an owner with zelkova:adapters, and no model without an LLM provider', async () => {
     const h = await open();
     const response = await send(h, '/v1/admin/connections', { server: withConnections(h), cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ items: CONNECTIONS });
+    expect(response.json()).toEqual({ items: CONNECTIONS, models: [] });
+  });
+
+  it('returns the availability and the last error of each model', async () => {
+    const h = await open();
+    const view = { allowed: true, capabilities: null, price: null };
+    const llm: ServerOptions['llm'] = {
+      models: async () => [
+        { ...view, name: 'default', kind: 'anthropic', available: true, lastErrorCode: null, lastErrorAt: null },
+        { ...view, name: 'fast', kind: 'openai', available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+      ],
+      admin: { setAllowed: async () => {} },
+    };
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h, { llm }), cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ConnectionList>().models).toEqual([
+      { name: 'default', kind: 'anthropic', status: 'available', lastErrorCode: null, lastErrorAt: null },
+      { name: 'fast', kind: 'openai', status: 'unavailable', lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+    ]);
   });
 
   it('refuses a member without zelkova:adapters', async () => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import type { AdapterRegistration, AdapterRegistrationList, ConnectionList, RegisteredAdapter, RotatedAdapterCredential } from '../api.js';
 import { LIST_REFRESH_MS, adaptersPath, api } from '../client.js';
@@ -115,72 +115,129 @@ function RevokeDialog({
   );
 }
 
-/** The data and storage adapters of the application, from `GET /v1/admin/connections`. */
+type Status = ConnectionList['items'][number]['status'];
+
+/** The status cell of a connection or a model. */
+function StatusCell({ status }: { status: Status }) {
+  return (
+    <TableCell>
+      <Badge variant={status === 'available' ? 'secondary' : 'destructive'} data-connection-status={status}>
+        {t(`adapters.connection.status.${status}` as MessageKey)}
+      </Badge>
+    </TableCell>
+  );
+}
+
+/** The last error cell of a connection or a model. */
+function LastErrorCell({ code, at }: { code: string | null; at: string | null }) {
+  return (
+    <TableCell>
+      {code === null ? (
+        <span className="text-muted-foreground">{t('adapters.connection.noError')}</span>
+      ) : (
+        <>
+          <span className="font-mono">{code}</span>
+          <span className="ml-2 text-xs text-muted-foreground">{formatTime(at)}</span>
+        </>
+      )}
+    </TableCell>
+  );
+}
+
+/**
+ * The data and storage adapters and the models of the application, from
+ * `GET /v1/admin/connections`. Each list has its own section.
+ */
 function Connections({ enabled }: { enabled: boolean }) {
   const connections = useQuery({
     queryKey: CONNECTIONS_KEY,
-    queryFn: async ({ signal }) => (await api.request<ConnectionList>('/v1/admin/connections', { signal })).items,
+    queryFn: async ({ signal }) => api.request<ConnectionList>('/v1/admin/connections', { signal }),
     refetchInterval: LIST_REFRESH_MS,
     enabled,
   });
-  if (connections.isPending) return <Loading />;
-  if (connections.isError) {
-    return (
+  let items: ReactNode;
+  // The page shows the models section only after the list arrives.
+  let models: ReactNode = null;
+  if (connections.isPending) {
+    items = <Loading />;
+  } else if (connections.isError) {
+    items = (
       <>
         <p className="text-sm text-muted-foreground">{t('adapters.connectionsFailed')}</p>
         <ErrorMessage error={connections.error} />
       </>
     );
-  }
-  if (connections.data.length === 0) return <p className="text-muted-foreground">{t('adapters.connectionsNone')}</p>;
-  return (
-    <Table className="mb-4">
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('adapters.connection.column.adapter')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.kind')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.secret')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.status')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.lastError')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {connections.data.map((connection) => (
-          <TableRow key={connection.adapter} data-connection={connection.adapter}>
-            <TableCell className="font-medium">{connection.adapter}</TableCell>
-            <TableCell>{connection.kind}</TableCell>
-            <TableCell className="font-mono text-xs">
-              {connection.secret ?? <span className="font-sans text-muted-foreground">{t('adapters.connection.noSecret')}</span>}
-            </TableCell>
-            <TableCell>
-              <Badge
-                variant={connection.status === 'available' ? 'secondary' : 'destructive'}
-                data-connection-status={connection.status}
-              >
-                {t(`adapters.connection.status.${connection.status}` as MessageKey)}
-              </Badge>
-            </TableCell>
-            <TableCell>
-              {connection.lastErrorCode === null ? (
-                <span className="text-muted-foreground">{t('adapters.connection.noError')}</span>
-              ) : (
-                <>
-                  <span className="font-mono">{connection.lastErrorCode}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">{formatTime(connection.lastErrorAt)}</span>
-                </>
-              )}
-            </TableCell>
+  } else {
+    const { items: adapters, models: registered } = connections.data;
+    items = adapters.length === 0 ? <p className="text-muted-foreground">{t('adapters.connectionsNone')}</p> : (
+      <Table className="mb-4">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{t('adapters.connection.column.adapter')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.kind')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.secret')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.status')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.lastError')}</TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {adapters.map((connection) => (
+            <TableRow key={connection.adapter} data-connection={connection.adapter}>
+              <TableCell className="font-medium">{connection.adapter}</TableCell>
+              <TableCell>{connection.kind}</TableCell>
+              <TableCell className="font-mono text-xs">
+                {connection.secret ?? <span className="font-sans text-muted-foreground">{t('adapters.connection.noSecret')}</span>}
+              </TableCell>
+              <StatusCell status={connection.status} />
+              <LastErrorCell code={connection.lastErrorCode} at={connection.lastErrorAt} />
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+    models = registered.length === 0 ? <p className="text-muted-foreground">{t('adapters.modelsNone')}</p> : (
+      <Table className="mb-4">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{t('adapters.model.column.name')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.kind')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.status')}</TableHead>
+            <TableHead scope="col">{t('adapters.connection.column.lastError')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {registered.map((model) => (
+            <TableRow key={model.name} data-model={model.name}>
+              <TableCell className="font-medium">{model.name}</TableCell>
+              <TableCell>{model.kind}</TableCell>
+              <StatusCell status={model.status} />
+              <LastErrorCell code={model.lastErrorCode} at={model.lastErrorAt} />
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+  return (
+    <>
+      <section aria-labelledby="adapters-connections">
+        <SectionTitle id="adapters-connections">{t('adapters.connections')}</SectionTitle>
+        {items}
+      </section>
+      {models !== null && (
+        <section aria-labelledby="adapters-models">
+          <SectionTitle id="adapters-models">{t('adapters.models')}</SectionTitle>
+          {models}
+        </section>
+      )}
+    </>
   );
 }
 
 /**
  * `/admin/adapters`: the user adapter registrations, with register, rotate and revoke,
- * and the state of each data and storage connection. The navigation shows the page only
- * to a caller with `zelkova:adapters`. The API checks each permission, and a `403` names
+ * and the state of each data and storage connection and each model. The navigation
+ * shows the page only to a caller with `zelkova:adapters`. The API checks each permission, and a `403` names
  * the missing permission.
  */
 export function AdaptersPage() {
@@ -371,11 +428,8 @@ export function AdaptersPage() {
         )}
       </section>
 
-      <section aria-labelledby="adapters-connections">
-        <SectionTitle id="adapters-connections">{t('adapters.connections')}</SectionTitle>
-        {/* The page reads the connections after the registrations, so a member sees one message, with zelkova:adapters. */}
-        <Connections enabled={adapters.isSuccess} />
-      </section>
+      {/* The page reads the connections after the registrations, so a member sees one message, with zelkova:adapters. */}
+      <Connections enabled={adapters.isSuccess} />
 
       {shown !== null && <CredentialDialog shown={shown} onClose={closeCredential} />}
       {revoking !== null && (
