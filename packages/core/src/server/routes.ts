@@ -412,7 +412,8 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'Schedule',
   },
   'PATCH /admin/schedules/:id': {
-    summary: 'Change a schedule. A change of `when` or `enabled` computes the next due time from now.',
+    summary:
+      'Change a schedule. A change of `when` or `enabled` computes the next due time from now. If a different change came first, or a firing has no run yet, the answer is 409 `conflict`: read the schedule again, then send the change again.',
     session: true,
     permissions: [SCHEDULES_PERMISSION],
     params: scheduleParams,

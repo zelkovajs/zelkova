@@ -45,6 +45,13 @@ These routes manage the schedules:
 | `POST /v1/admin/schedules/{id}/fire` | Starts one run now. The overlap policy does not apply, and the next due time does not change |
 | `GET /v1/admin/schedules/{id}/firings` | Lists the firings, newest first, with the run ID or the error code |
 
+A change can get `409 conflict` for one of two reasons:
+
+- `changed`: a different change came first, for example a save by a different administrator or the suspension of the account in `runAs`.
+- `firing_pending`: the change names `workflow`, `input` or `runAs`, and a firing has no run yet.
+
+In both cases, read the schedule again. Then send the change again.
+
 ## The account of a scheduled run
 
 A scheduled run acts as the account in `runAs`, with the permissions of that account
