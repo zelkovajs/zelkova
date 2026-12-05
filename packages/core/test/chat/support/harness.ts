@@ -120,7 +120,6 @@ class ScriptedChatModel {
   }
 }
 
-/** A JSON reply of the model. */
 /** The text of a model turn. The model gives the input of a proposal as JSON text, so a non-string input becomes JSON text. */
 export const say = (action: Record<string, unknown>): string =>
   JSON.stringify(action['input'] === undefined || typeof action['input'] === 'string' ? action : { ...action, input: JSON.stringify(action['input']) });

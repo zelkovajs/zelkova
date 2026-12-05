@@ -108,13 +108,13 @@ describe('the conversation flow', () => {
     expect(script.requests).toHaveLength(1);
   }, TIMEOUT_MS);
 
-  it('turns input that is not JSON text into a question, without a second model call', async () => {
+  it.each(['month=2026-11, region=kr', '[]', 'null'])('turns input %j, which is not a JSON object, into a question without a second model call', async (input) => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
-    script.replies.push(say({ action: 'propose', workflow: 'monthly-sales-report', input: 'month=2026-11, region=kr' }));
+    script.replies.push(say({ action: 'propose', workflow: 'monthly-sales-report', input }));
     const reply = await h.send(caller, thread, { kind: 'text', text: 'November sales in kr' });
     expect(reply.kind).toBe('question');
-    expect(reply.text).toContain('not valid JSON');
+    expect(reply.text).toContain('not a JSON object');
     expect(script.requests).toHaveLength(1);
   }, TIMEOUT_MS);
 
