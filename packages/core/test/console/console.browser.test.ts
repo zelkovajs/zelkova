@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { chromium } from 'playwright';
+import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -14,7 +15,7 @@ import {
   startInstance,
 } from './support/instance.js';
 import type { TestWait } from './support/instance.js';
-import type { WaitId } from '../../src/contracts/index.js';
+import type { AdapterRegistrationId, WaitId } from '../../src/contracts/index.js';
 import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
@@ -179,6 +180,52 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
     [accountId, clientId],
   );
   return rows.map((row) => row.scope);
+}
+
+/** Registers a user adapter on the Adapters page, closes the dialog, and returns the credential. */
+async function registerAdapter(page: Page, name: string): Promise<string> {
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Provider').fill('slack');
+  await page.getByLabel('Tenant').fill(name);
+  await page.getByRole('button', { name: 'Register', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `The credential of ${name}` });
+  await dialog.waitFor();
+  const credential = await dialog.getByLabel('Credential').inputValue();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('tr', { hasText: name }).locator('[data-adapter-status="active"]').waitFor();
+  return credential;
+}
+
+/** Links the platform user to Bob on the provider `slack` and the tenant. */
+async function linkBob(tenant: string, user: string): Promise<void> {
+  await instance.pg.query(
+    `insert into linked_identities (id, account_id, provider, tenant, external_id, verified_via, verified_at)
+     values ($1, $2, 'slack', $3, $4, 'channel-code', now())`,
+    [`lnk_${randomBytes(8).toString('hex')}`, instance.bob.id, tenant, user],
+  );
+}
+
+/** A request of the adapter: `GET /v1/me` with its credential and the platform user. */
+function adapterMe(credential: string, user: string): Promise<Response> {
+  return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
+}
+
+/** Registers a user adapter through the API as Alice, and returns its ID. */
+async function adapterId(name: string): Promise<AdapterRegistrationId> {
+  const cookie = await instance.sessionCookie(instance.alice);
+  const response = await fetch(`${instance.url}/v1/admin/adapters`, {
+    method: 'POST',
+    headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ name, provider: 'slack', tenant: name }),
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { registration: { id: AdapterRegistrationId } }).registration.id;
+}
+
+/** What the chat session manager does for an unlinked platform user: returns the path of the link page. */
+async function linkPath(adapter: AdapterRegistrationId, user: string, displayName?: string): Promise<string> {
+  const { url } = await instance.identity.links.startFromChannel(adapter, user, displayName);
+  return new URL(url).pathname;
 }
 
 function navLinks(page: Page) {
@@ -804,7 +851,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-2)).toEqual(['People', 'Logs']);
+    expect(items.slice(-3)).toEqual(['People', 'Adapters', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -912,6 +959,125 @@ describe('console in the browser', () => {
     expect(await page.getByRole('form').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('acceptance 7: the credential of a new adapter registration shows once, and no later network response holds it', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    // Each response of /v1 after the response of the registration, as text.
+    const bodies: Promise<string>[] = [];
+    let recording = false;
+    page.on('response', (response) => {
+      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
+    });
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/admin/adapters') recording = true;
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await navLinks(page).getByText('Adapters').click();
+    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+
+    // The connections of access management show with their state.
+    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
+    const files = page.locator('[data-connection="files"]');
+    await files.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await files.textContent()).toContain('connection.files');
+    // The models of the LLM provider show with their state and their last error.
+    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
+    const fast = page.locator('[data-model="fast"]');
+    await fast.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await fast.textContent()).toContain('source_unavailable');
+
+    await page.getByLabel('Name', { exact: true }).fill('slack-main');
+    await page.getByLabel('Provider').fill('slack');
+    await page.getByLabel('Tenant').fill('T-main');
+    await page.getByLabel('Link by verified email automatically').click();
+    await page.getByRole('button', { name: 'Register', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The credential of slack-main' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console shows this credential only once.', { exact: false }).count()).toBe(1);
+    const credential = await dialog.getByLabel('Credential').inputValue();
+    expect(credential).toMatch(/^zka_[A-Za-z0-9_-]+$/);
+    await dialog.getByRole('button', { name: 'Copy' }).click();
+    await dialog.getByRole('button', { name: 'Copied' }).waitFor();
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe(credential);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+
+    const row = page.locator('tr', { hasText: 'slack-main' });
+    await row.locator('[data-adapter-status="active"]').waitFor();
+    expect(await row.textContent()).toContain('T-main');
+    expect(await row.textContent()).toContain('Yes');
+    expect(await page.content()).not.toContain(credential);
+
+    // A reload and the list refresh read the registrations again. No response holds the credential.
+    await page.reload();
+    await row.locator('[data-adapter-status="active"]').waitFor();
+    await page.locator('[data-connection="crm-db"]').waitFor();
+    expect(await page.content()).not.toContain(credential);
+    const secret = credential.slice('zka_'.length);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of await Promise.all(bodies)) expect(body).not.toContain(secret);
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: an owner rotates a credential, and the old one fails at the next request of the adapter', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    const credential = await registerAdapter(page, 'slack-rotate');
+    await linkBob('slack-rotate', 'U-rotate');
+    expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
+
+    const row = page.locator('tr', { hasText: 'slack-rotate' });
+    await row.getByRole('button', { name: 'Rotate the credential of slack-rotate' }).click();
+    const dialog = page.getByRole('dialog', { name: 'The credential of slack-rotate' });
+    await dialog.waitFor();
+    const next = await dialog.getByLabel('Credential').inputValue();
+    expect(next).not.toBe(credential);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await page.content()).not.toContain(next);
+
+    expect((await adapterMe(credential, 'U-rotate')).status).toBe(401);
+    expect((await adapterMe(next, 'U-rotate')).status).toBe(200);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: an owner revokes a registration after the confirmation that names it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    const credential = await registerAdapter(page, 'slack-revoke');
+    await linkBob('slack-revoke', 'U-revoke');
+    const row = page.locator('tr', { hasText: 'slack-revoke' });
+
+    // Cancel changes nothing.
+    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Revoke slack-revoke?' });
+    await confirm.waitFor();
+    expect(await confirm.textContent()).toContain('slack-revoke (slack)');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect((await adapterMe(credential, 'U-revoke')).status).toBe(200);
+
+    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await confirm.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await row.locator('[data-adapter-status="revoked"]').waitFor();
+    expect(await row.getByRole('button').count()).toBe(0);
+    expect((await adapterMe(credential, 'U-revoke')).status).toBe(401);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: a member who opens /admin/adapters sees the message with zelkova:adapters', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('Adapters');
+    await page.goto('/admin/adapters');
+    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    expect(await page.getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('table').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 4: an approver opens the inbox and approves, and the run continues, recorded as answered by them', async () => {
     const { id, waitId } = await aliceWaitingRun();
 
@@ -1195,6 +1361,96 @@ describe('console in the browser', () => {
     await dialog.getByRole('button', { name: 'Keep the access' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
     expect(requested.filter((url) => url.includes('evil.example'))).toEqual([]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('link: a person without a session opens a link URL, signs in, confirms, and sends the six-digit code to the bot', async () => {
+    const adapter = await adapterId('slack-link');
+    const path = await linkPath(adapter, 'U-link', 'bob.slack');
+    const { page, problems, dialogs } = await newTab();
+    await page.goto(path);
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    expect(new URL(page.url()).searchParams.get('return')).toBe(path);
+    await signIn(page, instance.bob);
+
+    await page.getByRole('heading', { name: 'Link a chat account', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe(path);
+    await page.getByText('The chat account bob.slack on slack asks for a link to your Zelkova account.').waitFor();
+    await page.getByRole('button', { name: 'This account is mine. Link it' }).click();
+    const code = (await page.locator('[data-link-code]').textContent()) ?? '';
+    expect(code).toMatch(/^\d{6}$/);
+    await page.getByText('Send this code to the bot from the same chat account:').waitFor();
+
+    // The code stays only while the page shows. After the person leaves and comes back, the page asks again.
+    await page.getByRole('banner').getByRole('link', { name: 'My account' }).click();
+    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    expect(await page.content()).not.toContain(code);
+    await page.goBack();
+    await page.getByRole('button', { name: 'This account is mine. Link it' }).waitFor();
+    expect(await page.locator('[data-link-code]').count()).toBe(0);
+    expect(await page.content()).not.toContain(code);
+
+    // The bot passes the code from the same platform user, and identity links the chat account to Bob.
+    expect(await instance.identity.links.confirmFromChannel(adapter, 'U-link', code)).toBe('linked');
+    const { rows } = await instance.pg.query<{ account_id: string; verified_via: string }>(
+      'select account_id, verified_via from linked_identities where tenant = $1 and external_id = $2',
+      ['slack-link', 'U-link'],
+    );
+    expect(rows).toEqual([{ account_id: instance.bob.id, verified_via: 'channel-code' }]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('link: an expired link URL shows the message, and the page makes no confirm call', async () => {
+    const path = await linkPath(await adapterId('slack-expired'), 'U-expired', 'expired.slack');
+    await instance.pg.query("update link_challenges set expires_at = now() - interval '1 minute' where platform_user_id = $1", [
+      'U-expired',
+    ]);
+    const { page, problems } = await signedIn(instance.bob);
+    const confirms: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/link-challenges/')) confirms.push(request.url());
+    });
+    await page.goto(path);
+    await page.getByText('This link does not exist, was used, or expired.', { exact: false }).waitFor();
+    expect(await page.getByRole('button', { name: 'This account is mine. Link it' }).count()).toBe(0);
+    expect(await page.getByText('expired.slack').count()).toBe(0);
+    expect(confirms).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: Bob removes a link of a chat account after the confirmation that names it', async () => {
+    // `DELETE /v1/me/links/<id>` takes only an ID in the format of identity.
+    const id = `lnk_${ulid()}`;
+    await instance.pg.query(
+      `insert into linked_identities (id, account_id, provider, tenant, external_id, display_name, verified_via, verified_at)
+       values ($1, $2, 'slack', 'slack-remove', 'U-remove', 'bob.remove', 'email-policy', now())`,
+      [id, instance.bob.id],
+    );
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    const row = links.locator(`[data-link-id="${id}"]`);
+    await row.waitFor();
+    expect(await row.textContent()).toContain('U-remove');
+    expect(await row.locator('[data-verified-via]').textContent()).toBe('Verified email');
+
+    // The first confirmation keeps the link.
+    await row.getByRole('button', { name: 'Remove the link of bob.remove' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove the link of bob.remove?' });
+    await dialog.getByText('The chat account bob.remove (slack, U-remove) can no longer act as you.', { exact: false }).waitFor();
+    // A link by verified email comes back at the next message. The dialog states that.
+    await dialog.getByText('the link comes back at the next message', { exact: false }).waitFor();
+    await dialog.getByRole('button', { name: 'Keep the link' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect(await row.count()).toBe(1);
+
+    await row.getByRole('button', { name: 'Remove the link of bob.remove' }).click();
+    await dialog.getByRole('button', { name: 'Remove the link' }).click();
+    await links.getByText('You removed the link of bob.remove.').waitFor();
+    await expect.poll(() => row.count()).toBe(0);
+    const { rows } = await instance.pg.query('select id from linked_identities where id = $1', [id]);
+    expect(rows).toEqual([]);
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);

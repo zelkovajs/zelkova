@@ -86,8 +86,8 @@ describe('a program that calls a workflow through the HTTP API', () => {
     expect((refused as ApiError).code).toBe('permission_denied');
   });
 
-  it('refuses a bearer token, because this version accepts only the session cookie', async () => {
-    const response = await fetch(new URL('/v1/workflows', instance!.url), { headers: { authorization: 'Bearer zka_test' } });
+  it('refuses an Authorization header that is not a Bearer token', async () => {
+    const response = await fetch(new URL('/v1/workflows', instance!.url), { headers: { authorization: 'Basic YWRhOnNlY3JldA==' } });
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error: { code: string; details: { reason: string } } };
     expect(body.error.code).toBe('unauthenticated');

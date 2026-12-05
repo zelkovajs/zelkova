@@ -12,6 +12,7 @@ sources:
 ```mermaid
 flowchart LR
     wf["Workflow code"]
+    chat["Chat session manager"]
     subgraph llm["LLM provider"]
         checks["Checks before each turn"]
         turn["Turn: a saved sub-step"]
@@ -32,6 +33,7 @@ flowchart LR
     admin["PUT /v1/admin/models/{name}"]
 
     wf -->|"generate"| checks --> turn
+    chat -->|"forChat: no run, no tools"| checks
     turn -->|"saved by"| runs
     turn --> retry --> adapter
     turn --> out
@@ -49,7 +51,7 @@ flowchart LR
 
 ## Abstract
 
-The LLM provider is the only path from a workflow to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
+The LLM provider is the only path from a workflow or a chat to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
 
 ## Introduction
 
@@ -89,7 +91,7 @@ At startup, the provider checks the list of models:
 - Each adapter class carries a kind.
 - The default model is in the list.
 
-If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
+If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the secret store has no key, or the adapter does not open, the model becomes unavailable. The provider keeps the error code and its time for `models()`. The other models start as usual.
 
 ### The allowed setting
 
@@ -165,6 +167,19 @@ The loop ends when a reply has no tool calls. It also ends after the maximum num
 
 A restart or an answer replays the run from the start. Each saved turn, check and tool run returns its saved value, so the model and the tool do not run again for a finished part. A saved turn keeps its vendor parts, so the replay sends the same messages to the model.
 
+### A chat call
+
+The chat session manager asks the model about a chat message. That call is not part of a run. `forChat(caller)` gives a client for it, and `generate(request)` runs one call.
+
+- The request has no tools and no approval. A request with tools fails with "invalid_input".
+- The request can carry `messages`, the conversation so far. The provider sends them before the input.
+- Before each turn, the provider runs checks 2, 3 and 4. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`.
+- Structured output works as for a workflow call, with one corrective turn.
+- The provider saves no turn. If the call stops, the provider keeps nothing, and the chat session manager asks again.
+- The usage record has the purpose "chat", the account of the caller, and no run, step or workflow. The cost goes only to the account total.
+
+The account budget and the restricted contexts of a chat call come in milestone 5. The `model.call` log entry of a chat call holds the account, and no run.
+
 ### Timeouts and retries in place
 
 Each adapter call has a timeout. If the adapter replies with "rate limited", "source unavailable" or "timeout", the provider tries the call again inside the same turn. It waits the time that the adapter asks for, at most 60 seconds. If the adapter asks for no time, the wait starts at 1 second and doubles. After the last attempt, the error goes to the step, and the step applies the retry rules of the run.
@@ -199,6 +214,7 @@ flowchart LR
 ```
 
 - A call row holds the run, the sub-step path of the turn, the account, the workflow, the model, the tokens, the cost and the duration. It never holds a prompt or a reply.
+- A chat call row has the purpose "chat" and no run, step or workflow. It adds only to the account total.
 - The cost comes from the price of the model. A model without a price costs 0, and the provider still records its tokens.
 - A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
 - A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.

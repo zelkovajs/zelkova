@@ -76,9 +76,11 @@ The top-level features of the core:
 - [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
 - [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
+- [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
+- [Adapter kit](./adapter-kit/README.md) — the library of a user adapter: a separate service that connects a chat platform to the chat endpoint and the outbox.
 - [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
 
 ## Description
@@ -97,6 +99,7 @@ Each part of the core depends only on the parts below it in this table. The core
 | 6 | Workflow runs | access management, logger, system store |
 | 7 | Tools and data contexts | access management, workflow runs, logger |
 | 7 | LLM provider | workflow runs, logger, system store |
+| 8 | Chat session manager | workflow runs, identity, LLM provider, system store |
 | 8 | Web server | identity, access management, workflow runs, system store |
 | 9 | Console | the web server, through the API only |
 | 10 | Application and command line | every part above |
@@ -129,6 +132,7 @@ create-zelkova                   the starter of a new project
 @zelkovajs/adapter-http      ─┤  each one has the core as a peer dependency
 @zelkovajs/adapter-gdrive    ─┤
 @zelkovajs/model-anthropic   ─┘
+@zelkovajs/adapter-kit           the library of a user adapter service; no dependency on the core
 ```
 
 An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.

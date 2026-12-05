@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
+import type { ChatSessionManager } from '../chat/index.js';
 import type { IdentityModule } from '../identity/index.js';
 import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
@@ -21,14 +22,19 @@ export interface Server {
 
 /** The modules that the web server of milestone 1 calls. */
 export interface ServerModules {
-  identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'grants' | 'admin' | 'httpHandler'>;
-  access: Pick<AccessManagement, 'scope' | 'require' | 'explain' | 'roles'>;
+  identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'links' | 'grants' | 'admin' | 'httpHandler'>;
+  access: Pick<AccessManagement, 'scope' | 'require' | 'explain' | 'roles' | 'connections'>;
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
+  /**
+   * The chat session manager, for `POST /v1/threads/{thread}/messages` and the outbox
+   * routes. Without it, those routes answer `not_found`.
+   */
+  chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked' | 'outbox' | 'ack'> | null;
 }
 
 /**

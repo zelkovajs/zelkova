@@ -40,6 +40,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'The console', link: '/concepts/console' },
       { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
+      { text: 'Chat', link: '/concepts/chat' },
     ],
   },
   {
@@ -54,6 +55,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
+      { text: 'Write a user adapter', link: '/guides/user-adapter' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
       { text: 'Testing', link: '/guides/testing' },
     ],

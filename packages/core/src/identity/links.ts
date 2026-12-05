@@ -1,0 +1,312 @@
+import { randomInt, timingSafeEqual } from 'node:crypto';
+
+import type { Selectable } from 'kysely';
+
+import { ACCOUNTS_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
+import type { AccountId, Caller, LinkId } from '../contracts/index.js';
+import type { Transaction } from '../store/index.js';
+
+import { ADAPTER_TEXT_MAX } from './adapters.js';
+import type { LinkChallengesTable, LinkedIdentitiesTable } from './database.js';
+import type { IdentityDeps } from './deps.js';
+import { hashToken, newToken } from './tokens.js';
+import type { AdminAccess, LinkedIdentity, Links } from './types.js';
+
+// SPECS.md, section Identity, part 4: "Linking a channel account", flows 2 and 3.
+
+/** The path of the link page. The link URL is `<publicUrl>/link/<token>`. */
+export const LINK_PATH = '/link/';
+/** The fifth wrong code deletes the challenge. */
+export const LINK_CODE_MAX_ATTEMPTS = 5;
+
+const CODE_PATTERN = /^\d{6}$/;
+
+export interface LinksContext {
+  deps: IdentityDeps;
+  /** Access management, after `attachAccess`. */
+  access(): AdminAccess;
+}
+
+/** What a new link holds. */
+export interface NewLink {
+  accountId: string;
+  provider: string;
+  tenant: string;
+  externalId: string;
+  displayName: string | null;
+  verifiedVia: LinkedIdentity['verifiedVia'];
+}
+
+function toLink(row: Selectable<LinkedIdentitiesTable>): LinkedIdentity {
+  return {
+    id: row.id as LinkId,
+    accountId: row.account_id as AccountId,
+    provider: row.provider,
+    tenant: row.tenant,
+    externalId: row.external_id,
+    displayName: row.display_name,
+    verifiedVia: row.verified_via,
+    verifiedAt: row.verified_at.toISOString(),
+  };
+}
+
+/** A new six-digit code, with leading zeros. */
+function newCode(): string {
+  return randomInt(0, 1_000_000).toString().padStart(6, '0');
+}
+
+function sessionRequired(actor: Caller): void {
+  if (actor.via.kind !== 'session') {
+    throw new ZelkovaError('permission_denied', 'Only a caller that signed in with a session can confirm a link.', {
+      reason: 'session_required',
+    });
+  }
+}
+
+function challengeNotFound(): ZelkovaError {
+  return new ZelkovaError('not_found', 'The link does not exist or has expired. Ask the bot for a new link.');
+}
+
+/**
+ * Inserts the link and writes its `admin` log entry in the transaction. If the
+ * external identity has a link already, the call changes nothing.
+ * @returns the account of the stored link, and true if this call created it.
+ */
+export async function insertLink(deps: IdentityDeps, tx: Transaction, link: NewLink): Promise<{ accountId: string; created: boolean }> {
+  const now = deps.clock.now();
+  const row = await tx
+    .insertInto('linked_identities')
+    .values({
+      id: deps.ids('lnk'),
+      account_id: link.accountId,
+      provider: link.provider,
+      tenant: link.tenant,
+      external_id: link.externalId,
+      display_name: link.displayName,
+      verified_via: link.verifiedVia,
+      verified_at: now,
+      created_at: now,
+    })
+    .onConflict((oc) => oc.columns(['provider', 'tenant', 'external_id']).doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (row === undefined) {
+    const existing = await tx
+      .selectFrom('linked_identities')
+      .select('account_id')
+      .where('provider', '=', link.provider)
+      .where('tenant', '=', link.tenant)
+      .where('external_id', '=', link.externalId)
+      .executeTakeFirstOrThrow();
+    return { accountId: existing.account_id, created: false };
+  }
+  await deps.logger.writeInTx(tx, {
+    kind: 'admin',
+    accountId: link.accountId as AccountId,
+    outcome: 'ok',
+    meta: {
+      action: 'link.create',
+      target: row.id,
+      account: link.accountId,
+      provider: link.provider,
+      tenant: link.tenant,
+      externalId: link.externalId,
+      verifiedVia: link.verifiedVia,
+      before: 'none',
+      after: 'linked',
+    },
+  });
+  return { accountId: link.accountId, created: true };
+}
+
+/** `Links` without `startFromWeb`, which arrives in a later milestone. */
+export function createLinks(context: LinksContext): Links {
+  const { deps } = context;
+
+  /** Resolves if the actor may act on the links of the account. */
+  const mayActFor = async (actor: Caller, accountId: string): Promise<boolean> => {
+    if (actor.accountId === accountId) return true;
+    const access = context.access();
+    const permissions = await access.scope(() => access.effectivePermissions(actor));
+    return permissions.has(ACCOUNTS_PERMISSION);
+  };
+
+  /**
+   * The open challenge of the token, with its registration. A challenge that a
+   * different account confirmed is used, so it looks unknown.
+   */
+  const openChallenge = async (actor: Caller, token: string): Promise<Selectable<LinkChallengesTable> & { provider: string }> => {
+    sessionRequired(actor);
+    if (typeof token !== 'string' || token === '') throw challengeNotFound();
+    const row = await deps.store.db
+      .selectFrom('link_challenges')
+      .innerJoin('adapter_registrations', 'adapter_registrations.id', 'link_challenges.adapter_id')
+      .selectAll('link_challenges')
+      .select('adapter_registrations.provider')
+      .where('link_challenges.token_hash', '=', hashToken(token))
+      .where('link_challenges.expires_at', '>', deps.clock.now())
+      .where('adapter_registrations.status', '=', 'active')
+      .executeTakeFirst();
+    if (row === undefined || (row.account_id !== null && row.account_id !== actor.accountId)) throw challengeNotFound();
+    return row;
+  };
+
+  return {
+    async startFromChannel(adapterId, platformUserId, displayName) {
+      if (typeof platformUserId !== 'string' || platformUserId === '' || platformUserId.length > ADAPTER_TEXT_MAX) {
+        throw new ZelkovaError('invalid_input', `The platform user ID must have 1 to ${ADAPTER_TEXT_MAX} characters.`, {
+          field: 'platformUserId',
+        });
+      }
+      if (displayName !== undefined && (typeof displayName !== 'string' || displayName.length > ADAPTER_TEXT_MAX)) {
+        throw new ZelkovaError('invalid_input', `The display name must have at most ${ADAPTER_TEXT_MAX} characters.`, {
+          field: 'displayName',
+        });
+      }
+      const registration = await deps.store.db
+        .selectFrom('adapter_registrations')
+        .select('id')
+        .where('id', '=', typeof adapterId === 'string' ? adapterId : '')
+        .where('status', '=', 'active')
+        .executeTakeFirst();
+      if (registration === undefined) {
+        throw new ZelkovaError('not_found', 'The adapter registration does not exist.', { adapterId });
+      }
+      const token = newToken();
+      const expiresAt = new Date(deps.clock.now().getTime() + deps.settings.linkChallengeTtlMs);
+      await deps.store.transaction(async (tx) => {
+        // One open challenge for each platform user, so the wrong codes count against one challenge.
+        await tx
+          .deleteFrom('link_challenges')
+          .where('adapter_id', '=', registration.id)
+          .where('platform_user_id', '=', platformUserId)
+          .execute();
+        await tx
+          .insertInto('link_challenges')
+          .values({
+            token_hash: hashToken(token),
+            adapter_id: registration.id,
+            platform_user_id: platformUserId,
+            display_name: displayName ?? null,
+            expires_at: expiresAt,
+            created_at: deps.clock.now(),
+          })
+          .execute();
+      });
+      return { url: `${deps.settings.publicUrl}${LINK_PATH}${token}`, expiresAt: expiresAt.toISOString() };
+    },
+
+    async confirmFromChannel(adapterId, platformUserId, code) {
+      if (typeof adapterId !== 'string' || typeof platformUserId !== 'string' || typeof code !== 'string') return 'no-match';
+      if (!CODE_PATTERN.test(code)) return 'no-match';
+      return deps.store.transaction(async (tx) => {
+        const row = await tx
+          .selectFrom('link_challenges')
+          .selectAll()
+          .where('adapter_id', '=', adapterId)
+          .where('platform_user_id', '=', platformUserId)
+          .where('expires_at', '>', deps.clock.now())
+          .where('code_hash', 'is not', null)
+          .forUpdate()
+          .executeTakeFirst();
+        if (row === undefined || row.code_hash === null || row.account_id === null) return 'no-match';
+        const registration = await tx
+          .selectFrom('adapter_registrations')
+          .select(['provider', 'tenant'])
+          .where('id', '=', adapterId)
+          .where('status', '=', 'active')
+          .executeTakeFirst();
+        if (registration === undefined) return 'no-match';
+
+        if (!timingSafeEqual(Buffer.from(row.code_hash), hashToken(code))) {
+          const attempts = row.attempts + 1;
+          if (attempts >= LINK_CODE_MAX_ATTEMPTS) {
+            await tx.deleteFrom('link_challenges').where('token_hash', '=', row.token_hash).execute();
+          } else {
+            await tx.updateTable('link_challenges').set({ attempts }).where('token_hash', '=', row.token_hash).execute();
+          }
+          return 'no-match';
+        }
+
+        const stored = await insertLink(deps, tx, {
+          accountId: row.account_id,
+          provider: registration.provider,
+          tenant: registration.tenant,
+          externalId: platformUserId,
+          displayName: row.display_name,
+          verifiedVia: 'channel-code',
+        });
+        // The rollback keeps the challenge and the link of the other account as they are.
+        if (stored.accountId !== row.account_id) {
+          throw new ZelkovaError('conflict', 'This chat account has a link to a different account.', { reason: 'linked_elsewhere' });
+        }
+        await tx.deleteFrom('link_challenges').where('token_hash', '=', row.token_hash).execute();
+        return 'linked';
+      });
+    },
+
+    async challenge(actor, token) {
+      const row = await openChallenge(actor, token);
+      return { provider: row.provider, displayName: row.display_name, expiresAt: row.expires_at.toISOString() };
+    },
+
+    async confirmOnWeb(actor, token) {
+      const row = await openChallenge(actor, token);
+      const code = newCode();
+      // The condition on account_id refuses a confirm of a different account at the same moment.
+      const updated = await deps.store.db
+        .updateTable('link_challenges')
+        .set({ account_id: actor.accountId, code_hash: hashToken(code) })
+        .where('token_hash', '=', row.token_hash)
+        .where((eb) => eb.or([eb('account_id', 'is', null), eb('account_id', '=', actor.accountId)]))
+        .executeTakeFirst();
+      if (updated.numUpdatedRows === 0n) throw challengeNotFound();
+      return { code, expiresAt: row.expires_at.toISOString() };
+    },
+
+    async list(actor, accountId) {
+      if (!(await mayActFor(actor, accountId))) {
+        const access = context.access();
+        await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.list' }));
+      }
+      const rows = await deps.store.db
+        .selectFrom('linked_identities')
+        .selectAll()
+        .where('account_id', '=', accountId)
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .execute();
+      return rows.map(toLink);
+    },
+
+    async remove(actor, linkId) {
+      const notFound = (): never => {
+        throw new ZelkovaError('not_found', 'The link does not exist.', { linkId });
+      };
+      if (typeof linkId !== 'string' || !hasIdPrefix(linkId, 'lnk')) notFound();
+      const target = await deps.store.db.selectFrom('linked_identities').select('account_id').where('id', '=', linkId).executeTakeFirst();
+      // A link of a different account looks unknown, so the caller learns nothing about it.
+      if (target === undefined || !(await mayActFor(actor, target.account_id))) notFound();
+      await deps.store.transaction(async (tx) => {
+        const row = await tx.deleteFrom('linked_identities').where('id', '=', linkId).returningAll().executeTakeFirst();
+        if (row === undefined) notFound();
+        const link = row as Selectable<LinkedIdentitiesTable>;
+        await deps.logger.writeInTx(tx, {
+          kind: 'admin',
+          accountId: actor.accountId,
+          outcome: 'ok',
+          meta: {
+            action: 'link.remove',
+            target: linkId,
+            account: link.account_id,
+            provider: link.provider,
+            tenant: link.tenant,
+            externalId: link.external_id,
+            before: 'linked',
+            after: 'none',
+          },
+        });
+      });
+    },
+  };
+}

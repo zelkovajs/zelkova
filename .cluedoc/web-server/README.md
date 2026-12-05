@@ -65,6 +65,7 @@ Each workflow is also an endpoint of `/v1`, so a program on a server can use the
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
 - [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
+- [Chat session manager](../chat-session-manager/README.md) — answers each message of the chat endpoint.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 - [MCP server](./mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
 
@@ -130,9 +131,19 @@ sequenceDiagram
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
+| GET /v1/admin/adapters | identity's `admin.listAdapters`: the user adapter registrations, the newest first, with the revoked ones |
+| POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
+| POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
+| DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
+| GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
+| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
+| GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a user adapter credential without the platform user header passes |
+| POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a user adapter credential without the platform user header passes |
 | GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
+
+The outbox routes authenticate in their own way. The hook reads the registration with `adapterOnly`. A valid credential of a different kind gets 403 with `details.reason = 'adapter_required'`. A request without a valid credential gets 401. No caller of the OpenAPI description can use these routes, so `ApiResponses` and the description do not hold them.
 
 The `Idempotency-Key` header holds 1 to 255 printable ASCII characters. Otherwise, the server refuses the start request with "invalid input". A key that a run holds with a different workflow or input gets 409 "conflict".
 
@@ -168,7 +179,7 @@ flowchart LR
 flowchart LR
     caller["Caller"] --> explain["access.explain: the permissions"]
     caller --> startable["router.startable: the workflows"]
-    explain --> routes["routesFor: drop session-only routes without a session, and routes without their zelkova: permission"]
+    explain --> routes["routesFor: drop session-only routes without a session, routes for other kinds of caller, and routes without their zelkova: permission"]
     routes --> cache{"In the cache?"}
     startable --> cache
     cache -->|no| build["buildOpenApiDocument"]
@@ -176,7 +187,7 @@ flowchart LR
     build --> doc
 ```
 
-- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag and the permissions of each route. The typecheck fails when a route of the API has no entry.
+- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag, the kinds of caller and the permissions of each route. The kinds of caller are the `via` list. For example, the chat route takes only `session` and `adapter`, so an OAuth client and a service credential do not see it. The typecheck fails when a route of the API has no entry.
 - Each workflow that the caller may start gets its own path `POST /v1/workflows/<name>/runs`. Its request body holds the input schema of the workflow, and its parameters hold the `Idempotency-Key` header. The document has no start path for any other workflow.
 - A session-only route has the security scheme `session` alone and the extension `x-zelkova-session-only`. A caller without a session does not see it.
 - The document names two security schemes: the session cookie, and the OAuth bearer token for the resource `api`.

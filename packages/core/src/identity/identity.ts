@@ -4,16 +4,19 @@ import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
 import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
+import { createAdapterAdmin, createAdapterAuth } from './adapters.js';
 import { createIdentityAdmin } from './admin.js';
 import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
 import { createGrants } from './grants.js';
+import { createLinks } from './links.js';
 import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
 import type { IdentitySettingsInput } from './settings.js';
 import { createSignInLimit } from './sign-in-limit.js';
+import type { AdminContext } from './admin.js';
 import type { AdminAccess, IdentityModule } from './types.js';
 
 export interface IdentityOptions {
@@ -61,7 +64,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     clientMetadataFetch: options.clientMetadataFetch,
   });
   const suspendedListeners: ((accountId: AccountId) => void)[] = [];
-  const admin = createIdentityAdmin({
+  const adminContext: AdminContext = {
     deps,
     access: accessOf,
     suspended(accountId) {
@@ -74,7 +77,8 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         }
       }
     },
-  });
+  };
+  const admin = { ...createIdentityAdmin(adminContext), ...createAdapterAdmin(adminContext) };
 
   return {
     authenticate: {
@@ -98,9 +102,11 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         return { accountId, accountKind: account.kind, via: { kind: 'session' } };
       },
       bearer: createBearer(deps, engine),
+      ...createAdapterAuth(deps),
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
+    links: createLinks({ deps, access: accessOf }),
     grants,
     admin,
     on(_event, listener) {

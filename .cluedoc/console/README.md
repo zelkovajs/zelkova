@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, Home, Inbox, Workflows, Runs, Run detail, My account, People, Logs"]
+        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Adapters, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone, the consent page for an MCP client, the inbox and the answer form, the cancel action and the steps of a run, the My account page with the client grants, the People page, the Logs page and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Adapters, Logs and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -70,8 +70,10 @@ This paper describes the pages of the first milestone, the consent page for an M
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
-| `/account` | My account: the profile, the permissions by namespace, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
+| `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
+| `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
+| `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
@@ -110,6 +112,34 @@ The header shows People only when the permissions of `GET /v1/me` hold `zelkova:
 - A failed action shows the message of the error above the page, for example the missing permission of a `403`.
 
 The console imports the account and role types from the core contracts with `import type`. A type-only import adds no code to the bundle. The permission `zelkova:accounts` and the system roles also come from the core contracts.
+
+### The Adapters page
+
+The header shows Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Adapters comes after People and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
+
+```
+ Adapters
+ +-- Register a user adapter: Name  Provider  Tenant  [Register]
+ |   [ ] Link by verified email automatically
+ +-- User adapters
+ |   Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
+ |   slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
+ +-- Data and storage connections
+ |   Adapter | Kind     | Secret           | Status      | Last error
+ |   crm-db  | postgres | No credential    | Available   | None
+ |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
+ +-- Models
+     Model   | Kind      | Status      | Last error
+     default | anthropic | Available   | None
+     fast    | openai    | Unavailable | source_unavailable 10:02
+```
+
+- A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
+- A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
+- The connections come from access management, and the models come from the LLM provider, through `GET /v1/admin/connections`. The two sections only show the state. The Secrets page of a later milestone changes a connection credential.
+- A failed action shows the message of the error above the page.
+
+The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
 
 ### Links of the application in the header
 
@@ -183,6 +213,8 @@ sequenceDiagram
  /account
    Profile            <-- GET /v1/me: account, system role, application roles
    Permissions        <-- GET /v1/me: access.permissions, grouped by namespace
+   Chat accounts      <-- GET /v1/me/links
+     Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
    Connected clients  <-- GET /v1/me/grants, only the grants with revokedAt null
      Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
 ```
@@ -192,7 +224,25 @@ sequenceDiagram
 - The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
 - Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
 - The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
+- The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
+- Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that the link comes back at the next message while the registration links by email.
 - The page has no password change. No milestone builds it yet.
+
+### The link page
+
+```
+ chat: bot replies with <publicUrl>/link/<token>
+   /link/<token>  -- no session --> /sign-in?return=/link/<token> --> back
+     GET /v1/me/link-challenges/<token>   --> names the chat account
+       404 --> "ask the bot for a new link", no confirm button
+     confirm --> POST .../confirm         --> six-digit code
+   chat: person sends the code to the bot
+```
+
+- The page is a child of the app route, so `requireSession` sends a person without a session to sign-in with the page as `return`. `safeReturnPath` keeps `/link/<token>`.
+- Identity answers `404` for a token that is unknown, expired or used. The read and the confirm give the same `404`. The page then shows one message, and it shows no confirm button.
+- The confirm mutation has `gcTime: 0`, and the code lives only in the state of the page. After the person leaves the page, the code is gone. A `pageshow` from the back-forward cache also removes the code. A later visit asks for the confirmation again.
+- The page does not link the account itself. Identity creates the link when the bot passes the matching code from the same chat account.
 
 ### Start a run
 
@@ -378,7 +428,7 @@ A test can give the directory as an option. The option wins over both settings. 
 A custom console has the same duties as the built-in console:
 
 - It puts no file and no page under a path that the server keeps: the API, the sign-in paths, the OAuth paths, the MCP path and the health checks.
-- It serves the pages that identity sends a person to: sign-in, the invitation page and the consent page now, and the link page in a later milestone.
+- It serves the pages that identity sends a person to: sign-in, the invitation page, the consent page and the link page.
 - It makes the same sign-in, invitation and sign-out calls, and it checks the return path in the same way.
 
 A custom console can load assets from a CDN. The configuration then adds the sources to the content security policy. The [web server](../web-server/README.md) paper states the rule.
@@ -417,6 +467,8 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 ### Build and tests
 
 Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The My account tests get a token with `requestAccessToken` of the testing module, revoke the grant after the confirmation, and check that the token then gets `401`. They also check that Bob does not see a grant of Alice, and that a hostile client name stays text in the list and in the dialog. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
+
+A different My account test removes a link by email after the confirmation. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 
 ## Conclusion
 

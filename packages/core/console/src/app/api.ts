@@ -11,10 +11,32 @@ import type { RunStatus, RunView } from '../../../src/contracts/views.js';
 import { FINISHED_STATUSES, REQUEST_ID_HEADER } from '../../../src/contracts/values.js';
 
 export type { LogPage, LogView, LogKind } from '../../../src/contracts/log.js';
-export type { ClientGrant, ClientGrantList, ConsoleLink, Me, RunPage, RunStatus, RunView, StartableWorkflow, StepList, StepView } from '../../../src/contracts/views.js';
+export type {
+  AdapterRegistration,
+  AdapterRegistrationList,
+  ClientGrant,
+  ClientGrantList,
+  ConnectionList,
+  ConnectionView,
+  ConsoleLink,
+  LinkChallenge,
+  LinkCode,
+  LinkedIdentity,
+  LinkedIdentityList,
+  Me,
+  RegisteredAdapter,
+  RotatedAdapterCredential,
+  RunPage,
+  RunStatus,
+  RunView,
+  StartableWorkflow,
+  StepList,
+  StepView,
+} from '../../../src/contracts/views.js';
 export type { CancelReason } from '../../../src/contracts/values.js';
 export {
   ACCOUNTS_PERMISSION,
+  ADAPTERS_PERMISSION,
   CANCEL_REASONS,
   FINISHED_STATUSES,
   LOGS_PERMISSION,

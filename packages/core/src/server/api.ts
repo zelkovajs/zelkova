@@ -1,39 +1,52 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
-import { ZelkovaError } from '../contracts/index.js';
+import { ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
+  AdapterRegistrationId,
+  AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
   Caller,
+  ConnectionList,
   ClientGrantList,
   Clock,
   GrantId,
   InternalRequest,
   InvitedAccount,
+  LinkChallenge,
+  LinkCode,
+  LinkId,
+  LinkedIdentityList,
   LogKind,
   LogPage,
   Me,
   ModelList,
+  OutboxItem,
+  RegisteredAdapter,
+  IncomingMessage,
   ReissuedInvitation,
+  Reply,
   RequestId,
   RoleHolder,
   RoleList,
+  RotatedAdapterCredential,
   RunId,
   RunPage,
   RunView,
   StartableWorkflowList,
   StepList,
+  ThreadRef,
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
-import { ROLES_PERMISSION } from '../identity/index.js';
+import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import type { SecretInfo } from '../store/index.js';
 
-import { authenticate, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -42,22 +55,30 @@ import {
   SECRETS_PERMISSION,
   accountParams,
   accountRoleParams,
+  ackBody,
+  adapterParams,
   answerBody,
   cancelBody,
   getRunQuery,
   grantParams,
+  incomingMessageBody,
   inviteBody,
+  linkParams,
+  linkTokenParams,
   listAccountsQuery,
   listLogsQuery,
   listRunLogsQuery,
   listRunsQuery,
   modelBody,
   modelParams,
+  outboxQuery,
+  registerAdapterBody,
   runParams,
   secretBody,
   secretParams,
   startBody,
   suspendBody,
+  threadParams,
   workflowParams,
 } from './routes.js';
 import type { ConsoleLink } from './settings.js';
@@ -65,6 +86,14 @@ import type { ServerModules } from './types.js';
 
 /** The longest `?wait=` of `GET /v1/runs/{id}`, in seconds. A larger value counts as this one. */
 export const MAX_WAIT_SECONDS = 30;
+/** The route pattern of the chat endpoint, with the `/v1` prefix. */
+export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
+/**
+ * The route patterns of the outbox endpoints, with the `/v1` prefix. They take only the
+ * credential of a user adapter without a platform user. No caller of the OpenAPI
+ * description has that credential, so `ApiResponses` and the description do not hold them.
+ */
+export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -99,6 +128,10 @@ export interface ApiResponses {
   'GET /me': Me;
   'GET /me/grants': ClientGrantList;
   'DELETE /me/grants/:id': null;
+  'GET /me/link-challenges/:token': LinkChallenge;
+  'POST /me/link-challenges/:token/confirm': LinkCode;
+  'GET /me/links': LinkedIdentityList;
+  'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
   'PUT /admin/secrets/:name': null;
@@ -113,6 +146,12 @@ export interface ApiResponses {
   'GET /admin/roles': RoleList;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
+  'GET /admin/adapters': AdapterRegistrationList;
+  'POST /admin/adapters': RegisteredAdapter;
+  'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
+  'DELETE /admin/adapters/:id': null;
+  'GET /admin/connections': ConnectionList;
+  'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
 
@@ -150,14 +189,53 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
   return key;
 }
 
-/** Registers the `/v1` routes of milestones 1 to 3. */
+/** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat } = modules;
+
+  /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
+  const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
+  /** The user adapter of an outbox request, by request. */
+  const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
+
+  /**
+   * Authenticates an outbox request: the adapter credential without a platform user.
+   * @throws {ZelkovaError} `unauthenticated` without a valid credential, and
+   *   `permission_denied` with `details.reason = 'adapter_required'` for each other valid credential.
+   */
+  const authenticateOutbox = async (request: FastifyRequest, reply: FastifyReply): Promise<AdapterRegistrationId> => {
+    const token = bearerTokenOf(request.headers.authorization ?? '');
+    if (token !== null && token.startsWith(ADAPTER_CREDENTIAL_PREFIX)) {
+      const registration = await identity.authenticate.adapterOnly(token);
+      if (request.headers[PLATFORM_USER_HEADER] === undefined) return registration.id;
+    } else {
+      // A request without a valid credential gets 401, as on each other route.
+      await authenticate(identity.authenticate, origins, request, reply);
+    }
+    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a user adapter, without a platform user.', {
+      reason: 'adapter_required',
+    });
+  };
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
-    options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
+    if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
+      outboxAdapters.set(request, await authenticateOutbox(request, reply));
+      return;
+    }
+    try {
+      options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
+    } catch (error) {
+      // On the chat endpoint, a platform user without a link is not an error: the chat session manager answers it.
+      const notLinked = error instanceof ZelkovaError && error.code === 'unauthenticated' && error.details?.['reason'] === 'not_linked';
+      if (!notLinked || chat == null || request.routeOptions.url !== CHAT_ROUTE_URL) throw error;
+      const token = bearerTokenOf(request.headers.authorization ?? '');
+      const platformUserId = request.headers[PLATFORM_USER_HEADER];
+      if (token === null || typeof platformUserId !== 'string') throw error;
+      const registration = await identity.authenticate.adapterOnly(token);
+      unlinked.set(request, { adapterId: registration.id, platformUserId });
+    }
   });
 
   const route = <R extends ApiRoute>(key: R, handler: Handler<R>): void => {
@@ -180,7 +258,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const openApiOf = createOpenApiCache();
   route('GET /openapi.json', async ({ caller }) => {
     const { permissions } = await access.explain(caller);
-    const routes = routesFor(caller.via.kind === 'session', new Set(permissions));
+    const routes = routesFor(caller.via.kind, new Set(permissions));
     return openApiOf(routes, await router.startable(caller));
   });
 
@@ -285,6 +363,26 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const { id } = parse(grantParams, request.params, 'path');
     await identity.grants.revoke(caller, id as GrantId);
+    reply.code(204);
+    return null;
+  });
+
+  // The link page of the console calls the two challenge routes. Identity refuses a caller without a session.
+  route('GET /me/link-challenges/:token', async ({ request, caller }) => {
+    const { token } = parse(linkTokenParams, request.params, 'path');
+    return identity.links.challenge(caller, token);
+  });
+
+  route('POST /me/link-challenges/:token/confirm', async ({ request, caller }) => {
+    const { token } = parse(linkTokenParams, request.params, 'path');
+    return identity.links.confirmOnWeb(caller, token);
+  });
+
+  route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
+
+  route('DELETE /me/links/:id', async ({ request, reply, caller }) => {
+    const { id } = parse(linkParams, request.params, 'path');
+    await identity.links.remove(caller, id as LinkId);
     reply.code(204);
     return null;
   });
@@ -451,5 +549,119 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await llm.admin.setAllowed(caller, name, allowed);
     reply.code(204);
     return null;
+  });
+
+  // The adapter routes need a session. The admin methods of identity check zelkova:adapters.
+  route('GET /admin/adapters', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await identity.admin.listAdapters(caller) };
+  });
+
+  route('POST /admin/adapters', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const body = parse(registerAdapterBody, request.body, 'body');
+    const registered = await identity.admin.registerAdapter(caller, body);
+    reply.code(201);
+    return registered;
+  });
+
+  route('POST /admin/adapters/:id/rotate', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(adapterParams, request.params, 'path');
+    return identity.admin.rotateAdapterCredential(caller, id as AdapterRegistrationId);
+  });
+
+  route('DELETE /admin/adapters/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(adapterParams, request.params, 'path');
+    await identity.admin.revokeAdapter(caller, id as AdapterRegistrationId);
+    reply.code(204);
+    return null;
+  });
+
+  route('GET /admin/connections', async ({ caller }) => {
+    requireSession(caller);
+    // access.connections() checks no permission, so the server checks zelkova:adapters.
+    await access.require(caller, [ADAPTERS_PERMISSION], { attempt: 'admin:connections' });
+    const models = llm !== undefined && llm !== null ? await llm.models() : [];
+    return {
+      items: access.connections(),
+      models: models.map(({ name, kind, available, lastErrorCode, lastErrorAt }) => ({
+        name,
+        kind,
+        status: available ? 'available' : 'unavailable',
+        lastErrorCode,
+        lastErrorAt,
+      })),
+    };
+  });
+
+  // The chat endpoint takes user adapters and session callers. A platform user without a
+  // link goes to handleUnlinked. Each other caller gets permission_denied.
+  api.route({
+    method: 'POST',
+    url: '/threads/:thread/messages',
+    handler: async (request): Promise<ApiResponses['POST /threads/:thread/messages']> => {
+      const { thread } = parse(threadParams, request.params, 'path');
+      const message = parse(incomingMessageBody, request.body, 'body') as IncomingMessage;
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      const pending = unlinked.get(request);
+      if (pending !== undefined) return chat.handleUnlinked({ adapterId: pending.adapterId, thread }, pending.platformUserId, message);
+      const caller = options.callerOf(request);
+      if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+      let ref: ThreadRef;
+      if (caller.via.kind === 'adapter') ref = { adapterId: caller.via.adapterId, thread };
+      else if (caller.via.kind === 'session') ref = { adapterId: null, thread };
+      else {
+        throw new ZelkovaError('permission_denied', 'Only a user adapter or a session caller can use the chat endpoint.', {
+          reason: 'chat_caller',
+        });
+      }
+      return access.scope(() => chat.handle(caller, ref, message));
+    },
+  });
+
+  const outboxAdapterOf = (request: FastifyRequest): AdapterRegistrationId => {
+    const adapterId = outboxAdapters.get(request);
+    if (adapterId === undefined) throw new ZelkovaError('internal', 'The outbox request has no adapter after authentication.');
+    return adapterId;
+  };
+
+  // The outbox of a user adapter: one long poll for all its threads.
+  api.route({
+    method: 'GET',
+    url: '/adapter/outbox',
+    handler: async (request): Promise<{ items: OutboxItem[]; cursor: string | null }> => {
+      const { after, wait } = parse(outboxQuery, request.query, 'query');
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      const adapterId = outboxAdapterOf(request);
+      const cursor = after ?? null;
+      const ms = draining.aborted ? 0 : Math.min(wait ?? 0, MAX_WAIT_SECONDS) * 1_000;
+      if (ms === 0) return chat.outbox(adapterId, cursor, 0);
+      // A shutdown ends the long poll at once with the items that wait now.
+      let stop!: () => void;
+      const stopped = new Promise<'drained'>((resolve) => {
+        stop = () => resolve('drained');
+      });
+      draining.addEventListener('abort', stop, { once: true });
+      try {
+        const result = await Promise.race([chat.outbox(adapterId, cursor, ms), stopped]);
+        return result === 'drained' ? chat.outbox(adapterId, cursor, 0) : result;
+      } finally {
+        draining.removeEventListener('abort', stop);
+      }
+    },
+  });
+
+  api.route({
+    method: 'POST',
+    url: '/adapter/outbox/ack',
+    handler: async (request, reply): Promise<null> => {
+      const { upTo } = parse(ackBody, request.body, 'body');
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      await chat.ack(outboxAdapterOf(request), upTo);
+      reply.code(204);
+      return null;
+    },
   });
 }

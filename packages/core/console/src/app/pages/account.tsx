@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import type { ClientGrant, Me } from '../api.js';
-import { api, grantsPath, grantsQuery, meQuery } from '../client.js';
+import type { ClientGrant, LinkedIdentity, Me } from '../api.js';
+import { api, grantsPath, grantsQuery, linksPath, linksQuery, meQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
+import type { MessageKey } from '../messages.js';
 import { permissionGroups } from '../oauth.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
@@ -230,10 +231,153 @@ function Grants() {
   );
 }
 
+/** The name of a chat account in the text of the page: the display name, or the platform user ID. */
+function linkName(link: LinkedIdentity): string {
+  return link.displayName ?? link.externalId;
+}
+
 /**
- * `/account`: the profile of the person, their permissions by namespace, and the
- * client grants with a revoke. SPECS.md, section "Console", part 2. Each person sees
- * the page. The API gives each person only their own grants.
+ * The confirmation of a link removal. It names the chat account. A link by verified
+ * email comes back at the next message, so the dialog states that for such a link.
+ */
+function RemoveLinkDialog({
+  link,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  link: LinkedIdentity;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const name = linkName(link);
+  return (
+    <Dialog aria-labelledby="remove-link-title" aria-describedby="remove-link-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="remove-link-title" className="break-all">
+          {t('account.removeLinkTitle', { name })}
+        </DialogTitle>
+        <DialogDescription id="remove-link-text" className="break-all">
+          {t('account.removeLinkText', { name, provider: link.provider, externalId: link.externalId })}
+        </DialogDescription>
+      </DialogHeader>
+      {link.verifiedVia === 'email-policy' && (
+        <Alert>
+          <AlertDescription>
+            <p>{t('account.removeLinkEmail')}</p>
+          </AlertDescription>
+        </Alert>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          {t('account.removeLinkKeep')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+          {pending ? t('account.removeLinkPending') : t('account.removeLinkConfirm')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/**
+ * The chat accounts that are linked to the person, each with a Remove button. The
+ * display name comes from the chat platform, and React shows it as text.
+ */
+function Links() {
+  const queryClient = useQueryClient();
+  const links = useQuery(linksQuery);
+  const [removing, setRemoving] = useState<LinkedIdentity | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
+  const remove = useMutation({
+    mutationFn: (link: LinkedIdentity) => api.request<null>(linksPath(link.id), { method: 'DELETE' }),
+    onSuccess: (_result, link) => {
+      setRemoving(null);
+      setRemoved(linkName(link));
+    },
+    onError: () => setRemoving(null),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: linksQuery.queryKey }),
+  });
+
+  if (links.isPending) return <Loading />;
+  if (links.isError) return <ErrorMessage error={links.error} />;
+
+  return (
+    <>
+      {removed !== null && (
+        <Alert className="mb-4" role="status">
+          <AlertDescription>
+            <p className="break-all">{t('account.linkRemoved', { name: removed })}</p>
+          </AlertDescription>
+        </Alert>
+      )}
+      {remove.isError && <ErrorMessage error={remove.error} />}
+      {links.data.length === 0 ? (
+        <p className="text-muted-foreground">{t('account.noLinks')}</p>
+      ) : (
+        <Table className="mb-4">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">{t('account.column.chatAccount')}</TableHead>
+              <TableHead scope="col">{t('account.column.provider')}</TableHead>
+              <TableHead scope="col">{t('account.column.verifiedVia')}</TableHead>
+              <TableHead scope="col">{t('account.column.linked')}</TableHead>
+              <TableHead scope="col">{t('account.column.actions')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {links.data.map((link) => (
+              <TableRow key={link.id} data-link-id={link.id}>
+                <TableCell className="max-w-72 whitespace-normal">
+                  <div className="font-medium break-all">
+                    {link.displayName ?? <span className="text-muted-foreground">{t('account.noDisplayName')}</span>}
+                  </div>
+                  <div className="font-mono text-xs break-all text-muted-foreground">{link.externalId}</div>
+                </TableCell>
+                <TableCell className="break-all whitespace-normal">{link.provider}</TableCell>
+                <TableCell data-verified-via={link.verifiedVia}>
+                  {t(`account.verifiedVia.${link.verifiedVia}` as MessageKey)}
+                </TableCell>
+                <TableCell>{formatTime(link.verifiedAt)}</TableCell>
+                <TableCell>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    aria-label={t('account.removeLinkLabel', { name: linkName(link) })}
+                    disabled={remove.isPending}
+                    onClick={() => {
+                      setRemoved(null);
+                      remove.reset();
+                      setRemoving(link);
+                    }}
+                  >
+                    {t('account.removeLink')}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {removing !== null && (
+        <RemoveLinkDialog
+          link={removing}
+          pending={remove.isPending}
+          onConfirm={() => remove.mutate(removing)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * `/account`: the profile of the person, their permissions by namespace, the linked
+ * chat accounts with a removal, and the client grants with a revoke. SPECS.md, section
+ * "Console", part 2. Each person sees the page. The API gives each person only their
+ * own links and grants.
  */
 export function AccountPage() {
   const me = useQuery(meQuery);
@@ -241,6 +385,11 @@ export function AccountPage() {
     <>
       <PageTitle>{t('account.title')}</PageTitle>
       {me.isPending ? <Loading /> : me.isError ? <ErrorMessage error={me.error} /> : <Profile me={me.data} />}
+      <section aria-labelledby="account-links">
+        <SectionTitle id="account-links">{t('account.links')}</SectionTitle>
+        <p className="mb-3 text-sm text-muted-foreground">{t('account.linksIntro')}</p>
+        <Links />
+      </section>
       <section aria-labelledby="account-grants">
         <SectionTitle id="account-grants">{t('account.grants')}</SectionTitle>
         <p className="mb-3 text-sm text-muted-foreground">{t('account.grantsIntro')}</p>

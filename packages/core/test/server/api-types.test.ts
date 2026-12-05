@@ -5,17 +5,27 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { systemClock } from '../../src/contracts/index.js';
 import type {
   Account,
+  AdapterRegistrationList,
   AdminAccountPage,
   ClientGrant,
   ClientGrantList,
+  ConnectionList,
+  ConnectionView,
   ConsoleLink,
   Explanation,
   InvitedAccount,
+  LinkChallenge,
+  LinkCode,
+  LinkedIdentity,
+  LinkedIdentityList,
   LogPage,
   Me,
   ModelList,
+  RegisteredAdapter,
   ReissuedInvitation,
+  Reply,
   RoleList,
+  RotatedAdapterCredential,
   RunPage,
   RunStatus,
   RunView,
@@ -24,8 +34,13 @@ import type {
   StepList,
   StepView,
 } from '../../src/contracts/index.js';
-import type { Explanation as AccessExplanation } from '../../src/access/index.js';
-import type { Account as IdentityAccount, ClientGrant as IdentityClientGrant, IdentityAdmin } from '../../src/identity/index.js';
+import type { ConnectionInfo, Explanation as AccessExplanation } from '../../src/access/index.js';
+import type {
+  Account as IdentityAccount,
+  ClientGrant as IdentityClientGrant,
+  IdentityAdmin,
+  LinkedIdentity as IdentityLinkedIdentity,
+} from '../../src/identity/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
@@ -49,6 +64,10 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /me': true,
   'GET /me/grants': true,
   'DELETE /me/grants/:id': true,
+  'GET /me/link-challenges/:token': true,
+  'POST /me/link-challenges/:token/confirm': true,
+  'GET /me/links': true,
+  'DELETE /me/links/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
   'PUT /admin/secrets/:name': true,
@@ -63,6 +82,12 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /admin/roles': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
+  'GET /admin/adapters': true,
+  'POST /admin/adapters': true,
+  'POST /admin/adapters/:id/rotate': true,
+  'DELETE /admin/adapters/:id': true,
+  'GET /admin/connections': true,
+  'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
 
@@ -84,6 +109,14 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
+    expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
+    expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
+    expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
+    expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
+    expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
+    expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
+    expectTypeOf<ApiResponses['POST /threads/:thread/messages']>().toEqualTypeOf<Reply>();
   });
 
   it('are the types that the modules return', () => {
@@ -99,8 +132,11 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<LoggerLogPage>().toEqualTypeOf<LogPage>();
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
     expectTypeOf<IdentityClientGrant>().toEqualTypeOf<ClientGrant>();
+    expectTypeOf<IdentityLinkedIdentity>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
+    expectTypeOf<Awaited<ReturnType<IdentityAdmin['registerAdapter']>>>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
+    expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
   });
 
@@ -120,6 +156,8 @@ describe('the response types of the /v1 routes', () => {
       draining: new AbortController().signal,
     } as unknown as ApiOptions;
     registerApi(api, options);
-    expect(registered.sort()).toEqual(Object.keys(ROUTES).sort());
+    // The outbox routes are outside `ApiResponses`, because no caller of the OpenAPI description can use them.
+    const outbox = ['GET /adapter/outbox', 'POST /adapter/outbox/ack'];
+    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox].sort());
   });
 });

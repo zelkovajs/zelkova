@@ -11,22 +11,25 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
+| Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
 | Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
-| My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
+| My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
 after Runs with the setting `console.links`. The next section states how.
 
-The header shows People and Logs after those links. The link **My account** is next to
-**Sign out**, for each person. It shows People only to a person
-with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
+The header shows People, Adapters and Logs after those links. The link **My account** is
+next to **Sign out**, for each person. It shows People only to a person with the
+permission `zelkova:accounts`. It shows Adapters only to a person with
+`zelkova:adapters`, and Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
@@ -74,17 +77,39 @@ URL with the client that you added. If you do not know the client, click **Deny*
 The connection request expires after 10 minutes. If it expires, the page tells you to
 start the connection in the client again.
 
+## Link a chat account
+
+A chat bot, such as a Slack bot, acts as you only after you link your chat account.
+[Identity and roles](./identity-and-roles.md) states the link rules.
+
+1. Send a message to the bot. The bot replies with a link URL `<publicUrl>/link/<token>`.
+2. Open the URL. If you have no session, sign in. The console then opens the link page again.
+3. Make sure that the page names your chat account.
+4. Click **This account is mine. Link it**. The page shows a six-digit code.
+5. Send the code to the bot from the same chat account.
+
+If the chat account is not yours, do not click the button. Close the page. The link
+URL stays valid for 15 minutes. If the URL expired or you used it, the page tells you
+to ask the bot for a new link.
+
+The page shows the code only while you stay on it. If you leave the page and come
+back, click the button again. Zelkova then makes a new code.
+
+The page reads `GET /v1/me/link-challenges/<token>`, and it sends
+`POST /v1/me/link-challenges/<token>/confirm`.
+
 ## My account
 
-The page **My account** shows your account and the MCP clients that have access to
-it. Each person sees the page. Click **My account** in the header to open it.
+The page **My account** shows your account, your chat accounts and the MCP clients
+that have access to it. Each person sees the page. Click **My account** in the header to open it.
 
-The page has three sections:
+The page has four sections:
 
 | Section | What it shows |
 | --- | --- |
 | Profile | Your name, your email, your system role and your application roles |
 | Permissions | Your permissions, grouped by namespace |
+| Chat accounts | Each chat account that has a link to your account |
 | Connected clients | Each client that has an active grant for your account |
 
 A row of **Connected clients** shows these values:
@@ -100,6 +125,30 @@ The list shows only your own grants. It does not show a revoked grant. The name 
 the metadata URL come from the client, so the page shows them as text. The page
 loads no logo of the client and shows no link of the client.
 
+A row of **Chat accounts** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Chat account | The display name from the chat platform, and the user ID on the platform |
+| Provider | The chat platform, for example `slack` |
+| Verified by | **Code from the chat**, **Verified email** or **Sign-in with the provider** |
+| Linked | The time of the link |
+
+### Remove the link of a chat account
+
+If a chat account is not yours, or you do not use it, remove its link.
+
+1. Click **Remove** in the row of the chat account. A dialog names the chat account.
+2. Click **Remove the link**.
+
+To close the dialog and change nothing, click **Keep the link**. After the removal,
+the next message of that chat account does not act as you.
+
+A link with **Verified email** comes from an adapter registration that links by
+email. While that registration links by email, the link comes back at the next
+message from the chat account. The dialog states this. To stop these links, ask an
+administrator to revoke the registration.
+
 ### Revoke the access of a client
 
 If you do not use a client, revoke its access.
@@ -112,8 +161,8 @@ To close the dialog and change nothing, click **Keep the access**. After the rev
 the next call of the client gets `401`, also with an access token that has not
 expired. To connect the client again, start the connection in the client.
 
-The page reads `GET /v1/me` and `GET /v1/me/grants`, and it sends
-`DELETE /v1/me/grants/<id>`.
+The page reads `GET /v1/me`, `GET /v1/me/links` and `GET /v1/me/grants`. It sends
+`DELETE /v1/me/links/<id>` and `DELETE /v1/me/grants/<id>`.
 [Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
 the routes. The page has no password change yet.
 
@@ -146,7 +195,7 @@ The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 Identity serves the OAuth metadata under `/.well-known`.
 
 A custom console must serve the pages that identity sends a person to: `/sign-in`,
-`/invite/<token>` and `/consent`. The section "Console" of `SPECS.md` states the values and the
+`/invite/<token>`, `/consent` and `/link/<token>`. The section "Console" of `SPECS.md` states the values and the
 calls of each page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 
@@ -179,6 +228,72 @@ and their application roles. An owner and an administrator have the permission
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+## Adapters
+
+The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
+shows the state of each data and storage connection of the application. An owner and an
+administrator have the permission `zelkova:adapters`, so they see the page. If a person
+without the permission opens `/admin/adapters`, the page names the missing permission.
+
+A row of **User adapters** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Name | The name of the registration |
+| Provider | The chat platform, for example `slack` |
+| Tenant | The workspace on the platform, or a dash for no tenant |
+| Link by email | **Yes** if the adapter can link a platform user by a verified email |
+| Status | **Active** or **Revoked** |
+| Last used | The last time that the adapter called the instance, or **Never** |
+
+### Register a user adapter
+
+1. Type the name and the provider. If the platform has a tenant, type it too.
+2. To link a platform user by a verified email, tick the box **Link by verified email
+   automatically**.
+3. Click **Register**. A dialog shows the credential of the adapter.
+4. Click **Copy**, and put the credential in the configuration of the adapter.
+5. Click **Close**.
+
+The console shows the credential only once. After you close the dialog, no page and no
+response of the API holds it. If you lose the credential, rotate it.
+
+### Rotate a credential
+
+Click **Rotate** in the row of the adapter. The dialog shows the new credential once, in
+the same way. The old credential fails at the next request of the adapter. So give the
+new credential to the adapter at once.
+
+### Revoke a user adapter
+
+1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
+   provider.
+2. Click **Revoke** with the name of the adapter in the dialog.
+
+To close the dialog and change nothing, click **Cancel**. After the revoke, the next
+request of the adapter fails. You cannot undo a revoke.
+
+### Data and storage connections
+
+The section **Data and storage connections** shows each data and storage adapter of the
+application. A row holds the adapter name, its kind and the name of its connection
+secret. It also holds the status, **Available** or **Unavailable**, and the last error
+code with its time. This section only shows the state. To change a connection
+credential, send `PUT /v1/admin/secrets/<name>` through the API.
+
+### Models
+
+The section **Models** shows each registered model of the application. A row holds the
+model name, its kind, the status and the last error code with its time. A model is
+**Unavailable** when the secret store has no key for it, or its adapter did not open.
+To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
+
+The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
+`POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
+`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
+states the adapter routes. `GET /v1/admin/connections` needs a session and
+`zelkova:adapters`.
 
 ## Logs
 

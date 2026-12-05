@@ -1,0 +1,123 @@
+---
+title: Adapter kit
+sources:
+  - packages/adapter-kit/
+  - SPECS.md  # section "Adapter kit"
+  - docs/site/guides/user-adapter.md
+---
+
+# Adapter kit
+
+```mermaid
+flowchart LR
+    platform["Chat platform, such as Slack"]
+    subgraph service["User adapter service"]
+        sub["Subclass: start, send, sendRich"]
+        subgraph kit["ConversationalAdapter"]
+            queues["One queue for each thread"]
+            tokens["Action tokens"]
+            loop["Outbox loop"]
+        end
+    end
+    subgraph zelkova["Zelkova instance"]
+        chatRoute["POST /v1/threads/{thread}/messages"]
+        outbox["GET /v1/adapter/outbox and ack"]
+    end
+
+    platform -->|"event"| sub -->|"receive"| queues
+    queues -->|"text, or a decoded token"| tokens
+    queues -->|"message, as the platform user"| chatRoute
+    chatRoute -->|"Reply"| queues
+    loop -->|"long poll, ack"| outbox
+    queues -->|"reply with buttons"| sub
+    loop -->|"question, result"| sub
+    sub -->|"post"| platform
+```
+
+## Abstract
+
+`@zelkovajs/adapter-kit` is the library of a user adapter. A user adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
+
+## Introduction
+
+The chat session manager talks to a user adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The Slack adapter (#398) uses it.
+
+The kit keeps no state on disk, and it has no run-time dependency on `@zelkovajs/core`. A dependency on the core would install DBOS, PGlite and Fastify into a small chat service.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper.
+- [Chat session manager](../chat-session-manager/README.md) — the server side of the chat endpoint and the outbox.
+- [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
+- [Identity](../identity/README.md) — the adapter credential and the links of platform users.
+
+## Description
+
+### The wire types
+
+`src/wire.ts` copies `IncomingMessage`, `Reply` and `OutboxItem` from `@zelkovajs/core/contracts`. The core is a development dependency only. `test/wire.test.ts` checks with `expectTypeOf` that each copy equals the type of the core, so the typecheck fails when the two differ.
+
+### Incoming events
+
+`receive` puts the event on the queue of its thread and returns at once. The queue is a chain of promises, so the events of one thread run one at a time and in order. Different threads run in parallel.
+
+For each event, the kit posts the text, or the message decoded from an action token, to `POST /v1/threads/{thread}/messages`. It sends `Zelkova-Platform-User`, and `Zelkova-Verified-Email` when the event has one. Then it posts the reply:
+
+| Reply | Posted as |
+| --- | --- |
+| `confirm` | Its text with Start and Cancel buttons |
+| `link` | Its text with the link |
+| Each other reply | Its text |
+
+| Answer of Zelkova | What the kit does |
+| --- | --- |
+| Network error, `429` or `5xx` | Two more tries, after 1 and 3 seconds, or after `Retry-After`. Then a "temporarily unavailable" message to the thread |
+| `401` | The kit stops, and `run()` rejects |
+| Each other `4xx` | The error message, posted to the thread. A second press of a button gets a `200` reply that says the question is not open |
+
+### Action tokens
+
+`src/tokens.ts` encodes a confirmation as `["c", sessionId, start]` and an answer as `["a", runId, waitId, value]`. The token is `zk1.` and the base64url of that JSON. A decoded token must have the right ID prefixes. The kit ignores each other token, with a log line. If a token of a question is longer than 200 characters, the question asks for a typed reply.
+
+A question gets buttons when its answer schema is one boolean or one `enum` of up to five values. The schema can be that value itself, or an object with exactly one required property of that form. So the approval schema `{ approve, note? }` gets Yes and No.
+
+Without `sendRich`, the kit calls `send`. The `confirm` text of Zelkova holds the reply words of `chat.yesWords` and `chat.noWords`, so the kit adds no line to it. The buttons of a question become the line "Reply with one of: ...". The kit adds the link only if the text does not hold the URL already.
+
+### The outbox loop
+
+```mermaid
+sequenceDiagram
+    participant K as Kit
+    participant Z as Zelkova
+    participant P as Platform
+    loop until stop()
+        K->>Z: GET /v1/adapter/outbox?after=posted&wait=30
+        Z-->>K: items
+        loop each item
+            K->>P: post, with backoff, at most maxDeliveryAttempts
+            K->>Z: POST /v1/adapter/outbox/ack upTo=item.id
+        end
+    end
+```
+
+The loop posts the items one at a time, so a failed item holds back each later item. After `maxDeliveryAttempts` failures, the kit logs the failure and acknowledges the item. The kit keeps the ID of the last posted item in memory. It skips an item at or below that ID, and it uses that ID as the `after` cursor. A failed outbox call waits with a backoff of up to 30 seconds, or for `Retry-After`. A failed ack goes again at the next turn of the loop.
+
+### Stop
+
+`stop()` aborts the long poll and the backoff waits of the outbox loop. It takes no new events. The events in progress finish, because their calls do not use the abort signal. Then the kit sends the last ack, and `run()` resolves. After a `401`, `run()` rejects with `ZelkovaCallError`. An uncaught rejection at the top level makes Node.js exit with a non-zero code.
+
+### fakeZelkova
+
+`@zelkovajs/adapter-kit/testing` exports `fakeZelkova()`, an HTTP server on a free local port. It returns scripted replies and outbox items, and it records the messages and the acks. It answers `401` to each other credential. It returns a promise, because the server must listen before the fake knows its URL.
+
+## Conclusion
+
+The kit puts the chat client code in one place, without the core. An adapter author writes only the platform side, and `fakeZelkova` tests it without an instance.
+
+## Reading Guide
+
+- The class and the outbox loop: `packages/adapter-kit/src/adapter.ts`.
+- The action tokens: `packages/adapter-kit/src/tokens.ts`.
+- The fake: `packages/adapter-kit/src/testing.ts`.
+- The acceptance tests 1 to 8: `packages/adapter-kit/test/adapter.test.ts`.
+- The sample of the guide: `packages/adapter-kit/test/example-adapter.ts`.

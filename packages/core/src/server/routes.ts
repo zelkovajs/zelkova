@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
-import type { Permission } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import type { Caller, Permission } from '../contracts/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
@@ -80,6 +80,31 @@ export const inviteBody = z
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
+export const linkParams = z.object({ id: z.string().min(1).max(128) });
+export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
+export const adapterParams = z.object({ id: z.string().min(1).max(128) });
+export const registerAdapterBody = z
+  .object({
+    name: z.string().regex(NAME_PATTERN),
+    provider: z.string().regex(NAME_PATTERN),
+    tenant: z.string().max(256).optional(),
+    autoLinkByEmail: z.boolean().optional(),
+  })
+  .strict();
+/** The thread of the chat endpoint: at most 256 characters after the server decodes the URL. */
+export const threadParams = z.object({ thread: z.string().min(1).max(256) });
+/** An `IncomingMessage` of the core contracts. The chat session manager checks each value again. */
+export const incomingMessageBody = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('confirm'), sessionId: z.string().min(1).max(128), start: z.boolean() }).strict(),
+  z.object({ kind: z.literal('answer'), runId: z.string().min(1).max(128), waitId: z.string().min(1).max(128), value: z.unknown() }).strict(),
+]);
+/** An outbox cursor: the `seq` of an item. */
+const outboxCursor = z.string().regex(/^\d{1,18}$/, 'Use the id of an outbox item.');
+/** The query of `GET /v1/adapter/outbox`. A `wait` above 30 seconds counts as 30. */
+export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.coerce.number().min(0).optional() });
+/** The body of `POST /v1/adapter/outbox/ack`. */
+export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
 
@@ -92,12 +117,20 @@ export type ResponseSchema =
   | 'StepList'
   | 'Me'
   | 'ClientGrantList'
+  | 'LinkChallenge'
+  | 'LinkCode'
+  | 'LinkedIdentityList'
   | 'SecretList'
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
   | 'RoleList'
   | 'ModelList'
+  | 'AdapterRegistrationList'
+  | 'RegisteredAdapter'
+  | 'RotatedAdapterCredential'
+  | 'ConnectionList'
+  | 'ChatReply'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -110,6 +143,11 @@ export interface RouteDoc {
    * lists the route only for a caller that holds each of them.
    */
   permissions?: readonly Permission[];
+  /**
+   * The kinds of `Caller.via` that the route takes. The description lists the route
+   * only for a caller of one of these kinds. Without it, the route takes each kind.
+   */
+  via?: readonly Caller['via']['kind'][];
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;
@@ -142,6 +180,22 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   'GET /me': { summary: 'Read the account of the caller and its permissions.', status: 200, response: 'Me' },
   'GET /me/grants': { summary: 'List the client grants of the caller.', session: true, status: 200, response: 'ClientGrantList' },
   'DELETE /me/grants/:id': { summary: 'Revoke a client grant of the caller.', session: true, params: grantParams, status: 204, response: null },
+  'GET /me/link-challenges/:token': {
+    summary: 'Read the chat account of a link URL, before the caller confirms the link.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkChallenge',
+  },
+  'POST /me/link-challenges/:token/confirm': {
+    summary: 'Confirm a link from a chat account. The response holds the six-digit code to send to the bot.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkCode',
+  },
+  'GET /me/links': { summary: 'List the chat accounts that are linked to the caller.', status: 200, response: 'LinkedIdentityList' },
+  'DELETE /me/links/:id': { summary: 'Remove a link of a chat account of the caller.', params: linkParams, status: 204, response: null },
   'GET /admin/logs': {
     summary: 'Query the log.',
     session: true,
@@ -235,6 +289,53 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     body: modelBody,
     status: 204,
     response: null,
+  },
+  'GET /admin/adapters': {
+    summary: 'List the user adapter registrations, without their credentials.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'AdapterRegistrationList',
+  },
+  'POST /admin/adapters': {
+    summary: 'Register a user adapter. Only this response holds its credential.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    body: registerAdapterBody,
+    status: 201,
+    response: 'RegisteredAdapter',
+  },
+  'POST /admin/adapters/:id/rotate': {
+    summary: 'Replace the credential of a user adapter. The old credential fails at once.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
+    status: 200,
+    response: 'RotatedAdapterCredential',
+  },
+  'DELETE /admin/adapters/:id': {
+    summary: 'Revoke a user adapter. The next request with its credential fails.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/connections': {
+    summary: 'List the data and storage adapters and the models, and the state of each one.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'ConnectionList',
+  },
+  'POST /threads/:thread/messages': {
+    summary:
+      'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+    via: ['adapter', 'session'],
+    params: threadParams,
+    body: incomingMessageBody,
+    status: 200,
+    response: 'ChatReply',
   },
   'GET /openapi.json': {
     summary: 'Read this OpenAPI description. It lists only the routes and the workflows that the caller may use.',

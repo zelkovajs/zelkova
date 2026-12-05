@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
+import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
 import type { DataSettingsInput } from './data/index.js';
 import { IDENTITY_SETTING_DEFAULTS } from './identity/index.js';
@@ -51,6 +53,7 @@ export interface ZelkovaConfigInput {
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
   mcp?: McpSettingsInput;
+  chat?: ChatSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -132,6 +135,10 @@ export const CONFIG_SCHEMA = z.strictObject({
     invitationTtl: optional(
       duration,
       'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
+    ),
+    linkChallengeTtl: optional(
+      duration,
+      'How long a link URL that a chat bot gives to an unlinked chat account stays valid. The six-digit code of the link stays valid for the same time. Use 1 second or more.',
     ),
     oauth: z
       .strictObject({
@@ -246,6 +253,16 @@ export const CONFIG_SCHEMA = z.strictObject({
     ),
     toolsListTtl: optional(duration, 'How long an MCP client may keep the list of tools. `0s` lets it keep no list.'),
   }),
+  chat: z.strictObject({
+    model: optional(z.string(), 'The registered model of the chat session manager. The default is `llm.defaultModel`.'),
+    maxTurns: optional(count, 'The most model turns of one chat conversation without a valid proposal. Then the reply lists the workflows.'),
+    maxMessages: optional(count, 'The most messages that one chat conversation keeps.'),
+    sessionTimeout: optional(duration, 'A chat conversation with no message for this time expires, and nothing starts.'),
+    messageRate: optional(count, 'The most chat messages of one account in one minute.'),
+    yesWords: optional(z.array(z.string()), 'A reply that is exactly one of these words starts the proposed run. Case does not matter.'),
+    noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
+    maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
@@ -313,6 +330,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
+  ['identity.linkChallengeTtl', 'string'],
   ['identity.oauth.accessTokenTtl', 'string'],
   ['identity.oauth.refreshTokenTtl', 'string'],
   ['runtime.maxRunning', 'number'],
@@ -358,6 +376,14 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.connectSrc', 'list'],
   ['mcp.quickRunWait', 'string'],
   ['mcp.toolsListTtl', 'string'],
+  ['chat.model', 'string'],
+  ['chat.maxTurns', 'number'],
+  ['chat.maxMessages', 'number'],
+  ['chat.sessionTimeout', 'string'],
+  ['chat.messageRate', 'number'],
+  ['chat.yesWords', 'list'],
+  ['chat.noWords', 'list'],
+  ['chat.maxResultChars', 'number'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -378,6 +404,7 @@ export function moduleDefaults(): Record<string, unknown> {
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
     mcp: MCP_SETTING_DEFAULTS,
+    chat: CHAT_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

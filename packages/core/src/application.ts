@@ -6,6 +6,8 @@ import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } f
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
+import { createChat, resolveChatSettings } from './chat/index.js';
+import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ConfiguredAdapter, ContextRegistry } from './data/index.js';
@@ -135,6 +137,7 @@ export interface RunningModules {
   access: RunningAccess;
   llm: RunningLlm | null;
   runtime: RunningRuntime;
+  chat: ChatSessionManager;
   server: RunningServer;
 }
 
@@ -307,6 +310,10 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   );
   // An application with no models starts with no LLM provider.
   if (Object.keys(models).length > 0) problems.push(...checkModels(models, resolveLlmSettings(config.values.llm)));
+  const chatModel = attempt(() => resolveChatSettings(config.values.chat).model);
+  if (chatModel !== null && chatModel !== undefined && !Object.hasOwn(models, chatModel)) {
+    problems.push(`The setting chat.model names "${chatModel}", which is not a registered model.`);
+  }
 
   const container = new Container({
     workflows: workflowClasses,
@@ -588,8 +595,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           started.llm = provider;
         }
 
-        // Step 7: the data contexts, the tools and the runtime with its executor.
-        // The scheduler and the chat session manager arrive in milestone 4.
+        // Step 7: the data contexts, the tools, the runtime with its executor, and the
+        // chat session manager. The scheduler arrives in milestone 4.
         step = 7;
         const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
         const tools = createTools({
@@ -652,6 +659,21 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // the runtime. So the job also stops before the runtime.
         const retention = startRetentionJob({ db: store.db, contributions, settings: values.store, ...clockOption, ...quiet });
         stoppers.push({ name: 'retention', stop: () => retention.stop() });
+        const chat = createChat({
+          router: runtime.router,
+          runs: runtime.runs,
+          records: runtime.records,
+          publicUrl: values.server.publicUrl.replace(/\/+$/, ''),
+          links: identity.links,
+          llm,
+          store,
+          settings: values.chat,
+          timerClock: options.instanceLockClock ?? options.clock ?? systemClock,
+          ...clockOption,
+          ...quiet,
+        });
+        // The server stops first and ends its long polls. Then the relays stop, before the runtime.
+        stoppers.push({ name: 'chat', stop: async () => chat.close() });
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
@@ -664,6 +686,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           store,
           llm,
+          chat,
           settings: values.server,
           console: values.console,
           mcp: values.mcp,
@@ -678,7 +701,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
 
-        modules = { store, logger, identity, access: accessModule, llm, runtime, server };
+        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
         writeLine(out, 'app', 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
