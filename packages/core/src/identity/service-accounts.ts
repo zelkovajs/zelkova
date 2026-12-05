@@ -1,5 +1,5 @@
 import { ACCOUNTS_PERMISSION, NAME_PATTERN, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
-import type { AccountId, Permission, ServiceCredentialId } from '../contracts/index.js';
+import type { AccountId, Permission, ServiceCredential, ServiceCredentialId } from '../contracts/index.js';
 
 import { toAccount } from './accounts.js';
 import { ROLES_PERMISSION, requireOf } from './admin.js';
@@ -16,7 +16,11 @@ export const SERVICE_CREDENTIAL_MAX = 2;
 export const SERVICE_DISPLAY_NAME_MAX = 256;
 
 /** The methods of `IdentityAdmin` that this file builds. */
-export type ServiceAdminMethod = 'createServiceAccount' | 'issueServiceCredential' | 'revokeServiceCredential';
+export type ServiceAdminMethod =
+  | 'createServiceAccount'
+  | 'issueServiceCredential'
+  | 'listServiceCredentials'
+  | 'revokeServiceCredential';
 
 function invalid(field: string, message: string): never {
   throw new ZelkovaError('invalid_input', message, { field });
@@ -172,6 +176,32 @@ export function createServiceAdmin(
         await deps.store.db.deleteFrom('auth_oauth_clients').where('client_id', '=', client.clientId).execute();
         throw error;
       }
+    },
+
+    async listServiceCredentials(actor, accountId) {
+      await requireOf(context, actor, [ACCOUNTS_PERMISSION], 'admin.listServiceCredentials');
+      const target =
+        typeof accountId === 'string'
+          ? await deps.store.db.selectFrom('accounts').select('kind').where('id', '=', accountId).executeTakeFirst()
+          : undefined;
+      if (target === undefined) throw new ZelkovaError('not_found', 'The account does not exist.', { accountId });
+      if (target.kind !== 'service') invalid('accountId', 'Only a service account has client credentials.');
+      const rows = await deps.store.db
+        .selectFrom('service_credentials')
+        .select(['id', 'oauth_client_id', 'created_at', 'last_used_at'])
+        .where('account_id', '=', accountId)
+        .where('revoked_at', 'is', null)
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .execute();
+      return rows.map(
+        (row): ServiceCredential => ({
+          id: row.id as ServiceCredentialId,
+          clientId: row.oauth_client_id,
+          createdAt: row.created_at.toISOString(),
+          lastUsedAt: row.last_used_at?.toISOString() ?? null,
+        }),
+      );
     },
 
     async revokeServiceCredential(actor, id) {

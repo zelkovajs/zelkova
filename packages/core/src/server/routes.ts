@@ -134,6 +134,7 @@ export type ResponseSchema =
   | 'ReissuedInvitation'
   | 'AdminAccount'
   | 'IssuedServiceCredential'
+  | 'ServiceCredentialList'
   | 'RoleList'
   | 'ModelList'
   | 'AdapterRegistrationList'
@@ -280,6 +281,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     body: createServiceAccountBody,
     status: 201,
     response: 'AdminAccount',
+  },
+  'GET /admin/accounts/:id/credentials': {
+    summary: 'List the active client credentials of a service account, without their secrets.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 200,
+    response: 'ServiceCredentialList',
   },
   'POST /admin/accounts/:id/credentials': {
     summary: 'Issue a client credential to a service account. Only this response holds the client secret.',

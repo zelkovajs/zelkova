@@ -250,6 +250,11 @@ const SCHEMAS: Json = {
       clientSecret: { type: 'string', description: 'The client secret. No later response holds it.' },
     },
   },
+  ServiceCredentialList: list({
+    type: 'object',
+    required: ['id', 'clientId', 'createdAt', 'lastUsedAt'],
+    properties: { id: { type: 'string' }, clientId: { type: 'string' }, createdAt: timestamp, lastUsedAt: nullableTimestamp },
+  }),
   RoleList: list({
     type: 'object',
     required: ['name', 'description', 'permissions', 'accounts'],

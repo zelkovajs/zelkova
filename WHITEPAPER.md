@@ -1189,7 +1189,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 - Intake: the scheduler with its policies for missed and overlapping runs; the chat session manager with proposals, confirmation, answers from text, and the outbox.
 - Governance: service accounts and their credentials, linking chat accounts, and user adapter registrations.
 - Users: the adapter kit and the Slack adapter.
-- Console: the Schedules and Adapters pages.
+- Console: the Schedules and Adapters pages, and service accounts on the People page.
 
 **Leaves out.** Discord, budgets, restricted contexts, and production deployment.
 

@@ -2182,6 +2182,12 @@ describe('service accounts on /v1', () => {
     const list = await send(h, '/v1/admin/accounts?limit=200&kind=service', { cookie: h.alice.cookie });
     expect(list.statusCode).toBe(200);
     expect(list.body).not.toContain(credential.clientSecret);
+    const credentials = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.alice.cookie });
+    expect(credentials.statusCode).toBe(200);
+    expect(credentials.json()).toEqual({
+      items: [{ id: credential.id, clientId: credential.clientId, createdAt: expect.any(String), lastUsedAt: expect.any(String) }],
+    });
+    expect(credentials.body).not.toContain(credential.clientSecret);
     const logs = await send(h, '/v1/admin/logs?kind=admin', { cookie: h.alice.cookie });
     expect(logs.body).not.toContain(credential.clientSecret);
   });
@@ -2217,6 +2223,7 @@ describe('service accounts on /v1', () => {
     const denied = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { method: 'POST', cookie: h.bob.cookie });
     expect(denied.statusCode).toBe(403);
     expect((await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.bob.cookie })).statusCode).toBe(403);
+    expect((await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.bob.cookie })).statusCode).toBe(403);
 
     const revoked = await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(revoked.statusCode).toBe(204);

@@ -912,6 +912,10 @@ export interface Grants {
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
+export interface ServiceCredential {
+  id: ServiceCredentialId; clientId: string; createdAt: Timestamp; lastUsedAt: Timestamp | null;
+}
+
 export interface AdapterRegistration {
   id: AdapterRegistrationId; name: string; provider: string; tenant: string;
   autoLinkByEmail: boolean; status: 'active' | 'revoked';
@@ -926,6 +930,7 @@ export interface IdentityAdmin {
   createServiceAccount(actor: Caller, input: { serviceName: string; displayName: string; appRoles?: string[] }): Promise<Account>;
   issueServiceCredential(actor: Caller, accountId: AccountId):
     Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>; // the secret is returned once
+  listServiceCredentials(actor: Caller, accountId: AccountId): Promise<ServiceCredential[]>; // active only, newest first, no secret
   revokeServiceCredential(actor: Caller, id: ServiceCredentialId): Promise<void>;
   suspend(actor: Caller, accountId: AccountId, reason: string): Promise<void>;
   reactivate(actor: Caller, accountId: AccountId): Promise<void>;
@@ -2414,7 +2419,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
 | `PUT /v1/admin/accounts/{id}/system-role` | Session | `admin.setSystemRole` |
 | `PUT`, `DELETE /v1/admin/accounts/{id}/roles/{role}` | Session | `admin.assignRole`, `admin.removeRole` |
-| `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.issueServiceCredential`, `admin.revokeServiceCredential` |
+| `GET`, `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.listServiceCredentials`, `admin.issueServiceCredential`, `admin.revokeServiceCredential`. The list is `{ items: ServiceCredential[] }`: the active credentials, the newest first, without a secret |
 | `GET`, `POST /v1/admin/adapters`; `POST /v1/admin/adapters/{id}/rotate`; `DELETE /v1/admin/adapters/{id}` | Session | `admin.registerAdapter` and the rest |
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
 | `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session | `llm.admin.setBudget` |
