@@ -132,6 +132,8 @@ A restart of a run acts as a crash of the instance. The engine abandons the exec
 
 A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
 
+The scheduler takes the timer of its tick from the test clock. So `clock.advance` fires the ticks, and the drive waits for the end of each tick before the runs move. The testing module sets `scheduler.tick` to `1h`, so a drive over days stays fast.
+
 The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
 
 ### Approvals of a model's tool calls

@@ -10,6 +10,7 @@ import type { ConfiguredModel } from './llm/index.js';
 import { createLogger, loggerContribution } from './logger/index.js';
 import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution, withUpgradeCancel } from './runtime/index.js';
 import type { RuntimeUpgrade } from './runtime/index.js';
+import { schedulerContribution } from './scheduler/index.js';
 import {
   findPendingMigrations,
   migrate,
@@ -110,9 +111,9 @@ export interface CustomExecutorRetention {
 /**
  * The store contribution of each module, in the order of SPECS.md, section
  * "Application, configuration, and command line", part "3. Data": system store,
- * logger, identity, runtime, LLM provider and chat session manager. The store adds its
- * own contribution first. Access management has no migrations, and it goes after
- * identity. The scheduler arrives in milestone 4.
+ * logger, identity, runtime, LLM provider, chat session manager and scheduler. The store
+ * adds its own contribution first. Access management has no migrations, and it goes after
+ * identity.
  */
 export function moduleContributions(options: ContributionOptions): StoreContribution[] {
   return [
@@ -122,6 +123,7 @@ export function moduleContributions(options: ContributionOptions): StoreContribu
     runtimeContributionOf(options),
     llmContribution(options.models ?? {}),
     chatContribution,
+    schedulerContribution,
   ];
 }
 

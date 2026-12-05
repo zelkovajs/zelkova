@@ -29,10 +29,11 @@ Some parts of milestones 4, 5 and 6 came early. You can use them now:
 - `zelkova check`, and `zelkova keys rewrap` for a new master key;
 - the HTTP API adapter;
 - service accounts with client credentials, for CI and other programs;
-- the Logs page of the console.
+- the Logs page of the console;
+- scheduled runs, with rules for missed runs and for runs that overlap.
 
-[Deploy an instance](../guides/deploy.md) and [The master key](../guides/master-key.md)
-state these parts.
+[Deploy an instance](../guides/deploy.md), [The master key](../guides/master-key.md)
+and [Run a workflow on a schedule](../guides/schedules.md) state these parts.
 
 ## Planned features
 
@@ -40,7 +41,6 @@ This version does not have these features. They come in later milestones.
 
 | Feature | Milestone |
 | --- | --- |
-| Scheduled runs, with rules for missed runs and for runs that overlap | 4 |
 | Chat channels, such as Slack, through user adapters | 4 |
 | The chat session manager, which turns a chat message into a request for a workflow | 4 |
 | Links between a Zelkova account and an account on a chat platform | 4 |

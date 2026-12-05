@@ -126,6 +126,9 @@ const TESTING_CONFIG = {
   runtime: { maxRunning: 100 },
   // A batch of one entry sends each entry to the database at once, so the buffer holds nothing.
   logs: { batchSize: 1, stdout: false },
+  // `clock.advance` fires each tick, and a tick reads the database. A test advances by
+  // hours or days, so a tick of one hour keeps a drive fast.
+  scheduler: { tick: '1h' },
 };
 
 /** The text that the testing module adds to the problem of missing decorator metadata. */
@@ -304,10 +307,15 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
    * timeout, and only the clock ends such a step, so the drive of `start` waits for it.
    */
   const drive = async (target: number = clock.ms, settleFirst = true): Promise<void> => {
+    // True after a tick of the scheduler that started no run. Then no run moved, so the drive needs no settle.
+    let quiet = false;
     for (let first = true; ; first = false) {
-      if (settleFirst || !first) await settle();
+      if ((settleFirst || !first) && !quiet) await settle();
       const limit = Math.max(target, clock.nextSleep() ?? Number.NEGATIVE_INFINITY);
       if (!clock.fireNext(limit)) break;
+      // A timer can be a tick of the scheduler. The tick ends before the runs that it started move.
+      const activity = await modules.scheduler.idle();
+      quiet = activity.ticks > 0 && activity.started === 0;
     }
     clock.moveTo(target);
     await refresh();

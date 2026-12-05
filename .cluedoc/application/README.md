@@ -20,7 +20,7 @@ flowchart TB
         s4["4. Open the system store, lock the instance ID"]
         s5["5. Logger, then identity"]
         s6["6. Access management and data adapters, then the LLM provider"]
-        s7["7. Data contexts, tools, runtime and executor"]
+        s7["7. Data contexts, tools, runtime and executor, chat, scheduler"]
         s8["8. Web server: /readyz answers 200"]
     end
     s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
@@ -44,6 +44,7 @@ The same module class serves each environment. A value that changes between envi
 - [Identity](../identity/README.md) — the first owner that the command line creates.
 - [Access management](../access-management/README.md) — the roles check of step 3 and the data adapters of step 6.
 - [Workflow runs](../workflow-runs/README.md) — the runtime and the executor of step 7.
+- [Scheduler](../scheduler/README.md) — the last part of step 7. It stops first after the web server.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the registries of step 2.
 - [LLM provider](../llm-provider/README.md) — the model adapters of step 6.
 - [Web server](../web-server/README.md) — the entry point of step 8.

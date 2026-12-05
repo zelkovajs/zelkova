@@ -8,6 +8,7 @@ export * from './errors.js';
 export * from './log.js';
 export * from './views.js';
 export * from './chat.js';
+export * from './schedules.js';
 export * from './values.js';
 export * from './output.js';
 export * from './metrics.js';

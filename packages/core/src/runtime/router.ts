@@ -207,7 +207,12 @@ export function createRouter(options: RouterOptions): Router {
         requestId: request.requestId,
         accountId: request.caller.accountId,
         name: request.workflow,
-        meta: { trigger: request.trigger, via: request.caller.via.kind },
+        meta: {
+          trigger: request.trigger,
+          via: request.caller.via.kind,
+          // The log entry of a scheduled run names its schedule.
+          ...(request.caller.via.kind === 'schedule' ? { scheduleId: request.caller.via.scheduleId } : {}),
+        },
       };
       let admitted: Awaited<ReturnType<typeof admit>>;
       try {

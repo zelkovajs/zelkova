@@ -26,7 +26,7 @@ sessions, memory and an open-ended agent loop. Zelkova runs the workflows of an
 organization against the data of that organization. So it puts its effort into the
 router, identity and the checks on data.
 
-This version of Zelkova has no scheduler and no chat channel.
+This version of Zelkova has a scheduler, but no chat channel.
 [Status and limits](./status.md) lists the planned features.
 
 ## Other groups of tools

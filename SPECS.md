@@ -2880,6 +2880,10 @@ create table schedule_firings (
 
 Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypted like a run's.
 
+The code adds three columns. `schedules.queued_due_at` holds the due time that waits for the previous run, for `overlap: 'queue'`. `schedule_firings.seq` is the row ID of the retention job. `schedule_firings.purge_after` is `created_at` plus `scheduler.historyRetention`.
+
+The route `GET /{id}` calls `get(actor, id)`. This method is an addition to `SchedulerAdmin`.
+
 ### 4. Behavior
 
 **Creating and changing a schedule.** The workflow must exist, the input must pass its schema, the cron expression and time zone must parse, and `runAs` must be an active account that may start the workflow right now; otherwise `invalid_input`, or `permission_denied` naming the account. The administrator does not need the workflow's permissions themselves; the schedule acts only with `runAs`'s. Saving computes `next_due_at` from now, in the schedule's time zone.
@@ -2896,6 +2900,24 @@ Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypt
 5. Set `next_due_at` to the next due time after the last one handled and `last_run_id` to the newest run. A one-off schedule disables itself after it fires.
 
 The router call commits on its own, so a crash between it and the firing row's update leaves a firing without a run ID. The idempotency key makes the retry on the next tick return the same run instead of starting another.
+
+The code does the tick in this order:
+
+- First, the tick submits each firing again that has no run ID. The idempotency key gives back the first run.
+- The claim transaction does steps 1 to 3 and 5, and it inserts the firing row of each due time.
+- After the commit, the tick calls `router.submit` for each due time to fire (step 4).
+
+The router uses a connection of its own. An embedded PostgreSQL has one connection, and a held transaction blocks each other query. So the router call comes after the commit.
+
+Step 3 reads `last_run_id` from the `runs` table in the claim transaction. A firing that has no run ID also counts as an unfinished previous run. With `queue`, the waiting due time goes into `queued_due_at`, and `next_due_at` moves on. The claim also takes a schedule that has a `queued_due_at`. A waiting due time never becomes missed.
+
+With `catch-up`, the tick keeps the newest `scheduler.maxCatchUp` missed due times. One tick handles 1,000 due times of one schedule at most, and the next tick continues.
+
+With `queue`, one tick starts one run at most. When the previous run has ended and several due times remain, the oldest one fires, the next one waits, and the tick skips the others.
+
+A change of `workflow`, `input` or `runAs` fails with `conflict` while a firing of the schedule has no run ID. The retry of such a firing reads these fields from the schedule.
+
+A change that keeps `when` and `enabled` keeps `next_due_at`, so a due time that waits for the next tick still fires.
 
 **Time.** Cron expressions follow the usual five fields, evaluated in the schedule's time zone. When a clock change skips a local time, that firing happens at the next valid minute; when a local time repeats, it fires once.
 
@@ -2942,6 +2964,8 @@ The router call commits on its own, so a crash between it and the firing row's u
 | 10 | A one-off schedule | It fires | It is disabled and its `next_due_at` is null |
 
 Test 1 needs several instances at once, so it is not automated in v0; see the Testing module.
+
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` checks test 1 with two instances on a local PostgreSQL server.
 
 ## Console
 
@@ -3438,6 +3462,10 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
+
+**Scheduled tasks.** The scheduler takes the timer of its tick from the clock of the application. So `clock.advance` fires the ticks. Each drive waits for the end of a tick before the runs of that tick move. The testing module sets `scheduler.tick` to `1h`, because a test advances the clock by hours or days. The `config` option can change it.
+
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 
 **Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Neither test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 

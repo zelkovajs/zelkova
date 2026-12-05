@@ -14,6 +14,8 @@ import type {
   ConnectionView,
   ConsoleLink,
   Explanation,
+  Firing,
+  FiringPage,
   InvitedAccount,
   IssuedServiceCredential,
   ServiceCredentialList,
@@ -32,6 +34,8 @@ import type {
   RunPage,
   RunStatus,
   RunView,
+  Schedule,
+  ScheduleList,
   StartableWorkflow,
   StartableWorkflowList,
   StepList,
@@ -45,6 +49,7 @@ import type {
   LinkedIdentity as IdentityLinkedIdentity,
 } from '../../src/identity/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
+import type { SchedulerAdmin } from '../../src/scheduler/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
 import type { ApiOptions, ApiResponses } from '../../src/server/api.js';
@@ -94,6 +99,13 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/adapters/:id/rotate': true,
   'DELETE /admin/adapters/:id': true,
   'GET /admin/connections': true,
+  'GET /admin/schedules': true,
+  'POST /admin/schedules': true,
+  'GET /admin/schedules/:id': true,
+  'PATCH /admin/schedules/:id': true,
+  'DELETE /admin/schedules/:id': true,
+  'POST /admin/schedules/:id/fire': true,
+  'GET /admin/schedules/:id/firings': true,
   'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
@@ -127,6 +139,10 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
     expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
     expectTypeOf<ApiResponses['POST /threads/:thread/messages']>().toEqualTypeOf<Reply>();
+    expectTypeOf<ApiResponses['GET /admin/schedules']>().toEqualTypeOf<ScheduleList>();
+    expectTypeOf<ApiResponses['POST /admin/schedules']>().toEqualTypeOf<Schedule>();
+    expectTypeOf<ApiResponses['POST /admin/schedules/:id/fire']>().toEqualTypeOf<Firing>();
+    expectTypeOf<ApiResponses['GET /admin/schedules/:id/firings']>().toEqualTypeOf<FiringPage>();
   });
 
   it('are the types that the modules return', () => {
@@ -149,6 +165,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
+    expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
+    expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
   });
 
   it('cover each route that registerApi registers', () => {

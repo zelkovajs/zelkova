@@ -19,6 +19,8 @@ import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
 import { createRuntime, dbosExecutor, defineWorkflows, resolveRuntimeSettings, runHooks, runStarters } from './runtime/index.js';
 import type { ExecutorFactory, RuntimeUpgrade, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
+import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js';
+import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
@@ -138,6 +140,7 @@ export interface RunningModules {
   llm: RunningLlm | null;
   runtime: RunningRuntime;
   chat: ChatSessionManager;
+  scheduler: RunningScheduler;
   server: RunningServer;
 }
 
@@ -314,6 +317,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   if (chatModel !== null && chatModel !== undefined && !Object.hasOwn(models, chatModel)) {
     problems.push(`The setting chat.model names "${chatModel}", which is not a registered model.`);
   }
+  attempt(() => resolveSchedulerSettings(config.values.scheduler));
 
   const container = new Container({
     workflows: workflowClasses,
@@ -595,8 +599,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           started.llm = provider;
         }
 
-        // Step 7: the data contexts, the tools, the runtime with its executor, and the
-        // chat session manager. The scheduler arrives in milestone 4.
+        // Step 7: the data contexts, the tools, the runtime with its executor, the chat
+        // session manager and the scheduler.
         step = 7;
         const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
         const tools = createTools({
@@ -674,6 +678,29 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         });
         // The server stops first and ends its long polls. Then the relays stop, before the runtime.
         stoppers.push({ name: 'chat', stop: async () => chat.close() });
+        // The scheduler starts last, so it stops first after the server: no tick submits a run
+        // while the runtime hands back its runs. Its ticks use `clock`, so `clock.advance` of
+        // the testing module fires them.
+        const scheduler = createScheduler({
+          store,
+          logger,
+          access: accessModule,
+          router: runtime.router,
+          workflows: registries.workflows,
+          settings: values.scheduler,
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'scheduler', stop: () => scheduler.close() });
+        // A suspension disables each schedule that runs as the account (SPECS.md, "Scheduled tasks").
+        identity.on('account.suspended', (accountId) => {
+          scheduler.pauseSchedulesOf(accountId).catch((error: unknown) => {
+            writeLine(out, 'scheduler', 'error', 'The scheduler did not disable the schedules of a suspended account.', {
+              accountId,
+              error: (error as Error).message,
+            });
+          });
+        });
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
@@ -687,6 +714,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           store,
           llm,
           chat,
+          schedules: scheduler.admin,
           settings: values.server,
           console: values.console,
           mcp: values.mcp,
@@ -701,7 +729,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
 
-        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, server };
+        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
         writeLine(out, 'app', 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });
