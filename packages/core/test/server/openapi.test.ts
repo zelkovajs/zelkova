@@ -138,6 +138,17 @@ describe('GET /v1/openapi.json', () => {
     expect(operations(document)).toContain('GET /v1/me');
   });
 
+  it('lists the chat route only for a session caller and a user adapter', async () => {
+    const h = await open();
+    const chat = 'POST /v1/threads/{thread}/messages';
+    expect(operations(await documentOf(h.server, h.bob.cookie))).toContain(chat);
+    expect(operations(await documentOf(grantServer(h)))).not.toContain(chat);
+    const listed = (['session', 'grant', 'adapter', 'service-credentials', 'schedule'] as const).filter((via) =>
+      routesFor(via, new Set()).includes('POST /threads/:thread/messages'),
+    );
+    expect(listed).toEqual(['session', 'adapter']);
+  });
+
   it('names the session cookie that identity sets, and the bearer token', async () => {
     const h = await open();
     expect(h.alice.cookie.split('=')[0]).toBe(SESSION_COOKIE_NAME);
@@ -192,11 +203,11 @@ describe('the OpenAPI cache', () => {
 
   it('gives callers with the same routes and workflows one document', () => {
     const cached = createOpenApiCache();
-    const routes = routesFor(false, new Set());
+    const routes = routesFor('grant', new Set());
     const first = cached(routes, [workflow]);
     expect(cached(routes, [{ ...workflow }])).toBe(first);
     expect(cached(routes, [])).not.toBe(first);
-    expect(cached(routesFor(true, new Set()), [workflow])).not.toBe(first);
+    expect(cached(routesFor('session', new Set()), [workflow])).not.toBe(first);
     expect(first).toEqual(buildOpenApiDocument(routes, [workflow]));
   });
 });

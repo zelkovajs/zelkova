@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
-import type { Permission } from '../contracts/index.js';
+import type { Caller, Permission } from '../contracts/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
@@ -143,6 +143,11 @@ export interface RouteDoc {
    * lists the route only for a caller that holds each of them.
    */
   permissions?: readonly Permission[];
+  /**
+   * The kinds of `Caller.via` that the route takes. The description lists the route
+   * only for a caller of one of these kinds. Without it, the route takes each kind.
+   */
+  via?: readonly Caller['via']['kind'][];
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;
@@ -326,6 +331,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   'POST /threads/:thread/messages': {
     summary:
       'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+    via: ['adapter', 'session'],
     params: threadParams,
     body: incomingMessageBody,
     status: 200,

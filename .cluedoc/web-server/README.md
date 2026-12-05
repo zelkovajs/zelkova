@@ -179,7 +179,7 @@ flowchart LR
 flowchart LR
     caller["Caller"] --> explain["access.explain: the permissions"]
     caller --> startable["router.startable: the workflows"]
-    explain --> routes["routesFor: drop session-only routes without a session, and routes without their zelkova: permission"]
+    explain --> routes["routesFor: drop session-only routes without a session, routes for other kinds of caller, and routes without their zelkova: permission"]
     routes --> cache{"In the cache?"}
     startable --> cache
     cache -->|no| build["buildOpenApiDocument"]
@@ -187,7 +187,7 @@ flowchart LR
     build --> doc
 ```
 
-- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag and the permissions of each route. The typecheck fails when a route of the API has no entry.
+- `ROUTE_DOCS` in `routes.ts` holds the summary, the schemas, the session flag, the kinds of caller and the permissions of each route. The kinds of caller are the `via` list. For example, the chat route takes only `session` and `adapter`, so an OAuth client and a service credential do not see it. The typecheck fails when a route of the API has no entry.
 - Each workflow that the caller may start gets its own path `POST /v1/workflows/<name>/runs`. Its request body holds the input schema of the workflow, and its parameters hold the `Idempotency-Key` header. The document has no start path for any other workflow.
 - A session-only route has the security scheme `session` alone and the extension `x-zelkova-session-only`. A caller without a session does not see it.
 - The document names two security schemes: the session cookie, and the OAuth bearer token for the resource `api`.

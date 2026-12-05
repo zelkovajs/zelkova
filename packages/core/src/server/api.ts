@@ -258,7 +258,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const openApiOf = createOpenApiCache();
   route('GET /openapi.json', async ({ caller }) => {
     const { permissions } = await access.explain(caller);
-    const routes = routesFor(caller.via.kind === 'session', new Set(permissions));
+    const routes = routesFor(caller.via.kind, new Set(permissions));
     return openApiOf(routes, await router.startable(caller));
   });
 

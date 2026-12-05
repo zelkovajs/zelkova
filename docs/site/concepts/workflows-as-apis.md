@@ -261,6 +261,9 @@ routes and the workflows that the caller may use:
   routes.
 - An administration route also needs its `zelkova:` permission. For example, a member
   without `zelkova:accounts` does not see `/v1/admin/accounts`.
+- The chat route `POST /v1/threads/{thread}/messages` takes only a session caller
+  and a user adapter. A program with an OAuth token or a service credential does not
+  see it.
 
 The document states the parts that each route shares:
 

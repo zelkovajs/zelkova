@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ERROR_CODES } from '../contracts/index.js';
-import type { Permission, StartableWorkflow } from '../contracts/index.js';
+import type { Caller, Permission, StartableWorkflow } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 
@@ -443,11 +443,12 @@ function startOperationOf(workflow: StartableWorkflow): Json {
   };
 }
 
-/** The routes that a caller may use, by the session and the permissions. */
-export function routesFor(session: boolean, permissions: ReadonlySet<Permission>): ApiRoute[] {
+/** The routes that a caller may use, by the kind of `Caller.via` and the permissions. */
+export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<Permission>): ApiRoute[] {
   return (Object.keys(ROUTE_DOCS) as ApiRoute[]).filter((route) => {
     const doc = ROUTE_DOCS[route];
-    if (doc.session === true && !session) return false;
+    if (doc.session === true && via !== 'session') return false;
+    if (doc.via !== undefined && !doc.via.includes(via)) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }
