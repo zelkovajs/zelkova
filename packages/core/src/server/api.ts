@@ -171,6 +171,7 @@ export interface ApiResponses {
   'DELETE /admin/adapters/:id': null;
   'GET /admin/connections': ConnectionList;
   'GET /admin/schedules': ScheduleList;
+  'GET /admin/schedules/workflows': StartableWorkflowList;
   'POST /admin/schedules': Schedule;
   'GET /admin/schedules/:id': Schedule;
   'PATCH /admin/schedules/:id': Schedule;
@@ -661,6 +662,11 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('GET /admin/schedules', async ({ caller }) => {
     requireSession(caller);
     return { items: await schedulerOf().list(caller) };
+  });
+
+  route('GET /admin/schedules/workflows', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await schedulerOf().workflows(caller) };
   });
 
   route('POST /admin/schedules', async ({ request, reply, caller }) => {

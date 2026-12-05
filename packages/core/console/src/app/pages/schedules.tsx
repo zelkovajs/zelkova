@@ -8,7 +8,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
 import { ApiError } from '../api.js';
 import type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList, StartableWorkflow } from '../api.js';
-import { LIST_REFRESH_MS, accountsPath, api, schedulesPath, workflowsQuery } from '../client.js';
+import { LIST_REFRESH_MS, accountsPath, api, schedulesPath } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { describeError, missingPermissions } from '../errors.js';
@@ -32,6 +32,7 @@ import { formValidator } from '../validator.js';
 const SCHEDULES_KEY = ['admin-schedules'] as const;
 const FIRINGS_KEY = ['admin-schedule-firings'] as const;
 const ACCOUNTS_KEY = ['admin-schedule-accounts'] as const;
+const WORKFLOWS_KEY = ['admin-schedule-workflows'] as const;
 
 const OUTCOME_VARIANTS: Record<Firing['outcome'], BadgeVariant> = {
   started: 'default',
@@ -134,8 +135,8 @@ function RunAsField({ value, accounts, onChange }: { value: string; accounts: re
 
 /**
  * The form that creates a schedule, or changes `schedule`. The workflow input is a form
- * from the input schema, as on the workflow page. The schema of a workflow that the
- * administrator may not start is not known, so its input is JSON text.
+ * from the input schema, as on the workflow page. A name that no workflow has gets JSON
+ * text, and the server refuses the save with `invalid_input`.
  */
 function ScheduleForm({
   schedule,
@@ -467,7 +468,12 @@ export function SchedulesPage() {
   });
   // The page reads the workflows and the accounts after the schedules, so a member who
   // opens the page sees one message, with zelkova:schedules.
-  const workflows = useQuery({ ...workflowsQuery, enabled: schedules.isSuccess });
+  // The list holds each workflow, also a workflow that the administrator may not start.
+  const workflows = useQuery({
+    queryKey: WORKFLOWS_KEY,
+    queryFn: async ({ signal }) => (await api.request<{ items: StartableWorkflow[] }>(schedulesPath('workflows'), { signal })).items,
+    enabled: schedules.isSuccess,
+  });
   const accounts = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: ({ signal }) => allAccounts(signal), enabled: schedules.isSuccess });
 
   const changed = async (): Promise<void> => {

@@ -62,7 +62,10 @@ export interface StepList {
   items: StepView[];
 }
 
-/** A workflow that the caller may start, with its input schema as a JSON Schema. */
+/**
+ * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
+ * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
+ */
 export interface StartableWorkflow {
   name: string;
   description: string;

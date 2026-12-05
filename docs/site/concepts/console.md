@@ -307,9 +307,9 @@ A row of **All schedules** shows these values:
 5. Choose the policy for missed firings and the policy for a previous run that has not ended.
 6. Fill in the input form, and click **Create**.
 
-The list of workflows holds only the workflows that you may start. The schedule does
-not need your permissions. For a different workflow, type its name. The page then
-takes the input as JSON. The time of **Once** is in the time zone of your browser.
+The list of workflows holds each workflow, also a workflow that you may not start. The
+schedule does not need your permissions. The time of **Once** is in the time zone of
+your browser.
 
 The server checks each value when you save. If the account in **Run as** may not start
 the workflow, the page names the account and the missing permissions next to the form.

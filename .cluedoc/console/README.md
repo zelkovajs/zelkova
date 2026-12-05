@@ -74,7 +74,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment and suspension | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles` |
-| `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/workflows`, `GET /v1/admin/accounts` |
+| `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
@@ -152,7 +152,7 @@ The header shows Schedules only when the permissions of `GET /v1/me` hold `zelko
      Due time | Outcome | Run    | Error code
 ```
 
-- The workflow field is a text input with a list of the workflows that `GET /v1/workflows` gives. For such a workflow, the input is a form from its schema, as on the workflow page. The administrator need not hold the permissions of the workflow, so the field also takes a different name. The console does not know its schema, so its input is JSON text.
+- The workflow field is a text input with a list of the workflows that `GET /v1/admin/schedules/workflows` gives. That route lists each workflow, also a workflow that the administrator may not start. For a workflow in the list, the input is a form from its schema, as on the workflow page. For a name that no workflow has, the input is JSON text, and the server refuses the save.
 - The select of `runAs` reads each page of `GET /v1/admin/accounts`, the service accounts first, in two groups. If that read fails, a text input takes the account ID.
 - The page puts the schedule fields outside the input form. The input form of react-jsonschema-form holds the submit button, because a form cannot hold a different form.
 - A save of a change sends `PATCH` with only the changed fields. `changesOf` in `console/src/app/schedules.ts` finds them. A `PATCH` that names `workflow`, `input` or `runAs` fails while a firing has no run. A change of `when` computes the next due time again. The input compares without the order of the keys.

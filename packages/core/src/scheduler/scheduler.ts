@@ -16,6 +16,7 @@ import type {
   Schedule,
   ScheduleId,
   ScheduleInput,
+  StartableWorkflow,
   Timer,
 } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
@@ -69,6 +70,12 @@ export interface SchedulerAdmin {
   remove(actor: Caller, id: ScheduleId): Promise<void>;
   fireNow(actor: Caller, id: ScheduleId): Promise<Firing>;
   firings(actor: Caller, id: ScheduleId, cursor?: string): Promise<FiringPage>;
+  /**
+   * An addition to the spec: each workflow that a schedule can name, with its input schema,
+   * for `GET /v1/admin/schedules/workflows`. The list does not depend on the permissions of
+   * the actor. It writes no log entry, as `list` does not.
+   */
+  workflows(actor: Caller): Promise<StartableWorkflow[]>;
 }
 
 export interface RunningScheduler {
@@ -96,7 +103,7 @@ export interface SchedulerOptions {
   logger: Pick<Logger, 'writeInTx'>;
   access: Pick<AccessManagement, 'scope' | 'require'>;
   router: Pick<Router, 'submit'>;
-  workflows: Pick<WorkflowRegistry, 'get'>;
+  workflows: Pick<WorkflowRegistry, 'get' | 'all'>;
   /** The `scheduler` section of the configuration. */
   settings?: SchedulerSettingsInput;
   /** The clock of the due times and of the tick timer. The testing module gives its test clock, so `clock.advance` fires the ticks. */
@@ -629,6 +636,14 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       }));
       const last = items[items.length - 1];
       return rows.length > FIRINGS_PAGE && last !== undefined ? { items, next: Buffer.from(last.dueAt, 'utf8').toString('base64url') } : { items };
+    },
+
+    async workflows(actor) {
+      await requireAdmin(actor, 'admin:schedules');
+      return workflows
+        .all()
+        .map(({ name, description, version, inputSchema }) => ({ name, description, version, inputSchema }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     },
   };
 

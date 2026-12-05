@@ -367,7 +367,7 @@ export const en = {
   'schedules.nameHelp': 'Use lower-case letters, digits, "-" and "_". Start with a letter.',
   'schedules.workflow': 'Workflow',
   'schedules.workflowHelp':
-    'The list shows the workflows that you may start. For a different workflow, type its name and give the input as JSON.',
+    'The list shows each workflow of the instance, also a workflow that you may not start. Choose a workflow, and the page shows its input form.',
   'schedules.input': 'Input',
   'schedules.inputJson': 'Input (JSON)',
   'schedules.inputJsonInvalid': 'The input is not valid JSON.',
