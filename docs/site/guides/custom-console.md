@@ -145,6 +145,9 @@ the body type of each `/v1` route that a console reads:
 | --- | --- |
 | `GET /v1/me` | `Me` |
 | `GET /v1/me/grants` | `ClientGrantList`, a list of `ClientGrant` |
+| `GET /v1/me/links` | `LinkedIdentityList`, a list of `LinkedIdentity` |
+| `GET /v1/me/link-challenges/<token>` | `LinkChallenge` |
+| `POST /v1/me/link-challenges/<token>/confirm` | `LinkCode` |
 | `GET /v1/workflows` | `StartableWorkflowList`, a list of `StartableWorkflow` |
 | `POST /v1/workflows/<name>/runs` | `RunView` |
 | `GET /v1/runs` | `RunPage` |

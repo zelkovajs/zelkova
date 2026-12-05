@@ -9,6 +9,8 @@ import { GRANT_USE_INTERVAL_MS } from './bearer.js';
 import type { AdapterRegistrationsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
 import { suspendedError } from './engine/better-auth.js';
+import { normalizeEmail } from './accounts.js';
+import { insertLink } from './links.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdapterRegistration, Authenticator, IdentityAdmin } from './types.js';
 
@@ -86,20 +88,54 @@ export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adap
       .execute();
   };
 
+  /**
+   * Flow 3 of "Linking a channel account": the automatic link by email. The account
+   * email is unique, so at most one active person account matches.
+   */
+  const linkByEmail = async (
+    registration: Selectable<AdapterRegistrationsTable>,
+    platformUserId: string,
+    verifiedEmail: unknown,
+  ): Promise<{ account_id: string } | undefined> => {
+    if (!registration.auto_link_by_email || typeof verifiedEmail !== 'string') return undefined;
+    const email = normalizeEmail(verifiedEmail);
+    if (email === '') return undefined;
+    const account = await deps.store.db
+      .selectFrom('accounts')
+      .select('id')
+      .where('email', '=', email)
+      .where('kind', '=', 'person')
+      .where('status', '=', 'active')
+      .executeTakeFirst();
+    if (account === undefined) return undefined;
+    // A request at the same moment can link the platform user first. Its link then wins.
+    const stored = await deps.store.transaction((tx) =>
+      insertLink(deps, tx, {
+        accountId: account.id,
+        provider: registration.provider,
+        tenant: registration.tenant,
+        externalId: platformUserId,
+        displayName: null,
+        verifiedVia: 'email-policy',
+      }),
+    );
+    return { account_id: stored.accountId };
+  };
+
   return {
-    // `hints.verifiedEmail` is for the automatic link by email, which the link flows add.
-    async adapter(credential, platformUserId) {
+    async adapter(credential, platformUserId, hints) {
       if (typeof platformUserId !== 'string' || platformUserId === '' || platformUserId.length > ADAPTER_TEXT_MAX) {
         invalid('platformUserId', `The platform user ID must have 1 to ${ADAPTER_TEXT_MAX} characters.`);
       }
       const registration = await registrationOf(credential);
-      const link = await deps.store.db
-        .selectFrom('linked_identities')
-        .select('account_id')
-        .where('provider', '=', registration.provider)
-        .where('tenant', '=', registration.tenant)
-        .where('external_id', '=', platformUserId)
-        .executeTakeFirst();
+      const link =
+        (await deps.store.db
+          .selectFrom('linked_identities')
+          .select('account_id')
+          .where('provider', '=', registration.provider)
+          .where('tenant', '=', registration.tenant)
+          .where('external_id', '=', platformUserId)
+          .executeTakeFirst()) ?? (await linkByEmail(registration, platformUserId, hints?.verifiedEmail));
       if (link === undefined) {
         throw new ZelkovaError('unauthenticated', 'The platform user has no link to an account.', { reason: 'not_linked' });
       }

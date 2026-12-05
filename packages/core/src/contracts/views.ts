@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, AdapterRegistrationId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -133,6 +133,37 @@ export interface RegisteredAdapter {
 /** The body of `POST /v1/admin/adapters/{id}/rotate`: the new credential. The old one fails at once. */
 export interface RotatedAdapterCredential {
   credential: string;
+}
+
+/**
+ * A chat account, such as a Slack user, linked to one Zelkova account. Identity owns it.
+ * `externalId` is the user ID on the platform.
+ */
+export interface LinkedIdentity {
+  id: LinkId; accountId: AccountId; provider: string; tenant: string;
+  externalId: string; displayName: string | null;
+  verifiedVia: 'oauth' | 'channel-code' | 'email-policy'; verifiedAt: Timestamp;
+}
+
+/** The body of `GET /v1/me/links`: the links of the caller, the newest first. */
+export interface LinkedIdentityList {
+  items: LinkedIdentity[];
+}
+
+/** The body of `GET /v1/me/link-challenges/{token}`: the chat account that the link page names. */
+export interface LinkChallenge {
+  provider: string;
+  displayName: string | null;
+  expiresAt: Timestamp;
+}
+
+/**
+ * The body of `POST /v1/me/link-challenges/{token}/confirm`: the six-digit code that
+ * the person sends to the bot. Only this response holds the code.
+ */
+export interface LinkCode {
+  code: string;
+  expiresAt: Timestamp;
 }
 
 /**

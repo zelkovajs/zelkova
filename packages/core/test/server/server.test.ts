@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type {
+  AdapterRegistrationId,
   AdminAccount,
   AdminAccountPage,
   Caller,
@@ -2032,6 +2033,36 @@ describe('user adapters on /v1', () => {
     const revoked = await send(h, `/v1/admin/adapters/${id}`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(revoked.statusCode).toBe(204);
     expect((await adapter(h, '/v1/me', next, 'U-bob2')).statusCode).toBe(401);
+  });
+
+  it('links a chat account through the link challenge routes, and removes the link through /v1/me/links', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-link');
+    const { url } = await h.identity.links.startFromChannel(id as AdapterRegistrationId, 'U-link', 'bob.slack');
+    const token = url.slice(url.lastIndexOf('/') + 1);
+
+    const read = await send(h, `/v1/me/link-challenges/${token}`, { cookie: h.bob.cookie });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({ provider: 'slack', displayName: 'bob.slack' });
+    // The confirm needs a session. An adapter caller gets 403.
+    await link(h, h.bob.id, 'slack-link', 'U-other');
+    const byAdapter = await adapter(h, `/v1/me/link-challenges/${token}/confirm`, credential, 'U-other', { method: 'POST' });
+    expect(byAdapter.statusCode).toBe(403);
+    const confirmed = await send(h, `/v1/me/link-challenges/${token}/confirm`, { method: 'POST', cookie: h.bob.cookie });
+    expect(confirmed.statusCode).toBe(200);
+    const { code } = confirmed.json<{ code: string }>();
+    expect(code).toMatch(/^\d{6}$/);
+    expect(await h.identity.links.confirmFromChannel(id as AdapterRegistrationId, 'U-link', code)).toBe('linked');
+    expect((await send(h, `/v1/me/link-challenges/${token}`, { cookie: h.bob.cookie })).statusCode).toBe(404);
+
+    const listed = await send(h, '/v1/me/links', { cookie: h.bob.cookie });
+    expect(listed.statusCode).toBe(200);
+    const created = listed.json<{ items: { id: string; externalId: string; verifiedVia: string }[] }>().items.find((l) => l.externalId === 'U-link');
+    expect(created).toMatchObject({ verifiedVia: 'channel-code' });
+    expect((await send(h, `/v1/me/links/${created!.id}`, { method: 'DELETE', cookie: h.bob.cookie })).statusCode).toBe(204);
+    const after = await adapter(h, '/v1/me', credential, 'U-link');
+    expect(after.statusCode).toBe(401);
+    expect(after.json()).toMatchObject({ error: { details: { reason: 'not_linked' } } });
   });
 
   it('refuses the admin routes to a member without zelkova:adapters', async () => {

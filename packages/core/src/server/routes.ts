@@ -80,6 +80,8 @@ export const inviteBody = z
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
+export const linkParams = z.object({ id: z.string().min(1).max(128) });
+export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
 export const adapterParams = z.object({ id: z.string().min(1).max(128) });
 export const registerAdapterBody = z
   .object({
@@ -101,6 +103,9 @@ export type ResponseSchema =
   | 'StepList'
   | 'Me'
   | 'ClientGrantList'
+  | 'LinkChallenge'
+  | 'LinkCode'
+  | 'LinkedIdentityList'
   | 'SecretList'
   | 'AdminAccountPage'
   | 'InvitedAccount'
@@ -155,6 +160,22 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   'GET /me': { summary: 'Read the account of the caller and its permissions.', status: 200, response: 'Me' },
   'GET /me/grants': { summary: 'List the client grants of the caller.', session: true, status: 200, response: 'ClientGrantList' },
   'DELETE /me/grants/:id': { summary: 'Revoke a client grant of the caller.', session: true, params: grantParams, status: 204, response: null },
+  'GET /me/link-challenges/:token': {
+    summary: 'Read the chat account of a link URL, before the caller confirms the link.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkChallenge',
+  },
+  'POST /me/link-challenges/:token/confirm': {
+    summary: 'Confirm a link from a chat account. The response holds the six-digit code to send to the bot.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkCode',
+  },
+  'GET /me/links': { summary: 'List the chat accounts that are linked to the caller.', status: 200, response: 'LinkedIdentityList' },
+  'DELETE /me/links/:id': { summary: 'Remove a link of a chat account of the caller.', params: linkParams, status: 204, response: null },
   'GET /admin/logs': {
     summary: 'Query the log.',
     session: true,

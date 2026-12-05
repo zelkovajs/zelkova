@@ -13,6 +13,8 @@ export interface IdentitySettingsInput {
   signIn?: { maxFailures?: number };
   /** `identity.invitationTtl`: how long an invitation from `invite` or `reissueInvite` stays valid. */
   invitationTtl?: Duration;
+  /** `identity.linkChallengeTtl`: how long a link URL of `startFromChannel` stays valid. */
+  linkChallengeTtl?: Duration;
   /** The lifetimes of the tokens that the OAuth authorization server issues. */
   oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
 }
@@ -26,6 +28,7 @@ export interface IdentitySettings {
   passwordMinLength: number;
   signInMaxFailures: number;
   invitationTtlMs: number;
+  linkChallengeTtlMs: number;
   /** `identity.oauth.accessTokenTtl`: the lifetime of an OAuth access token. */
   oauthAccessTokenTtlMs: number;
   /** `identity.oauth.refreshTokenTtl`: the lifetime of an OAuth refresh token. */
@@ -37,6 +40,7 @@ export const IDENTITY_SETTING_DEFAULTS = {
   password: { minLength: 12 },
   signIn: { maxFailures: 10 },
   invitationTtl: '7d',
+  linkChallengeTtl: '15m',
   oauth: { accessTokenTtl: '1h', refreshTokenTtl: '30d' },
 } as const;
 
@@ -81,6 +85,10 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
     passwordMinLength: minLength,
     signInMaxFailures: maxFailures,
     invitationTtlMs: duration('identity.invitationTtl', input.invitationTtl ?? IDENTITY_SETTING_DEFAULTS.invitationTtl),
+    linkChallengeTtlMs: duration(
+      'identity.linkChallengeTtl',
+      input.linkChallengeTtl ?? IDENTITY_SETTING_DEFAULTS.linkChallengeTtl,
+    ),
     oauthAccessTokenTtlMs: duration(
       'identity.oauth.accessTokenTtl',
       input.oauth?.accessTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.accessTokenTtl,

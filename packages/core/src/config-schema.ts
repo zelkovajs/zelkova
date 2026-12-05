@@ -133,6 +133,10 @@ export const CONFIG_SCHEMA = z.strictObject({
       duration,
       'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
     ),
+    linkChallengeTtl: optional(
+      duration,
+      'How long a link URL that a chat bot gives to an unlinked chat account stays valid. The six-digit code of the link stays valid for the same time. Use 1 second or more.',
+    ),
     oauth: z
       .strictObject({
         accessTokenTtl: optional(duration, 'How long an OAuth access token for an MCP client or a program stays valid. Use 1 second or more.'),
@@ -313,6 +317,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
+  ['identity.linkChallengeTtl', 'string'],
   ['identity.oauth.accessTokenTtl', 'string'],
   ['identity.oauth.refreshTokenTtl', 'string'],
   ['runtime.maxRunning', 'number'],

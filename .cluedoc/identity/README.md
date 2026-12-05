@@ -23,6 +23,7 @@ flowchart TB
     bearer["Access token check: signature, resource, grant, account"]
     adapters["Adapter registrations: zka_ credential, hash only"]
     adaptercheck["Adapter check: registration, link, account"]
+    links["Links: URL from the bot, six-digit code, or verified email"]
 
     owner --> invite --> accept --> session
     admin --> invite
@@ -39,6 +40,8 @@ flowchart TB
     admin --> adapters
     adapters -->|"credential and platform user"| adaptercheck
     adaptercheck -->|"adapter caller"| caller
+    links -->|"linked identity"| adaptercheck
+    session -->|"confirm, list and remove"| links
 ```
 
 ## Abstract
@@ -53,7 +56,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The flows that make a link, the tokens of service accounts and the system-role change arrive in later issues.
+The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The link with an OAuth sign-in to the platform, the tokens of service accounts and the system-role change arrive in later issues.
 
 ## Related Work
 
@@ -62,7 +65,7 @@ The fourth milestone adds the user adapter registrations: a chat adapter, such a
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters` and `/v1/me/grants` routes onto the methods of identity.
+- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links` and `/v1/me/link-challenges` routes onto the methods of identity.
 
 ## Description
 
@@ -266,7 +269,9 @@ flowchart TB
     cred["zka_ credential and platform user"] --> reg{"Active registration for the hash?"}
     reg -->|no| unauth["unauthenticated"]
     reg -->|yes| link{"Link on the provider and the tenant of the registration?"}
-    link -->|no| notlinked["unauthenticated, reason not_linked"]
+    link -->|no| email{"autoLinkByEmail and one active person with the verified email?"}
+    email -->|no| notlinked["unauthenticated, reason not_linked"]
+    email -->|yes| newlink["new link, email-policy"] --> account
     link -->|yes| account{"Account status"}
     account -->|invited or unknown| unauth
     account -->|suspended| denied["permission_denied, reason suspended"]
@@ -274,9 +279,39 @@ flowchart TB
     used --> caller["caller: via adapter, adapter ID, platform user ID"]
 ```
 
-- **Links.** The table of linked identities exists, because the check reads it. The link flows of a later issue write its rows. The automatic link by email arrives with them, so the check reads no email hint yet.
+- **Links.** The check reads the link on each request, so a removal applies from the next request. The next section states how a link starts.
 - **Without a platform user.** `adapterOnly` checks only the registration and returns it. The outbox endpoints of a later issue use it.
 - **Administration.** An adapter caller has no session, so it gets no `zelkova:` permission, also for an owner.
+
+### Links of chat accounts
+
+A link connects one platform user to one account. Identity creates a link only after the person proves that they hold both accounts. The file `links.ts` builds `Links` and the shared insert of a link.
+
+```mermaid
+sequenceDiagram
+    participant U as Platform user U1
+    participant B as Chat bot
+    participant I as Identity
+    participant P as Person in the browser
+    U->>B: a message, no link yet
+    B->>I: startFromChannel(adapter, U1)
+    I-->>B: URL /link/token, 15 minutes
+    B-->>U: the URL
+    P->>I: open the URL, sign in, confirm
+    I-->>P: six-digit code
+    U->>B: the code
+    B->>I: confirmFromChannel(adapter, U1, code)
+    I-->>B: linked, verified via channel-code
+```
+
+- **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.
+- **The code.** Only a code from the same platform user matches. The fifth wrong code deletes the challenge. A code from a different platform user gives `no-match` and does not count.
+- **The page.** `challenge` and `confirmOnWeb` need a session. A challenge that a different account confirmed gives "not found". The same account can confirm again and gets a new code.
+- **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`.
+- **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
+- **List and remove.** A person lists and removes their own links. On a registration with `autoLinkByEmail`, the next request with the verified email links the platform user again. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
+
+Identity stores only the SHA-256 of the token and of the code. Each new link and each removal writes an admin entry in its transaction.
 
 ### The limit of failed sign-ins
 
@@ -288,7 +323,7 @@ The library signs its cookies with a secret. On the first migrate, the upgrade h
 
 ### Retention
 
-Identity gives five retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+Identity gives six retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
 
 | Table | Purge time | Deleted |
 | --- | --- | --- |
@@ -297,6 +332,7 @@ Identity gives five retention targets to the retention job of the [system store]
 | Library verifications | The expiry | An expired verification, at once |
 | Client grants | One year after the revoke, only for a revoked grant | A revoked grant, one year after the revoke |
 | Adapter registrations | One year after the revoke, only for a revoked registration | A revoked registration, one year after the revoke |
+| Link challenges | One day after the expiry | A link challenge, one day after it expires |
 
 ```mermaid
 flowchart LR
@@ -306,7 +342,7 @@ flowchart LR
 
 The library writes its own tables, so neither identity nor the library sets the purge time. When the library extends a session, the purge time moves with the expiry. A used invitation has no purge time, so it stays. The job never deletes an account, because runs and logs refer to accounts.
 
-SPECS.md also names link challenges and revoked service credentials. These have no tables yet, so they have no target.
+SPECS.md also names revoked service credentials. They have no table yet, so they have no target.
 
 ## Conclusion
 
