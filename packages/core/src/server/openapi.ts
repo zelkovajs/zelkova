@@ -241,6 +241,15 @@ const SCHEMAS: Json = {
     properties: { account: { $ref: '#/components/schemas/AdminAccount' }, inviteUrl: { type: 'string' } },
   },
   ReissuedInvitation: { type: 'object', required: ['inviteUrl'], properties: { inviteUrl: { type: 'string' } } },
+  IssuedServiceCredential: {
+    type: 'object',
+    required: ['id', 'clientId', 'clientSecret'],
+    properties: {
+      id: { type: 'string' },
+      clientId: { type: 'string' },
+      clientSecret: { type: 'string', description: 'The client secret. No later response holds it.' },
+    },
+  },
   RoleList: list({
     type: 'object',
     required: ['name', 'description', 'permissions', 'accounts'],

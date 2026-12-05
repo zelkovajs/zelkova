@@ -961,6 +961,7 @@ export interface IdentityModule {
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
+| `/v1/admin/service-accounts`, `/v1/admin/accounts/{id}/credentials`, `/v1/admin/credentials/{id}` | Web server | `admin` |
 
 ### 3. Data
 
@@ -1067,7 +1068,9 @@ create table service_credentials (
   created_by       text not null references accounts(id),
   created_at       timestamptz not null default now(),
   last_used_at     timestamptz,
-  revoked_at       timestamptz
+  revoked_at       timestamptz,
+  purge_after      timestamptz generated always as   -- revoked_at plus one year, for the retention job
+                     (((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC') stored
 );
 ```
 
@@ -1148,7 +1151,9 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 - Revoking a grant sets `revoked_at` and `revoked_by`. It deletes the client's refresh tokens, access token rows and consent for that account, and it writes an `admin` log entry (`grant.revoke`) in the same transaction. A refresh with a deleted token fails with `invalid_grant`. Revoking a revoked grant changes nothing.
 - A person lists and revokes their own grants at `/v1/me/grants`, with a session only. An OAuth client there gets `permission_denied` with `details.reason = 'session_required'`. An administrator with `zelkova:accounts` can list and revoke the grants of any account through `Grants`. Any other caller gets `permission_denied` for the list of a different account, and `not_found` for its grant.
 
-**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). Service accounts always have the system role `member`.
+**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). `IdentityAdmin` gets a `Caller`, not the request headers. So identity starts a session for the administrator, makes the call with its cookie, and deletes the session after the call. Service accounts always have the system role `member`.
+
+A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint gives it no new token and no secret hash stays. If identity cannot record a new credential, for example because a third one came at the same moment, it deletes the client. Each change writes an `admin` log entry (`account.create-service`, `service-credential.issue`, `service-credential.revoke`) in its transaction. No entry holds the secret.
 
 **Roles.**
 
@@ -1176,6 +1181,8 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 | Assigning a role that the roles file does not define | `invalid_input` |
 | Giving a service account the `admin` or `owner` role | `invalid_input` |
 | A third active credential for one service account | `conflict` |
+| A credential for a person account | `invalid_input` |
+| A service name that a different service account uses | `conflict` |
 | Demoting or suspending the last active owner | `conflict` |
 | An administrator without `zelkova:admins` changing a system role | `permission_denied` with `details.missing = ['zelkova:admins']` |
 | An assigned role that a deploy removed from the roles file | Kept in `role_assignments`, ignored by access management, shown as unknown in the console so an administrator can remove it |

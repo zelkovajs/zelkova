@@ -57,6 +57,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Write a user adapter', link: '/guides/user-adapter' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
+      { text: 'Run workflows from CI', link: '/guides/service-accounts' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },
