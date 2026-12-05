@@ -12,6 +12,7 @@ import type {
   LinkId,
   LinkedIdentity,
   Permission,
+  ServiceCredential,
   ServiceCredentialId,
   SystemRole,
   Timestamp,
@@ -221,6 +222,13 @@ export interface IdentityAdmin {
    */
   issueServiceCredential(actor: Caller, accountId: AccountId):
     Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>;
+  /**
+   * The active credentials of the service account, the newest first. No item holds a
+   * secret. Needs `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for a
+   *   person account.
+   */
+  listServiceCredentials(actor: Caller, accountId: AccountId): Promise<ServiceCredential[]>;
   /**
    * Revokes the credential. The next request with a token of its client fails, and the
    * client gets no new token. Needs `zelkova:accounts`. A revoked credential does not

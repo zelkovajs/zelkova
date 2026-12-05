@@ -951,6 +951,125 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('service accounts: an owner creates a service account, issues a credential, and sees the secret once', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    // Each response of /v1 after the response of the issue, as text.
+    const bodies: Promise<string>[] = [];
+    let recording = false;
+    page.on('response', (response) => {
+      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
+    });
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && /^\/v1\/admin\/accounts\/[^/]+\/credentials$/.test(new URL(response.url()).pathname)) {
+        recording = true;
+      }
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await page.goto('/admin/people');
+    await page.getByLabel('Show').selectOption('service');
+    await page.getByRole('heading', { name: 'Create a service account' }).waitFor();
+    expect(await page.getByRole('button', { name: 'Invite', exact: true }).count()).toBe(0);
+
+    await page.getByLabel('Service name').fill('nightly-ci');
+    await page.getByLabel('Name', { exact: true }).fill('Nightly CI');
+    await page.getByLabel('reporter', { exact: true }).click();
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('tr', { hasText: 'nightly-ci' });
+    await row.locator('[data-account-status="active"]').waitFor();
+    await row.locator('[data-role="reporter"]').waitFor();
+    await row.getByText('No active credential').waitFor();
+    // A service account gets no invitation and shows no system role.
+    expect(await row.getByRole('button', { name: 'New invitation' }).count()).toBe(0);
+    expect(await page.getByRole('columnheader', { name: 'System role' }).count()).toBe(0);
+
+    await row.getByRole('button', { name: 'Issue a credential to Nightly CI' }).click();
+    const dialog = page.getByRole('dialog', { name: 'The new credential of Nightly CI' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console shows this secret only once.', { exact: false }).count()).toBe(1);
+    const clientId = await dialog.getByLabel('Client ID', { exact: true }).inputValue();
+    const secret = await dialog.getByLabel('Client secret', { exact: true }).inputValue();
+    expect(clientId).not.toBe('');
+    expect(secret.length).toBeGreaterThan(20);
+    await dialog.getByRole('button', { name: 'Copy the client secret' }).click();
+    await dialog.getByRole('button', { name: 'Copy the client secret' }).getByText('Copied').waitFor();
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe(secret);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    await row.getByText(clientId).waitFor();
+    expect(await row.textContent()).toContain('Last used: never.');
+    expect(await page.content()).not.toContain(secret);
+
+    // A reload reads the accounts and the credentials again. No response holds the secret.
+    await page.reload();
+    await page.getByLabel('Show').selectOption('service');
+    await row.getByText(clientId).waitFor();
+    expect(await page.content()).not.toContain(secret);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of await Promise.all(bodies)) expect(body).not.toContain(secret);
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('service accounts: a third credential shows the conflict message, and an owner revokes one after the confirmation', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/people');
+    await page.getByLabel('Show').selectOption('service');
+    await page.getByLabel('Service name').fill('backup-job');
+    await page.getByLabel('Name', { exact: true }).fill('Backup job');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('tr', { hasText: 'backup-job' });
+    await row.locator('[data-account-status="active"]').waitFor();
+    const issue = row.getByRole('button', { name: 'Issue a credential to Backup job' });
+    const clientIds: string[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      await issue.click();
+      const dialog = page.getByRole('dialog', { name: 'The new credential of Backup job' });
+      clientIds.push(await dialog.getByLabel('Client ID', { exact: true }).inputValue());
+      await dialog.getByRole('button', { name: 'Close' }).click();
+      await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    }
+    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(2);
+
+    await issue.click();
+    await page.getByText('Revoke one first.', { exact: false }).waitFor();
+    expect(await page.getByRole('dialog').count()).toBe(0);
+    expect(await row.locator('[data-credential-id]').count()).toBe(2);
+
+    // Cancel changes nothing.
+    const [first] = clientIds as [string, string];
+    await row.getByRole('button', { name: `Revoke the credential ${first}` }).click();
+    const confirm = page.getByRole('dialog', { name: `Revoke the credential ${first}?` });
+    await confirm.waitFor();
+    expect(await confirm.textContent()).toContain('Backup job');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await row.locator('[data-credential-id]').count()).toBe(2);
+
+    await row.getByRole('button', { name: `Revoke the credential ${first}` }).click();
+    await confirm.getByRole('button', { name: 'Revoke the credential' }).click();
+    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(1);
+    expect(await row.textContent()).not.toContain(first);
+    const { rows } = await instance.pg.query<{ revoked: boolean }>(
+      'select revoked_at is not null as revoked from service_credentials where oauth_client_id = $1',
+      [first],
+    );
+    expect(rows[0]?.revoked).toBe(true);
+
+    // A suspension of a service account names its service name.
+    await row.getByRole('button', { name: 'Suspend' }).click();
+    const suspend = page.getByRole('dialog', { name: 'Suspend Backup job?' });
+    expect(await suspend.textContent()).toContain('(backup-job)');
+    await suspend.getByLabel('Reason').fill('Paused');
+    await suspend.getByRole('button', { name: 'Suspend Backup job' }).click();
+    await row.locator('[data-account-status="suspended"]').waitFor();
+    await row.getByRole('button', { name: 'Reactivate' }).click();
+    await row.locator('[data-account-status="active"]').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('people: a member who opens /admin/people sees the message with zelkova:accounts', async () => {
     const { page, problems } = await signedIn(instance.bob);
     expect(await navLinks(page).allTextContents()).not.toContain('People');

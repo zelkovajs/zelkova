@@ -18,6 +18,7 @@ import type {
   FiringPage,
   InvitedAccount,
   IssuedServiceCredential,
+  ServiceCredentialList,
   LinkChallenge,
   LinkCode,
   LinkedIdentity,
@@ -85,6 +86,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/accounts/:id/reactivate': true,
   'POST /admin/accounts/:id/invitation': true,
   'POST /admin/service-accounts': true,
+  'GET /admin/accounts/:id/credentials': true,
   'POST /admin/accounts/:id/credentials': true,
   'DELETE /admin/credentials/:id': true,
   'PUT /admin/accounts/:id/roles/:role': true,
@@ -125,6 +127,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<ApiResponses['POST /admin/service-accounts']>().toEqualTypeOf<AdminAccount>();
+    expectTypeOf<ApiResponses['GET /admin/accounts/:id/credentials']>().toEqualTypeOf<ServiceCredentialList>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();

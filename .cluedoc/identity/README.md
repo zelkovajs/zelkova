@@ -141,7 +141,7 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
 | `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
-| `createServiceAccount`, `issueServiceCredential`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
+| `createServiceAccount`, `issueServiceCredential`, `listServiceCredentials`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
 
 - A target with the system role admin or owner also needs `zelkova:admins`. An invitation of an admin or an owner needs it too. Only an owner holds it.
 - An invitation with application roles also needs `zelkova:roles`.

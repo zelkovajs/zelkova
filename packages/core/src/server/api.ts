@@ -19,6 +19,7 @@ import type {
   InternalRequest,
   InvitedAccount,
   IssuedServiceCredential,
+  ServiceCredentialList,
   LinkChallenge,
   LinkCode,
   LinkId,
@@ -156,6 +157,7 @@ export interface ApiResponses {
   'POST /admin/accounts/:id/reactivate': null;
   'POST /admin/accounts/:id/invitation': ReissuedInvitation;
   'POST /admin/service-accounts': AdminAccount;
+  'GET /admin/accounts/:id/credentials': ServiceCredentialList;
   'POST /admin/accounts/:id/credentials': IssuedServiceCredential;
   'DELETE /admin/credentials/:id': null;
   'PUT /admin/accounts/:id/roles/:role': null;
@@ -527,6 +529,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     const account = await identity.admin.createServiceAccount(caller, body);
     reply.code(201);
     return adminAccount(account);
+  });
+
+  route('GET /admin/accounts/:id/credentials', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    return { items: await identity.admin.listServiceCredentials(caller, id as AccountId) };
   });
 
   route('POST /admin/accounts/:id/credentials', async ({ request, reply, caller }) => {

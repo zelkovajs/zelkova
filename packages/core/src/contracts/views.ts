@@ -262,6 +262,19 @@ export interface IssuedServiceCredential {
   clientSecret: string;
 }
 
+/** An active client credential of a service account. No response holds its secret after the issue. */
+export interface ServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  createdAt: Timestamp;
+  lastUsedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/accounts/{id}/credentials`: the active credentials, the newest first. */
+export interface ServiceCredentialList {
+  items: ServiceCredential[];
+}
+
 /** An account that holds a role, in `RoleView.accounts`. */
 export type RoleHolder = Pick<Account, 'id' | 'kind' | 'displayName' | 'email' | 'status'>;
 
