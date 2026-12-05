@@ -1,6 +1,6 @@
 #!/bin/sh
 # Check a pull request. Read PR_TITLE, PR_BODY, PR_BASE and PR_HEAD from the
-# environment. The workflow .github/workflows/pr-lint.yml runs this script.
+# environment. An agent runs this script locally before it opens a pull request.
 . "$(dirname "$0")/branch-name"
 fail() { echo "check-pr: $1" >&2; status=1; }
 status=0
