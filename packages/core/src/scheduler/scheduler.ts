@@ -363,8 +363,10 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     const missed = dues.filter((due) => due.getTime() < graceStart);
     const fresh = dues.filter((due) => due.getTime() >= graceStart);
 
-    // Step 2: missed due times. A catch-up schedule keeps the newest ones.
-    const kept = row.missed === 'catch-up' ? missed.slice(Math.max(0, missed.length - settings.maxCatchUp)) : [];
+    // Step 2: missed due times. A catch-up schedule keeps the newest ones. If more missed
+    // due times follow this batch, the newest ones are in a later batch, so this batch keeps none.
+    const moreMissed = next !== null && next.getTime() < graceStart;
+    const kept = row.missed === 'catch-up' && !moreMissed ? missed.slice(Math.max(0, missed.length - settings.maxCatchUp)) : [];
     const skippedMissed = missed.slice(0, missed.length - kept.length);
 
     // Step 3: the overlap policy. A due time that waits for the previous run is never missed.
@@ -374,7 +376,12 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     let queued: Date | null = row.queued_due_at;
     if (candidates.length > 0) {
       const busy = row.overlap !== 'parallel' && (await previousUnfinished(tx, row));
-      if (!busy) {
+      if (!busy && row.overlap === 'queue') {
+        // One run starts. The next due time waits for it, and each later one is skipped.
+        toFire = candidates.slice(0, 1);
+        queued = candidates[1] ?? null;
+        skippedOverlap = candidates.slice(2);
+      } else if (!busy) {
         toFire = candidates;
         queued = null;
       } else if (row.overlap === 'skip') {
@@ -523,6 +530,19 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       const row = await store.transaction(async (tx) => {
         const locked = await tx.selectFrom('schedules').select('id').where('id', '=', id).forUpdate().executeTakeFirst();
         if (locked === undefined) notFound(id);
+        // A firing without a run ID is submitted again with the current workflow, input and
+        // account. So these fields stay until the firing has its run.
+        const changesRun = changes.workflow !== undefined || changes.input !== undefined || changes.runAs !== undefined;
+        const pending = await tx
+          .selectFrom('schedule_firings')
+          .select('seq')
+          .where('schedule_id', '=', id)
+          .where('outcome', '=', 'started')
+          .where('run_id', 'is', null)
+          .executeTakeFirst();
+        if (changesRun && pending !== undefined) {
+          throw new ZelkovaError('conflict', 'A firing of the schedule has no run yet. Try again in a few seconds.', { reason: 'firing_pending' });
+        }
         await nameFree(tx, full.name, id);
         const updated = await tx
           .updateTable('schedules')

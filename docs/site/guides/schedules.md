@@ -29,8 +29,10 @@ Zelkova checks the schedule when you save it. The answer is `400` with
 
 - the workflow does not exist;
 - the input fails its schema;
-- the cron expression or the time zone does not parse. A one-off schedule disables itself after its run
-starts.
+- the cron expression or the time zone does not parse;
+- the account in `runAs` is not active.
+
+A one-off schedule disables itself after its run starts.
 
 These routes manage the schedules:
 

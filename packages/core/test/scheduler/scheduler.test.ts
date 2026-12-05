@@ -109,6 +109,20 @@ describe('saving a schedule', () => {
     expect(error.code).toBe('conflict');
   });
 
+  it('refuses a change of the account while a firing has no run yet', async () => {
+    const h = await open();
+    const schedule = await h.create({});
+    await h.db.pg.query(
+      `insert into schedule_firings (schedule_id, due_at, outcome, created_at, purge_after) values ($1, now(), 'started', now(), now() + interval '1 day')`,
+      [schedule.id],
+    );
+    const update = (changes: object) => h.modules.access.scope(() => h.modules.scheduler.admin.update(h.alice, schedule.id, changes));
+    const error = await errorOf(update({ input: { region: 'us' } }));
+    expect(error).toMatchObject({ code: 'conflict', details: { reason: 'firing_pending' } });
+    // A change that leaves the run alone passes.
+    expect(await update({ overlap: 'parallel' })).toMatchObject({ overlap: 'parallel' });
+  });
+
   it('lists, reads, changes and removes a schedule', async () => {
     const h = await open();
     const schedule = await h.create({ name: 'nightly' });
@@ -239,6 +253,41 @@ describe('the tick', () => {
       ['2027-01-10T12:00:00.000Z', 'started'],
       ['2027-01-10T14:00:00.000Z', 'skipped-overlap'],
     ]);
+  });
+
+  it('with queue, starts one run when the waiting due time and a new due time meet in one tick', async () => {
+    const h = await open();
+    const schedule = await h.create({ workflow: 'long-report', input: {}, overlap: 'queue' });
+    h.clock.set('2027-01-10T11:00:10.000Z');
+    await h.tick();
+    const [first] = await h.runsOf(schedule);
+    expect(await h.settled(first!.id)).toBe('waiting');
+    h.clock.set('2027-01-10T12:00:10.000Z');
+    await h.tick();
+    // The run ends just before 13:00. The next tick sees the waiting 12:00 and the new 13:00.
+    h.clock.set('2027-01-10T12:59:55.000Z');
+    await finish(h, first!.id);
+    h.clock.set('2027-01-10T13:00:05.000Z');
+    await h.tick();
+    expect(await h.runsOf(schedule)).toHaveLength(2);
+    expect((await h.firingsOf(schedule)).map((f) => [f.due_at, f.outcome])).toEqual([
+      ['2027-01-10T11:00:00.000Z', 'started'],
+      ['2027-01-10T12:00:00.000Z', 'started'],
+    ]);
+  });
+
+  it('starts at most scheduler.maxCatchUp runs, the newest ones, when the missed due times fill more than one tick', async () => {
+    const h = await open(START, { scheduler: { tick: '1h', maxCatchUp: 2 } });
+    const schedule = await h.create({ missed: 'catch-up', when: { cron: '* * * * *' } });
+    // 1,100 due times pass: more than one tick handles.
+    h.clock.set('2027-01-11T04:50:30.000Z');
+    await h.tick();
+    expect(await h.runsOf(schedule)).toHaveLength(0);
+    await h.tick();
+    const started = (await h.firingsOf(schedule)).filter((f) => f.outcome === 'started').map((f) => f.due_at);
+    // 04:46 to 04:50 are within scheduler.missedGrace. The newest two missed due times are 04:44 and 04:45.
+    expect(started).toEqual(['44', '45', '46', '47', '48', '49', '50'].map((m) => `2027-01-11T04:${m}:00.000Z`));
+    expect(await h.runsOf(schedule)).toHaveLength(7);
   });
 
   it('acceptance test 7: fires a schedule at 02:30 in Europe/Berlin once at 03:00 on the spring day', async () => {
