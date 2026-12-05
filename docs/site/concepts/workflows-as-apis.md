@@ -152,12 +152,15 @@ for the resource `<publicUrl>/v1`, and the session cookie of a person.
 | A program with an OAuth grant | `Authorization: Bearer <token>`, with a token for `<publicUrl>/v1` | Now |
 | A program that acts for a person | The session cookie of that person | Now |
 | An MCP client, such as an AI assistant | An OAuth token for the resource `mcp` | Milestone 3 |
+| A user adapter, such as a Slack bot | `Authorization: Bearer zka_...` and the `Zelkova-Platform-User` header | Now |
 | A service account | `Authorization: Bearer <credential>` | Milestone 4 |
 
 The server tries the `Authorization` header first. If the request has the header, the
 server does not read the cookie. A header that is not a bearer token gets `401` with
-`details.reason` `unsupported_credential`. A user adapter credential (`zka_...`) gets
-the same answer in this version.
+`details.reason` `unsupported_credential`. A user adapter credential (`zka_...`) without
+the `Zelkova-Platform-User` header gets `401` with `details.reason`
+`platform_user_required`. [User adapters](./identity-and-roles.md#user-adapters) states
+the checks.
 
 ### A program with an OAuth token
 

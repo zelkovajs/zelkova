@@ -229,6 +229,47 @@ gets `403` with `details.reason = 'suspended'`. After a reactivation, the same t
 works again. A valid request sets the last use time of the grant, at most once a
 minute.
 
+## User adapters
+
+A user adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
+An administrator registers each adapter, and identity gives it a credential. The
+adapter then acts for each platform user that has a link to an account.
+
+An administrator manages the registrations through the API. Each request needs a
+session and the permission `zelkova:adapters`. The system roles `admin` and `owner`
+hold it.
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/admin/adapters` | Lists the registrations, the newest first. The list also holds the revoked registrations. |
+| `POST /v1/admin/adapters` | Registers an adapter. The body holds `name`, `provider`, and optionally `tenant` and `autoLinkByEmail`. The answer is `201` with the registration and `credential`. |
+| `POST /v1/admin/adapters/<id>/rotate` | Gives the adapter a new credential. The old credential stops at once. |
+| `DELETE /v1/admin/adapters/<id>` | Revokes the registration. The next request of the adapter fails. The answer is `204`. |
+
+The `name` is unique, also among the revoked registrations. The `provider` names the
+platform, for example `slack`. The `tenant` names the workspace of the platform, for
+example the Slack team ID. Keep it empty when the user IDs of the platform are global.
+
+Only the response of the registration or of the rotation holds the credential.
+Identity stores only a hash of it, so give the credential to the adapter at once. The
+credential starts with `zka_`. Each change writes an `admin` log entry, and the
+retention job deletes a revoked registration one year after the revoke.
+
+The adapter sends the credential as `Authorization: Bearer <credential>`. It names the
+platform user in the `Zelkova-Platform-User` header. Identity then checks these
+conditions on each request:
+
+1. The registration of the credential is active. If not, the answer is `401`.
+2. The platform user has a link to an account on the provider and the tenant of the
+   registration. If not, the answer is `401` with `details.reason = 'not_linked'`.
+3. The account is active. A suspended account gets `403` with
+   `details.reason = 'suspended'`.
+
+A request of an adapter gets the permissions of the linked account, but no `zelkova:`
+permission. So an adapter on a `/v1/admin/` route gets `403` with
+`details.reason = 'session_required'`, also for an owner. A run that an adapter starts
+records `via.kind = 'adapter'` and the linked account.
+
 ## Effective permissions
 
 The effective permissions of a caller are the grants of its system role and of each

@@ -5,6 +5,8 @@ import { ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
+  AdapterRegistrationId,
+  AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
   Caller,
@@ -17,10 +19,12 @@ import type {
   LogPage,
   Me,
   ModelList,
+  RegisteredAdapter,
   ReissuedInvitation,
   RequestId,
   RoleHolder,
   RoleList,
+  RotatedAdapterCredential,
   RunId,
   RunPage,
   RunView,
@@ -42,6 +46,7 @@ import {
   SECRETS_PERMISSION,
   accountParams,
   accountRoleParams,
+  adapterParams,
   answerBody,
   cancelBody,
   getRunQuery,
@@ -53,6 +58,7 @@ import {
   listRunsQuery,
   modelBody,
   modelParams,
+  registerAdapterBody,
   runParams,
   secretBody,
   secretParams,
@@ -113,6 +119,10 @@ export interface ApiResponses {
   'GET /admin/roles': RoleList;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
+  'GET /admin/adapters': AdapterRegistrationList;
+  'POST /admin/adapters': RegisteredAdapter;
+  'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
+  'DELETE /admin/adapters/:id': null;
   'GET /openapi.json': OpenApiDocument;
 }
 
@@ -150,7 +160,7 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
   return key;
 }
 
-/** Registers the `/v1` routes of milestones 1 to 3. */
+/** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
   const { identity, access, router, runs, logger, store, llm } = modules;
@@ -449,6 +459,34 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       throw new ZelkovaError('not_found', `The model "${name}" is not registered.`, { model: name });
     }
     await llm.admin.setAllowed(caller, name, allowed);
+    reply.code(204);
+    return null;
+  });
+
+  // The adapter routes need a session. The admin methods of identity check zelkova:adapters.
+  route('GET /admin/adapters', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await identity.admin.listAdapters(caller) };
+  });
+
+  route('POST /admin/adapters', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const body = parse(registerAdapterBody, request.body, 'body');
+    const registered = await identity.admin.registerAdapter(caller, body);
+    reply.code(201);
+    return registered;
+  });
+
+  route('POST /admin/adapters/:id/rotate', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(adapterParams, request.params, 'path');
+    return identity.admin.rotateAdapterCredential(caller, id as AdapterRegistrationId);
+  });
+
+  route('DELETE /admin/adapters/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(adapterParams, request.params, 'path');
+    await identity.admin.revokeAdapter(caller, id as AdapterRegistrationId);
     reply.code(204);
     return null;
   });

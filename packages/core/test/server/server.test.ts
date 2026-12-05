@@ -417,9 +417,9 @@ describe('conventions of /v1', () => {
     expect(typeof body.error.message).toBe('string');
   });
 
-  it('refuses an Authorization header that is not a Bearer token, and a user adapter credential', async () => {
+  it('refuses an Authorization header that is not a Bearer token', async () => {
     const h = await open();
-    for (const authorization of ['Basic YWxpY2U6c2VjcmV0', 'Bearer zka_adapter-credential']) {
+    for (const authorization of ['Basic YWxpY2U6c2VjcmV0']) {
       const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization } });
       expect(response.statusCode, authorization).toBe(401);
       expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'unsupported_credential' } } });
@@ -1938,5 +1938,105 @@ describe('OAuth access tokens on /v1', () => {
       const me = await bearer(h, '/v1/me', token);
       expect(me.json()).toMatchObject({ access: { permissions: ['crm:read'], narrowedByGrant: true } });
     });
+  });
+});
+
+describe('user adapters on /v1', () => {
+  /** A request of an adapter: its credential and the platform user, no cookie and no Origin header. */
+  function adapter(h: ServerHarness, url: string, credential: string, user: string | null, options: Omit<Send, 'cookie' | 'origin'> = {}) {
+    return send(h, url, {
+      ...options,
+      origin: null,
+      headers: { ...options.headers, authorization: `Bearer ${credential}`, ...(user !== null ? { 'zelkova-platform-user': user } : {}) },
+    });
+  }
+
+  /** Registers an adapter through the admin route, as Alice in the console. */
+  async function register(h: ServerHarness, name: string): Promise<{ id: string; credential: string }> {
+    const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.alice.cookie, body: { name, provider: 'slack', tenant: name } });
+    expect(response.statusCode).toBe(201);
+    const body = response.json<{ registration: { id: string }; credential: string }>();
+    return { id: body.registration.id, credential: body.credential };
+  }
+
+  async function link(h: ServerHarness, accountId: string, tenant: string, user: string): Promise<void> {
+    await h.pg.query(
+      `insert into linked_identities (id, account_id, provider, tenant, external_id, verified_via, verified_at)
+       values ($1, $2, 'slack', $3, $4, 'channel-code', now())`,
+      [ids('lnk'), accountId, tenant, user],
+    );
+  }
+
+  it('entry points acceptance 8: an adapter that calls GET /v1/runs for an unlinked user gets 401 not_linked', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-unlinked');
+    const response = await adapter(h, '/v1/runs', credential, 'U-nobody');
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'not_linked' } } });
+  });
+
+  it('starts a run for a linked platform user, with via adapter and the account of the link', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-run');
+    await link(h, h.bob.id, 'slack-run', 'U-bob');
+    const started = await adapter(h, '/v1/workflows/monthly-sales-report/runs', credential, 'U-bob', {
+      method: 'POST',
+      body: { input: { month: '2026-12' } },
+    });
+    expect(started.statusCode).toBe(202);
+    const { rows } = await h.pg.query<{ caller_account_id: string; caller: { via: Record<string, unknown> } }>(
+      'select caller_account_id, caller from runs where id = $1',
+      [started.json<{ id: string }>().id],
+    );
+    expect(rows[0]?.caller_account_id).toBe(h.bob.id);
+    expect(rows[0]?.caller.via).toEqual({ kind: 'adapter', adapterId: id, platformUserId: 'U-bob' });
+  });
+
+  it('gives 403 session_required on a /v1/admin route, also for an owner', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-owner');
+    await link(h, h.alice.id, 'slack-owner', 'U-alice');
+    for (const url of ['/v1/admin/adapters', '/v1/admin/accounts']) {
+      const response = await adapter(h, url, credential, 'U-alice');
+      expect(response.statusCode, url).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+  });
+
+  it('refuses an adapter credential without the platform user header, and does not fall back to the cookie', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-header');
+    const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization: `Bearer ${credential}` } });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'platform_user_required' } } });
+  });
+
+  it('lists, rotates and revokes a registration through the admin routes', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-admin');
+    await link(h, h.bob.id, 'slack-admin', 'U-bob2');
+    const listed = await send(h, '/v1/admin/adapters', { cookie: h.alice.cookie });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json<{ items: { id: string }[] }>().items.map((item) => item.id)).toContain(id);
+    expect(listed.body).not.toContain(credential.slice(4));
+
+    const rotated = await send(h, `/v1/admin/adapters/${id}/rotate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(rotated.statusCode).toBe(200);
+    const next = rotated.json<{ credential: string }>().credential;
+    expect((await adapter(h, '/v1/me', credential, 'U-bob2')).statusCode).toBe(401);
+    const me = await adapter(h, '/v1/me', next, 'U-bob2');
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ via: 'adapter', account: { id: h.bob.id } });
+
+    const revoked = await send(h, `/v1/admin/adapters/${id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(revoked.statusCode).toBe(204);
+    expect((await adapter(h, '/v1/me', next, 'U-bob2')).statusCode).toBe(401);
+  });
+
+  it('refuses the admin routes to a member without zelkova:adapters', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.bob.cookie, body: { name: 'slack-bob', provider: 'slack' } });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
   });
 });
