@@ -4,8 +4,7 @@ import type { AdapterCallContext, AdapterLifecycle } from '../data/index.js';
 import type { ModelToolOptions } from '../tools/index.js';
 
 // The types in this file are copied from SPECS.md, section "LLM provider", part
-// "2. Public interface". Milestone 1 builds a part of that interface. `forChat`, `models`
-// and `admin` of `LlmProvider` arrive in milestones 3 and 4.
+// "2. Public interface". `LlmProvider` itself is in `provider.ts`.
 
 // `@zelkovajs/data` owns `AdapterCallContext` and `AdapterLifecycle`. This module
 // exports them again, so a model adapter can import them with the LLM types.

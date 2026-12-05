@@ -1101,3 +1101,112 @@ describe('usage records', () => {
     ]);
   });
 });
+
+describe('chat calls', () => {
+  /** Each `model_calls` row of a chat call, in creation order. */
+  async function chatRows(h: Harness): Promise<UsageRow[]> {
+    const { rows } = await h.pg.query<UsageRow>("select * from model_calls where purpose = 'chat' order by id");
+    return rows;
+  }
+
+  async function chatError(fn: () => Promise<unknown>): Promise<{ code: string; details: unknown }> {
+    try {
+      await fn();
+    } catch (error) {
+      if (error instanceof ZelkovaError) return { code: error.code, details: error.details ?? null };
+      throw error;
+    }
+    throw new Error('The chat call did not fail.');
+  }
+
+  it('acceptance 14: a chat call records purpose chat with no run, step or workflow, and adds only to the account', async () => {
+    const price = { inputPerMTok: 3, outputPerMTok: 15 };
+    const config = scripted([{ text: 'Hello.' }], { price });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const result = await provider.forChat(sessionCaller(h.alice)).generate({
+      instructions: 'Chat.',
+      input: 'And now?',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi.' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Hi there.' }] }],
+    });
+
+    expect(result).toMatchObject({ text: 'Hello.', model: 'default', turns: 1, stopReason: 'end' });
+    // The messages come before the input, and the request offers no tools.
+    expect(config.calls[0]!.request.messages.map((m) => [m.role, m.content])).toEqual([
+      ['user', [{ type: 'text', text: 'Hi.' }]],
+      ['assistant', [{ type: 'text', text: 'Hi there.' }]],
+      ['user', [{ type: 'text', text: 'And now?' }]],
+    ]);
+    expect(config.calls[0]!.request.tools).toBeUndefined();
+    const [row, ...rest] = await chatRows(h);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({ run_id: null, step: null, workflow: null, account_id: h.alice, purpose: 'chat', model: 'default', input_tokens: 1_000 });
+    expect((await spendRows(h)).map((r) => [r.scope, r.target, r.input_tokens])).toEqual([['account', h.alice, '1000']]);
+  });
+
+  it('a caller without model:<name> gets permission_denied, and the adapter is not called', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h, llm: provider } = await start({
+      models: { default: ScriptedModel.configure(scripted([])), private: ScriptedModel.configure(config) },
+      granted: ['default'],
+    });
+
+    const error = await chatError(() => provider.forChat(sessionCaller(h.alice)).generate({ model: 'private', instructions: 'Chat.', input: 'x' }));
+    expect(error).toMatchObject({ code: 'permission_denied', details: { missing: ['model:private'] } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('a model that nobody allowed gives model_not_allowed', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, allowNewModels: false });
+
+    const error = await chatError(() => provider.forChat(sessionCaller(h.alice)).generate({ instructions: 'Chat.', input: 'x' }));
+    expect(error).toEqual({ code: 'model_not_allowed', details: { reason: 'not_allowed', model: 'default' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('returns the parsed output, and fails as a workflow call does for an invalid output', async () => {
+    const config = scripted([{ text: '{"action":"reply"}' }, { text: 'not JSON' }, { text: '{"action":7}' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const chat = provider.forChat(sessionCaller(h.alice));
+    const output = z.object({ action: z.string() });
+
+    const result = await chat.generate({ instructions: 'Chat.', input: 'x', output });
+    expect(result.output).toEqual({ action: 'reply' });
+
+    const error = await chatError(() => chat.generate({ instructions: 'Chat.', input: 'x', output }));
+    expect(error).toEqual({ code: 'non_retryable', details: { reason: 'invalid_model_output', model: 'default', call: 'chat' } });
+    expect(config.calls).toHaveLength(3);
+  });
+
+  it('refuses a chat call with tools', async () => {
+    const config = scripted([]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const request = { instructions: 'Chat.', input: 'x', tools: ['lookup_customer'] };
+    const error = await chatError(() => provider.forChat(sessionCaller(h.alice)).generate(request));
+    expect(error).toMatchObject({ code: 'invalid_input', details: { field: 'tools' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('acceptance 15: no prompt or response text of a chat call appears in model_calls or in a log entry', async () => {
+    const marker = 'MARKER-15-chat';
+    const config = scripted([{ text: `${marker} response` }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    await provider.forChat(sessionCaller(h.alice)).generate({
+      instructions: `${marker} instructions`,
+      input: `${marker} input`,
+      messages: [{ role: 'user', content: [{ type: 'text', text: `${marker} earlier` }] }],
+    });
+
+    await h.logger.flush();
+    const { rows } = await h.pg.query<LogRow>("select * from logs where kind = 'model.call' order by id");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ account_id: h.alice, run_id: null, data_enc: null });
+    expect(JSON.stringify(rows)).not.toContain(marker);
+    const calls = await chatRows(h);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain(marker);
+  });
+});
