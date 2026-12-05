@@ -13,6 +13,7 @@ import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
 import { Layout } from './pages/layout.js';
+import { LinkPage } from './pages/link.js';
 import { LogsPage } from './pages/logs.js';
 import { PeoplePage } from './pages/people.js';
 import { RunPage } from './pages/run.js';
@@ -125,6 +126,15 @@ const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: '/inbox',
 
 const accountRoute = createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage });
 
+const linkRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/link/$token',
+  component: function Link() {
+    const { token } = linkRoute.useParams();
+    return <LinkPage key={token} token={token} />;
+  },
+});
+
 const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/people', component: PeoplePage });
 
 const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
@@ -135,7 +145,7 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, peopleRoute, adaptersRoute, logsRoute]),
+  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, adaptersRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

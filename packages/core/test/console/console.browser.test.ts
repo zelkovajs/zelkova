@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { chromium } from 'playwright';
+import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -14,7 +15,7 @@ import {
   startInstance,
 } from './support/instance.js';
 import type { TestWait } from './support/instance.js';
-import type { WaitId } from '../../src/contracts/index.js';
+import type { AdapterRegistrationId, WaitId } from '../../src/contracts/index.js';
 import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
@@ -207,6 +208,24 @@ async function linkBob(tenant: string, user: string): Promise<void> {
 /** A request of the adapter: `GET /v1/me` with its credential and the platform user. */
 function adapterMe(credential: string, user: string): Promise<Response> {
   return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
+}
+
+/** Registers a user adapter through the API as Alice, and returns its ID. */
+async function adapterId(name: string): Promise<AdapterRegistrationId> {
+  const cookie = await instance.sessionCookie(instance.alice);
+  const response = await fetch(`${instance.url}/v1/admin/adapters`, {
+    method: 'POST',
+    headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ name, provider: 'slack', tenant: name }),
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { registration: { id: AdapterRegistrationId } }).registration.id;
+}
+
+/** What the chat session manager does for an unlinked platform user: returns the path of the link page. */
+async function linkPath(adapter: AdapterRegistrationId, user: string, displayName?: string): Promise<string> {
+  const { url } = await instance.identity.links.startFromChannel(adapter, user, displayName);
+  return new URL(url).pathname;
 }
 
 function navLinks(page: Page) {
@@ -1342,6 +1361,96 @@ describe('console in the browser', () => {
     await dialog.getByRole('button', { name: 'Keep the access' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
     expect(requested.filter((url) => url.includes('evil.example'))).toEqual([]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('link: a person without a session opens a link URL, signs in, confirms, and sends the six-digit code to the bot', async () => {
+    const adapter = await adapterId('slack-link');
+    const path = await linkPath(adapter, 'U-link', 'bob.slack');
+    const { page, problems, dialogs } = await newTab();
+    await page.goto(path);
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    expect(new URL(page.url()).searchParams.get('return')).toBe(path);
+    await signIn(page, instance.bob);
+
+    await page.getByRole('heading', { name: 'Link a chat account', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe(path);
+    await page.getByText('The chat account bob.slack on slack asks for a link to your Zelkova account.').waitFor();
+    await page.getByRole('button', { name: 'This account is mine. Link it' }).click();
+    const code = (await page.locator('[data-link-code]').textContent()) ?? '';
+    expect(code).toMatch(/^\d{6}$/);
+    await page.getByText('Send this code to the bot from the same chat account:').waitFor();
+
+    // The code stays only while the page shows. After the person leaves and comes back, the page asks again.
+    await page.getByRole('banner').getByRole('link', { name: 'My account' }).click();
+    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    expect(await page.content()).not.toContain(code);
+    await page.goBack();
+    await page.getByRole('button', { name: 'This account is mine. Link it' }).waitFor();
+    expect(await page.locator('[data-link-code]').count()).toBe(0);
+    expect(await page.content()).not.toContain(code);
+
+    // The bot passes the code from the same platform user, and identity links the chat account to Bob.
+    expect(await instance.identity.links.confirmFromChannel(adapter, 'U-link', code)).toBe('linked');
+    const { rows } = await instance.pg.query<{ account_id: string; verified_via: string }>(
+      'select account_id, verified_via from linked_identities where tenant = $1 and external_id = $2',
+      ['slack-link', 'U-link'],
+    );
+    expect(rows).toEqual([{ account_id: instance.bob.id, verified_via: 'channel-code' }]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('link: an expired link URL shows the message, and the page makes no confirm call', async () => {
+    const path = await linkPath(await adapterId('slack-expired'), 'U-expired', 'expired.slack');
+    await instance.pg.query("update link_challenges set expires_at = now() - interval '1 minute' where platform_user_id = $1", [
+      'U-expired',
+    ]);
+    const { page, problems } = await signedIn(instance.bob);
+    const confirms: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/link-challenges/')) confirms.push(request.url());
+    });
+    await page.goto(path);
+    await page.getByText('This link does not exist, was used, or expired.', { exact: false }).waitFor();
+    expect(await page.getByRole('button', { name: 'This account is mine. Link it' }).count()).toBe(0);
+    expect(await page.getByText('expired.slack').count()).toBe(0);
+    expect(confirms).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: Bob removes a link of a chat account after the confirmation that names it', async () => {
+    // `DELETE /v1/me/links/<id>` takes only an ID in the format of identity.
+    const id = `lnk_${ulid()}`;
+    await instance.pg.query(
+      `insert into linked_identities (id, account_id, provider, tenant, external_id, display_name, verified_via, verified_at)
+       values ($1, $2, 'slack', 'slack-remove', 'U-remove', 'bob.remove', 'email-policy', now())`,
+      [id, instance.bob.id],
+    );
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    const row = links.locator(`[data-link-id="${id}"]`);
+    await row.waitFor();
+    expect(await row.textContent()).toContain('U-remove');
+    expect(await row.locator('[data-verified-via]').textContent()).toBe('Verified email');
+
+    // The first confirmation keeps the link.
+    await row.getByRole('button', { name: 'Remove the link of bob.remove' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove the link of bob.remove?' });
+    await dialog.getByText('The chat account bob.remove (slack, U-remove) can no longer act as you.', { exact: false }).waitFor();
+    // A link by verified email comes back at the next message. The dialog states that.
+    await dialog.getByText('the link comes back at the next message', { exact: false }).waitFor();
+    await dialog.getByRole('button', { name: 'Keep the link' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect(await row.count()).toBe(1);
+
+    await row.getByRole('button', { name: 'Remove the link of bob.remove' }).click();
+    await dialog.getByRole('button', { name: 'Remove the link' }).click();
+    await links.getByText('You removed the link of bob.remove.').waitFor();
+    await expect.poll(() => row.count()).toBe(0);
+    const { rows } = await instance.pg.query('select id from linked_identities where id = $1', [id]);
+    expect(rows).toEqual([]);
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
