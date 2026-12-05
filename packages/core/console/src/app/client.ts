@@ -171,6 +171,13 @@ export function adaptersPath(id?: string, action?: 'rotate'): string {
   return action === undefined ? base : `${base}/${action}`;
 }
 
+/** The path of `/v1/admin/schedules`, of one schedule with an ID, and of its `fire` or `firings` route. */
+export function schedulesPath(id?: string, action?: 'fire' | 'firings'): string {
+  if (id === undefined) return '/v1/admin/schedules';
+  const base = `/v1/admin/schedules/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
 /** The path of `GET /v1/me/grants`, or of `DELETE /v1/me/grants/<id>` with an ID. */
 export function grantsPath(id?: string): string {
   return id === undefined ? '/v1/me/grants' : `/v1/me/grants/${encodeURIComponent(id)}`;

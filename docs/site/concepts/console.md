@@ -20,16 +20,18 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
 after Runs with the setting `console.links`. The next section states how.
 
-The header shows People, Adapters and Logs after those links. The link **My account** is
-next to **Sign out**, for each person. It shows People only to a person with the
-permission `zelkova:accounts`. It shows Adapters only to a person with
-`zelkova:adapters`, and Logs only to a person with `zelkova:logs`.
+The header shows People, Schedules, Adapters and Logs after those links. The link **My
+account** is next to **Sign out**, for each person. It shows People only to a person
+with the permission `zelkova:accounts`. It shows Schedules only to a person with
+`zelkova:schedules`. It shows Adapters only to a person with `zelkova:adapters`, and
+Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
@@ -274,6 +276,72 @@ request with a token of the credential fails. You cannot undo a revoke. Roles,
 The page reads `GET /v1/admin/accounts` and `GET /v1/admin/accounts/<id>/credentials`.
 It sends `POST /v1/admin/service-accounts`, `POST /v1/admin/accounts/<id>/credentials`
 and `DELETE /v1/admin/credentials/<id>`.
+
+## Schedules
+
+The Schedules page shows each schedule of the instance. A schedule starts a workflow
+at set times as an account. [Schedules](../guides/schedules.md) states the rules. An
+owner and an administrator have the permission `zelkova:schedules`, so they see the
+page. If a person without the permission opens `/admin/schedules`, the page names the
+missing permission.
+
+A row of **All schedules** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Name | The unique name of the schedule |
+| Workflow | The workflow that the schedule starts |
+| Timetable | The cron expression and its time zone, or the time of a one-off schedule |
+| Runs as | The account in `runAs` |
+| Next due time | The next due time in the time zone of the schedule, or **None** |
+| Status | **Enabled** or **Paused**. A schedule that a suspension paused also shows the reason |
+
+### Create a schedule
+
+1. Type the name, for example `nightly-sales-kr`.
+2. Type or choose the workflow. The page then shows a form from the input schema of the
+   workflow.
+3. Choose **Repeat (cron)**, and type the cron expression and the time zone. For one
+   firing, choose **Once**, and choose the time.
+4. Choose the account in **Run as**. The list shows the service accounts first.
+5. Choose the policy for missed firings and the policy for a previous run that has not ended.
+6. Fill in the input form, and click **Create**.
+
+The list of workflows holds only the workflows that you may start. The schedule does
+not need your permissions. For a different workflow, type its name. The page then
+takes the input as JSON. The time of **Once** is in the time zone of your browser.
+
+The server checks each value when you save. If the account in **Run as** may not start
+the workflow, the page names the account and the missing permissions next to the form.
+
+### Change, pause and delete a schedule
+
+- To change a schedule, click **Edit** in its row. Change the values, and click
+  **Save**. The page sends only the changed values.
+- To stop the firings for a time, click **Pause**. Click **Resume** to start them again.
+- To delete a schedule, click **Delete**. A dialog names the schedule. Click **Delete**
+  with the name of the schedule in the dialog. The runs that the schedule started stay.
+
+If a different change came first, or a firing has no run yet, the save fails with a
+message. Click **Reload the schedule**. The form then shows the current values. Make
+the change again, and click **Save**.
+
+A suspension of the account pauses each schedule that runs as that account. The row
+then shows the reason. A reactivation of the account does not resume the schedule.
+Reactivate the account or choose a different one. Then click **Resume**.
+
+### Fire now and the firings
+
+Click **Fire now** in the row of a schedule. The schedule starts one run at once, and
+the page shows the link of the run. The next due time does not change.
+
+Click **Firings** to see the latest firings of a schedule, newest first. A row holds
+the due time, the outcome, the link of the run and the error code. The outcome has one
+of four values: **Started**, **Skipped: missed**, **Skipped: overlap** or **Failed**.
+
+The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`,
+`GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
+`DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
 
 ## Adapters
 

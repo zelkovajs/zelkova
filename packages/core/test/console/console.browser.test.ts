@@ -228,6 +228,36 @@ async function linkPath(adapter: AdapterRegistrationId, user: string, displayNam
   return new URL(url).pathname;
 }
 
+/** A request of Alice to the API with her session. Returns the response. */
+async function aliceRequest(method: string, path: string, body?: unknown): Promise<Response> {
+  const cookie = await instance.sessionCookie(instance.alice);
+  return fetch(`${instance.url}${path}`, {
+    method,
+    headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+/** Creates a service account through the API as Alice, and returns its ID. */
+async function serviceAccount(serviceName: string, displayName: string, appRoles: string[]): Promise<string> {
+  const response = await aliceRequest('POST', '/v1/admin/service-accounts', { serviceName, displayName, appRoles });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+/** Creates a schedule of `monthly-sales-report` through the API as Alice, and returns its ID. */
+async function scheduleId(name: string, runAs: string): Promise<string> {
+  const response = await aliceRequest('POST', '/v1/admin/schedules', {
+    name,
+    workflow: 'monthly-sales-report',
+    input: { month: '2026-10' },
+    when: { cron: '0 * * * *' },
+    runAs,
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
 function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
@@ -851,7 +881,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-3)).toEqual(['People', 'Adapters', 'Logs']);
+    expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Adapters', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1571,6 +1601,169 @@ describe('console in the browser', () => {
     const { rows } = await instance.pg.query('select id from linked_identities where id = $1', [id]);
     expect(rows).toEqual([]);
     expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('schedules: an owner creates a schedule for 0 2 * * * in Asia/Seoul as a service account, and the list shows the next due time', async () => {
+    const id = await serviceAccount('nightly-sales', 'Nightly sales', ['reporter']);
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Schedules').click();
+    await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+    await page.getByLabel('Name', { exact: true }).fill('nightly-sales-kr');
+    await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
+    // The form of the input comes from the input schema of the workflow.
+    await page.getByLabel(/^month/).fill('2026-10');
+    await page.getByLabel('Cron expression').fill('0 2 * * *');
+    await page.getByLabel('Time zone').fill('Asia/Seoul');
+    // The service accounts come first in the list of accounts.
+    const groups = await page.locator('#schedule-run-as optgroup').evaluateAll((items) => items.map((item) => (item as unknown as { label: string }).label));
+    expect(groups).toEqual(['Service accounts', 'People']);
+    await page.getByLabel('Run as').selectOption(id);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+
+    const row = page.locator('tr', { hasText: 'nightly-sales-kr' });
+    await row.locator('[data-schedule-status="enabled"]').waitFor();
+    expect(await row.textContent()).toContain('0 2 * * * in Asia/Seoul');
+    expect(await row.textContent()).toContain('Nightly sales');
+    const due = await row.locator('[data-next-due]').getAttribute('data-next-due');
+    expect(due).not.toBe('');
+    const seoul = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' }).format(new Date(due ?? ''));
+    expect(seoul).toBe('02:00');
+    expect(new Date(due ?? '').getTime()).toBeGreaterThan(Date.now());
+    expect(await row.locator('[data-next-due]').textContent()).toContain('(Asia/Seoul)');
+    // The create form is empty again.
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: a save for an account without the permission of the workflow shows permission_denied with the account', async () => {
+    const id = await serviceAccount('plain-job', 'Plain job', []);
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    await page.getByLabel('Name', { exact: true }).fill('plain-report');
+    await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
+    await page.getByLabel(/^month/).fill('2026-10');
+    await page.getByLabel('Cron expression').fill('0 3 * * *');
+    await page.getByLabel('Run as').selectOption(id);
+    const save = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/admin/schedules' && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    expect((await save).status()).toBe(403);
+    await page
+      .locator('[data-schedule-error="permission_denied"]')
+      .getByText('The account Plain job may not start the workflow monthly-sales-report. It does not have: reports:run.')
+      .waitFor();
+    // The form keeps the values, and no schedule exists.
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('plain-report');
+    expect(await page.locator('tr', { hasText: 'plain-report' }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: "Fire now" starts a run, and the firings list shows it with the run link', async () => {
+    await scheduleId('fire-now-report', await serviceAccount('fire-job', 'Fire job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    await page.getByRole('button', { name: 'Fire fire-now-report now' }).click();
+    const status = page.locator('[data-fire-outcome="started"]');
+    await status.waitFor();
+    const runId = (await status.getByRole('link').textContent()) ?? '';
+    expect(runId).toMatch(/^run_/);
+    expect(instance.queued(runId).workflow).toBe('monthly-sales-report');
+
+    const firings = page.getByRole('region', { name: 'Firings of fire-now-report' });
+    const firing = firings.locator('[data-firing-outcome="started"]');
+    await firing.waitFor();
+    expect(await firing.getByRole('link').textContent()).toBe(runId);
+    await firing.getByRole('link').click();
+    await page.waitForURL((url) => url.pathname === `/runs/${runId}`);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: an owner pauses and resumes a schedule, and deletes it after the confirmation that names it', async () => {
+    await scheduleId('pause-report', await serviceAccount('pause-job', 'Pause job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const row = page.locator('tr', { hasText: 'pause-report' });
+    await row.getByRole('button', { name: 'Pause pause-report' }).click();
+    await row.locator('[data-schedule-status="paused"]').waitFor();
+    expect(await row.locator('[data-next-due]').getAttribute('data-next-due')).toBe('');
+    await row.getByRole('button', { name: 'Resume pause-report' }).click();
+    await row.locator('[data-schedule-status="enabled"]').waitFor();
+
+    // Cancel changes nothing.
+    await row.getByRole('button', { name: 'Delete pause-report' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete pause-report?' });
+    await confirm.waitFor();
+    expect(await confirm.textContent()).toContain('This deletes the schedule pause-report and its firings.');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await row.count()).toBe(1);
+
+    await row.getByRole('button', { name: 'Delete pause-report' }).click();
+    await confirm.getByRole('button', { name: 'Delete pause-report' }).click();
+    await expect.poll(() => row.count()).toBe(0);
+    const { rows } = await instance.pg.query('select id from schedules where name = $1', ['pause-report']);
+    expect(rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: a 409 of a change shows the message, and the reload reads the schedule again', async () => {
+    const id = await scheduleId('conflict-report', await serviceAccount('conflict-job', 'Conflict job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const row = page.locator('tr', { hasText: 'conflict-report' });
+    await row.getByRole('button', { name: 'Edit conflict-report' }).click();
+    await page.getByRole('heading', { name: 'Change conflict-report' }).waitFor();
+    expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
+
+    // A firing without a run blocks a change of the input.
+    await instance.pg.query(
+      `insert into schedule_firings (schedule_id, due_at, outcome, purge_after) values ($1, now(), 'started', now() + interval '1 day')`,
+      [id],
+    );
+    await page.getByLabel(/^month/).fill('2026-11');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const notice = page.locator('[data-schedule-error="conflict"]');
+    await notice.getByText('A firing of the schedule has no run yet.', { exact: false }).waitFor();
+
+    // A different change came first. The reload shows it, and the next save sends only the input.
+    await instance.pg.query('delete from schedule_firings where schedule_id = $1', [id]);
+    await instance.pg.query(`update schedules set overlap = 'parallel' where id = $1`, [id]);
+    await page.getByRole('button', { name: 'Reload the schedule' }).click();
+    await expect.poll(() => page.getByLabel('If the previous run is not finished').inputValue()).toBe('parallel');
+    expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
+    expect(await notice.count()).toBe(0);
+    await page.getByLabel(/^month/).fill('2026-11');
+    const save = page.waitForRequest((request) => request.method() === 'PATCH');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await save).postDataJSON()).toEqual({ input: { month: '2026-11' } });
+    await page.getByRole('heading', { name: 'Create a schedule' }).waitFor();
+    const response = await aliceRequest('GET', `/v1/admin/schedules/${id}`);
+    expect(((await response.json()) as { input: unknown; overlap: string })).toMatchObject({ input: { month: '2026-11' }, overlap: 'parallel' });
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: a schedule that a suspension paused shows the reason', async () => {
+    const account = await serviceAccount('suspended-job', 'Suspended job', ['reporter']);
+    await scheduleId('suspended-report', account);
+    const suspend = await aliceRequest('POST', `/v1/admin/accounts/${account}/suspend`, { reason: 'Rotated' });
+    expect(suspend.status).toBe(204);
+    await expect
+      .poll(async () => (await instance.pg.query<{ paused_reason: string | null }>('select paused_reason from schedules where name = $1', ['suspended-report'])).rows[0]?.paused_reason)
+      .toBe('account-suspended');
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const row = page.locator('tr', { hasText: 'suspended-report' });
+    await row.locator('[data-schedule-status="paused"]').waitFor();
+    expect(await row.locator('[data-paused-reason="account-suspended"]').textContent()).toContain('Paused because the account is suspended.');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: a member who opens /admin/schedules sees the message with zelkova:schedules', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('Schedules');
+    await page.goto('/admin/schedules');
+    await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

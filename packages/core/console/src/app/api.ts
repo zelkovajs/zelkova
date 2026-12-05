@@ -11,6 +11,7 @@ import type { RunStatus, RunView } from '../../../src/contracts/views.js';
 import { FINISHED_STATUSES, REQUEST_ID_HEADER } from '../../../src/contracts/values.js';
 
 export type { LogPage, LogView, LogKind } from '../../../src/contracts/log.js';
+export type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList } from '../../../src/contracts/schedules.js';
 export type {
   AdapterRegistration,
   AdapterRegistrationList,
@@ -43,6 +44,7 @@ export {
   LOG_KINDS,
   REQUEST_ID_HEADER,
   RUN_STATUSES,
+  SCHEDULES_PERMISSION,
   SYSTEM_ROLES,
 } from '../../../src/contracts/values.js';
 
@@ -75,7 +77,7 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** More request headers, for example `Idempotency-Key`. A retry after a `429` sends them again. */
   headers?: Readonly<Record<string, string>>;
