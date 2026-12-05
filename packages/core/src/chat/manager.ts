@@ -307,7 +307,9 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       await tx.deleteFrom('chat_sessions').where('id', '=', session.id).execute();
     });
     // The first changes of a fast run can come before the chat_runs row, so relay once now.
-    void relayLogged(run.id);
+    // The reply waits for this relay, so the relay ends before the person sees the reply.
+    // relayLogged catches each error, so a failed relay does not fail the start.
+    await relayLogged(run.id);
     return { kind: 'started', text: `I started ${session.workflow}. The run ID is ${run.id}.`, runId: run.id };
   };
 

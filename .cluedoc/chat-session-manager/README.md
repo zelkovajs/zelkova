@@ -151,7 +151,7 @@ The insert uses `on conflict (run_id, event) do nothing`. It runs in a transacti
 Three triggers run `relay` for a run:
 
 - the change notification of the run;
-- one call directly after the start, because the first changes of a fast run can come before the `chat_runs` row exists;
+- one call directly after the start, because the first changes of a fast run can come before the `chat_runs` row exists. The reply to the person waits for this call;
 - a sweep for each `chat_runs` row with no `finished_at`, every `SWEEP_INTERVAL_MS`, because a listener can lose a notification.
 
 If `relay` finds a `chat_runs` row that has a `finished_at` already, it adds no item. It still wakes the waits of the adapter, because a different instance added the last item.

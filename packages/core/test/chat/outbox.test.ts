@@ -85,7 +85,8 @@ describe('the relays', () => {
     const run = await h.modules.access.scope(() => h.modules.runtime.runs.settle(alice, runId, POLL_MS));
     expect(run.status).toBe('waiting');
     // The relay directly after the start does not go through the listener, so it can add the
-    // item before the sweep. Remove that item: the sweep is then the only path that adds it.
+    // item before the sweep. The start waits for that relay, so it has ended here. Remove its
+    // item: the sweep is then the only path that adds it.
     await h.db.pg.query(`delete from chat_outbox where run_id = $1`, [runId]);
     expect((await h.modules.chat.outbox(h.adapterId, null, 0)).items).toEqual([]);
     h.muteRuns(false);
