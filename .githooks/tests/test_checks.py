@@ -203,7 +203,8 @@ class LintProse(Repo):
                 "If the checks pass, merge the pull request.\n\n"
                 "    the file is needed by the build\n\n"
                 "| is needed | before answering |\n| --- | --- |\n\n"
-                "Use `is_building` as it is.\n")
+                "Use `is_building` as it is.\n\n"
+                "`docs/releasing.md` states the group of breaking changes.\n")
         result = self.lint_all(text)
         self.assertEqual(result.returncode, 0, result.stdout)
 

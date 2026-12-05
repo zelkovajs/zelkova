@@ -30,6 +30,7 @@ ING_NOUNS = {
     "string", "strings", "during", "warning", "warnings", "heading",
     "headings", "meaning", "meanings", "spring", "ring", "king", "ceiling",
     "morning", "evening", "setting", "settings", "pending", "ending", "staging",
+    "breaking",
 }
 # A word that ends in -ed and is not a past participle.
 ED_WORDS = {"need", "red", "bed", "speed", "seed", "feed", "embed", "shed"}
