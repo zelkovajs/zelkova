@@ -291,9 +291,10 @@ the Code review section states.
 
 Before you open the pull request, check the title and the body with
 `.githooks/check-pr`. The script checks the branch name, the base branch, the title,
-`Closes #<issue>` and the `Review` part. If it reports a defect, fix the defect.
+`Closes #<issue>` and the `Review` part. If it reports a defect, fix the defect. Set
+`PR_BASE` to the base branch of the pull request: `staging`, or `main` for a hotfix.
 
-    PR_TITLE="<title>" PR_BODY="$(cat <body-file>)" PR_BASE=staging \
+    PR_TITLE="<title>" PR_BODY="$(cat <body-file>)" PR_BASE=<base> \
       PR_HEAD=<branch> sh .githooks/check-pr
 
 ### Conflicts between pull requests
@@ -469,8 +470,8 @@ Step 6 puts the hotfix commit itself into `staging`. A squash there makes `main`
 ## Continuous integration
 
 No GitHub workflow runs on a pull request, and the ruleset requires no status check.
-The git hooks are the only automatic checks before a merge. So do not bypass a hook. A reviewer agent also reviews
-each change. The Code review section states the steps.
+The git hooks are the only automatic checks before a merge. So do not bypass a hook.
+A reviewer agent also reviews each change. The Code review section states the steps.
 
 ## Skills
 
