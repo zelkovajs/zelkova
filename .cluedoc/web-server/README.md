@@ -126,6 +126,10 @@ sequenceDiagram
 | POST /v1/admin/accounts/{id}/suspend | identity's `admin.suspend`, with the body `{ reason }`. It answers 204 |
 | POST /v1/admin/accounts/{id}/reactivate | identity's `admin.reactivate`. It answers 204 |
 | POST /v1/admin/accounts/{id}/invitation | identity's `admin.reissueInvite`. It answers with the new invitation URL |
+| POST /v1/admin/service-accounts | identity's `admin.createServiceAccount`, with the body `{ serviceName, displayName, appRoles? }`. It answers 201 with the account |
+| GET /v1/admin/accounts/{id}/credentials | identity's `admin.listServiceCredentials`. It answers with the active credentials of a service account: the ID, the client ID, the creation time and the time of the last use. No item holds a secret |
+| POST /v1/admin/accounts/{id}/credentials | identity's `admin.issueServiceCredential`. It answers 201 with the credential ID, the client ID and the client secret. No later response holds the secret |
+| DELETE /v1/admin/credentials/{id} | identity's `admin.revokeServiceCredential`. It answers 204 |
 | PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
 | DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
@@ -136,6 +140,7 @@ sequenceDiagram
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
 | DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
 | GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
+| /v1/admin/schedules | the scheduler's `SchedulerAdmin`: `GET` and `POST` on the collection, `GET /workflows`, `GET`, `PATCH` and `DELETE` on `/{id}`, `POST /{id}/fire` and `GET /{id}/firings`. Each route needs a session |
 | POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
 | GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a user adapter credential without the platform user header passes |
 | POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a user adapter credential without the platform user header passes |

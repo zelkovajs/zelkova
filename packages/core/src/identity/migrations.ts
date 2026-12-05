@@ -232,6 +232,30 @@ export const identityMigrations: Migration[] = [
       `create index link_challenges_by_purge on link_challenges (purge_after)`,
     ],
   },
+  {
+    // The client credentials of service accounts of milestone 4. Each row names one
+    // OAuth client that has only the `client_credentials` grant. Better Auth holds the
+    // client and the hash of its secret. The retention job deletes a revoked credential
+    // one year after `revoked_at`, as for a grant. The new table is empty, so a database
+    // of an earlier version migrates.
+    id: '202612050290_identity_service-credentials',
+    sql: [
+      `create table service_credentials (
+        id               text primary key,
+        account_id       text not null references accounts(id),
+        oauth_client_id  text not null unique,
+        created_by       text not null references accounts(id),
+        created_at       timestamptz not null default now(),
+        last_used_at     timestamptz,
+        revoked_at       timestamptz,
+        purge_after      timestamptz generated always as (
+          ((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index service_credentials_by_account on service_credentials (account_id, created_at)`,
+      `create index service_credentials_by_purge on service_credentials (purge_after) where purge_after is not null`,
+    ],
+  },
 ];
 
 /**
@@ -239,18 +263,16 @@ export const identityMigrations: Migration[] = [
  * days after it expires. A used invitation has no `purge_after`, so it stays. An
  * expired Better Auth session or verification goes at once.
  *
- * A revoked client grant and a revoked adapter registration go one year after
- * `revoked_at`. A link challenge goes one day after it expires.
- *
- * SPECS.md also names revoked service credentials. They have no table yet, so they
- * have no rule. The job
- * never deletes an account, because runs and logs refer to accounts.
+ * A revoked client grant, a revoked service credential and a revoked adapter
+ * registration go one year after `revoked_at`. A link challenge goes one day after it
+ * expires. The job never deletes an account, because runs and logs refer to accounts.
  */
 export const identityRetention: RetentionTarget[] = [
   { table: 'invitations', column: 'purge_after' },
   { table: 'auth_sessions', column: 'purge_after' },
   { table: 'auth_verifications', column: 'purge_after' },
   { table: 'client_grants', column: 'purge_after' },
+  { table: 'service_credentials', column: 'purge_after' },
   { table: 'adapter_registrations', column: 'purge_after' },
   { table: 'link_challenges', column: 'purge_after', idColumn: 'token_hash' },
 ];

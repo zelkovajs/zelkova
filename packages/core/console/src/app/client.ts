@@ -139,17 +139,17 @@ export function runLogsPath(id: string, limit: number, cursor?: string): string 
 }
 
 /**
- * The path of `GET /v1/admin/accounts` with the page size and the cursor. The People
- * page lists only people. Service accounts come in a later milestone.
+ * The path of `GET /v1/admin/accounts` with the kind, the page size and the cursor. The
+ * People page lists the person accounts or the service accounts.
  */
-export function accountsPath(limit: number, cursor?: string): string {
-  const query = new URLSearchParams({ kind: 'person', limit: String(limit) });
+export function accountsPath(kind: 'person' | 'service', limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ kind, limit: String(limit) });
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/admin/accounts?${query.toString()}`;
 }
 
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
-export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation'): string {
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials'): string {
   const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }
@@ -159,10 +159,22 @@ export function accountRolePath(id: string, role: string): string {
   return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
 }
 
+/** The path of `DELETE /v1/admin/credentials/<id>`: the revoke of a credential of a service account. */
+export function credentialPath(id: string): string {
+  return `/v1/admin/credentials/${encodeURIComponent(id)}`;
+}
+
 /** The path of `/v1/admin/adapters`, of one registration with an ID, and of its rotation with `rotate`. */
 export function adaptersPath(id?: string, action?: 'rotate'): string {
   if (id === undefined) return '/v1/admin/adapters';
   const base = `/v1/admin/adapters/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `/v1/admin/schedules`, of one schedule with an ID, and of its `fire` or `firings` route. */
+export function schedulesPath(id?: string, action?: 'fire' | 'firings'): string {
+  if (id === undefined) return '/v1/admin/schedules';
+  const base = `/v1/admin/schedules/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }
 

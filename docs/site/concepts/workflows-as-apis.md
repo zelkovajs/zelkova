@@ -216,7 +216,7 @@ for each caller. The field `trigger` of a run names the entry point.
 | --- | --- | --- |
 | The HTTP API, also from the console | `api` | Now |
 | MCP, at `POST /mcp` | `mcp` | Milestone 3 |
-| Scheduled runs | `schedule` | Milestone 4 |
+| [Scheduled runs](../guides/schedules.md) | `schedule` | Now |
 | Chat channels, such as Slack | `chat` | Milestone 4 |
 
 The built-in console is also a client of the HTTP API. It can do nothing that a

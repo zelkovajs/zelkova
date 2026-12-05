@@ -58,6 +58,8 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Write a user adapter', link: '/guides/user-adapter' },
       { text: 'Connect Slack', link: '/guides/slack' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
+      { text: 'Run a workflow on a schedule', link: '/guides/schedules' },
+      { text: 'Run workflows from CI', link: '/guides/service-accounts' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },

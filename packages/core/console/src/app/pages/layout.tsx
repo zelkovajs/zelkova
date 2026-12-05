@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -19,6 +19,7 @@ export function Layout() {
   const links = me?.console.links ?? [];
   // The API checks each permission. The navigation only hides the pages that the person cannot use.
   const showPeople = me?.access.permissions.includes(ACCOUNTS_PERMISSION) ?? false;
+  const showSchedules = me?.access.permissions.includes(SCHEDULES_PERMISSION) ?? false;
   const showAdapters = me?.access.permissions.includes(ADAPTERS_PERMISSION) ?? false;
   const showLogs = me?.access.permissions.includes(LOGS_PERMISSION) ?? false;
 
@@ -63,6 +64,11 @@ export function Layout() {
             {showPeople && (
               <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
                 <Link to="/admin/people">{t('nav.people')}</Link>
+              </Button>
+            )}
+            {showSchedules && (
+              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+                <Link to="/admin/schedules">{t('nav.schedules')}</Link>
               </Button>
             )}
             {showAdapters && (

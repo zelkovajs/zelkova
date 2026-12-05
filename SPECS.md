@@ -912,6 +912,10 @@ export interface Grants {
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
+export interface ServiceCredential {
+  id: ServiceCredentialId; clientId: string; createdAt: Timestamp; lastUsedAt: Timestamp | null;
+}
+
 export interface AdapterRegistration {
   id: AdapterRegistrationId; name: string; provider: string; tenant: string;
   autoLinkByEmail: boolean; status: 'active' | 'revoked';
@@ -926,6 +930,7 @@ export interface IdentityAdmin {
   createServiceAccount(actor: Caller, input: { serviceName: string; displayName: string; appRoles?: string[] }): Promise<Account>;
   issueServiceCredential(actor: Caller, accountId: AccountId):
     Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>; // the secret is returned once
+  listServiceCredentials(actor: Caller, accountId: AccountId): Promise<ServiceCredential[]>; // active only, newest first, no secret
   revokeServiceCredential(actor: Caller, id: ServiceCredentialId): Promise<void>;
   suspend(actor: Caller, accountId: AccountId, reason: string): Promise<void>;
   reactivate(actor: Caller, accountId: AccountId): Promise<void>;
@@ -961,6 +966,7 @@ export interface IdentityModule {
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
+| `/v1/admin/service-accounts`, `/v1/admin/accounts/{id}/credentials`, `/v1/admin/credentials/{id}` | Web server | `admin` |
 
 ### 3. Data
 
@@ -1067,7 +1073,9 @@ create table service_credentials (
   created_by       text not null references accounts(id),
   created_at       timestamptz not null default now(),
   last_used_at     timestamptz,
-  revoked_at       timestamptz
+  revoked_at       timestamptz,
+  purge_after      timestamptz generated always as   -- revoked_at plus one year, for the retention job
+                     (((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC') stored
 );
 ```
 
@@ -1148,7 +1156,9 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 - Revoking a grant sets `revoked_at` and `revoked_by`. It deletes the client's refresh tokens, access token rows and consent for that account, and it writes an `admin` log entry (`grant.revoke`) in the same transaction. A refresh with a deleted token fails with `invalid_grant`. Revoking a revoked grant changes nothing.
 - A person lists and revokes their own grants at `/v1/me/grants`, with a session only. An OAuth client there gets `permission_denied` with `details.reason = 'session_required'`. An administrator with `zelkova:accounts` can list and revoke the grants of any account through `Grants`. Any other caller gets `permission_denied` for the list of a different account, and `not_found` for its grant.
 
-**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). Service accounts always have the system role `member`.
+**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). `IdentityAdmin` gets a `Caller`, not the request headers. So identity starts a session for the administrator, makes the call with its cookie, and deletes the session after the call. Service accounts always have the system role `member`.
+
+A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint gives it no new token and no secret hash stays. If identity cannot record a new credential, for example because a third one came at the same moment, it deletes the client. Each change writes an `admin` log entry (`account.create-service`, `service-credential.issue`, `service-credential.revoke`) in its transaction. No entry holds the secret.
 
 **Roles.**
 
@@ -1176,6 +1186,8 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 | Assigning a role that the roles file does not define | `invalid_input` |
 | Giving a service account the `admin` or `owner` role | `invalid_input` |
 | A third active credential for one service account | `conflict` |
+| A credential for a person account | `invalid_input` |
+| A service name that a different service account uses | `conflict` |
 | Demoting or suspending the last active owner | `conflict` |
 | An administrator without `zelkova:admins` changing a system role | `permission_denied` with `details.missing = ['zelkova:admins']` |
 | An assigned role that a deploy removed from the roles file | Kept in `role_assignments`, ignored by access management, shown as unknown in the console so an administrator can remove it |
@@ -2407,7 +2419,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
 | `PUT /v1/admin/accounts/{id}/system-role` | Session | `admin.setSystemRole` |
 | `PUT`, `DELETE /v1/admin/accounts/{id}/roles/{role}` | Session | `admin.assignRole`, `admin.removeRole` |
-| `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.issueServiceCredential`, `admin.revokeServiceCredential` |
+| `GET`, `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.listServiceCredentials`, `admin.issueServiceCredential`, `admin.revokeServiceCredential`. The list is `{ items: ServiceCredential[] }`: the active credentials, the newest first, without a secret |
 | `GET`, `POST /v1/admin/adapters`; `POST /v1/admin/adapters/{id}/rotate`; `DELETE /v1/admin/adapters/{id}` | Session | `admin.registerAdapter` and the rest |
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
 | `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session | `llm.admin.setBudget` |
@@ -2868,6 +2880,12 @@ create table schedule_firings (
 
 Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypted like a run's.
 
+The code adds three columns. `schedules.queued_due_at` holds the due time that waits for the previous run, for `overlap: 'queue'`. `schedule_firings.seq` is the row ID of the retention job. `schedule_firings.purge_after` is `created_at` plus `scheduler.historyRetention`.
+
+The route `GET /{id}` calls `get(actor, id)`. This method is an addition to `SchedulerAdmin`.
+
+The route `GET /v1/admin/schedules/workflows` calls `workflows(actor)`, a second addition. It lists each workflow with its name, description, version and input schema, in the form of `GET /v1/workflows`. The list does not depend on the permissions of the actor, because an administrator can schedule a workflow that the administrator may not start. The method needs `zelkova:schedules`, and the route needs a session. A new route is smaller than a change of `GET /v1/workflows`, which lists only the workflows that the caller may start.
+
 ### 4. Behavior
 
 **Creating and changing a schedule.** The workflow must exist, the input must pass its schema, the cron expression and time zone must parse, and `runAs` must be an active account that may start the workflow right now; otherwise `invalid_input`, or `permission_denied` naming the account. The administrator does not need the workflow's permissions themselves; the schedule acts only with `runAs`'s. Saving computes `next_due_at` from now, in the schedule's time zone.
@@ -2884,6 +2902,24 @@ Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypt
 5. Set `next_due_at` to the next due time after the last one handled and `last_run_id` to the newest run. A one-off schedule disables itself after it fires.
 
 The router call commits on its own, so a crash between it and the firing row's update leaves a firing without a run ID. The idempotency key makes the retry on the next tick return the same run instead of starting another.
+
+The code does the tick in this order:
+
+- First, the tick submits each firing again that has no run ID. The idempotency key gives back the first run.
+- The claim transaction does steps 1 to 3 and 5, and it inserts the firing row of each due time.
+- After the commit, the tick calls `router.submit` for each due time to fire (step 4).
+
+The router uses a connection of its own. An embedded PostgreSQL has one connection, and a held transaction blocks each other query. So the router call comes after the commit.
+
+Step 3 reads `last_run_id` from the `runs` table in the claim transaction. A firing that has no run ID also counts as an unfinished previous run. With `queue`, the waiting due time goes into `queued_due_at`, and `next_due_at` moves on. The claim also takes a schedule that has a `queued_due_at`. A waiting due time never becomes missed.
+
+With `catch-up`, the tick keeps the newest `scheduler.maxCatchUp` missed due times. One tick handles 1,000 due times of one schedule at most, and the next tick continues.
+
+With `queue`, one tick starts one run at most. When the previous run has ended and several due times remain, the oldest one fires, the next one waits, and the tick skips the others.
+
+A change of `workflow`, `input` or `runAs` fails with `conflict` while a firing of the schedule has no run ID. The retry of such a firing reads these fields from the schedule.
+
+A change that keeps `when` and `enabled` keeps `next_due_at`, so a due time that waits for the next tick still fires.
 
 **Time.** Cron expressions follow the usual five fields, evaluated in the schedule's time zone. When a clock change skips a local time, that firing happens at the next valid minute; when a local time repeats, it fires once.
 
@@ -2930,6 +2966,8 @@ The router call commits on its own, so a crash between it and the firing row's u
 | 10 | A one-off schedule | It fires | It is disabled and its `next_due_at` is null |
 
 Test 1 needs several instances at once, so it is not automated in v0; see the Testing module.
+
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` checks test 1 with two instances on a local PostgreSQL server.
 
 ## Console
 
@@ -3426,6 +3464,10 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
+
+**Scheduled tasks.** The scheduler takes the timer of its tick from the clock of the application. So `clock.advance` fires the ticks. Each drive waits for the end of a tick before the runs of that tick move. The testing module sets `scheduler.tick` to `1h`, because a test advances the clock by hours or days. The `config` option can change it.
+
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 
 **Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Neither test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 

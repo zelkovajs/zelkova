@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, ServiceCredentialId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -62,7 +62,10 @@ export interface StepList {
   items: StepView[];
 }
 
-/** A workflow that the caller may start, with its input schema as a JSON Schema. */
+/**
+ * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
+ * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
+ */
 export interface StartableWorkflow {
   name: string;
   description: string;
@@ -250,6 +253,29 @@ export interface InvitedAccount {
 /** The body of `POST /v1/admin/accounts/{id}/invitation`: the URL of the new invitation. */
 export interface ReissuedInvitation {
   inviteUrl: string;
+}
+
+/**
+ * The body of `POST /v1/admin/accounts/{id}/credentials`: a new client credential of a
+ * service account. Only this response holds `clientSecret`.
+ */
+export interface IssuedServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** An active client credential of a service account. No response holds its secret after the issue. */
+export interface ServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  createdAt: Timestamp;
+  lastUsedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/accounts/{id}/credentials`: the active credentials, the newest first. */
+export interface ServiceCredentialList {
+  items: ServiceCredential[];
 }
 
 /** An account that holds a role, in `RoleView.accounts`. */

@@ -17,6 +17,7 @@ import type {
   GrantId,
   HttpRequestRecord,
   InvitedAccount,
+  IssuedServiceCredential,
   LogPage,
   ReissuedInvitation,
   RoleList,
@@ -37,6 +38,7 @@ import { createWaitStore } from '../../src/runtime/waits.js';
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer, ServerOptions } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
+import { ROUTE_DOCS } from '../../src/server/routes.js';
 import { API, MCP, flow } from '../identity/support/oauth.js';
 import type { ServerHarness } from './support/harness.js';
 
@@ -2125,5 +2127,107 @@ describe('GET /v1/admin/connections', () => {
     const response = await send(h, '/v1/admin/connections', { server });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+describe('service accounts on /v1', () => {
+  /** A request of a program: the token, no cookie and no Origin header. */
+  function bearer(h: ServerHarness, url: string, token: string, options: Omit<Send, 'cookie' | 'origin'> = {}) {
+    return send(h, url, { ...options, origin: null, headers: { ...options.headers, authorization: `Bearer ${token}` } });
+  }
+
+  let next = 0;
+  /** A service account with the role `reporter` and one credential, made through the API as Alice. */
+  async function serviceWithCredential(h: ServerHarness) {
+    next += 1;
+    const created = await send(h, '/v1/admin/service-accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { serviceName: `ci-${next}`, displayName: `CI ${next}`, appRoles: ['reporter'] },
+    });
+    expect(created.statusCode).toBe(201);
+    const account = created.json<AdminAccount>();
+    expect(account).toMatchObject({ kind: 'service', serviceName: `ci-${next}`, systemRole: 'member', status: 'active', unknownRoles: [] });
+    const issued = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { method: 'POST', cookie: h.alice.cookie });
+    expect(issued.statusCode).toBe(201);
+    return { account, credential: issued.json<IssuedServiceCredential>() };
+  }
+
+  /** The token request of a CI job, through the `/auth` mount. */
+  async function tokenFor(h: ServerHarness, credential: IssuedServiceCredential): Promise<string> {
+    const basic = Buffer.from(`${encodeURIComponent(credential.clientId)}:${encodeURIComponent(credential.clientSecret)}`).toString('base64');
+    const response = await send(h, '/auth/oauth2/token', {
+      method: 'POST',
+      origin: null,
+      headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', resource: API }).toString(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<{ access_token: string }>().access_token;
+  }
+
+  it('starts a run with a token of client credentials, and records via service-credentials on the run', async () => {
+    const h = await open();
+    const { account, credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    const started = await bearer(h, '/v1/workflows/monthly-sales-report/runs', token, { method: 'POST', body: { input: { month: '2026-11' } } });
+    expect(started.statusCode).toBe(202);
+    const { rows } = await h.pg.query<{ caller_account_id: string; caller: { via: unknown } }>(
+      'select caller_account_id, caller from runs where id = $1',
+      [started.json<{ id: string }>().id],
+    );
+    expect(rows[0]).toMatchObject({ caller_account_id: account.id, caller: { via: { kind: 'service-credentials' } } });
+
+    // No later response holds the secret.
+    const list = await send(h, '/v1/admin/accounts?limit=200&kind=service', { cookie: h.alice.cookie });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain(credential.clientSecret);
+    const credentials = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.alice.cookie });
+    expect(credentials.statusCode).toBe(200);
+    expect(credentials.json()).toEqual({
+      items: [{ id: credential.id, clientId: credential.clientId, createdAt: expect.any(String), lastUsedAt: expect.any(String) }],
+    });
+    expect(credentials.body).not.toContain(credential.clientSecret);
+    const logs = await send(h, '/v1/admin/logs?kind=admin', { cookie: h.alice.cookie });
+    expect(logs.body).not.toContain(credential.clientSecret);
+  });
+
+  it('gives 403 session_required on each /v1/admin route to a token of client credentials', async () => {
+    const h = await open();
+    const { credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    const routes = Object.keys(ROUTE_DOCS).filter((route) => route.split(' ')[1]!.startsWith('/admin/'));
+    expect(routes.length).toBeGreaterThan(10);
+    for (const route of routes) {
+      const [method, path] = route.split(' ') as ['GET' | 'POST' | 'PUT' | 'DELETE', string];
+      const url = `/v1${path.replace(/:[a-z]+/g, 'x')}`;
+      const response = await bearer(h, url, token, { method, ...(method === 'GET' || method === 'DELETE' ? {} : { body: {} }) });
+      expect(response.statusCode, route).toBe(403);
+      expect(response.json(), route).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+  });
+
+  it('refuses a revoked credential with 401, a suspended account with suspended, and a member on the routes', async () => {
+    const h = await open();
+    const { account, credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    expect((await bearer(h, '/v1/me', token)).statusCode).toBe(200);
+
+    const suspended = await send(h, `/v1/admin/accounts/${account.id}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: { reason: 'Paused.' } });
+    expect(suspended.statusCode).toBe(204);
+    const refused = await bearer(h, '/v1/me', token);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'suspended' } } });
+    expect((await send(h, `/v1/admin/accounts/${account.id}/reactivate`, { method: 'POST', cookie: h.alice.cookie })).statusCode).toBe(204);
+
+    const denied = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { method: 'POST', cookie: h.bob.cookie });
+    expect(denied.statusCode).toBe(403);
+    expect((await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.bob.cookie })).statusCode).toBe(403);
+    expect((await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.bob.cookie })).statusCode).toBe(403);
+
+    const revoked = await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(revoked.statusCode).toBe(204);
+    expect((await bearer(h, '/v1/me', token)).statusCode).toBe(401);
+    expect((await send(h, '/v1/admin/credentials/svc_nope', { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(404);
   });
 });

@@ -8,6 +8,7 @@ import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
 import type { McpSettingsInput } from '../mcp/settings.js';
 import type { Router, Runs } from '../runtime/index.js';
+import type { SchedulerAdmin } from '../scheduler/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
 import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
@@ -35,6 +36,8 @@ export interface ServerModules {
    * routes. Without it, those routes answer `not_found`.
    */
   chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked' | 'outbox' | 'ack'> | null;
+  /** The admin methods of the scheduler, for `/v1/admin/schedules`. Without them, those routes answer `not_found`. */
+  schedules?: SchedulerAdmin | null;
 }
 
 /**

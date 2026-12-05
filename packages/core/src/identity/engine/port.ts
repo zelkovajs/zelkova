@@ -19,11 +19,18 @@ export interface AuthEngine {
    * fails a check, also for an opaque token.
    */
   verifyAccessToken(token: string, audience: string): Promise<VerifiedAccessToken | null>;
+  /**
+   * Creates a confidential OAuth client with only the `client_credentials` grant, for the
+   * resource `<publicUrl>/v1`, as the administrator `actorId`. The engine stores only the
+   * hash of the secret, so the result is the one copy of the secret. The caller checks
+   * the permissions of the administrator first.
+   */
+  createServiceClient(actorId: AccountId, name: string): Promise<{ clientId: string; clientSecret: string }>;
 }
 
 /** The claims of a valid access token that identity reads. */
 export interface VerifiedAccessToken {
-  /** `sub`: the account ID. */
+  /** `sub`: the account ID. For a token of client credentials, the client ID. */
   subject: string;
   /** `azp`: the client ID of the OAuth client. */
   clientId: string;

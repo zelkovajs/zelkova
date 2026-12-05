@@ -241,6 +241,20 @@ const SCHEMAS: Json = {
     properties: { account: { $ref: '#/components/schemas/AdminAccount' }, inviteUrl: { type: 'string' } },
   },
   ReissuedInvitation: { type: 'object', required: ['inviteUrl'], properties: { inviteUrl: { type: 'string' } } },
+  IssuedServiceCredential: {
+    type: 'object',
+    required: ['id', 'clientId', 'clientSecret'],
+    properties: {
+      id: { type: 'string' },
+      clientId: { type: 'string' },
+      clientSecret: { type: 'string', description: 'The client secret. No later response holds it.' },
+    },
+  },
+  ServiceCredentialList: list({
+    type: 'object',
+    required: ['id', 'clientId', 'createdAt', 'lastUsedAt'],
+    properties: { id: { type: 'string' }, clientId: { type: 'string' }, createdAt: timestamp, lastUsedAt: nullableTimestamp },
+  }),
   RoleList: list({
     type: 'object',
     required: ['name', 'description', 'permissions', 'accounts'],
@@ -328,6 +342,42 @@ const SCHEMAS: Json = {
       },
     },
   },
+  Schedule: {
+    type: 'object',
+    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      workflow: { type: 'string' },
+      input: { description: 'The input of each run.' },
+      when: {
+        description: 'A cron expression of five fields in an IANA time zone, or one firing at a time.',
+        oneOf: [
+          { type: 'object', required: ['cron', 'timezone'], properties: { cron: { type: 'string' }, timezone: { type: 'string' } } },
+          { type: 'object', required: ['at'], properties: { at: timestamp } },
+        ],
+      },
+      runAs: { type: 'string', description: 'The account of each run.' },
+      missed: { type: 'string', enum: ['skip', 'catch-up'] },
+      overlap: { type: 'string', enum: ['skip', 'queue', 'parallel'] },
+      enabled: { type: 'boolean' },
+      nextDueAt: nullableTimestamp,
+      pausedReason: { type: ['string', 'null'], enum: ['account-suspended', null] },
+      lastRunId: { type: ['string', 'null'] },
+    },
+  },
+  ScheduleList: list('Schedule'),
+  Firing: {
+    type: 'object',
+    required: ['dueAt', 'outcome', 'runId', 'errorCode'],
+    properties: {
+      dueAt: timestamp,
+      outcome: { type: 'string', enum: ['started', 'skipped-missed', 'skipped-overlap', 'failed'] },
+      runId: { type: ['string', 'null'] },
+      errorCode: { type: ['string', 'null'] },
+    },
+  },
+  FiringPage: page('Firing'),
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 
