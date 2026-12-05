@@ -92,7 +92,7 @@ If identity reports the platform user as `not_linked`, the authentication hook o
 `handle` decides in this order:
 
 1. More than `chat.messageRate` messages of the account in the last minute: a "too fast" message, and nothing else.
-2. An `answer` message, or a text in a thread with a wait that the caller may answer: the answer flow.
+2. An `answer` message, or a text in a thread with a waiting run: the answer flow. If the caller may answer no wait of the thread, the reply says so, with no model call.
 3. A `confirm` message, or a text while the session is `confirming`: the confirm flow.
 4. Each other text: the conversation flow. The manager deletes an expired session first.
 
@@ -131,7 +131,7 @@ A Start press or a word of `chat.yesWords` starts the run with `router.submit`. 
 
 A structured `answer` goes straight to `runs.answer`. The run service checks who may answer, also `humanOnly`. So an approver who presses a button of the adapter answers as their own account, and the run records that account.
 
-For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a wait that the caller may answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
+For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a wait that the caller may answer. If runs wait, but the caller may answer none of them, the reply says that the person cannot answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
 
 The yes deletes the session first, with `returning`, so two yes taps send one answer. A refusal of `runs.answer` becomes a reply: `permission_denied` and `not_found` say that the person cannot answer, and `conflict` says that the question is not open. The run does not change.
 
@@ -146,7 +146,7 @@ The manager subscribes to `runs.onChange`. For each change of a run in `chat_run
 | `failed` | `failed` | `failed`, with the error code and the message. An `internal` error gets the general message |
 | `cancelled` | `cancelled` | `cancelled`, with the reason |
 
-The insert uses `on conflict (run_id, event) do nothing`. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
+The insert uses `on conflict (run_id, event) do nothing`. It runs in a transaction that holds an advisory lock for the adapter. So the items of one adapter commit in `seq` order, and a cursor skips no item. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
 
 A listener can lose a notification. So a sweep runs `relay` for each `chat_runs` row with no `finished_at`, every `SWEEP_INTERVAL_MS`.
 

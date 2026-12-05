@@ -2680,7 +2680,7 @@ A session row exists only while a conversation is open: starting the run deletes
 **Routing a message.** `handle` decides in this order:
 
 1. More than `chat.messageRate` messages from this account in the last minute: reply that it is going too fast, and do nothing else.
-2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait this caller may answer: the answer flow below.
+2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait: the answer flow below. If the caller may answer no such wait, the reply says that the person cannot answer, with no model call.
 3. A `confirm` message, or a `text` message while this person's session in the thread is `confirming`: the confirm flow.
 4. Otherwise the conversation flow, in the open session or a new one. An expired session is deleted first, and the message starts a new one.
 

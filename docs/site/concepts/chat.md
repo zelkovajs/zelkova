@@ -105,8 +105,8 @@ A person can answer a question of a run in the thread in two ways:
   schema. The reply has the kind `confirm` and shows the value. Only a yes sends the
   answer, and a no sends nothing.
 
-The chat session manager uses a text reply as an answer only if the person may answer
-the question. Each person in the thread who may answer can answer through their own
+While a run of the thread waits, the chat session manager reads each text in the
+thread as an answer. Each person in the thread who may answer can answer through their own
 account. If a person cannot answer, the reply says so, and the run does not change.
 
 A question with `humanOnly` comes from an approval. The item gives the console link in

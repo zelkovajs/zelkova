@@ -209,6 +209,10 @@ describe('the answer flow', () => {
       kind: 'message',
       text: 'You cannot answer this question.',
     });
+    // A text from the same person: the reply says so, with no model call.
+    const calls = script.requests.length;
+    expect(await h.send(bob, thread, { kind: 'text', text: 'approved' })).toEqual({ kind: 'message', text: 'You cannot answer this question.' });
+    expect(script.requests).toHaveLength(calls);
     // A text answer from an approver who loses the role before the yes.
     const carol = await slackUser(h, await h.person(['approver']), 'U2');
     script.replies.push(say({ answer: { approve: true } }));

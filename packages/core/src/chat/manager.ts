@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { z } from 'zod';
 
 import { FINISHED_STATUSES, ZelkovaError, createIdGenerator, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
@@ -25,6 +26,7 @@ import type { Links } from '../identity/index.js';
 import type { LlmProvider, Message } from '../llm/index.js';
 import { INTERNAL_MESSAGE, waitEncContext } from '../runtime/index.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
+import { advisoryLockKey } from '../store/index.js';
 import type { StoreContribution, SystemStore } from '../store/index.js';
 
 import { chatMigrations, chatRetention } from './migrations.js';
@@ -371,8 +373,11 @@ export function createChat(options: ChatOptions): ChatSessionManager {
     return reply;
   };
 
-  /** The newest wait that the caller may answer, in a run that started from the thread. */
-  const openWaitOf = async (caller: Caller, threadKey: string): Promise<OpenWait | null> => {
+  /**
+   * The newest wait that the caller may answer, in a run that started from the thread.
+   * It returns `refused` if a run of the thread waits, but the caller may answer no wait.
+   */
+  const openWaitOf = async (caller: Caller, threadKey: string): Promise<OpenWait | 'refused' | null> => {
     const rows = await store.db
       .selectFrom('chat_runs')
       .select('run_id')
@@ -380,18 +385,25 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       .where('finished_at', 'is', null)
       .orderBy('created_at', 'desc')
       .execute();
+    let refused = false;
     for (const row of rows) {
+      const run = await records.read(row.run_id as RunId);
+      if (run?.status !== 'waiting') continue;
       let view: RunView;
       try {
-        view = await runs.get(caller, row.run_id as RunId);
+        view = await runs.get(caller, run.id as RunId);
       } catch (error) {
         // A caller who may not answer does not see the run.
-        if (error instanceof ZelkovaError && error.code === 'not_found') continue;
+        if (error instanceof ZelkovaError && error.code === 'not_found') {
+          refused = true;
+          continue;
+        }
         throw error;
       }
       if (view.status === 'waiting' && view.wait?.mayAnswer === true) return { runId: view.id, workflow: view.workflow, wait: view.wait };
+      refused = true;
     }
-    return null;
+    return refused ? 'refused' : null;
   };
 
   /**
@@ -530,18 +542,26 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       const next = await itemOf(row, link.thread);
       if (next !== null) {
         const now = clock.now();
-        await store.db
-          .insertInto('chat_outbox')
-          .values({
-            adapter_id: link.adapter_id,
-            thread: link.thread,
-            run_id: runId,
-            event: next.event,
-            item_enc: await store.crypto.encrypt(next.item, itemContext(runId, next.event)),
-            purge_after: new Date(now.getTime() + OUTBOX_RETENTION_MS),
-          })
-          .onConflict((conflict) => conflict.columns(['run_id', 'event']).doNothing())
-          .execute();
+        const adapterId = link.adapter_id;
+        const itemEnc = await store.crypto.encrypt(next.item, itemContext(runId, next.event));
+        await store.transaction(async (tx) => {
+          // PostgreSQL gives `seq` at the insert, not at the commit. Without this lock, two
+          // inserts for one adapter can commit in the wrong order, and a cursor then skips
+          // the item with the lower `seq`. The lock ends at the commit.
+          await sql`select pg_advisory_xact_lock(${advisoryLockKey(`zelkova.chat_outbox.${adapterId}`)}::bigint)`.execute(tx);
+          await tx
+            .insertInto('chat_outbox')
+            .values({
+              adapter_id: adapterId,
+              thread: link.thread,
+              run_id: runId,
+              event: next.event,
+              item_enc: itemEnc,
+              purge_after: new Date(now.getTime() + OUTBOX_RETENTION_MS),
+            })
+            .onConflict((conflict) => conflict.columns(['run_id', 'event']).doNothing())
+            .execute();
+        });
         // The item is committed now, also when a different instance inserted it.
         wake(link.adapter_id);
       }
@@ -693,7 +713,9 @@ export function createChat(options: ChatOptions): ChatSessionManager {
           return { kind: 'message', text: TEXT.answerCancelled };
         }
       }
+      // A text in a thread with a waiting run is an answer. A person who may not answer gets no model call.
       const target = await openWaitOf(caller, threadKey);
+      if (target === 'refused') return { kind: 'message', text: TEXT.mayNotAnswer };
       if (target !== null) return parseAnswer(caller, threadKey, session, target, message.text);
       // Step 3: the confirm flow of a proposed run.
       if (confirming !== null && confirming.answer === null) {
