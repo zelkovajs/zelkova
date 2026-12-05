@@ -1,0 +1,44 @@
+{
+  "name": "@zelkovajs/adapter-kit",
+  "version": "0.7.0",
+  "description": "The kit for a Zelkova user adapter: a service that connects a chat platform, such as Slack, to Zelkova.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/adapter-kit"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/adapter-kit#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@zelkovajs/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

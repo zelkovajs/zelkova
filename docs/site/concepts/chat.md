@@ -136,6 +136,9 @@ If the adapter stops before the ack, the next read gives the same items again. S
 post an item only once, or keep the last `id` that you posted. An item expires 7 days
 after Zelkova made it, also without an ack.
 
+`@zelkovajs/adapter-kit` reads the outbox, posts the items and sends the acks for you.
+[Write a user adapter](../guides/user-adapter.md) shows how.
+
 ## A chat account without a link
 
 A platform user needs a link to a Zelkova account. If the platform user has no link,

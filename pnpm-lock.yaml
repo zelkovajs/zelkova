@@ -156,6 +156,12 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/adapter-kit:
+    devDependencies:
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/adapter-postgres:
     dependencies:
       pg:

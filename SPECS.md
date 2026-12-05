@@ -3516,8 +3516,8 @@ export abstract class ConversationalAdapter {
 
 // @zelkovajs/adapter-kit/testing
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */
-export function fakeZelkova(): { url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
-                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> };
+export function fakeZelkova(): Promise<{ url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
+                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> }>;
 ```
 
 ### 3. Data
