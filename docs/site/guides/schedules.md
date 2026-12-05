@@ -1,7 +1,8 @@
 # Run a workflow on a schedule
 
 A schedule starts a workflow at set times, for example each night at 02:00 in
-Seoul. An administrator manages each schedule through the web API. A workflow does
+Seoul. An administrator manages each schedule through the web API or on the
+[Schedules page](../concepts/console.md#schedules) of the console. A workflow does
 not declare a schedule in its code.
 
 ## Create a schedule

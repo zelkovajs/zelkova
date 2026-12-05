@@ -54,6 +54,7 @@ A project needs runs at fixed times, for example a report each night at 02:00 in
 - [System store](../system-store/README.md) — the encryption of the input, and the retention job.
 - [Web server](../web-server/README.md) — the routes of `/v1/admin/schedules`.
 - [Testing module](../testing-module/README.md) — `clock.advance` fires the ticks.
+- [Console](../console/README.md#the-schedules-page) — the Schedules page calls the routes of `/v1/admin/schedules`. The permission `zelkova:schedules` is in `contracts/values.ts`, so the console can read it.
 
 ## Description
 

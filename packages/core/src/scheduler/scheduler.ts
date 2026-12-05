@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
-import { FINISHED_STATUSES, ZelkovaError, createIdGenerator, isValidName, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import { FINISHED_STATUSES, SCHEDULES_PERMISSION, ZelkovaError, createIdGenerator, isValidName, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type {
   AccountId,
   Caller,
@@ -10,7 +10,6 @@ import type {
   FiringPage,
   IdGenerator,
   OutputLine,
-  Permission,
   RequestId,
   RunId,
   RunStatus,
@@ -46,8 +45,7 @@ const sameValue = (a: unknown, b: unknown): boolean => {
 };
 
 export const SCHEDULER_MODULE = 'scheduler';
-/** The permission of each method of `SchedulerAdmin`. */
-export const SCHEDULES_PERMISSION: Permission = 'zelkova:schedules';
+export { SCHEDULES_PERMISSION };
 /** The most schedules that one tick claims. */
 export const CLAIM_LIMIT = 50;
 /** The most due times of one schedule that one tick handles. The next tick handles the rest. */
