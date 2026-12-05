@@ -33,6 +33,18 @@ import type { SchedulerSettingsInput } from './settings.js';
 // The scheduler of SPECS.md, section "Scheduled tasks". Decision 0004 chose the tick of
 // the spec over the scheduled workflows of DBOS.
 
+/**
+ * The columns that a save writes from what the administrator sends. A tick writes the due
+ * times and the last run, and it can disable a one-time schedule.
+ */
+const SETTABLE = ['name', 'workflow', 'input_enc', 'cron', 'timezone', 'run_at', 'run_as', 'missed', 'overlap', 'enabled', 'paused_reason'] as const;
+
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (a instanceof Date || b instanceof Date) return a !== null && b !== null && new Date(a as Date).getTime() === new Date(b as Date).getTime();
+  if (Buffer.isBuffer(a) || a instanceof Uint8Array) return b instanceof Uint8Array && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+  return a === b;
+};
+
 export const SCHEDULER_MODULE = 'scheduler';
 /** The permission of each method of `SchedulerAdmin`. */
 export const SCHEDULES_PERMISSION: Permission = 'zelkova:schedules';
@@ -522,7 +534,8 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
 
     async update(actor, id, changes) {
       await requireAdmin(actor, 'admin:schedules');
-      const before = await toSchedule(await rowOf(id));
+      const beforeRow = await rowOf(id);
+      const before = await toSchedule(beforeRow);
       const now = clock.now();
       const full = withDefaults({ ...before, ...changes } as ScheduleInput);
       await check(id, full, now);
@@ -530,8 +543,13 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       // A change that keeps the timetable keeps next_due_at, so a due time that waits for the next tick still fires.
       if (changes.when === undefined && full.enabled === before.enabled) columns.next_due_at = before.nextDueAt === null ? null : new Date(before.nextDueAt);
       const row = await store.transaction(async (tx) => {
-        const locked = await tx.selectFrom('schedules').select('id').where('id', '=', id).forUpdate().executeTakeFirst();
+        const locked = await tx.selectFrom('schedules').select(SETTABLE).where('id', '=', id).forUpdate().executeTakeFirst();
         if (locked === undefined) notFound(id);
+        // The columns come from the row read before the lock. If a different change came in
+        // between, they hold old values, so refuse rather than lose that change.
+        if (SETTABLE.some((column) => !sameValue(locked[column], beforeRow[column]))) {
+          throw new ZelkovaError('conflict', 'A different change to the schedule came in first. Read it again, then try again.', { reason: 'changed' });
+        }
         // A firing without a run ID is submitted again with the current workflow, input and
         // account. So these fields stay until the firing has its run.
         const changesRun = changes.workflow !== undefined || changes.input !== undefined || changes.runAs !== undefined;

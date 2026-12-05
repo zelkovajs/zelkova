@@ -124,6 +124,23 @@ describe('saving a schedule', () => {
     expect(await update({ overlap: 'parallel' })).toMatchObject({ overlap: 'parallel', nextDueAt: '2027-01-10T11:00:00.000Z' });
   });
 
+  it('loses no change when two saves of one schedule come at the same moment', async () => {
+    const h = await open();
+    const schedule = await h.create({ name: 'nightly' });
+    const admin = h.modules.scheduler.admin;
+    const scope = <T>(fn: () => Promise<T>) => h.modules.access.scope(fn);
+    const results = await Promise.allSettled([
+      scope(() => admin.update(h.alice, schedule.id, { overlap: 'queue' })),
+      scope(() => admin.update(h.alice, schedule.id, { missed: 'catch-up' })),
+    ]);
+    const after = await scope(() => admin.get(h.alice, schedule.id));
+    const refused = results.filter((result) => result.status === 'rejected');
+    for (const result of refused) expect((result as PromiseRejectedResult).reason).toMatchObject({ code: 'conflict', details: { reason: 'changed' } });
+    // Either both saves apply, or the second one gets conflict. A save never drops the other one.
+    if (refused.length === 0) expect(after).toMatchObject({ overlap: 'queue', missed: 'catch-up' });
+    else expect(refused).toHaveLength(1);
+  });
+
   it('lists, reads, changes and removes a schedule', async () => {
     const h = await open();
     const schedule = await h.create({ name: 'nightly' });
