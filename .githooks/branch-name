@@ -1,0 +1,6 @@
+# Shared by the hooks and the scripts: the form of a task branch name.
+# Source this file with `.`, then call `valid_branch <name>`.
+valid_branch() {
+  printf '%s\n' "$1" |
+    grep -Eq '^(feat|fix|docs|refactor|test|chore|hotfix)/[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$'
+}

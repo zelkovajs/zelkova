@@ -1,0 +1,39 @@
+#!/bin/sh
+# Read the pre-push lines from stdin. Refuse an update of a protected branch and
+# a branch name that does not match the task form. Refuse the deletion of a
+# protected branch. A tag, a claim ref and each other deletion pass. The
+# creation of a protected branch passes, for the setup.
+. "$(dirname "$0")/branch-name"
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" = "$zero" ]; then
+    case "$remote_ref" in
+      refs/heads/staging|refs/heads/main)
+        echo "check-push: do not delete ${remote_ref#refs/heads/}." >&2
+        status=1
+        ;;
+    esac
+    continue
+  fi
+  case "$remote_ref" in
+    refs/heads/*) name=${remote_ref#refs/heads/} ;;
+    *) continue ;;
+  esac
+  case "$name" in
+    staging|main)
+      if [ "$remote_sha" != "$zero" ]; then
+        echo "check-push: do not push to $name. Open a pull request." >&2
+        status=1
+      fi
+      ;;
+    *)
+      if ! valid_branch "$name"; then
+        echo "check-push: branch '$name' does not match <type>/<issue>-<slug>." >&2
+        echo "check-push: types: feat fix docs refactor test chore hotfix." >&2
+        status=1
+      fi
+      ;;
+  esac
+done
+exit $status

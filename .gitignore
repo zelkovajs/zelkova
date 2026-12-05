@@ -16,3 +16,4 @@ docs/site/.vitepress/cache/
 # The reference pages that the build of the site generates from the code.
 docs/site/reference/configuration.md
 docs/site/reference/cli.md
+__pycache__/
