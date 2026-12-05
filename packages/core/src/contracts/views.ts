@@ -166,6 +166,25 @@ export interface LinkCode {
   expiresAt: Timestamp;
 }
 
+/**
+ * One data or storage adapter and the state of its connection, in
+ * `GET /v1/admin/connections`. Access management owns it.
+ */
+export interface ConnectionView {
+  adapter: string;
+  kind: string;
+  /** The name of the connection secret, or `null` when the adapter needs no credential. */
+  secret: string | null;
+  status: 'available' | 'unavailable';
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/connections`: each data and storage adapter of the application. */
+export interface ConnectionList {
+  items: ConnectionView[];
+}
+
 /** The permissions of a caller and where they come from. Access management owns it. */
 export interface Explanation {
   permissions: Permission[];

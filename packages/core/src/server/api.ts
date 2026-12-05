@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
-import { ZelkovaError } from '../contracts/index.js';
+import { ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
@@ -10,6 +10,7 @@ import type {
   AdminAccount,
   AdminAccountPage,
   Caller,
+  ConnectionList,
   ClientGrantList,
   Clock,
   GrantId,
@@ -133,6 +134,7 @@ export interface ApiResponses {
   'POST /admin/adapters': RegisteredAdapter;
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
   'DELETE /admin/adapters/:id': null;
+  'GET /admin/connections': ConnectionList;
   'GET /openapi.json': OpenApiDocument;
 }
 
@@ -519,5 +521,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await identity.admin.revokeAdapter(caller, id as AdapterRegistrationId);
     reply.code(204);
     return null;
+  });
+
+  route('GET /admin/connections', async ({ caller }) => {
+    requireSession(caller);
+    // access.connections() checks no permission, so the server checks zelkova:adapters.
+    await access.require(caller, [ADAPTERS_PERMISSION], { attempt: 'admin:connections' });
+    return { items: access.connections() };
   });
 }

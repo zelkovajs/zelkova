@@ -1,4 +1,4 @@
-import type { AccessCheck, AccountId, Caller, ErrorCode, Explanation, Permission, Timestamp } from '../contracts/index.js';
+import type { AccessCheck, AccountId, Caller, ConnectionView, Explanation, Permission } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Access management", part
@@ -34,14 +34,8 @@ export interface OperationRef {
 
 export interface AdapterSet { get<T>(adapter: string): T }
 
-export interface ConnectionInfo {
-  adapter: string;
-  kind: string;
-  secret: string | null;
-  status: 'available' | 'unavailable';
-  lastErrorCode: ErrorCode | null;
-  lastErrorAt: Timestamp | null;
-}
+// The core contracts own `ConnectionView`, because `GET /v1/admin/connections` returns it.
+export type ConnectionInfo = ConnectionView;
 
 // The core contracts own `Explanation`, because `GET /v1/me` returns it. Access management exports it again.
 export type { Explanation };

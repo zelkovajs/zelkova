@@ -215,6 +215,11 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     identity: identity.roles,
     logger,
     secrets: store.secrets,
+    // Two connections for the Adapters page. The secret of `files` does not exist, so it is unavailable.
+    bindings: [
+      { adapter: 'crm-db', kind: 'postgres', secret: null, open: async () => ({}), close: async () => {} },
+      { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+    ],
     out: () => {},
   });
   // The admin methods of identity, for the People page, check each permission through access management.

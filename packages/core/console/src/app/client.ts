@@ -159,6 +159,13 @@ export function accountRolePath(id: string, role: string): string {
   return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
 }
 
+/** The path of `/v1/admin/adapters`, of one registration with an ID, and of its rotation with `rotate`. */
+export function adaptersPath(id?: string, action?: 'rotate'): string {
+  if (id === undefined) return '/v1/admin/adapters';
+  const base = `/v1/admin/adapters/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
 /** The path of `GET /v1/me/grants`, or of `DELETE /v1/me/grants/<id>` with an ID. */
 export function grantsPath(id?: string): string {
   return id === undefined ? '/v1/me/grants' : `/v1/me/grants/${encodeURIComponent(id)}`;

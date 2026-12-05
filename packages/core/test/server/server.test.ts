@@ -12,6 +12,7 @@ import type {
   AdminAccountPage,
   Caller,
   Clock,
+  ConnectionView,
   GrantId,
   HttpRequestRecord,
   InvitedAccount,
@@ -33,7 +34,7 @@ import type { Router } from '../../src/runtime/index.js';
 import { createWaitStore } from '../../src/runtime/waits.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
-import type { RunningServer } from '../../src/server/index.js';
+import type { RunningServer, ServerOptions } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
 import { API, MCP, flow } from '../identity/support/oauth.js';
 import type { ServerHarness } from './support/harness.js';
@@ -2069,5 +2070,39 @@ describe('user adapters on /v1', () => {
     const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.bob.cookie, body: { name: 'slack-bob', provider: 'slack' } });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
+  });
+});
+
+describe('GET /v1/admin/connections', () => {
+  const CONNECTIONS: ConnectionView[] = [
+    { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', status: 'available', lastErrorCode: null, lastErrorAt: null },
+    { adapter: 'files', kind: 'gdrive', secret: null, status: 'unavailable', lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+  ];
+
+  /** A server whose access management returns `CONNECTIONS`. */
+  const withConnections = (h: ServerHarness, changes: Partial<ServerOptions> = {}): RunningServer =>
+    h.serverWith({ access: { ...h.access, connections: () => CONNECTIONS }, ...changes });
+
+  it('returns access.connections() to an owner with zelkova:adapters', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h), cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ items: CONNECTIONS });
+  });
+
+  it('refuses a member without zelkova:adapters', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h), cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
+  });
+
+  it('gives 403 with session_required to an OAuth token of an owner', async () => {
+    const h = await open();
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = withConnections(h, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    const response = await send(h, '/v1/admin/connections', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 });

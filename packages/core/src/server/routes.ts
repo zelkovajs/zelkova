@@ -115,6 +115,7 @@ export type ResponseSchema =
   | 'AdapterRegistrationList'
   | 'RegisteredAdapter'
   | 'RotatedAdapterCredential'
+  | 'ConnectionList'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -299,6 +300,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: adapterParams,
     status: 204,
     response: null,
+  },
+  'GET /admin/connections': {
+    summary: 'List the data and storage adapters and the state of each connection.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'ConnectionList',
   },
   'GET /openapi.json': {
     summary: 'Read this OpenAPI description. It lists only the routes and the workflows that the caller may use.',

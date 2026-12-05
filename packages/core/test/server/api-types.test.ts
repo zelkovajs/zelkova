@@ -9,6 +9,8 @@ import type {
   AdminAccountPage,
   ClientGrant,
   ClientGrantList,
+  ConnectionList,
+  ConnectionView,
   ConsoleLink,
   Explanation,
   InvitedAccount,
@@ -31,7 +33,7 @@ import type {
   StepList,
   StepView,
 } from '../../src/contracts/index.js';
-import type { Explanation as AccessExplanation } from '../../src/access/index.js';
+import type { ConnectionInfo, Explanation as AccessExplanation } from '../../src/access/index.js';
 import type {
   Account as IdentityAccount,
   ClientGrant as IdentityClientGrant,
@@ -83,6 +85,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/adapters': true,
   'POST /admin/adapters/:id/rotate': true,
   'DELETE /admin/adapters/:id': true,
+  'GET /admin/connections': true,
   'GET /openapi.json': true,
 };
 
@@ -110,6 +113,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
+    expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
   });
 
   it('are the types that the modules return', () => {
@@ -129,6 +133,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['registerAdapter']>>>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
+    expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
   });
 
