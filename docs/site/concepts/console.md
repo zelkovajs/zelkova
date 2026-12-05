@@ -19,7 +19,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
-| People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
 | Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
@@ -228,6 +228,51 @@ and their application roles. An owner and an administrator have the permission
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+### Service accounts
+
+A service account is an account for a program, such as a CI job.
+[Run workflows from CI](../guides/service-accounts.md) states how a program uses it.
+To see the service accounts, choose **Service accounts** in the filter **Show**. The
+page then offers no invitation and no system role, because a service account always
+has the system role `member`.
+
+To create a service account:
+
+1. Type the service name, for example `nightly-reports`. Use lowercase letters,
+   digits, `-` and `_`.
+2. Type the display name.
+3. Tick the application roles that its workflows need.
+4. Click **Create**.
+
+The column **Credentials** shows each active credential of the account. A credential
+shows its client ID, its creation time and the time of its last use.
+
+To issue a credential:
+
+1. Click **Issue a credential** in the row of the service account. A dialog shows the
+   client ID and the client secret.
+2. Click **Copy the client secret**, and put the secret in the secret store of the
+   program. Copy the client ID in the same way.
+3. Click **Close**.
+
+The console shows the secret only once. After you close the dialog, no page and no
+response of the API holds it. A service account holds up to two active credentials.
+If you issue a third one, the page shows an error that tells you to revoke one first.
+
+To revoke a credential:
+
+1. Click **Revoke** under the credential. A dialog names the client ID and the service
+   account.
+2. Click **Revoke the credential**.
+
+To close the dialog and change nothing, click **Cancel**. After the revoke, the next
+request with a token of the credential fails. You cannot undo a revoke. Roles,
+**Suspend** and **Reactivate** work for a service account as for a person.
+
+The page reads `GET /v1/admin/accounts` and `GET /v1/admin/accounts/<id>/credentials`.
+It sends `POST /v1/admin/service-accounts`, `POST /v1/admin/accounts/<id>/credentials`
+and `DELETE /v1/admin/credentials/<id>`.
 
 ## Adapters
 

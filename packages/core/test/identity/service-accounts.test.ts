@@ -189,6 +189,32 @@ describe('service credentials', () => {
     await expect(h.identity.admin.issueServiceCredential(h.alice, accountId)).resolves.toMatchObject({ clientId: expect.any(String) });
   });
 
+  it('lists the active credentials, the newest first, with no secret, and refuses a person, an unknown account and a member', async () => {
+    const h = await open();
+    const accountId = await serviceAccount(h);
+    expect(await h.identity.admin.listServiceCredentials(h.alice, accountId)).toEqual([]);
+    const one = await h.identity.admin.issueServiceCredential(h.alice, accountId);
+    h.clock.advance(1_000);
+    const two = await h.identity.admin.issueServiceCredential(h.alice, accountId);
+    await h.identity.authenticate.bearer(await accessToken(h, one.clientId, one.clientSecret), 'api');
+    const listed = await h.identity.admin.listServiceCredentials(h.alice, accountId);
+    expect(listed.map((item) => item.id)).toEqual([two.id, one.id]);
+    expect(listed[1]).toEqual({
+      id: one.id,
+      clientId: one.clientId,
+      createdAt: expect.any(String),
+      lastUsedAt: h.clock.now().toISOString(),
+    });
+    expect(listed[0]?.lastUsedAt).toBeNull();
+    expect(JSON.stringify(listed)).not.toContain(one.clientSecret);
+    await h.identity.admin.revokeServiceCredential(h.alice, one.id);
+    expect((await h.identity.admin.listServiceCredentials(h.alice, accountId)).map((item) => item.id)).toEqual([two.id]);
+
+    await expect(h.identity.admin.listServiceCredentials(h.alice, h.bob.accountId)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(h.identity.admin.listServiceCredentials(h.alice, 'acc_nope' as AccountId)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(h.identity.admin.listServiceCredentials(h.bob, accountId)).rejects.toMatchObject({ code: 'permission_denied' });
+  });
+
   it('acceptance 17: the client secret is in no table and no log entry after the issue', async () => {
     const h = await open();
     const accountId = await serviceAccount(h);

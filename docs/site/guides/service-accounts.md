@@ -10,14 +10,16 @@ Service accounts are new. They can change in a minor version before 1.0.
 
 ## Create a service account
 
-An administrator creates the service account and its credentials through the API.
-Each request needs a session and the permission `zelkova:accounts`. The system roles
+An administrator creates the service account and its credentials on the People page
+of the console, or through the API. [The console](../concepts/console.md#service-accounts)
+states the page. Each request needs a session and the permission `zelkova:accounts`. The system roles
 `admin` and `owner` hold it. A caller with an OAuth token gets `403` with
 `details.reason = 'session_required'`.
 
 | Request | What it does |
 | --- | --- |
 | `POST /v1/admin/service-accounts` | Creates a service account. The body holds `serviceName`, `displayName`, and optionally `appRoles`. The answer is `201` with the account. |
+| `GET /v1/admin/accounts/<id>/credentials` | Lists the active credentials of the service account: `id`, `clientId`, `createdAt` and `lastUsedAt`. No item holds a secret. |
 | `POST /v1/admin/accounts/<id>/credentials` | Issues a client credential to the service account. The answer is `201` with `id`, `clientId` and `clientSecret`. |
 | `DELETE /v1/admin/credentials/<id>` | Revokes the credential. The answer is `204`. |
 
