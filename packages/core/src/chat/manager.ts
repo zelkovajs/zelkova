@@ -209,17 +209,28 @@ export function createChat(options: ChatOptions): ChatSessionManager {
     const row = await store.db.selectFrom('chat_sessions').select('input_enc').where('id', '=', session.id).executeTakeFirst();
     if (row === undefined || row.input_enc === null || session.workflow === null) return { kind: 'message', text: TEXT.notOpen };
     const input = await store.crypto.decrypt(row.input_enc, encContext('input_enc', session.id));
-    const { run } = await router.submit({
-      requestId: ids('req'),
-      receivedAt: clock.now().toISOString(),
-      trigger: 'chat',
-      caller,
-      workflow: session.workflow,
-      input,
-      // A second press of Start finds the run of the first press.
-      idempotencyKey: session.id,
-      ...(thread.adapterId !== null ? { thread: { adapterId: thread.adapterId, threadId: thread.thread } } : {}),
-    });
+    let run: Awaited<ReturnType<typeof router.submit>>['run'];
+    try {
+      ({ run } = await router.submit({
+        requestId: ids('req'),
+        receivedAt: clock.now().toISOString(),
+        trigger: 'chat',
+        caller,
+        workflow: session.workflow,
+        input,
+        // A second press of Start finds the run of the first press.
+        idempotencyKey: session.id,
+        ...(thread.adapterId !== null ? { thread: { adapterId: thread.adapterId, threadId: thread.thread } } : {}),
+      }));
+    } catch (error) {
+      // The JSON Schema of a workflow does not hold each check of its zod schema, such as a
+      // refinement. So the router can refuse a proposal that passed. The session then returns
+      // to collecting with a question, and a later yes does not meet the same refusal.
+      if (!(error instanceof ZelkovaError) || error.code !== 'invalid_input') throw error;
+      const question = `I cannot start ${session.workflow} with this input: ${issueText(error)}. What are the correct values?`;
+      await save(session, 'collecting', session.turns, [...session.messages, { role: 'assistant', text: question }], null);
+      return { kind: 'question', text: question };
+    }
     await store.transaction(async (tx) => {
       await tx
         .insertInto('chat_runs')
@@ -377,11 +388,22 @@ function inputProblem(workflow: StartableWorkflow, input: unknown): string | nul
     return null;
   }
   if (parsed.success) return null;
-  const issues = parsed.error.issues.map((issue) => {
-    const path = issue.path.map(String).join('.');
-    return path === '' ? issue.message : `${path}: ${issue.message}`;
-  });
-  return `Some input for ${workflow.name} is missing or not valid: ${issues.join('; ')}. What are the correct values?`;
+  return `Some input for ${workflow.name} is missing or not valid: ${issuesText(parsed.error.issues)}. What are the correct values?`;
+}
+
+function issuesText(issues: ReadonlyArray<{ path: readonly PropertyKey[] | readonly string[]; message: string }>): string {
+  return issues
+    .map((issue) => {
+      const path = issue.path.map(String).join('.');
+      return path === '' ? issue.message : `${path}: ${issue.message}`;
+    })
+    .join('; ');
+}
+
+/** The issues of an `invalid_input` error of the router, or its message if it has no issues. */
+function issueText(error: ZelkovaError): string {
+  const issues = error.details?.['issues'];
+  return Array.isArray(issues) && issues.length > 0 ? issuesText(issues as Array<{ path: string[]; message: string }>) : error.message;
 }
 
 /** The confirm text: the description of the workflow, the input as readable lines, and the words to reply. */

@@ -201,6 +201,18 @@ describe('the confirm flow', () => {
     expect(await rows(h, 'select id from runs')).toHaveLength(1);
   }, TIMEOUT_MS);
 
+  it('turns a yes that the router refuses with invalid_input into a question, and starts nothing', async () => {
+    const h = await open();
+    const { caller, thread } = await slackAlice(h);
+    script.replies.push(say({ action: 'propose', workflow: 'yearly-report', input: { year: 2099 } }));
+    confirmOf(await h.send(caller, thread, { kind: 'text', text: 'the 2099 report' }));
+    const reply = await h.send(caller, thread, { kind: 'text', text: 'yes' });
+    expect(reply.kind).toBe('question');
+    expect(reply.text).toContain('The year must not be in the future.');
+    expect(await rows(h, 'select state, workflow, input_enc from chat_sessions')).toEqual([{ state: 'collecting', workflow: null, input_enc: null }]);
+    expect(await rows(h, 'select id from runs')).toEqual([]);
+  }, TIMEOUT_MS);
+
   it('closes the session on "no" and on a Cancel press, and starts nothing', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);

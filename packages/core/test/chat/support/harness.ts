@@ -34,6 +34,20 @@ export class WeeklyDigest {
   }
 }
 
+@Workflow({
+  name: 'yearly-report',
+  description: 'Drafts the report of one past year.',
+  // The JSON Schema of the input does not hold the refinement, so only the router checks it.
+  input: z.object({ year: z.number().int().refine((year) => year <= 2026, 'The year must not be in the future.') }),
+  version: 1,
+  permissions: ['reports:run'],
+})
+export class YearlyReport {
+  async run(): Promise<unknown> {
+    return null;
+  }
+}
+
 @Workflow({ name: 'payroll', description: 'Runs the payroll.', input: z.object({}), version: 1, permissions: ['finance:run'] })
 export class Payroll {
   async run(): Promise<unknown> {
@@ -63,7 +77,7 @@ class ScriptedChatModel {
 export const say = (action: Record<string, unknown>): string => JSON.stringify(action);
 
 @ZelkovaModule({
-  workflows: [MonthlySalesReport, WeeklyDigest, Payroll],
+  workflows: [MonthlySalesReport, WeeklyDigest, YearlyReport, Payroll],
   roles: defineRoles({
     analyst: ['reports:run', 'model:default'],
     payroll: ['finance:run', 'model:default'],
