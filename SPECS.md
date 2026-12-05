@@ -2884,6 +2884,8 @@ The code adds three columns. `schedules.queued_due_at` holds the due time that w
 
 The route `GET /{id}` calls `get(actor, id)`. This method is an addition to `SchedulerAdmin`.
 
+The route `GET /v1/admin/schedules/workflows` calls `workflows(actor)`, a second addition. It lists each workflow with its name, description, version and input schema, in the form of `GET /v1/workflows`. The list does not depend on the permissions of the actor, because an administrator can schedule a workflow that the administrator may not start. The method needs `zelkova:schedules`, and the route needs a session. A new route is smaller than a change of `GET /v1/workflows`, which lists only the workflows that the caller may start.
+
 ### 4. Behavior
 
 **Creating and changing a schedule.** The workflow must exist, the input must pass its schema, the cron expression and time zone must parse, and `runAs` must be an active account that may start the workflow right now; otherwise `invalid_input`, or `permission_denied` naming the account. The administrator does not need the workflow's permissions themselves; the schedule acts only with `runAs`'s. Saving computes `next_due_at` from now, in the schedule's time zone.

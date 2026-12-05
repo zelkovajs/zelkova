@@ -100,6 +100,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/adapters/:id': true,
   'GET /admin/connections': true,
   'GET /admin/schedules': true,
+  'GET /admin/schedules/workflows': true,
   'POST /admin/schedules': true,
   'GET /admin/schedules/:id': true,
   'PATCH /admin/schedules/:id': true,
@@ -140,6 +141,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
     expectTypeOf<ApiResponses['POST /threads/:thread/messages']>().toEqualTypeOf<Reply>();
     expectTypeOf<ApiResponses['GET /admin/schedules']>().toEqualTypeOf<ScheduleList>();
+    expectTypeOf<ApiResponses['GET /admin/schedules/workflows']>().toEqualTypeOf<StartableWorkflowList>();
     expectTypeOf<ApiResponses['POST /admin/schedules']>().toEqualTypeOf<Schedule>();
     expectTypeOf<ApiResponses['POST /admin/schedules/:id/fire']>().toEqualTypeOf<Firing>();
     expectTypeOf<ApiResponses['GET /admin/schedules/:id/firings']>().toEqualTypeOf<FiringPage>();

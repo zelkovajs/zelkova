@@ -395,6 +395,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'ConnectionList',
   },
   'GET /admin/schedules': { summary: 'List the schedules.', session: true, permissions: [SCHEDULES_PERMISSION], status: 200, response: 'ScheduleList' },
+  'GET /admin/schedules/workflows': {
+    summary: 'List each workflow that a schedule can name, with its input schema. The list does not depend on the permissions of the caller.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    status: 200,
+    response: 'StartableWorkflowList',
+  },
   'POST /admin/schedules': {
     summary: 'Create a schedule. The account in `runAs` must be active and may start the workflow.',
     session: true,

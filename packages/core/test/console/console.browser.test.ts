@@ -1657,6 +1657,30 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('schedules: the form of a workflow that the owner may not start comes from its input schema', async () => {
+    const id = await serviceAccount('payroll-job', 'Payroll job', ['payroll']);
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    // Alice does not hold finance:run, so GET /v1/workflows does not list payroll.
+    const startable = await aliceRequest('GET', '/v1/workflows');
+    expect(((await startable.json()) as { items: { name: string }[] }).items.map((item) => item.name)).not.toContain('payroll');
+    const options = await page.locator('#schedule-workflows option').evaluateAll((items) => items.map((item) => (item as unknown as { value: string }).value));
+    expect(options).toContain('payroll');
+    await page.getByLabel('Name', { exact: true }).fill('monthly-payroll');
+    await page.getByLabel('Workflow', { exact: true }).fill('payroll');
+    await page.getByLabel('Cron expression').fill('0 4 1 * *');
+    await page.getByLabel('Run as').selectOption(id);
+    // The input is a form from the schema, not JSON text.
+    expect(await page.getByLabel('Input (JSON)').count()).toBe(0);
+    const save = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/admin/schedules' && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const response = await save;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON()).toMatchObject({ workflow: 'payroll', input: {} });
+    await page.locator('tr', { hasText: 'monthly-payroll' }).locator('[data-schedule-status="enabled"]').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: "Fire now" starts a run, and the firings list shows it with the run link', async () => {
     await scheduleId('fire-now-report', await serviceAccount('fire-job', 'Fire job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);

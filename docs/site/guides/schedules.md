@@ -40,6 +40,7 @@ These routes manage the schedules:
 | Route | Does |
 | --- | --- |
 | `GET /v1/admin/schedules` | Lists the schedules |
+| `GET /v1/admin/schedules/workflows` | Lists each workflow with its input schema, also a workflow that you may not start |
 | `GET /v1/admin/schedules/{id}` | Reads one schedule |
 | `PATCH /v1/admin/schedules/{id}` | Changes some fields. A change of `when` or `enabled` computes the next due time from now |
 | `DELETE /v1/admin/schedules/{id}` | Deletes the schedule and its firings |

@@ -411,4 +411,19 @@ describe('the routes of /v1/admin/schedules', () => {
     const removed = await h.modules.server.fastify.inject({ method: 'DELETE', url: `/v1/admin/schedules/${id}`, headers });
     expect(removed.statusCode).toBe(204);
   });
+
+  it('lists each workflow with its input schema, also a workflow that the administrator may not start', async () => {
+    const h = await open();
+    const headers = { cookie: h.aliceCookie, origin: PUBLIC_URL };
+    const startable = await h.modules.server.fastify.inject({ method: 'GET', url: '/v1/workflows', headers });
+    expect(startable.json<{ items: { name: string }[] }>().items.map((w) => w.name)).not.toContain('payroll');
+    const response = await h.modules.server.fastify.inject({ method: 'GET', url: '/v1/admin/schedules/workflows', headers });
+    expect(response.statusCode).toBe(200);
+    const items = response.json<{ items: { name: string; inputSchema: { properties?: object } }[] }>().items;
+    expect(items.map((w) => w.name)).toEqual(['hourly-report', 'long-report', 'payroll']);
+    expect(items[0]!.inputSchema.properties).toHaveProperty('region');
+    const member = { accountId: h.reporter, accountKind: 'service' as const, via: { kind: 'session' as const } };
+    const error = await errorOf(h.modules.access.scope(() => h.modules.scheduler.admin.workflows(member)));
+    expect(error.code).toBe('permission_denied');
+  });
 });

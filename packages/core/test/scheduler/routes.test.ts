@@ -17,6 +17,7 @@ afterAll(async () => {
 
 const ROUTES = [
   ['GET', '/v1/admin/schedules'],
+  ['GET', '/v1/admin/schedules/workflows'],
   ['POST', '/v1/admin/schedules'],
   ['GET', '/v1/admin/schedules/sch_1'],
   ['PATCH', '/v1/admin/schedules/sch_1'],
