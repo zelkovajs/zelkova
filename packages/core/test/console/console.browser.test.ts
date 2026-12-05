@@ -1664,8 +1664,8 @@ describe('console in the browser', () => {
     // Alice does not hold finance:run, so GET /v1/workflows does not list payroll.
     const startable = await aliceRequest('GET', '/v1/workflows');
     expect(((await startable.json()) as { items: { name: string }[] }).items.map((item) => item.name)).not.toContain('payroll');
-    const options = await page.locator('#schedule-workflows option').evaluateAll((items) => items.map((item) => (item as unknown as { value: string }).value));
-    expect(options).toContain('payroll');
+    // The datalist of the form holds payroll. The form shows after the workflows and the accounts load.
+    await page.locator('#schedule-workflows option[value="payroll"]').waitFor({ state: 'attached' });
     await page.getByLabel('Name', { exact: true }).fill('monthly-payroll');
     await page.getByLabel('Workflow', { exact: true }).fill('payroll');
     await page.getByLabel('Cron expression').fill('0 4 1 * *');
