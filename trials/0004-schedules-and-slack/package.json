@@ -1,0 +1,22 @@
+{
+  "name": "trial-0004-schedules-and-slack",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trial": "node checks.mjs",
+    "slack": "node slack.mjs"
+  },
+  "dependencies": {
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@dbos-inc/dbos-sdk": "5.7.0",
+    "@electric-sql/pglite": "0.6.0",
+    "@slack/socket-mode": "3.2.0",
+    "@slack/web-api": "8.5.0",
+    "better-auth": "1.7.29",
+    "croner": "11.0.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
