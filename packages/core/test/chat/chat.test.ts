@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller, Reply, ThreadRef } from '../../src/contracts/index.js';
-import { chatContribution } from '../../src/chat/index.js';
+import { z } from 'zod';
+
+import { CHAT_ACTION, chatContribution } from '../../src/chat/index.js';
 import { runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
 import type { ChatHarness } from './support/harness.js';
@@ -105,6 +107,32 @@ describe('the conversation flow', () => {
     expect(reply.text).toContain('region');
     expect(script.requests).toHaveLength(1);
   }, TIMEOUT_MS);
+
+  it.each(['month=2026-11, region=kr', '[]', 'null'])('turns input %j, which is not a JSON object, into a question without a second model call', async (input) => {
+    const h = await open();
+    const { caller, thread } = await slackAlice(h);
+    script.replies.push(say({ action: 'propose', workflow: 'monthly-sales-report', input }));
+    const reply = await h.send(caller, thread, { kind: 'text', text: 'November sales in kr' });
+    expect(reply.kind).toBe('question');
+    expect(reply.text).toContain('not a JSON object');
+    expect(script.requests).toHaveLength(1);
+  }, TIMEOUT_MS);
+
+  it('gives a JSON Schema of the chat action with no oneOf and no schema that accepts any value', () => {
+    // The strict structured output of the Anthropic API refuses both (#451).
+    const found: string[] = [];
+    const walk = (schema: Record<string, unknown>, path: string): void => {
+      if (Object.keys(schema).every((key) => key === 'description' || key === '$schema')) found.push(`${path}: any value`);
+      if ('oneOf' in schema) found.push(`${path}: oneOf`);
+      const children = [
+        ...Object.entries((schema['properties'] ?? {}) as Record<string, Record<string, unknown>>),
+        ...((schema['anyOf'] ?? []) as Array<Record<string, unknown>>).map((child, index) => [`anyOf/${index}`, child] as const),
+      ];
+      for (const [key, child] of children) walk(child, `${path}/${key}`);
+    };
+    walk(z.toJSONSchema(CHAT_ACTION) as Record<string, unknown>, '');
+    expect(found).toEqual([]);
+  });
 
   it('acceptance 6: after six turns without a proposal, the reply lists the startable workflows and the session closes', async () => {
     const h = await open();
