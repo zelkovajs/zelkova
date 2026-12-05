@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 7 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 8 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -103,6 +103,11 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 `@zelkovajs/core/contracts` that `0.5.0` has, so these steps can publish it. But the
 user chose the steps of the next section for it. So its first version is `0.6.0`, and
 the release `v0.6.0` skips it in the `Stage on npm` job.
+
+`@zelkovajs/adapter-kit` (issue #397) is new after `v0.7.0`. It has no `@zelkovajs/*`
+dependency at run time, so these steps can publish it before the next release. If
+nobody publishes it first, the next release skips it in the `Stage on npm` job. Then
+use the steps of the next section.
 
 ## A new package that needs the same release of the core
 

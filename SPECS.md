@@ -3516,8 +3516,8 @@ export abstract class ConversationalAdapter {
 
 // @zelkovajs/adapter-kit/testing
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */
-export function fakeZelkova(): { url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
-                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> };
+export function fakeZelkova(): Promise<{ url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
+                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> }>;
 ```
 
 ### 3. Data
@@ -3553,9 +3553,9 @@ After an item is posted, the kit acknowledges up to it. If posting fails, the ki
 | --- | --- |
 | An unlinked user writes | Zelkova replies with a link, which the kit posts like any reply; the user's six-digit code is an ordinary text event |
 | Someone presses a button on a question they may not answer | Zelkova refuses; the kit posts the refusal to the thread |
-| A button is pressed twice | Zelkova answers the second with a conflict; the kit posts nothing for it |
+| A button is pressed twice | Zelkova replies that the question or the proposal is not open any more; the kit posts that reply |
 | The platform redelivers an event | The adapter author should drop duplicates by the platform's event ID; the kit cannot know |
-| The adapter has no `sendRich` | Buttons become a line such as "Reply yes to start or no to cancel" |
+| The adapter has no `sendRich` | The `confirm` text already holds the reply words; the buttons of a question become a line such as "Reply with one of: Yes, No" |
 | An action token the kit cannot decode | Ignored, with a log line |
 
 ### 6. Configuration

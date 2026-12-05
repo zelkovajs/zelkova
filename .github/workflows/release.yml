@@ -1,6 +1,6 @@
 name: Release
 
-# A push of a `v*` tag packs the 7 packages and stages them on npm. A person then
+# A push of a `v*` tag packs the 8 packages and stages them on npm. A person then
 # approves the staged versions on npmjs.com with 2FA. `docs/releasing.md` states
 # the steps, and the first publish of a new package.
 #

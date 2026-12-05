@@ -76,6 +76,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 - [Web server](../web-server/README.md) — the chat endpoint calls the manager.
 - [System store](../system-store/README.md) — the encryption of the session columns, and the retention job.
 - [Core contracts](../core-contracts/README.md) — the wire types `IncomingMessage`, `Reply` and `ThreadRef`.
+- [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a user adapter service.
 
 ## Description
 
