@@ -14,5 +14,6 @@ migration or a key rotation.
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
 | [Write a user adapter](./user-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
+| [Connect Slack](./slack.md) | The Slack adapter: the Slack app, the registration in Zelkova, the service and the link of a Slack user |
 | [Connect an MCP client](./mcp-client.md) | The address `/mcp`, the Tasks extension, the tools, quick runs and tasks, and the `mcp` settings |
 | [Testing](./testing.md) | `createTestingModule`, and `startTestInstance` for a browser test of a custom console |

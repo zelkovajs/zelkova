@@ -40,7 +40,7 @@ flowchart LR
 
 ## Introduction
 
-The chat session manager talks to a user adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The Slack adapter (#398) uses it.
+The chat session manager talks to a user adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The [Slack adapter](./slack-adapter/README.md) (#398) uses it.
 
 The kit keeps no state on disk, and it has no run-time dependency on `@zelkovajs/core`. A dependency on the core would install DBOS, PGlite and Fastify into a small chat service.
 
@@ -50,6 +50,7 @@ The kit keeps no state on disk, and it has no run-time dependency on `@zelkovajs
 - [Chat session manager](../chat-session-manager/README.md) — the server side of the chat endpoint and the outbox.
 - [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
+- [Slack adapter](./slack-adapter/README.md) — the child paper: the first user adapter on the kit.
 
 ## Description
 

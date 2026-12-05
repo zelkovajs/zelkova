@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 8 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 9 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -108,6 +108,12 @@ the release `v0.6.0` skips it in the `Stage on npm` job.
 dependency at run time, so these steps can publish it before the next release. If
 nobody publishes it first, the next release skips it in the `Stage on npm` job. Then
 use the steps of the next section.
+
+`@zelkovajs/adapter-slack` (issue #398) is new after `v0.7.0` too. At run time, it
+depends on `@zelkovajs/adapter-kit` of the same version. So publish it with these
+steps only after `@zelkovajs/adapter-kit` of that version is on npm. Otherwise, use
+the steps of the next section for both packages. In step 7, publish the adapter kit
+first.
 
 ## A new package that needs the same release of the core
 
