@@ -32,6 +32,8 @@ const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : 
 const integrations = ['adapter-gdrive', 'adapter-http', 'adapter-postgres', 'model-anthropic'];
 // A user adapter runs as a separate service. So the adapter kit has no run-time dependency on the core.
 const standalone = ['adapter-kit', 'create-zelkova'];
+// A shipped user adapter depends only on the adapter kit, not on the core.
+const userAdapters = ['adapter-slack'];
 const zelkovaNames = (deps: Record<string, string> | undefined): string[] =>
   Object.keys(deps ?? {}).filter((name) => name.startsWith('@zelkovajs/'));
 
@@ -43,8 +45,8 @@ describe('the published packages', () => {
 
   // A new internal module goes into packages/core, not into a new package. Issue #216
   // states the rule.
-  it('publishes the core, the two commands, the adapter kit and one package for each integration', () => {
-    expect(packages).toEqual(['adapter-kit', 'cli', 'core', 'create-zelkova', ...integrations].sort());
+  it('publishes the core, the two commands, the adapter kit, the user adapters and one package for each integration', () => {
+    expect(packages).toEqual(['adapter-kit', 'cli', 'core', 'create-zelkova', ...userAdapters, ...integrations].sort());
   });
 
   describe.each(packages)('packages/%s', (dir) => {
@@ -67,8 +69,11 @@ describe('the published packages', () => {
 
     // A peer dependency makes the project install one copy of the core. Two copies would
     // break the registries of the core, such as the kinds of the model adapters.
-    it('depends on no @zelkovajs package other than the core', () => {
-      if (standalone.includes(dir)) {
+    it('depends on no @zelkovajs package other than the core, or the adapter kit for a user adapter', () => {
+      if (userAdapters.includes(dir)) {
+        expect(zelkovaNames(pkg.dependencies)).toEqual(['@zelkovajs/adapter-kit']);
+        expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
+      } else if (standalone.includes(dir)) {
         expect(zelkovaNames(pkg.dependencies)).toEqual([]);
         expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
       } else if (dir === 'core') {

@@ -56,6 +56,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Write a user adapter', link: '/guides/user-adapter' },
+      { text: 'Connect Slack', link: '/guides/slack' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
       { text: 'Testing', link: '/guides/testing' },
     ],
