@@ -7,6 +7,7 @@ import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
+import { SCHEDULES_PERMISSION } from '../scheduler/index.js';
 
 import type { ApiResponses } from './api.js';
 
@@ -107,6 +108,24 @@ export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.co
 export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
+// The scheduler checks each value again: the workflow, the input, the cron expression, the time zone and the account.
+export const scheduleParams = z.object({ id: z.string().min(1).max(128) });
+const scheduleFields = {
+  name: z.string().regex(NAME_PATTERN),
+  workflow: z.string().regex(NAME_PATTERN),
+  input: z.unknown(),
+  when: z.union([
+    z.object({ cron: z.string().min(1).max(256), timezone: z.string().min(1).max(64).optional() }).strict(),
+    z.object({ at: isoTime }).strict(),
+  ]),
+  runAs: z.string().min(1).max(128),
+  missed: z.enum(['skip', 'catch-up']).optional(),
+  overlap: z.enum(['skip', 'queue', 'parallel']).optional(),
+  enabled: z.boolean().optional(),
+};
+export const createScheduleBody = z.object(scheduleFields).strict();
+export const updateScheduleBody = z.object(scheduleFields).partial().strict();
+export const listFiringsQuery = z.object({ cursor: z.string().min(1).max(512).optional() });
 
 /** A name of a response schema in `components.schemas` of the OpenAPI description. */
 export type ResponseSchema =
@@ -131,6 +150,10 @@ export type ResponseSchema =
   | 'RotatedAdapterCredential'
   | 'ConnectionList'
   | 'ChatReply'
+  | 'Schedule'
+  | 'ScheduleList'
+  | 'Firing'
+  | 'FiringPage'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -327,6 +350,57 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     permissions: [ADAPTERS_PERMISSION],
     status: 200,
     response: 'ConnectionList',
+  },
+  'GET /admin/schedules': { summary: 'List the schedules.', session: true, permissions: [SCHEDULES_PERMISSION], status: 200, response: 'ScheduleList' },
+  'POST /admin/schedules': {
+    summary: 'Create a schedule. The account in `runAs` must be active and may start the workflow.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    body: createScheduleBody,
+    status: 201,
+    response: 'Schedule',
+  },
+  'GET /admin/schedules/:id': {
+    summary: 'Read a schedule.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 200,
+    response: 'Schedule',
+  },
+  'PATCH /admin/schedules/:id': {
+    summary: 'Change a schedule. The next due time starts from now.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    body: updateScheduleBody,
+    status: 200,
+    response: 'Schedule',
+  },
+  'DELETE /admin/schedules/:id': {
+    summary: 'Delete a schedule and its firings.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 204,
+    response: null,
+  },
+  'POST /admin/schedules/:id/fire': {
+    summary: 'Fire a schedule once now. The overlap policy does not apply, and the next due time does not change.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 200,
+    response: 'Firing',
+  },
+  'GET /admin/schedules/:id/firings': {
+    summary: 'List the firings of a schedule, newest first.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    query: listFiringsQuery,
+    status: 200,
+    response: 'FiringPage',
   },
   'POST /threads/:thread/messages': {
     summary:

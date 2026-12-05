@@ -15,4 +15,5 @@ migration or a key rotation.
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
 | [Write a user adapter](./user-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
 | [Connect an MCP client](./mcp-client.md) | The address `/mcp`, the Tasks extension, the tools, quick runs and tasks, and the `mcp` settings |
+| [Run a workflow on a schedule](./schedules.md) | `/v1/admin/schedules`, the account of a scheduled run, the time zones, and the policies for missed and overlapping runs |
 | [Testing](./testing.md) | `createTestingModule`, and `startTestInstance` for a browser test of a custom console |

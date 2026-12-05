@@ -77,6 +77,7 @@ The top-level features of the core:
 - [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
 - [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
+- [Scheduler](./scheduler/README.md) — starts workflows at set times, with the policies for missed and overlapping runs.
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
@@ -100,6 +101,7 @@ Each part of the core depends only on the parts below it in this table. The core
 | 7 | Tools and data contexts | access management, workflow runs, logger |
 | 7 | LLM provider | workflow runs, logger, system store |
 | 8 | Chat session manager | workflow runs, identity, LLM provider, system store |
+| 8 | Scheduler | workflow runs, identity, access management, system store |
 | 8 | Web server | identity, access management, workflow runs, system store |
 | 9 | Console | the web server, through the API only |
 | 10 | Application and command line | every part above |
@@ -181,7 +183,7 @@ The [application module](./application/README.md) starts each part in the order 
 
 The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
 
-Two opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, and the waits. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
+Three opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, the waits, and the scheduler with two instances. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
 ### The scenarios of milestones 1 to 3
 

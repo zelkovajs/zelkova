@@ -16,6 +16,8 @@ import { CONSOLE_SETTING_DEFAULTS, SERVER_SETTING_DEFAULTS } from './server/inde
 import type { ConsoleSettingsInput, ServerSettingsInput } from './server/index.js';
 import { MCP_SETTING_DEFAULTS } from './mcp/index.js';
 import type { McpSettingsInput } from './mcp/index.js';
+import { SCHEDULER_SETTING_DEFAULTS } from './scheduler/index.js';
+import type { SchedulerSettingsInput } from './scheduler/index.js';
 import { STORE_SETTING_DEFAULTS } from './store/index.js';
 import type { StoreSettingsInput } from './store/index.js';
 import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
@@ -54,6 +56,7 @@ export interface ZelkovaConfigInput {
   console?: ConsoleSettingsInput;
   mcp?: McpSettingsInput;
   chat?: ChatSettingsInput;
+  scheduler?: SchedulerSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -263,6 +266,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
     maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
   }),
+  scheduler: z.strictObject({
+    tick: optional(positive, 'The time between two ticks of the scheduler on one instance. Each tick starts the runs of the due schedules.'),
+    missedGrace: optional(positive, 'A due time older than this at a tick is missed. The `missed` policy of the schedule then applies.'),
+    maxCatchUp: optional(count, 'The most missed due times of a `catch-up` schedule that one tick starts. The other missed due times are skipped.'),
+    historyRetention: optional(positive, 'How long the scheduler keeps the record of a firing.'),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
@@ -384,6 +393,10 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['chat.yesWords', 'list'],
   ['chat.noWords', 'list'],
   ['chat.maxResultChars', 'number'],
+  ['scheduler.tick', 'string'],
+  ['scheduler.missedGrace', 'string'],
+  ['scheduler.maxCatchUp', 'number'],
+  ['scheduler.historyRetention', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -405,6 +418,7 @@ export function moduleDefaults(): Record<string, unknown> {
     console: CONSOLE_SETTING_DEFAULTS,
     mcp: MCP_SETTING_DEFAULTS,
     chat: CHAT_SETTING_DEFAULTS,
+    scheduler: SCHEDULER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

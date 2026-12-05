@@ -13,6 +13,8 @@ import type {
   ConnectionList,
   ClientGrantList,
   Clock,
+  Firing,
+  FiringPage,
   GrantId,
   InternalRequest,
   InvitedAccount,
@@ -36,6 +38,10 @@ import type {
   RunId,
   RunPage,
   RunView,
+  Schedule,
+  ScheduleId,
+  ScheduleInput,
+  ScheduleList,
   StartableWorkflowList,
   StepList,
   ThreadRef,
@@ -59,6 +65,7 @@ import {
   adapterParams,
   answerBody,
   cancelBody,
+  createScheduleBody,
   getRunQuery,
   grantParams,
   incomingMessageBody,
@@ -66,6 +73,7 @@ import {
   linkParams,
   linkTokenParams,
   listAccountsQuery,
+  listFiringsQuery,
   listLogsQuery,
   listRunLogsQuery,
   listRunsQuery,
@@ -74,11 +82,13 @@ import {
   outboxQuery,
   registerAdapterBody,
   runParams,
+  scheduleParams,
   secretBody,
   secretParams,
   startBody,
   suspendBody,
   threadParams,
+  updateScheduleBody,
   workflowParams,
 } from './routes.js';
 import type { ConsoleLink } from './settings.js';
@@ -151,12 +161,19 @@ export interface ApiResponses {
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
   'DELETE /admin/adapters/:id': null;
   'GET /admin/connections': ConnectionList;
+  'GET /admin/schedules': ScheduleList;
+  'POST /admin/schedules': Schedule;
+  'GET /admin/schedules/:id': Schedule;
+  'PATCH /admin/schedules/:id': Schedule;
+  'DELETE /admin/schedules/:id': null;
+  'POST /admin/schedules/:id/fire': Firing;
+  'GET /admin/schedules/:id/firings': FiringPage;
   'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
 
 type ApiRoute = keyof ApiResponses;
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 type Handler<R extends ApiRoute> = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<ApiResponses[R]>;
 
@@ -192,7 +209,7 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
@@ -594,6 +611,59 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         lastErrorAt,
       })),
     };
+  });
+
+  // The schedule routes need a session. The admin methods of the scheduler check zelkova:schedules.
+  const schedulerOf = (): NonNullable<typeof schedules> => {
+    if (schedules == null) throw new ZelkovaError('not_found', 'This instance has no scheduler.');
+    return schedules;
+  };
+
+  route('GET /admin/schedules', async ({ caller }) => {
+    requireSession(caller);
+    return { items: await schedulerOf().list(caller) };
+  });
+
+  route('POST /admin/schedules', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const body = parse(createScheduleBody, request.body, 'body') as ScheduleInput;
+    const schedule = await schedulerOf().create(caller, body);
+    reply.code(201);
+    return schedule;
+  });
+
+  route('GET /admin/schedules/:id', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(scheduleParams, request.params, 'path');
+    return schedulerOf().get(caller, id as ScheduleId);
+  });
+
+  route('PATCH /admin/schedules/:id', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(scheduleParams, request.params, 'path');
+    const body = parse(updateScheduleBody, request.body, 'body') as Partial<ScheduleInput>;
+    return schedulerOf().update(caller, id as ScheduleId, body);
+  });
+
+  route('DELETE /admin/schedules/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(scheduleParams, request.params, 'path');
+    await schedulerOf().remove(caller, id as ScheduleId);
+    reply.code(204);
+    return null;
+  });
+
+  route('POST /admin/schedules/:id/fire', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(scheduleParams, request.params, 'path');
+    return schedulerOf().fireNow(caller, id as ScheduleId);
+  });
+
+  route('GET /admin/schedules/:id/firings', async ({ request, caller }) => {
+    requireSession(caller);
+    const { id } = parse(scheduleParams, request.params, 'path');
+    const { cursor } = parse(listFiringsQuery, request.query, 'query');
+    return schedulerOf().firings(caller, id as ScheduleId, cursor);
   });
 
   // The chat endpoint takes user adapters and session callers. A platform user without a
