@@ -1,0 +1,14 @@
+#!/bin/sh
+# Check that each skill in both .claude/skills/ and .agents/skills/ has the same
+# files in both directories. Each one is an exact upstream copy.
+status=0
+cd "$(git rev-parse --show-toplevel)" || exit 1
+for dir in .claude/skills/*/; do
+  name=$(basename "$dir")
+  [ -d ".agents/skills/$name" ] || continue
+  if ! diff -r ".claude/skills/$name" ".agents/skills/$name" >/dev/null; then
+    echo "check-skills: .claude/skills/$name and .agents/skills/$name differ." >&2
+    status=1
+  fi
+done
+exit $status

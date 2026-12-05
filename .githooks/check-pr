@@ -1,0 +1,42 @@
+#!/bin/sh
+# Check a pull request. Read PR_TITLE, PR_BODY, PR_BASE and PR_HEAD from the
+# environment. The workflow .github/workflows/pr-lint.yml runs this script.
+. "$(dirname "$0")/branch-name"
+fail() { echo "check-pr: $1" >&2; status=1; }
+status=0
+# The GitHub web form stores the body with CRLF line ends.
+PR_BODY=$(printf '%s\n' "$PR_BODY" | tr -d '\r')
+version='v[0-9]+\.[0-9]+\.[0-9]+'
+
+if [ "$PR_BASE" = main ] && [ "$PR_HEAD" = staging ]; then
+  printf '%s\n' "$PR_TITLE" | grep -Eq "^Release $version\$" ||
+    fail "a release pull request takes the title 'Release vX.Y.Z'."
+  exit $status
+fi
+if [ "$PR_BASE" = staging ] && [ "$PR_HEAD" = main ]; then
+  printf '%s\n' "$PR_TITLE" | grep -Eq "^Merge hotfix $version into staging\$" ||
+    fail "this pull request takes the title 'Merge hotfix vX.Y.Z into staging'."
+  exit $status
+fi
+
+if ! valid_branch "$PR_HEAD"; then
+  fail "branch '$PR_HEAD' does not match <type>/<issue>-<slug>."
+  exit $status
+fi
+type=${PR_HEAD%%/*}
+rest=${PR_HEAD#*/}
+issue=${rest%%-*}
+case "$type:$PR_BASE" in
+  hotfix:main) ;;
+  hotfix:*) fail "a hotfix pull request targets main." ;;
+  *:staging) ;;
+  *) fail "a task pull request targets staging." ;;
+esac
+[ "$type" = hotfix ] && type="(hot)?fix"
+printf '%s\n' "$PR_TITLE" | grep -Eq "^$type: .+ \(#$issue\)\$" ||
+  fail "the title takes the form '$type: <summary> (#$issue)'."
+printf '%s\n' "$PR_BODY" | grep -Eqi "(^|[^a-z])closes #$issue([^0-9]|\$)" ||
+  fail "the body does not contain 'Closes #$issue'."
+printf '%s\n' "$PR_BODY" | grep -Eq '^#+ +Review *$' ||
+  fail "the body does not contain a '## Review' part."
+exit $status

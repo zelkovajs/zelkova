@@ -1,0 +1,10 @@
+#!/bin/sh
+# Release the claim on an issue: delete the claim ref and remove the label.
+# Usage: scripts/release-claim <issue>
+# Release only a claim that you made.
+set -e
+[ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
+if [ -n "$(git ls-remote origin "refs/claims/$1")" ]; then
+  git push -q origin --delete "refs/claims/$1"
+fi
+gh issue edit "$1" --remove-label in-progress >/dev/null
