@@ -98,7 +98,8 @@ export function changesOf(schedule: Schedule, next: ScheduleInput): Partial<Sche
   const sameWhen =
     'cron' in before && 'cron' in after
       ? before.cron === after.cron && (before.timezone ?? 'UTC') === (after.timezone ?? 'UTC')
-      : 'at' in before && 'at' in after && new Date(before.at).getTime() === new Date(after.at).getTime();
+      : // The form shows a time to the minute, so a time with seconds compares to the minute.
+        'at' in before && 'at' in after && Math.floor(new Date(before.at).getTime() / 60_000) === Math.floor(new Date(after.at).getTime() / 60_000);
   if (!sameWhen) set('when');
   if (next.runAs !== schedule.runAs) set('runAs');
   if (next.missed !== schedule.missed) set('missed');

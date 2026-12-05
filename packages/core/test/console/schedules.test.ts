@@ -37,6 +37,9 @@ describe('the schedule form', () => {
     expect(draft.at).toBe(localTimeValue(at));
     expect(inputOf(draft, {}).when).toEqual({ at });
     expect(changesOf(once, inputOf(draft, once.input))).toEqual({});
+    // The form shows minutes, so an unchanged time with seconds is not a change.
+    const withSeconds: Schedule = { ...schedule, when: { at: '2026-12-24T09:30:30.000Z' } };
+    expect(changesOf(withSeconds, inputOf(draftOf(withSeconds), withSeconds.input))).toEqual({});
     // A time that does not parse goes to the server as it is.
     expect(inputOf({ ...draft, at: '' }, {}).when).toEqual({ at: '' });
   });

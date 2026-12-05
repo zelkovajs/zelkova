@@ -228,7 +228,11 @@ function ScheduleForm({
           id="schedule-workflow"
           list="schedule-workflows"
           value={draft.workflow}
-          onChange={(event) => update({ workflow: event.target.value })}
+          onChange={(event) => {
+            // The input of a different workflow does not stay.
+            if (event.target.value.trim() !== draft.workflow.trim()) setInput(undefined);
+            update({ workflow: event.target.value });
+          }}
           autoComplete="off"
         />
         <datalist id="schedule-workflows">
@@ -301,7 +305,7 @@ function ScheduleForm({
         <Label htmlFor="schedule-enabled">{t('schedules.enabled')}</Label>
       </div>
       {workflow !== undefined ? (
-        // The key gives a new form for each workflow, so the input of a different workflow does not stay.
+        // The key gives a new form for each workflow. A change of the workflow also clears the input.
         <ThemedForm
           key={workflow.name}
           schema={workflow.inputSchema as RJSFSchema}
