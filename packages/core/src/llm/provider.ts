@@ -85,12 +85,29 @@ export function llmContribution(models: Readonly<Record<string, ConfiguredModel>
   };
 }
 
+/** The request of a chat call: no tools and no approval. `messages` is the conversation before `input`. */
+export type ChatRequest<S extends z.ZodTypeAny | undefined = undefined> = Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] };
+
+/** The model client of the chat session manager. It is not part of a run. */
+export interface ChatClient {
+  /**
+   * Runs one model call for the caller. The call saves no turns, so a call that stops keeps nothing.
+   * @throws {ZelkovaError} `model_not_allowed` if an administrator has not allowed the model.
+   *   `permission_denied` if the caller does not hold `model:<name>`. `invalid_input` for
+   *   a request with tools or an unregistered model.
+   */
+  generate<S extends z.ZodTypeAny | undefined = undefined>(
+    request: ChatRequest<S>,
+  ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
+}
+
 /**
- * What other modules use. `forChat` arrives in milestone 4. `admin.setBudget` and
- * `admin.usage` arrive in milestone 5.
+ * What other modules use. `admin.setBudget` and `admin.usage` arrive in milestone 5.
  */
 export interface LlmProvider {
   client(): LlmClient;
+  /** For the chat session manager: no run, no tools and no saved turns. Checks 3 and 4 apply. */
+  forChat(caller: Caller): ChatClient;
   /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
   models(): Promise<ModelView[]>;
   admin: {
@@ -277,7 +294,67 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }
     // A step and a model call share the names of the run, so their saved results cannot collide.
     hooks.reserveStep(name);
+    return generateWith(
+      name,
+      request,
+      [],
+      (modelName) => checkTurn(modelName, hooks.current().caller),
+      (model, step, modelRequest) => hooks.subStep(step, () => {
+        const current = hooks.current();
+        return turn(model, name, step, modelRequest, {
+          runId: current.runId,
+          step,
+          accountId: current.accountId,
+          workflow: current.workflow,
+          signal: current.signal,
+          idempotencyKey: `${current.runId}:${current.step ?? step}`,
+        });
+      }),
+    );
+  });
 
+  const forChat = (caller: Caller): ChatClient => ({
+    generate: ((request: ChatRequest<z.ZodTypeAny | undefined>) => {
+      if (typeof request !== 'object' || request === null) return Promise.reject(new ZelkovaError('invalid_input', 'A model call needs a request.'));
+      if ((request as GenerateRequest<undefined>).tools !== undefined || (request as GenerateRequest<undefined>).approval !== undefined) {
+        return Promise.reject(new ZelkovaError('invalid_input', 'A chat call offers no tools.', { field: 'tools' }));
+      }
+      const messages = request.messages ?? [];
+      if (!Array.isArray(messages)) {
+        return Promise.reject(new ZelkovaError('invalid_input', 'The field messages of a chat call must be a list.', { field: 'messages' }));
+      }
+      const chatId = newId('mcall');
+      // A chat call has no run, so nothing aborts it. Access management needs a scope for each check.
+      const signal = new AbortController().signal;
+      return generateWith(
+        'chat',
+        request,
+        messages,
+        (modelName) => access.scope(() => checkTurn(modelName, caller)),
+        (model, step, modelRequest) => turn(model, 'chat', step, modelRequest, {
+          runId: null,
+          step: null,
+          accountId: caller.accountId,
+          workflow: null,
+          signal,
+          idempotencyKey: `${chatId}:${step}`,
+        }),
+      );
+    }) as ChatClient['generate'],
+  });
+
+  /**
+   * The model call of a workflow or of a chat: check 2, the turns and the structured
+   * output. `history` comes before the input. `check` runs checks 3 and 4 before each
+   * turn, and `runTurn` runs one turn.
+   */
+  async function generateWith(
+    name: string,
+    request: GenerateRequest<z.ZodTypeAny | undefined>,
+    history: readonly Message[],
+    check: (modelName: string) => Promise<void>,
+    runTurn: (model: ModelState, step: string, request: ModelRequest) => Promise<ModelResponse>,
+  ): Promise<GenerateResult<unknown>> {
     if (typeof request !== 'object' || request === null) throw new ZelkovaError('invalid_input', 'A model call needs a request.');
     // Check 2, first part: the model is registered.
     const modelName = request.model ?? settings.defaultModel;
@@ -308,14 +385,14 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       ? `${request.instructions}\n\nReply with only a JSON value that matches this JSON Schema, and no other text:\n${JSON.stringify(jsonSchema)}`
       : request.instructions;
 
-    const messages: Message[] = [{ role: 'user', content: [{ type: 'text', text: inputText(request.input) }] }];
+    const messages: Message[] = [...structuredClone(history), { role: 'user', content: [{ type: 'text', text: inputText(request.input) }] }];
     const usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
     let corrected = false;
 
     for (let k = 1; ; k += 1) {
       const step = `${name}/turn-${k}`;
       // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
-      await checkTurn(modelName, hooks.current().caller);
+      await check(modelName);
       // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
       if (toolSet !== undefined && model.swap.current()?.capabilities.tools === false) {
         throw new ZelkovaError('invalid_input', `The model "${modelName}" does not support tools.`, { model: modelName, reason: 'tools_not_supported' });
@@ -328,7 +405,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         maxOutputTokens,
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       };
-      const response = await hooks.subStep(step, () => turn(model, name, step, modelRequest));
+      const response = await runTurn(model, step, modelRequest);
       addUsage(usage, response.usage, model.config.price);
       messages.push({ role: 'assistant', content: response.content });
 
@@ -370,7 +447,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       // Without a schema the result has no `output` key, so a workflow can return the result as JSON.
       return { text, model: modelName, turns, stopReason, usage: { ...usage } } as GenerateResult<undefined>;
     }
-  });
+  }
 
   /** The tool set of a model call, or `undefined` if the call offers no tools. */
   function offeredTools(request: GenerateRequest<z.ZodTypeAny | undefined>, modelName: string): ModelToolSet | undefined {
@@ -485,19 +562,19 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   };
 
   /**
-   * One turn: the body of the sub-step `<name>/turn-<k>`. It calls the adapter, with
-   * retries in place. It records the usage of each adapter call before the sub-step
-   * saves the response. A replay of a saved turn does not run this body, so it records nothing.
+   * One turn: for a workflow, the body of the sub-step `<name>/turn-<k>`. It calls the
+   * adapter, with retries in place. It records the usage of each adapter call before the
+   * sub-step saves the response. A replay of a saved turn does not run this body, so it
+   * records nothing.
    */
-  async function turn(model: ModelState, call: string, step: string, request: ModelRequest): Promise<ModelResponse> {
-    const current = hooks.current();
-    const idempotencyKey = `${current.runId}:${current.step ?? step}`;
+  async function turn(model: ModelState, call: string, step: string, request: ModelRequest, scope: TurnScope): Promise<ModelResponse> {
+    const { signal, idempotencyKey } = scope;
     const record = (usage: ModelResponse['usage'], costUsd: number, durationMs: number, errorCode: ErrorCode | null): Promise<void> =>
       recordUsage({
-        runId: current.runId,
-        step,
-        accountId: current.accountId,
-        workflow: current.workflow,
+        runId: scope.runId,
+        step: scope.step,
+        accountId: scope.accountId,
+        workflow: scope.workflow,
         model: model.name,
         usage,
         costUsd,
@@ -514,9 +591,9 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       const startedAt = clock.now().getTime();
       let response: ModelResponse;
       try {
-        response = normalize(await callOnce(lease, request, current.signal, idempotencyKey));
+        response = normalize(await callOnce(lease, request, signal, idempotencyKey));
       } catch (raw) {
-        if (current.signal.aborted) throw raw;
+        if (signal.aborted) throw raw;
         const error = toZelkovaError(raw);
         const durationMs = clock.now().getTime() - startedAt;
         const retry = RETRY_IN_PLACE.includes(error.code) && attempt < settings.retry.attempts;
@@ -525,13 +602,14 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         logger.write({
           kind: 'model.call',
           name: model.name,
+          accountId: scope.accountId as AccountId,
           outcome: 'error',
           errorCode: error.code,
           durationMs,
           meta: { call, step, attempt, retry },
         });
         if (!retry) throw error;
-        await clock.sleep(retryDelayMs(attempt, error.details), current.signal);
+        await clock.sleep(retryDelayMs(attempt, error.details), signal);
         continue;
       }
       const durationMs = clock.now().getTime() - startedAt;
@@ -543,6 +621,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       logger.write({
         kind: 'model.call',
         name: model.name,
+        accountId: scope.accountId as AccountId,
         outcome: 'ok',
         durationMs,
         usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
@@ -559,15 +638,16 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   }
 
   /**
-   * Records one adapter call of a workflow in one transaction: a `model_calls` row, and
-   * the cost and the tokens on three `model_spend` rows. The rows are the run, the
-   * workflow for this month and the account for this month. A failed call adds no spend.
+   * Records one adapter call in one transaction: a `model_calls` row, and the cost and the
+   * tokens on the `model_spend` rows. A workflow call adds to the run, the workflow for
+   * this month and the account for this month. A chat call has no run, so it adds only to
+   * the account. A failed call adds no spend.
    */
   async function recordUsage(entry: {
-    runId: string;
-    step: string;
+    runId: string | null;
+    step: string | null;
     accountId: string;
-    workflow: string;
+    workflow: string | null;
     model: string;
     usage: ModelResponse['usage'];
     costUsd: number;
@@ -586,7 +666,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
           step: entry.step,
           account_id: entry.accountId,
           workflow: entry.workflow,
-          purpose: 'workflow',
+          purpose: entry.runId === null ? 'chat' : 'workflow',
           model: entry.model,
           input_tokens: entry.usage.inputTokens,
           output_tokens: entry.usage.outputTokens,
@@ -603,9 +683,9 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       await tx
         .insertInto('model_spend')
         .values([
-          { scope: 'run', target: entry.runId, period: '', ...totals },
-          { scope: 'workflow', target: entry.workflow, period, ...totals },
-          { scope: 'account', target: entry.accountId, period, ...totals },
+          ...(entry.runId !== null ? [{ scope: 'run' as const, target: entry.runId, period: '', ...totals }] : []),
+          ...(entry.workflow !== null ? [{ scope: 'workflow' as const, target: entry.workflow, period, ...totals }] : []),
+          { scope: 'account' as const, target: entry.accountId, period, ...totals },
         ])
         .onConflict((conflict) =>
           conflict.columns(['scope', 'target', 'period']).doUpdateSet({
@@ -661,6 +741,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
 
   return {
     client: () => client,
+    forChat,
     models: listModels,
     admin: { setAllowed },
     store: llmContribution(options.models),
@@ -671,6 +752,16 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       await Promise.allSettled([...models.values()].map((state) => state.swap.close()));
     },
   };
+}
+
+/** Where one turn records its usage, and the signal and the idempotency key of its adapter calls. */
+interface TurnScope {
+  runId: string | null;
+  step: string | null;
+  accountId: string;
+  workflow: string | null;
+  signal: AbortSignal;
+  idempotencyKey: string;
 }
 
 type GenerateFn = (name: string, request: GenerateRequest<z.ZodTypeAny | undefined>) => Promise<GenerateResult<unknown>>;
