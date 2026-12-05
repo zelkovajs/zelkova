@@ -2451,7 +2451,8 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
-**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last, and the server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run. User adapters use this to relay questions and results.
+**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long. So a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last. The server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run.
+User adapters relay questions and results through the chat outbox, not through this poll.
 
 **Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
@@ -2641,6 +2642,8 @@ create table chat_sessions (
   expires_at     timestamptz not null,
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
+  run_id         text,                           -- for a parsed answer that waits for a yes
+  wait_id        text,                           -- input_enc then holds the answer
   unique (thread_key, account_id)                -- one open conversation per person per thread
 );
 
@@ -2649,7 +2652,9 @@ create table chat_runs (                         -- which thread a run started f
   thread_key  text not null,
   adapter_id  text,                              -- null for web threads, which get no relays
   thread      text not null,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  finished_at timestamptz,                       -- set when the relays see the end of the run
+  purge_after timestamptz                        -- finished_at + 1 day
 );
 create index chat_runs_by_thread on chat_runs (thread_key);
 
@@ -2662,6 +2667,7 @@ create table chat_outbox (
   item_enc    bytea not null,                    -- the OutboxItem, which may hold organization data
   acked_at    timestamptz,
   created_at  timestamptz not null default now(),
+  purge_after timestamptz not null,              -- created_at + 7 days, with or without an ack
   unique (run_id, event)                         -- every instance sees each change; only one item is kept
 );
 create index chat_outbox_pending on chat_outbox (adapter_id, seq) where acked_at is null;
@@ -2674,7 +2680,7 @@ A session row exists only while a conversation is open: starting the run deletes
 **Routing a message.** `handle` decides in this order:
 
 1. More than `chat.messageRate` messages from this account in the last minute: reply that it is going too fast, and do nothing else.
-2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait this caller may answer: the answer flow below.
+2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait: the answer flow below. If the caller may answer no such wait, the reply says that the person cannot answer, with no model call. So while such a wait is open, that person chats in a different thread.
 3. A `confirm` message, or a `text` message while this person's session in the thread is `confirming`: the confirm flow.
 4. Otherwise the conversation flow, in the open session or a new one. An expired session is deleted first, and the message starts a new one.
 
@@ -2702,6 +2708,8 @@ Starting is deterministic and makes no model call. The manager submits an `Inter
 - The run opens a wait: a `question` item with the question text. For a `humanOnly` wait, the item carries a console link, and adapters should render buttons only when they can send a structured `answer`.
 - The run succeeds: a `result` item. If the result is an object with a string `message`, that is the text; a string result is the text; anything else is shown as JSON, cut at `chat.maxResultChars`. Every result item ends with a link to the run in the console.
 - The run fails or is cancelled: a `failed` or `cancelled` item with the error code and, when the starter may read it, the message.
+
+A listener can lose a notification, for example while it reconnects. So a sweep on each instance runs every minute. It compares each `chat_runs` row of an unfinished run with the run, and adds a missing item the same way. The sweep sets `finished_at` when the run has finished, so it stops reading that row.
 
 Items go to the thread the run started in, so everyone in that thread sees them. Adapters for channels with many members should open conversations in direct messages or private threads.
 

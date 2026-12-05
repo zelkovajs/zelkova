@@ -30,8 +30,11 @@ export interface ServerModules {
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
-  /** The chat session manager, for `POST /v1/threads/{thread}/messages`. Without it, that route answers `not_found`. */
-  chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked'> | null;
+  /**
+   * The chat session manager, for `POST /v1/threads/{thread}/messages` and the outbox
+   * routes. Without it, those routes answer `not_found`.
+   */
+  chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked' | 'outbox' | 'ack'> | null;
 }
 
 /**

@@ -2,8 +2,10 @@ import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, AdapterRegistrationId, Caller, IncomingMessage, Reply, ThreadRef } from '../../../src/contracts/index.js';
-import { ModelAdapterKind, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
-import type { ModelRequest, ModelResponse, RunningModules, StartedApplication } from '../../../src/index.js';
+import { ModelAdapterKind, NonRetryableError, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
+import type { ModelRequest, ModelResponse, RunningModules, StartedApplication, WorkflowContext } from '../../../src/index.js';
+import { RUNS_CHANNEL } from '../../../src/runtime/index.js';
+import type { StoreConnection } from '../../../src/store/index.js';
 import { stepClock } from '../../identity/support/harness.js';
 import type { StepClock } from '../../identity/support/harness.js';
 import { configFile, migrated, newDatabase, newProject, testOptions } from '../../support/app.js';
@@ -48,6 +50,51 @@ export class YearlyReport {
   }
 }
 
+const APPROVE = z.object({ approve: z.boolean() });
+
+@Workflow({ name: 'send-report', description: 'Sends the report after the starter approves it.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+export class SendReport {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    const { approve } = await ctx.waitForInput({ name: 'approve', question: 'Send the report?', schema: APPROVE });
+    return { message: approve ? 'The report is sent.' : 'The report is not sent.' };
+  }
+}
+
+@Workflow({
+  name: 'pay-invoice',
+  description: 'Pays an invoice after an approver approves it.',
+  input: z.object({}),
+  version: 1,
+  permissions: ['reports:run'],
+  answerPermissions: ['approvals:give'],
+})
+export class PayInvoice {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    const { approve } = await ctx.waitForInput({
+      name: 'approve',
+      question: 'Pay the invoice?',
+      schema: APPROVE,
+      from: { permission: 'approvals:give' },
+      humanOnly: true,
+    });
+    return approve ? 'paid' : 'not paid';
+  }
+}
+
+@Workflow({ name: 'export-data', description: 'Exports data.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+export class ExportData {
+  async run(): Promise<unknown> {
+    return { rows: 'x'.repeat(50) };
+  }
+}
+
+@Workflow({ name: 'broken-job', description: 'Always fails.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+export class BrokenJob {
+  async run(): Promise<unknown> {
+    throw new NonRetryableError('The source is gone.');
+  }
+}
+
 @Workflow({ name: 'payroll', description: 'Runs the payroll.', input: z.object({}), version: 1, permissions: ['finance:run'] })
 export class Payroll {
   async run(): Promise<unknown> {
@@ -77,9 +124,10 @@ class ScriptedChatModel {
 export const say = (action: Record<string, unknown>): string => JSON.stringify(action);
 
 @ZelkovaModule({
-  workflows: [MonthlySalesReport, WeeklyDigest, YearlyReport, Payroll],
+  workflows: [MonthlySalesReport, WeeklyDigest, YearlyReport, SendReport, PayInvoice, ExportData, BrokenJob, Payroll],
   roles: defineRoles({
     analyst: ['reports:run', 'model:default'],
+    approver: ['approvals:give', 'model:default'],
     payroll: ['finance:run', 'model:default'],
     'no-model': ['reports:run'],
   }),
@@ -107,6 +155,8 @@ export interface ChatHarness {
   person(roles: string[]): Promise<Caller>;
   /** Links the platform user to the account of the person, through the link flow. */
   link(person: Caller, platformUserId: string): Promise<void>;
+  /** While true, the instance drops each notification of a run change, as a lost listener does. */
+  muteRuns(muted: boolean): void;
   close(): Promise<void>;
 }
 
@@ -122,7 +172,24 @@ export async function newChatHarness(config: Record<string, unknown> = {}): Prom
   await migrated(db, project.dir);
   const clock = stepClock();
   const lines: string[] = [];
-  const app = await Zelkova.create(ChatModule, { ...testOptions(db, project.dir), clock, allowNewModels: true, out: (line) => lines.push(line) });
+  let runsMuted = false;
+  const connection: StoreConnection = {
+    createDialect: () => db.connection.createDialect(),
+    listen: (channel, handlers) =>
+      db.connection.listen(channel, {
+        ...handlers,
+        onNotify: (payload) => {
+          if (!(runsMuted && channel === RUNS_CHANNEL)) handlers.onNotify(payload);
+        },
+      }),
+  };
+  const app = await Zelkova.create(ChatModule, {
+    ...testOptions(db, project.dir),
+    connection,
+    clock,
+    allowNewModels: true,
+    out: (line) => lines.push(line),
+  });
   await app.start();
   const modules = app.modules()!;
 
@@ -166,6 +233,9 @@ export async function newChatHarness(config: Record<string, unknown> = {}): Prom
       const { url } = await modules.identity.links.startFromChannel(registration.id, platformUserId);
       const { code } = await modules.identity.links.confirmOnWeb(person, url.slice(url.lastIndexOf('/') + 1));
       await modules.identity.links.confirmFromChannel(registration.id, platformUserId, code);
+    },
+    muteRuns(muted) {
+      runsMuted = muted;
     },
     async close() {
       await app.stop();

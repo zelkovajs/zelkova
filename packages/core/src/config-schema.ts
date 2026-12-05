@@ -261,6 +261,7 @@ export const CONFIG_SCHEMA = z.strictObject({
     messageRate: optional(count, 'The most chat messages of one account in one minute.'),
     yesWords: optional(z.array(z.string()), 'A reply that is exactly one of these words starts the proposed run. Case does not matter.'),
     noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
+    maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -382,6 +383,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['chat.messageRate', 'number'],
   ['chat.yesWords', 'list'],
   ['chat.noWords', 'list'],
+  ['chat.maxResultChars', 'number'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],

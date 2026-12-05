@@ -1,10 +1,7 @@
 import { ZelkovaError, isValidName, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/**
- * The settings of SPECS.md, section "Chat session manager", part "6. Configuration".
- * `chat.maxResultChars` belongs to the relays, so this list does not hold it yet.
- */
+/** The settings of SPECS.md, section "Chat session manager", part "6. Configuration". */
 export interface ChatSettingsInput {
   /** `chat.model`: a registered model name. The default is `llm.defaultModel`. */
   model?: string;
@@ -20,6 +17,8 @@ export interface ChatSettingsInput {
   yesWords?: readonly string[];
   /** `chat.noWords`: a text that is one of these words closes the session. */
   noWords?: readonly string[];
+  /** `chat.maxResultChars`: the most characters of the result text in a `result` outbox item. */
+  maxResultChars?: number;
 }
 
 /** The settings after `resolveChatSettings` parsed them. */
@@ -34,6 +33,7 @@ export interface ChatSettings {
   yesWords: ReadonlySet<string>;
   /** In lower case. */
   noWords: ReadonlySet<string>;
+  maxResultChars: number;
 }
 
 export const CHAT_SETTING_DEFAULTS = {
@@ -43,6 +43,7 @@ export const CHAT_SETTING_DEFAULTS = {
   messageRate: 20,
   yesWords: ['yes', 'y', 'start', 'ok'],
   noWords: ['no', 'n', 'cancel', 'stop'],
+  maxResultChars: 3_000,
 } as const satisfies Omit<Required<ChatSettingsInput>, 'model'>;
 
 /**
@@ -62,6 +63,7 @@ export function resolveChatSettings(input: ChatSettingsInput = {}): ChatSettings
     messageRate: positiveInteger('chat.messageRate', input.messageRate ?? CHAT_SETTING_DEFAULTS.messageRate),
     yesWords: words('chat.yesWords', input.yesWords ?? CHAT_SETTING_DEFAULTS.yesWords),
     noWords: words('chat.noWords', input.noWords ?? CHAT_SETTING_DEFAULTS.noWords),
+    maxResultChars: positiveInteger('chat.maxResultChars', input.maxResultChars ?? CHAT_SETTING_DEFAULTS.maxResultChars),
   };
 }
 

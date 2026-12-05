@@ -156,6 +156,8 @@ describe('the response types of the /v1 routes', () => {
       draining: new AbortController().signal,
     } as unknown as ApiOptions;
     registerApi(api, options);
-    expect(registered.sort()).toEqual(Object.keys(ROUTES).sort());
+    // The outbox routes are outside `ApiResponses`, because no caller of the OpenAPI description can use them.
+    const outbox = ['GET /adapter/outbox', 'POST /adapter/outbox/ack'];
+    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox].sort());
   });
 });
