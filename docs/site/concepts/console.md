@@ -252,9 +252,10 @@ To issue a credential:
 
 1. Click **Issue a credential** in the row of the service account. A dialog shows the
    client ID and the client secret.
-2. Click **Copy the client secret**, and put the secret in the secret store of the
-   program. Copy the client ID in the same way.
-3. Click **Close**.
+2. Click **Copy** beside **Client secret**. Put the secret in the secret store of the
+   program.
+3. Click **Copy** beside **Client ID**. Put the client ID in the same store.
+4. Click **Close**.
 
 The console shows the secret only once. After you close the dialog, no page and no
 response of the API holds it. A service account holds up to two active credentials.
