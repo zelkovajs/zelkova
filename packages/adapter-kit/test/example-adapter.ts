@@ -33,8 +33,9 @@ export class ExampleAdapter extends ConversationalAdapter {
   // Optional: post the buttons. The platform sends the value of a pressed button back to start().
   override async sendRich(thread: string, message: OutgoingMessage): Promise<void> {
     const buttons = message.buttons?.map((button) => ({ label: button.label, value: button.action }));
-    const text = message.link === undefined ? message.text : `${message.text}\n${message.link.url}`;
+    const link = message.link;
+    const text = link === undefined || message.text.includes(link.url) ? message.text : `${message.text}\n${link.url}`;
     await this.client.post(thread, text, buttons);
   }
 }
-// #endregion
+// #endregion adapter

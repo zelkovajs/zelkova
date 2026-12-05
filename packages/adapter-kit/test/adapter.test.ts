@@ -107,7 +107,7 @@ describe('the adapter kit', () => {
     await done;
     await zelkova.close();
   });
-  // #endregion
+  // #endregion fake
 
   it('sends the verified email when the adapter gives it', async () => {
     const { adapter } = await setup((o) => new PlainAdapter(o));
@@ -182,10 +182,20 @@ describe('the adapter kit', () => {
 
   it('5: without sendRich, posts a confirm reply as text with reply instructions', async () => {
     const { adapter } = await setup((o) => new PlainAdapter(o));
-    zelkova.reply({ kind: 'confirm', text: 'Run the report?', sessionId: 'chs_01', workflow: 'report', input: {} });
+    // The confirm text of Zelkova holds the reply instruction with the configured yes and no words.
+    const text = 'Run the report?\nReply "yes" to start it, or "no" to cancel.';
+    zelkova.reply({ kind: 'confirm', text, sessionId: 'chs_01', workflow: 'report', input: {} });
     adapter.emit({ thread: 'T', platformUser: 'U1', text: 'run it' });
     await until(() => adapter.sent.length === 1);
-    expect(adapter.sent[0]).toEqual({ thread: 'T', text: 'Run the report?\nReply yes to start or no to cancel.' });
+    expect(adapter.sent[0]).toEqual({ thread: 'T', text });
+  });
+
+  it('without sendRich, posts the choices of a question as a line of text', async () => {
+    const { adapter } = await setup((o) => new PlainAdapter(o));
+    const answerSchema = { type: 'object', properties: { size: { enum: ['S', 'M', 'L'] } }, required: ['size'] };
+    zelkova.push(item('1', { kind: 'question', text: 'Which size?', question: { waitId: 'wait_01', answerSchema, humanOnly: false, consoleUrl: 'https://z/runs/run_01' } }));
+    await until(() => adapter.sent.length === 1);
+    expect(adapter.sent[0]).toEqual({ thread: 'C1', text: 'Which size?\nReply with one of: S, M, L.' });
   });
 
   it('6: tries a failed item again, and acknowledges and logs it after five failures', async () => {

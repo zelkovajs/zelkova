@@ -11,4 +11,4 @@ const adapter = new ExampleAdapter(client);
 process.on('SIGTERM', () => void adapter.stop());
 // Do not catch the error of run(). After a 401, Node.js then exits with a non-zero code.
 await adapter.run();
-// #endregion
+// #endregion main

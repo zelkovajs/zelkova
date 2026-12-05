@@ -89,8 +89,9 @@ Each button holds an action token of at most 200 characters. The token grants no
 by itself. Zelkova checks that the person who pressed the button may give the answer.
 The kit ignores a token that it cannot decode, and it writes a log line.
 
-If the adapter has no `sendRich`, the kit calls `send` with a text version. The
-buttons become a line such as "Reply yes to start or no to cancel".
+If the adapter has no `sendRich`, the kit calls `send` with a text version. The text
+of a proposal tells the person what to reply already. The buttons of a question become
+a line such as "Reply with one of: Yes, No".
 
 ## Run the service
 
@@ -111,7 +112,8 @@ items that the kit posted, and returns.
 | A call to the outbox fails | It tries again with a backoff of up to 30 seconds |
 | The post of an outbox item fails | It tries the item again with a backoff, and later items wait. After `maxDeliveryAttempts`, it logs the failure and acknowledges the item |
 | Zelkova answers `401` | It logs the error, and `run()` rejects. Node.js then exits with a non-zero code |
-| A button is pressed twice | Zelkova answers the second press with a conflict, and the kit posts nothing |
+| A person presses a button two times | Zelkova replies that the question or the proposal is not open any more. The kit posts that reply |
+| Each other `4xx` answer | It posts the error message to the thread |
 
 A `401` means that an administrator revoked the registration or rotated the
 credential. A new try cannot help, so the kit stops.
@@ -140,6 +142,10 @@ Zelkova. It gives scripted replies and outbox items, and it records what the ada
 sent:
 
 <<< ../../../packages/adapter-kit/test/adapter.test.ts#fake
+
+In this test, `FakeChat` is a chat platform in memory. The
+[test file](https://github.com/zelkovajs/zelkova/blob/staging/packages/adapter-kit/test/adapter.test.ts)
+holds it, and the tests of each other behaviour of the kit.
 
 | Member | What it does |
 | --- | --- |

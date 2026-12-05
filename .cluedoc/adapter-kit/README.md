@@ -72,15 +72,16 @@ For each event, the kit posts the text, or the message decoded from an action to
 | Answer of Zelkova | What the kit does |
 | --- | --- |
 | Network error, `429` or `5xx` | Two more tries, after 1 and 3 seconds, or after `Retry-After`. Then a "temporarily unavailable" message to the thread |
-| `409` | Nothing. A button was pressed twice |
 | `401` | The kit stops, and `run()` rejects |
-| Each other `4xx` | The error message, posted to the thread |
+| Each other `4xx` | The error message, posted to the thread. A second press of a button gets a `200` reply that says the question is not open |
 
 ### Action tokens
 
 `src/tokens.ts` encodes a confirmation as `["c", sessionId, start]` and an answer as `["a", runId, waitId, value]`. The token is `zk1.` and the base64url of that JSON. A decoded token must have the right ID prefixes. The kit ignores each other token, with a log line. If a token of a question is longer than 200 characters, the question asks for a typed reply.
 
 A question gets buttons when its answer schema is one boolean or one `enum` of up to five values. The schema can be that value itself, or an object with exactly one required property of that form. So the approval schema `{ approve, note? }` gets Yes and No.
+
+Without `sendRich`, the kit calls `send`. The `confirm` text of Zelkova holds the reply words of `chat.yesWords` and `chat.noWords`, so the kit adds no line to it. The buttons of a question become the line "Reply with one of: ...". The kit adds the link only if the text does not hold the URL already.
 
 ### The outbox loop
 

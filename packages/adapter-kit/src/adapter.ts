@@ -250,7 +250,6 @@ export abstract class ConversationalAdapter {
         break;
       } catch (error) {
         if (isFatal(error)) return this.#fail(error);
-        if (error instanceof ZelkovaCallError && error.status === 409) return; // A second press of a button.
         if (!isTransient(error)) {
           const text = error instanceof ZelkovaCallError ? error.message : String(error);
           return this.send(event.thread, `Zelkova refused the message: ${text}`);
@@ -273,7 +272,8 @@ export abstract class ConversationalAdapter {
     if (this.sendRich !== undefined && (rich.buttons !== undefined || rich.link !== undefined)) return this.sendRich(thread, rich);
     const lines = [rich.text];
     if (rich.buttons !== undefined && hint !== undefined) lines.push(hint);
-    if (rich.link !== undefined) lines.push(`${rich.link.label}: ${rich.link.url}`);
+    // An approval question of Zelkova holds the console link in its text already.
+    if (rich.link !== undefined && !rich.text.includes(rich.link.url)) lines.push(`${rich.link.label}: ${rich.link.url}`);
     return this.send(thread, lines.join('\n'));
   }
 
@@ -340,7 +340,6 @@ function replyMessage(reply: Reply): OutgoingMessage & { hint?: string } {
           { label: 'Start', action: encodeAction({ kind: 'confirm', sessionId: reply.sessionId, start: true }), style: 'primary' },
           { label: 'Cancel', action: encodeAction({ kind: 'confirm', sessionId: reply.sessionId, start: false }), style: 'danger' },
         ],
-        hint: 'Reply yes to start or no to cancel.',
       };
     case 'link':
       return { text: reply.text, link: { label: 'Open the link', url: reply.url } };
