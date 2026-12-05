@@ -2101,7 +2101,7 @@ describe('GET /v1/admin/connections', () => {
         { ...view, name: 'default', kind: 'anthropic', available: true, lastErrorCode: null, lastErrorAt: null },
         { ...view, name: 'fast', kind: 'openai', available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
       ],
-      admin: { setAllowed: async () => {}, setBudget: async () => {}, usage: async () => [] },
+      admin: { setAllowed: async () => {} },
     };
     const response = await send(h, '/v1/admin/connections', { server: withConnections(h, { llm }), cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);

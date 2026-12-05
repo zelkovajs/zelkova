@@ -250,11 +250,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
         { name: 'default', kind: 'anthropic', allowed: true, available: true, lastErrorCode: null, lastErrorAt: null, capabilities: null, price: null },
         { name: 'fast', kind: 'openai', allowed: true, available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z', capabilities: null, price: null },
       ],
-      admin: {
-        setAllowed: async () => {},
-        setBudget: async () => {},
-        usage: async () => [],
-      },
+      admin: { setAllowed: async () => {} },
     },
     settings: { publicUrl: url, port },
     console: { links: CONSOLE_LINKS },
