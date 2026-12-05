@@ -165,6 +165,8 @@ describe('the Slack adapter', () => {
     expect(web.posts[0]).toMatchObject({ channel: 'C1', thread_ts: '1700000000.000100' });
     expect(buttons.map((b) => b.text.text)).toEqual(['Yes', 'No']);
     expect(web.posts[0]?.text).toContain('<https://z.example/runs/run_01|Open the run in the Zelkova console>');
+    // The link has a section of its own, so the split of a long text cannot cut it.
+    expect((web.posts[0]?.blocks as Block[]).filter((block) => block.type === 'section').at(-1)?.text?.text).toBe('<https://z.example/runs/run_01|Open the run in the Zelkova console>');
 
     socket.deliver('interactive', press(blockId, buttons[1]?.value, 'U2'));
     await vi.waitFor(() => expect(zelkova.received()).toHaveLength(1));
@@ -211,6 +213,20 @@ describe('the Slack adapter', () => {
     ]);
     // The adapter keeps the email of U1 for a while, so it asks Slack once for each user.
     expect(web.infoCalls).toBe(2);
+  });
+
+  it('with autoLinkByEmail, sends the event without an email if users.info fails', async () => {
+    await setup({ autoLinkByEmail: true });
+    web.users.info = async () => {
+      throw new Error('ratelimited');
+    };
+    socket.deliver('events_api', direct('Ev1', 'one'));
+    socket.deliver('events_api', direct('Ev2', 'two'));
+    await vi.waitFor(() => expect(web.posts).toHaveLength(2));
+    expect(zelkova.received().map((r) => [(r.message as { text: string }).text, r.verifiedEmail])).toEqual([
+      ['one', undefined],
+      ['two', undefined],
+    ]);
   });
 
   it('without autoLinkByEmail, does not read the email', async () => {

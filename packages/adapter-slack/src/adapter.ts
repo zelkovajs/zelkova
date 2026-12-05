@@ -66,13 +66,16 @@ const SEEN_MS = 10 * 60_000;
 const EMAIL_CACHE_MS = 10 * 60_000;
 const SECTION_CHARS = 3_000;
 const BUTTON_LABEL_CHARS = 75;
+const WEB_TIMEOUT_MS = 10_000;
 
 function realClients({ botToken, appToken }: { botToken: string; appToken: string }): SlackClients {
   if (!botToken) throw new Error('Set SLACK_BOT_TOKEN, or give the botToken option.');
   if (!appToken) throw new Error('Set SLACK_APP_TOKEN, or give the appToken option.');
   return {
     socket: new SocketModeClient({ appToken, logLevel: LogLevel.ERROR }),
-    web: new WebClient(botToken, { logLevel: LogLevel.ERROR }),
+    // The default client tries again for about 30 minutes, with no timeout. That would hold
+    // back the outbox loop of the kit, which has its own tries.
+    web: new WebClient(botToken, { logLevel: LogLevel.ERROR, timeout: WEB_TIMEOUT_MS, retryConfig: { retries: 2 } }),
   };
 }
 
@@ -112,8 +115,8 @@ export class SlackAdapter extends ConversationalAdapter {
   /** The event ID of each recent event, with the time of its first delivery. */
   readonly #seen = new Map<string, number>();
   readonly #emails = new Map<string, { email: string | undefined; until: number }>();
-  /** The email lookups run one at a time, so the events keep their order. */
-  #lookups: Promise<void> = Promise.resolve();
+  /** The last email lookup of each thread. The lookups of one thread run in order, so its events keep their order. */
+  readonly #lookups = new Map<string, Promise<void>>();
   #botUser: string | undefined;
   #disconnect: Promise<void> | null = null;
 
@@ -138,9 +141,14 @@ export class SlackAdapter extends ConversationalAdapter {
 
   override async sendRich(thread: string, message: OutgoingMessage): Promise<void> {
     let text = escape(message.text);
-    const link = message.link;
-    if (link !== undefined && !message.text.includes(link.url)) text += `\n<${escape(link.url)}|${escape(link.label)}>`;
     const blocks = sections(text);
+    const link = message.link;
+    if (link !== undefined && !message.text.includes(link.url)) {
+      // The link gets a section of its own, so the split of a long text cannot cut it.
+      const mrkdwn = `<${escape(link.url)}|${escape(link.label)}>`;
+      text += `\n${mrkdwn}`;
+      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: mrkdwn } });
+    }
     if (message.buttons !== undefined && message.buttons.length > 0) {
       blocks.push({
         type: 'actions',
@@ -204,9 +212,13 @@ export class SlackAdapter extends ConversationalAdapter {
 
   #forward(event: IncomingEvent): void {
     if (!this.#autoLink) return this.receive(event);
-    this.#lookups = this.#lookups.then(async () => {
+    const next = (this.#lookups.get(event.thread) ?? Promise.resolve()).then(async () => {
       const verifiedEmail = await this.#email(event.platformUser);
       this.receive(verifiedEmail === undefined ? event : { ...event, verifiedEmail });
+    });
+    this.#lookups.set(event.thread, next);
+    void next.then(() => {
+      if (this.#lookups.get(event.thread) === next) this.#lookups.delete(event.thread);
     });
   }
 

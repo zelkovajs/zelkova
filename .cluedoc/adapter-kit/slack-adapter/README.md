@@ -50,7 +50,7 @@ Milestone 4 of the whitepaper starts workflows from Slack. Decision 0004 (#388) 
 
 ### The clients and the test seam
 
-The constructor takes a factory `clients(tokens)` that returns `{ socket, web }`. The default factory makes the real `SocketModeClient` and `WebClient` from `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`. The interface `SlackClients` holds only the methods that the adapter calls, so a test gives small fakes. The typecheck checks that the real clients fit the interface.
+The constructor takes a factory `clients(tokens)` that returns `{ socket, web }`. The default factory makes the real `SocketModeClient` and `WebClient` from `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`. The interface `SlackClients` holds only the methods that the adapter calls, so a test gives small fakes. The typecheck checks that the real clients fit the interface. The real `WebClient` has a timeout of 10 seconds and two tries more. Its default tries again for about 30 minutes, and that would hold back the outbox loop of the kit.
 
 ### Events
 
@@ -70,11 +70,11 @@ A retry has a new `envelope_id` but the same `event_id`. The adapter keeps each 
 
 `place(thread)` splits the thread at the first `:`. A thread without a colon is a direct message, and the post has no `thread_ts`. A mention always has a timestamp, so each reply in a channel goes in a thread.
 
-`sendRich` escapes `&`, `<` and `>`, and adds the link as `<url|label>`. It splits the text into `section` blocks of at most 3000 characters, and it does not cut an entity such as `&amp;`. The buttons go into one `actions` block. Its `block_id` is `zelkova:<thread>`, so a press goes back to the same thread. Each button holds the action token of the kit in `value`. Slack allows 2000 characters there, and a token has at most 200.
+`sendRich` escapes `&`, `<` and `>`. It splits the text into `section` blocks of at most 3000 characters, and it does not cut an entity such as `&amp;`. The link goes into a section of its own as `<url|label>`, so the split cannot cut it. The buttons go into one `actions` block. Its `block_id` is `zelkova:<thread>`, so a press goes back to the same thread. Each button holds the action token of the kit in `value`. Slack allows 2000 characters there, and a token has at most 200.
 
 ### The email for the automatic link
 
-With `autoLinkByEmail` or `SLACK_AUTO_LINK_BY_EMAIL=true`, the adapter calls `users.info` for the Slack user. It sends `verifiedEmail` only if `is_email_confirmed` is true. It keeps each answer for 10 minutes. The lookups run in one chain, so the events keep their order. A failed lookup writes a log line, and the event goes on without an email.
+With `autoLinkByEmail` or `SLACK_AUTO_LINK_BY_EMAIL=true`, the adapter calls `users.info` for the Slack user. It sends `verifiedEmail` only if `is_email_confirmed` is true. It keeps each answer for 10 minutes. The lookups of one thread run in a chain, so the events of that thread keep their order. Different threads do not wait for each other. A failed lookup writes a log line, and the event goes on without an email.
 
 ### Stop
 
