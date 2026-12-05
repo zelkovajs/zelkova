@@ -126,6 +126,9 @@ sequenceDiagram
 | POST /v1/admin/accounts/{id}/suspend | identity's `admin.suspend`, with the body `{ reason }`. It answers 204 |
 | POST /v1/admin/accounts/{id}/reactivate | identity's `admin.reactivate`. It answers 204 |
 | POST /v1/admin/accounts/{id}/invitation | identity's `admin.reissueInvite`. It answers with the new invitation URL |
+| POST /v1/admin/service-accounts | identity's `admin.createServiceAccount`, with the body `{ serviceName, displayName, appRoles? }`. It answers 201 with the account |
+| POST /v1/admin/accounts/{id}/credentials | identity's `admin.issueServiceCredential`. It answers 201 with the credential ID, the client ID and the client secret. No later response holds the secret |
+| DELETE /v1/admin/credentials/{id} | identity's `admin.revokeServiceCredential`. It answers 204 |
 | PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
 | DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |

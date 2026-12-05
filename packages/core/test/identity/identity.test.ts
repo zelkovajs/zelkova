@@ -732,6 +732,7 @@ describe('retention', () => {
       { module: 'identity', table: 'auth_sessions', batches: 1, deleted: 1, end: 'done' },
       { module: 'identity', table: 'auth_verifications', batches: 1, deleted: 1, end: 'done' },
       { module: 'identity', table: 'client_grants', batches: 0, deleted: 0, end: 'done' },
+      { module: 'identity', table: 'service_credentials', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'adapter_registrations', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'link_challenges', batches: 0, deleted: 0, end: 'done' },
     ]);

@@ -11,6 +11,7 @@ export {
   SUSPEND_REASON_MAX,
 } from './admin.js';
 export { GRANT_USE_INTERVAL_MS } from './bearer.js';
+export { SERVICE_CREDENTIAL_MAX, SERVICE_DISPLAY_NAME_MAX } from './service-accounts.js';
 export { ADAPTERS_PERMISSION, ADAPTER_CREDENTIAL_PREFIX, ADAPTER_TEXT_MAX, ADAPTER_USE_INTERVAL_MS } from './adapters.js';
 export { ACCESS_TOKEN_LEEWAY_SECONDS } from './engine/access-token.js';
 export { CONSENT_PERMISSIONS_FIELD, CONSENT_PERMISSIONS_MAX } from './grants.js';

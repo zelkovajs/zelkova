@@ -63,6 +63,14 @@ export const secretParams = z.object({ name: z.string().min(1).max(256) });
 export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });
+export const credentialParams = z.object({ id: z.string().min(1).max(128) });
+export const createServiceAccountBody = z
+  .object({
+    serviceName: z.string().regex(NAME_PATTERN),
+    displayName: z.string().min(1).max(256),
+    appRoles: z.array(z.string().min(1).max(256)).max(100).optional(),
+  })
+  .strict();
 export const accountRoleParams = accountParams.extend({ role: z.string().min(1).max(256) });
 export const listAccountsQuery = z.object({
   status: z.enum(['invited', 'active', 'suspended']).optional(),
@@ -143,6 +151,8 @@ export type ResponseSchema =
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
+  | 'AdminAccount'
+  | 'IssuedServiceCredential'
   | 'RoleList'
   | 'ModelList'
   | 'AdapterRegistrationList'
@@ -285,6 +295,30 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: accountParams,
     status: 200,
     response: 'ReissuedInvitation',
+  },
+  'POST /admin/service-accounts': {
+    summary: 'Create a service account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    body: createServiceAccountBody,
+    status: 201,
+    response: 'AdminAccount',
+  },
+  'POST /admin/accounts/:id/credentials': {
+    summary: 'Issue a client credential to a service account. Only this response holds the client secret.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 201,
+    response: 'IssuedServiceCredential',
+  },
+  'DELETE /admin/credentials/:id': {
+    summary: 'Revoke a client credential of a service account. The next request with its token fails.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: credentialParams,
+    status: 204,
+    response: null,
   },
   'PUT /admin/accounts/:id/roles/:role': {
     summary: 'Assign a role to an account.',

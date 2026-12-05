@@ -1,4 +1,4 @@
-import { ZelkovaError, createIdGenerator, systemClock } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ZelkovaError, createIdGenerator, systemClock } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, IdGenerator } from '../contracts/index.js';
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
@@ -11,6 +11,7 @@ import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
 import { createGrants } from './grants.js';
 import { createLinks } from './links.js';
+import { createServiceAdmin } from './service-accounts.js';
 import type { ClientMetadataFetch } from './engine/port.js';
 import { AUTH_SECRET, identityContribution } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
@@ -62,6 +63,13 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     signInLimit: createSignInLimit(deps),
     consent,
     clientMetadataFetch: options.clientMetadataFetch,
+    // Decision 0004: only an administrator with `zelkova:accounts` creates an OAuth client.
+    async clientPrivileges(accountId) {
+      const access = accessOf();
+      const caller: Caller = { accountId: accountId as AccountId, accountKind: 'person', via: { kind: 'session' } };
+      const permissions = await access.scope(() => access.effectivePermissions(caller));
+      return permissions.has(ACCOUNTS_PERMISSION);
+    },
   });
   const suspendedListeners: ((accountId: AccountId) => void)[] = [];
   const adminContext: AdminContext = {
@@ -78,7 +86,11 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
       }
     },
   };
-  const admin = { ...createIdentityAdmin(adminContext), ...createAdapterAdmin(adminContext) };
+  const admin = {
+    ...createIdentityAdmin(adminContext),
+    ...createAdapterAdmin(adminContext),
+    ...createServiceAdmin(adminContext, engine),
+  };
 
   return {
     authenticate: {

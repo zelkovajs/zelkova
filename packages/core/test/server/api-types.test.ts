@@ -6,6 +6,7 @@ import { systemClock } from '../../src/contracts/index.js';
 import type {
   Account,
   AdapterRegistrationList,
+  AdminAccount,
   AdminAccountPage,
   ClientGrant,
   ClientGrantList,
@@ -16,6 +17,7 @@ import type {
   Firing,
   FiringPage,
   InvitedAccount,
+  IssuedServiceCredential,
   LinkChallenge,
   LinkCode,
   LinkedIdentity,
@@ -82,6 +84,9 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/accounts/:id/suspend': true,
   'POST /admin/accounts/:id/reactivate': true,
   'POST /admin/accounts/:id/invitation': true,
+  'POST /admin/service-accounts': true,
+  'POST /admin/accounts/:id/credentials': true,
+  'DELETE /admin/credentials/:id': true,
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
   'GET /admin/roles': true,
@@ -119,6 +124,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/accounts']>().toEqualTypeOf<AdminAccountPage>();
     expectTypeOf<ApiResponses['POST /admin/accounts']>().toEqualTypeOf<InvitedAccount>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
+    expectTypeOf<ApiResponses['POST /admin/service-accounts']>().toEqualTypeOf<AdminAccount>();
+    expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
@@ -151,6 +158,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<IdentityLinkedIdentity>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['registerAdapter']>>>().toEqualTypeOf<RegisteredAdapter>();
+    expectTypeOf<Awaited<ReturnType<IdentityAdmin['issueServiceCredential']>>>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();

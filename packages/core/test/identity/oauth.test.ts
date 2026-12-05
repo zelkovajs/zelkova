@@ -78,7 +78,8 @@ describe('the OAuth authorization server', () => {
     expect(metadata['registration_endpoint']).toBeUndefined();
     expect(metadata['token_endpoint_auth_methods_supported']).toContain('none');
     expect(metadata['scopes_supported']).toEqual(['zelkova', 'offline_access']);
-    expect(metadata['grant_types_supported']).not.toContain('client_credentials');
+    // Service accounts use the `client_credentials` grant.
+    expect(metadata['grant_types_supported']).toContain('client_credentials');
   });
 
   it('serves the protected resource metadata of /mcp with the authorization server and the resource <publicUrl>/mcp', async () => {
@@ -444,6 +445,7 @@ describe('the migration of the OAuth tables', () => {
         '202612030260_identity_client-grants',
         '202612050270_identity_adapter-registrations',
         '202612050280_identity_link-challenges',
+        '202612050290_identity_service-credentials',
       ]);
       await db.destroy();
 

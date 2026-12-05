@@ -119,6 +119,9 @@ A deploy can remove a role from the roles file. An account then keeps the role, 
 access management ignores it. `GET /v1/admin/accounts` lists such a role in
 `unknownRoles`. Remove it with the `DELETE` request.
 
+A program, such as a CI job, uses a service account. [Run workflows from CI](../guides/service-accounts.md)
+states how to create one and how to use its credentials.
+
 ## Invite a person in the console
 
 The People page of the console at `/admin/people` sends the requests above for you.

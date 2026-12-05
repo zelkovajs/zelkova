@@ -18,6 +18,7 @@ import type {
   GrantId,
   InternalRequest,
   InvitedAccount,
+  IssuedServiceCredential,
   LinkChallenge,
   LinkCode,
   LinkId,
@@ -42,6 +43,7 @@ import type {
   ScheduleId,
   ScheduleInput,
   ScheduleList,
+  ServiceCredentialId,
   StartableWorkflowList,
   StepList,
   ThreadRef,
@@ -66,6 +68,8 @@ import {
   answerBody,
   cancelBody,
   createScheduleBody,
+  createServiceAccountBody,
+  credentialParams,
   getRunQuery,
   grantParams,
   incomingMessageBody,
@@ -151,6 +155,9 @@ export interface ApiResponses {
   'POST /admin/accounts/:id/suspend': null;
   'POST /admin/accounts/:id/reactivate': null;
   'POST /admin/accounts/:id/invitation': ReissuedInvitation;
+  'POST /admin/service-accounts': AdminAccount;
+  'POST /admin/accounts/:id/credentials': IssuedServiceCredential;
+  'DELETE /admin/credentials/:id': null;
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
   'GET /admin/roles': RoleList;
@@ -512,6 +519,30 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const { id } = parse(accountParams, request.params, 'path');
     return identity.admin.reissueInvite(caller, id as AccountId);
+  });
+
+  route('POST /admin/service-accounts', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const body = parse(createServiceAccountBody, request.body, 'body');
+    const account = await identity.admin.createServiceAccount(caller, body);
+    reply.code(201);
+    return adminAccount(account);
+  });
+
+  route('POST /admin/accounts/:id/credentials', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    const credential = await identity.admin.issueServiceCredential(caller, id as AccountId);
+    reply.code(201);
+    return credential;
+  });
+
+  route('DELETE /admin/credentials/:id', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(credentialParams, request.params, 'path');
+    await identity.admin.revokeServiceCredential(caller, id as ServiceCredentialId);
+    reply.code(204);
+    return null;
   });
 
   route('PUT /admin/accounts/:id/roles/:role', async ({ request, reply, caller }) => {

@@ -12,6 +12,7 @@ import type {
   LinkId,
   LinkedIdentity,
   Permission,
+  ServiceCredentialId,
   SystemRole,
   Timestamp,
 } from '../contracts/index.js';
@@ -28,10 +29,7 @@ export type { Account, AccountStatus, AdapterRegistration, ClientGrant, LinkChal
 /** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
 export type TokenResource = 'api' | 'mcp';
 
-/**
- * Turns credentials into callers. Used only by entry points. `bearer` accepts the
- * tokens of client grants. The tokens of service accounts arrive in a later milestone.
- */
+/** Turns credentials into callers. Used only by entry points. */
 export interface Authenticator {
   /**
    * A browser session (console, web apps). Resolves null when there is no valid session cookie.
@@ -40,12 +38,15 @@ export interface Authenticator {
    */
   session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
   /**
-   * An OAuth access token of a client grant, for the resource `api` (`/v1`) or `mcp`.
-   * Each call reads the grant, so a revoke applies at once. A valid call sets
-   * `last_used_at` of the grant, at most once a minute.
+   * An OAuth access token, for the resource `api` (`/v1`) or `mcp`: the token of a client
+   * grant, or the token of the client credentials of a service account. Each call reads
+   * the grant or the credential, so a revoke applies at once. A valid call sets
+   * `last_used_at` of the grant or the credential, at most once a minute. The caller of
+   * a service credential has `via: { kind: 'service-credentials' }`.
    * @throws {ZelkovaError} `unauthenticated` for a bad, expired or opaque token, a token
-   *   of a different resource, a grant that is not active, or an account that is not
-   *   active. `permission_denied` with `details.reason = 'suspended'` for a suspended account.
+   *   of a different resource, a grant or a credential that is not active, or an account
+   *   that is not active. `permission_denied` with `details.reason = 'suspended'` for a
+   *   suspended account.
    */
   bearer(token: string, resource: TokenResource): Promise<Caller>;
   /**
@@ -183,7 +184,7 @@ export interface CreateOwnerInput {
 /**
  * Administration. Every method checks the actor's permissions through access
  * management and writes an `admin` log entry in the transaction of the change.
- * `setSystemRole` and the service accounts arrive in later milestones.
+ * `setSystemRole` arrives in a later milestone.
  */
 export interface IdentityAdmin {
   /**
@@ -204,6 +205,29 @@ export interface IdentityAdmin {
    *   suspended account. `invalid_input` for a service account.
    */
   reissueInvite(actor: Caller, accountId: AccountId): Promise<{ inviteUrl: string }>;
+  /**
+   * Creates an active service account with the system role `member`. Needs
+   * `zelkova:accounts`, and `zelkova:roles` for application roles.
+   * @throws {ZelkovaError} `conflict` if a different service account has the name.
+   *   `invalid_input` for a bad input or a role that the roles file does not define.
+   */
+  createServiceAccount(actor: Caller, input: { serviceName: string; displayName: string; appRoles?: string[] }): Promise<Account>;
+  /**
+   * Creates an OAuth client with only the `client_credentials` grant for the service
+   * account, and records it as a credential. Only this response holds the secret.
+   * Better Auth stores only its hash. Needs `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for a
+   *   person account. `conflict` if the account has two active credentials.
+   */
+  issueServiceCredential(actor: Caller, accountId: AccountId):
+    Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>;
+  /**
+   * Revokes the credential. The next request with a token of its client fails, and the
+   * client gets no new token. Needs `zelkova:accounts`. A revoked credential does not
+   * change.
+   * @throws {ZelkovaError} `not_found` for an unknown credential.
+   */
+  revokeServiceCredential(actor: Caller, id: ServiceCredentialId): Promise<void>;
   /**
    * Sets the account `suspended`, deletes its sessions, and emits `account.suspended`
    * after the commit. Needs `zelkova:accounts`, and `zelkova:admins` for an `admin`
@@ -274,7 +298,7 @@ export interface AdminAccess {
   roles(): ReadonlyMap<string, unknown>;
 }
 
-/** The identity module of milestones 1 to 4. The service credentials arrive in a later milestone. */
+/** The identity module of milestones 1 to 4. */
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;

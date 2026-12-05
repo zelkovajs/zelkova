@@ -16,4 +16,5 @@ migration or a key rotation.
 | [Write a user adapter](./user-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
 | [Connect an MCP client](./mcp-client.md) | The address `/mcp`, the Tasks extension, the tools, quick runs and tasks, and the `mcp` settings |
 | [Run a workflow on a schedule](./schedules.md) | `/v1/admin/schedules`, the account of a scheduled run, the time zones, and the policies for missed and overlapping runs |
+| [Run workflows from CI](./service-accounts.md) | A service account, its client credentials, the token request and a run with `curl` |
 | [Testing](./testing.md) | `createTestingModule`, and `startTestInstance` for a browser test of a custom console |
