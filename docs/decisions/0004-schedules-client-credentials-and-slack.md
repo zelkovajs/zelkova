@@ -75,13 +75,13 @@ PASS check 1: croner skips 02:15 of 15 * * * * on the spring day (SPECS: 03:00) 
 PASS check 1: croner fires 30 1,2 * * * twice at 02:30 by default, and once with fixedTimeRule no-wildcard {...}
 PASS check 1: croner throws on an unknown time zone at the first nextRun "CronDate: Failed to convert date to timezone 'Mars/Base'. Th"
 PASS check 1: mode '5-part' refuses a pattern with seconds "CronPattern: mode '5-part' requires exactly 5 parts, but pat"
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z [...]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS.md:2880 for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
 PASS check 2: DBOS cronTimezone gives 0 2 * * * in Asia/Seoul ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
 INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (SPECS: 2027-03-28T01:00Z) ["2027-03-29T00:30:00.000Z","2027-03-30T00:30:00.000Z"]
 INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (SPECS: once on 2027-10-31) ["2027-10-31T00:30:00.000Z","2027-10-31T01:30:00.000Z","2027-11-01T01:30:00.000Z"]
@@ -109,7 +109,7 @@ The 2027 dates are the next clock changes in `Europe/Berlin`. Summer time starts
 28 March at 02:00 local time (01:00Z). Winter time starts on 31 October at 03:00
 local time (01:00Z).
 
-## Check 1: croner and the rule of SPECS.md:2880
+## Check 1: croner and the rule of SPECS (Scheduled tasks, Time)
 
 #320 installs `croner` 11.0.1. croner reads five fields with `mode: '5-part'`, and it
 refuses a pattern with seconds. An unknown time zone throws at the first `nextRun`. So
@@ -128,7 +128,7 @@ croner sorts each schedule into one of two kinds for a clock change:
 The option `fixedTimeRule: 'no-wildcard'` moves a list and a range to the fixed-time
 kind. A wildcard and a step stay in the interval kind.
 
-So croner does not give these two rules of SPECS.md:2880 for an interval job:
+So croner does not give these two rules of SPECS (Scheduled tasks, Time) for an interval job:
 
 1. "When a clock change skips a local time, that firing happens at the next valid
    minute." croner skips the firing.

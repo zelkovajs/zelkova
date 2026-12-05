@@ -54,7 +54,7 @@ process.on('SIGINT', finish);
 const web = new WebClient(botToken, { logLevel: LogLevel.ERROR });
 const socket = new SocketModeClient({ appToken, logLevel: LogLevel.ERROR });
 
-// The button value has 200 characters, the largest action token of SPECS.md:3529.
+// The button value has 200 characters, the largest action token of SPECS (Adapter kit, Action tokens).
 const token = (choice) => `${choice}.`.padEnd(200, 'x');
 
 async function reachZelkova() {

@@ -53,7 +53,7 @@ function croner(expr, timezone, from, count, options = {}) {
     '2027-10-31T00:30:00.000Z', '2027-11-01T01:30:00.000Z',
   ]), autumn);
 
-  // An interval job: croner follows Vixie cron, not SPECS.md:2880.
+  // An interval job: croner follows Vixie cron, not SPECS (Scheduled tasks, Time).
   const intervalAutumn = croner('*/30 * * * *', 'Europe/Berlin', '2027-10-30T23:45:00Z', 4);
   check('check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (SPECS: once)', same(intervalAutumn, [
     '2027-10-31T00:00:00.000Z', '2027-10-31T00:30:00.000Z', '2027-10-31T01:00:00.000Z', '2027-10-31T01:30:00.000Z',
@@ -88,7 +88,7 @@ function croner(expr, timezone, from, count, options = {}) {
   check("check 1: mode '5-part' refuses a pattern with seconds", sixFields !== undefined, sixFields);
 }
 
-// The code that the scheduler adds for SPECS.md:2880. It runs croner in UTC on the
+// The code that the scheduler adds for SPECS (Scheduled tasks, Time). It runs croner in UTC on the
 // local clock times of the zone, and maps each local time to an instant: a local
 // time that occurs twice maps to its first instant, and a local time in a gap maps to
 // the end of the gap. Croner in UTC has no clock change, so it applies no rule of its own.
@@ -125,7 +125,7 @@ function instantOf(wall, zone) {
   return high;
 }
 
-/** The next due time of `expr` in `zone` after the instant `after`, as SPECS.md:2880 states. */
+/** The next due time of `expr` in `zone` after the instant `after`, as SPECS (Scheduled tasks, Time) states. */
 function nextDue(expr, zone, after) {
   const cron = new Cron(expr, { timezone: 'UTC', mode: '5-part', paused: true });
   let wall = wallOf(after, zone);
@@ -165,7 +165,7 @@ function dueTimes(expr, zone, from, count) {
   ];
   for (const [expr, zone, from, expected] of cases) {
     const got = dueTimes(expr, zone, from, expected.length);
-    check(`check 1: nextDue of the scheduler gives SPECS.md:2880 for ${expr} in ${zone} from ${from}`, same(got, expected), got);
+    check(`check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for ${expr} in ${zone} from ${from}`, same(got, expected), got);
   }
 }
 
