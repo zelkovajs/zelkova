@@ -77,13 +77,15 @@ Open a second terminal in `trials/0004-schedules-and-slack`. Then run:
 
     read -rs SLACK_BOT_TOKEN && export SLACK_BOT_TOKEN
     read -rs SLACK_APP_TOKEN && export SLACK_APP_TOKEN
-    node slack.mjs | tee slack-run.log
+    node slack.mjs 2>&1 | tee slack-run.log
 
 Each `read` command waits for one token. Paste the `xoxb-` token after the first one
 and the `xapp-` token after the second one. The shell does not show them. The script
 never prints a token, and `.gitignore` keeps `slack-run.log` out of git.
 
 The script prints `PASS 10a` and `PASS 10b` at once. If `10b` fails, check step 3.
+
+Keep the terminal open until the script stops. If Slack gets no answer to a message, check that the script still runs. `2>&1` puts each error in the log too.
 
 ### 5. Do these steps in Slack
 

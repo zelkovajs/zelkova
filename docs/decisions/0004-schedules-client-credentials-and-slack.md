@@ -2,7 +2,7 @@
 
 - Issue: #388
 - Date: 2026-12-05
-- Status: partly decided. Checks 5 and 10 wait for the manual run in Slack.
+- Status: decided.
 
 ## Question
 
@@ -24,12 +24,12 @@ SPECS.md expects?
 | 2. DBOS scheduled workflows against the tick of SPECS | **The tick of SPECS.** DBOS has schedules at run time and time zones. It has no `missed` policy with a limit, no `overlap` policy and no firing record. It does not run in the testing module. |
 | 3. `select ... for update skip locked` on PGlite with one connection | **Pass.** |
 | 4. `client_credentials` with `@better-auth/oauth-provider` 1.7.29 for `<url>/v1` | **Pass.** The server creates the client with `auth.api.adminCreateOAuthClient`. That endpoint is server-only, and it needs the session of an administrator and `clientPrivileges`. |
-| 5. A Slack app in Socket Mode: a direct message, a mention, a thread reply, two buttons, a button press | **Waiting for the manual run.** `slack.mjs` and the manifest are ready. |
-| 6. The tokens, the scopes and the events | **Found** in the Slack documentation. Part `5h` of the manual run confirms the email. |
-| 7. The largest `value` of a button | **2000 characters.** An action token of 200 characters fits. Part `5f` of the manual run confirms it. |
-| 8. A second delivery, and the ID that finds a duplicate | **`event_id`.** A retry has a new `envelope_id`. Part `5g` of the manual run confirms it. |
+| 5. A Slack app in Socket Mode: a direct message, a mention, a thread reply, two buttons, a button press | **Pass** in the manual run of 2026-12-05 (parts `5a` to `5e`). |
+| 6. The tokens, the scopes and the events | **Found** in the Slack documentation. Part `5h` of the manual run passed: `users.info` gave the email and `is_email_confirmed: true`. |
+| 7. The largest `value` of a button | **2000 characters.** An action token of 200 characters fits. Part `5f` of the manual run passed. |
+| 8. A second delivery, and the ID that finds a duplicate | **`event_id`.** A retry has a new `envelope_id`. Part `5g` of the manual run passed. |
 | 9. The Slack library | **`@slack/web-api` with `@slack/socket-mode`,** not Bolt. |
-| 10. The Slack app on a laptop reaches Zelkova at `http://localhost:8080`, with no public URL | **Waiting for the manual run.** The trial checked the request to `/healthz` against a local instance. The documentation confirms that Socket Mode needs no public URL. |
+| 10. The Slack app on a laptop reaches Zelkova at `http://localhost:8080`, with no public URL | **Pass** in the manual run (parts `10a` and `10b`). The app connected to Slack and reached Zelkova with no public URL and no open port. |
 
 ## Versions
 
@@ -335,7 +335,7 @@ this line:
 PASS 10b: the app reaches Zelkova at http://localhost:8080/healthz {"status":200,"body":{"status":"ok"}}
 ```
 
-Part `10a`, the connection to Slack, waits for the manual run.
+Part `10a`, the connection to Slack, passed in the manual run. So the manual run of #401 needs no public URL.
 
 ## The manual run
 
@@ -345,7 +345,26 @@ instance on port 8080. Then the person runs `node slack.mjs` and does six steps 
 Slack. The script prints a `PASS` or `FAIL` line for each of the parts `5a` to `5h`,
 `10a` and `10b`.
 
-Result: waiting for the manual run.
+The user did the manual run on 2026-12-05, in a free test workspace. Each part passed:
+
+```text
+PASS 5a: the app receives a direct message
+PASS 5b: the app receives a mention in a channel
+PASS 5c: the app posts a reply in the thread of the message
+PASS 5d: the app posts a message with two Block Kit buttons
+PASS 5e: the app receives the press of a button
+PASS 5f: a button value of 200 characters comes back unchanged (check 7)
+PASS 5g: Slack delivers an event that the app does not acknowledge again, with the same event_id (check 8)
+PASS 5h: users.info gives the email of the person, with is_email_confirmed (check 6)
+PASS 10a: the app connects in Socket Mode and listens on no port
+PASS 10b: the app reaches Zelkova at http://localhost:8080/healthz
+RESULT: all parts passed
+```
+
+In Socket Mode, the retry of part `5g` came 3 seconds after the first delivery, with
+`retry_num: 1` and `retry_reason: "timeout"`. This fits the first retry of the
+schedule above, which comes at once. So the Slack adapter must expect a duplicate
+within seconds.
 
 ## Consequences
 
