@@ -287,8 +287,14 @@ section states. Push the branch again, and wait for the checks on the new head.
 
 Write the pull-request title in the form `<type>: <summary> (#<issue>)`. In the body,
 state what changed, why it changed and how you tested it. Add a `## Review` part, as
-the Code review section states. The `pr-lint` workflow runs `.githooks/check-pr`. It
-checks the title, `Closes #<issue>` and the `Review` part.
+the Code review section states.
+
+Before you open the pull request, check the title and the body with
+`.githooks/check-pr`. The script checks the branch name, the base branch, the title,
+`Closes #<issue>` and the `Review` part. If it reports a defect, fix the defect.
+
+    PR_TITLE="<title>" PR_BODY="$(cat <body-file>)" PR_BASE=staging \
+      PR_HEAD=<branch> sh .githooks/check-pr
 
 ### Conflicts between pull requests
 
@@ -462,9 +468,8 @@ Step 6 puts the hotfix commit itself into `staging`. A squash there makes `main`
 
 ## Continuous integration
 
-The `pr-lint` workflow runs on each pull request. It checks the title, `Closes #<issue>`
-and the `Review` part. It does not run lint, the tests or the build. The git hooks run
-those checks before a merge, so do not bypass a hook. A reviewer agent also reviews
+No GitHub workflow runs on a pull request, and the ruleset requires no status check.
+The git hooks are the only automatic checks before a merge. So do not bypass a hook. A reviewer agent also reviews
 each change. The Code review section states the steps.
 
 ## Skills
@@ -602,8 +607,7 @@ each clone.
 Give the ruleset these settings:
 
 - Require a pull request before a merge.
-- Require the `pr-lint` job as a status check. If the project adds a CI workflow,
-  require its job too.
+- If the project adds a CI workflow, require its job as a status check.
 - Allow the squash method and the merge-commit method.
 - Do not require an up-to-date branch. After each release, `main` holds a merge
   commit that `staging` lacks.
