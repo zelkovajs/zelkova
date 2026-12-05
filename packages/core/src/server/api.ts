@@ -25,7 +25,9 @@ import type {
   Me,
   ModelList,
   RegisteredAdapter,
+  IncomingMessage,
   ReissuedInvitation,
+  Reply,
   RequestId,
   RoleHolder,
   RoleList,
@@ -35,6 +37,7 @@ import type {
   RunView,
   StartableWorkflowList,
   StepList,
+  ThreadRef,
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
@@ -42,7 +45,7 @@ import { ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import type { SecretInfo } from '../store/index.js';
 
-import { authenticate, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -56,6 +59,7 @@ import {
   cancelBody,
   getRunQuery,
   grantParams,
+  incomingMessageBody,
   inviteBody,
   linkParams,
   linkTokenParams,
@@ -71,6 +75,7 @@ import {
   secretParams,
   startBody,
   suspendBody,
+  threadParams,
   workflowParams,
 } from './routes.js';
 import type { ConsoleLink } from './settings.js';
@@ -78,6 +83,8 @@ import type { ServerModules } from './types.js';
 
 /** The longest `?wait=` of `GET /v1/runs/{id}`, in seconds. A larger value counts as this one. */
 export const MAX_WAIT_SECONDS = 30;
+/** The route pattern of the chat endpoint, with the `/v1` prefix. */
+export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -135,6 +142,7 @@ export interface ApiResponses {
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
   'DELETE /admin/adapters/:id': null;
   'GET /admin/connections': ConnectionList;
+  'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
 
@@ -175,11 +183,25 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat } = modules;
+
+  /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
+  const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
-    options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
+    try {
+      options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
+    } catch (error) {
+      // On the chat endpoint, a platform user without a link is not an error: the chat session manager answers it.
+      const notLinked = error instanceof ZelkovaError && error.code === 'unauthenticated' && error.details?.['reason'] === 'not_linked';
+      if (!notLinked || chat == null || request.routeOptions.url !== CHAT_ROUTE_URL) throw error;
+      const token = bearerTokenOf(request.headers.authorization ?? '');
+      const platformUserId = request.headers[PLATFORM_USER_HEADER];
+      if (token === null || typeof platformUserId !== 'string') throw error;
+      const registration = await identity.authenticate.adapterOnly(token);
+      unlinked.set(request, { adapterId: registration.id, platformUserId });
+    }
   });
 
   const route = <R extends ApiRoute>(key: R, handler: Handler<R>): void => {
@@ -528,5 +550,30 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     // access.connections() checks no permission, so the server checks zelkova:adapters.
     await access.require(caller, [ADAPTERS_PERMISSION], { attempt: 'admin:connections' });
     return { items: access.connections() };
+  });
+
+  // The chat endpoint takes user adapters and session callers. A platform user without a
+  // link goes to handleUnlinked. Each other caller gets permission_denied.
+  api.route({
+    method: 'POST',
+    url: '/threads/:thread/messages',
+    handler: async (request): Promise<ApiResponses['POST /threads/:thread/messages']> => {
+      const { thread } = parse(threadParams, request.params, 'path');
+      const message = parse(incomingMessageBody, request.body, 'body') as IncomingMessage;
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      const pending = unlinked.get(request);
+      if (pending !== undefined) return chat.handleUnlinked({ adapterId: pending.adapterId, thread }, pending.platformUserId, message);
+      const caller = options.callerOf(request);
+      if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+      let ref: ThreadRef;
+      if (caller.via.kind === 'adapter') ref = { adapterId: caller.via.adapterId, thread };
+      else if (caller.via.kind === 'session') ref = { adapterId: null, thread };
+      else {
+        throw new ZelkovaError('permission_denied', 'Only a user adapter or a session caller can use the chat endpoint.', {
+          reason: 'chat_caller',
+        });
+      }
+      return access.scope(() => chat.handle(caller, ref, message));
+    },
   });
 }

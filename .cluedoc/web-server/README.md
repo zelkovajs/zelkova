@@ -65,6 +65,7 @@ Each workflow is also an endpoint of `/v1`, so a program on a server can use the
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
 - [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
+- [Chat session manager](../chat-session-manager/README.md) — answers each message of the chat endpoint.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
 - [MCP server](./mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
 
@@ -131,6 +132,7 @@ sequenceDiagram
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
 | GET /v1/admin/connections | access management's `connections()`, after a check of the session and `zelkova:adapters`: each data and storage adapter with its secret name, its status and its last error |
+| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
 | GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.

@@ -37,6 +37,9 @@ export const HOP_HEADERS: ReadonlySet<string> = new Set([
   'host',
 ]);
 
+/** The longest path parameter: a chat thread of 256 characters, each with 4 UTF-8 bytes as `%XX`. */
+const CHAT_THREAD_URL_MAX = 256 * 12;
+
 function isApiPath(path: string): boolean {
   return path === '/v1' || path.startsWith('/v1/');
 }
@@ -84,6 +87,9 @@ export function createServer(options: ServerOptions): RunningServer {
     // During a shutdown, `/readyz` answers 503 and each other request completes.
     return503OnClosing: false,
     forceCloseConnections: 'idle',
+    // A chat thread holds up to 256 characters after decoding. Each character can take
+    // 12 characters in the URL, so the default limit of 100 is too small.
+    routerOptions: { maxParamLength: CHAT_THREAD_URL_MAX },
   });
   const requestIdOf = (request: FastifyRequest): RequestId => request.id as RequestId;
 

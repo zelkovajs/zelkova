@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
+import type { ChatSessionManager } from '../chat/index.js';
 import type { IdentityModule } from '../identity/index.js';
 import type { LlmProvider } from '../llm/index.js';
 import type { Logger } from '../logger/index.js';
@@ -29,6 +30,8 @@ export interface ServerModules {
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
+  /** The chat session manager, for `POST /v1/threads/{thread}/messages`. Without it, that route answers `not_found`. */
+  chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked'> | null;
 }
 
 /**

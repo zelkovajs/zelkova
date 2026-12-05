@@ -70,6 +70,20 @@ const SCHEMAS: Json = {
     },
   },
   StartableWorkflowList: list('StartableWorkflow'),
+  ChatReply: {
+    type: 'object',
+    description: 'A `Reply` of the chat session manager. `kind` tells which other fields it holds.',
+    required: ['kind', 'text'],
+    properties: {
+      kind: { type: 'string', enum: ['message', 'question', 'confirm', 'started', 'link'] },
+      text: { type: 'string' },
+      sessionId: { type: 'string', description: 'For `confirm`: the session to confirm.' },
+      workflow: { type: 'string', description: 'For `confirm`: the proposed workflow.' },
+      input: { description: 'For `confirm`: the proposed input.' },
+      runId: { type: 'string', description: 'For `started`: the new run.' },
+      url: { type: 'string', description: 'For `link`: the URL of the link page.' },
+    },
+  },
   RunView: {
     type: 'object',
     required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt'],

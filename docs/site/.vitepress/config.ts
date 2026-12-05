@@ -40,6 +40,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'The console', link: '/concepts/console' },
       { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
+      { text: 'Chat', link: '/concepts/chat' },
     ],
   },
   {

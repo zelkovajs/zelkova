@@ -23,6 +23,7 @@ import type {
   ModelList,
   RegisteredAdapter,
   ReissuedInvitation,
+  Reply,
   RoleList,
   RotatedAdapterCredential,
   RunPage,
@@ -86,6 +87,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/adapters/:id/rotate': true,
   'DELETE /admin/adapters/:id': true,
   'GET /admin/connections': true,
+  'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
 
@@ -114,6 +116,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
     expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
+    expectTypeOf<ApiResponses['POST /threads/:thread/messages']>().toEqualTypeOf<Reply>();
   });
 
   it('are the types that the modules return', () => {

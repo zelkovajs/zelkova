@@ -1,0 +1,162 @@
+import { z } from 'zod';
+
+import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
+import type { AccountId, AdapterRegistrationId, Caller, IncomingMessage, Reply, ThreadRef } from '../../../src/contracts/index.js';
+import { ModelAdapterKind, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
+import type { ModelRequest, ModelResponse, RunningModules, StartedApplication } from '../../../src/index.js';
+import { stepClock } from '../../identity/support/harness.js';
+import type { StepClock } from '../../identity/support/harness.js';
+import { configFile, migrated, newDatabase, newProject, testOptions } from '../../support/app.js';
+import type { Database, Project } from '../../support/app.js';
+
+// A full application with a scripted model, for the tests of the chat session manager.
+
+export const PUBLIC_URL = 'https://zelkova.test';
+export const PASSWORD = 'correct horse battery';
+
+@Workflow({
+  name: 'monthly-sales-report',
+  description: 'Drafts the sales report of one month and one region.',
+  input: z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), region: z.enum(['kr', 'us', 'jp']) }),
+  version: 1,
+  permissions: ['reports:run'],
+})
+export class MonthlySalesReport {
+  async run(): Promise<unknown> {
+    return { message: 'done' };
+  }
+}
+
+@Workflow({ name: 'weekly-digest', description: 'Writes the weekly digest.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+export class WeeklyDigest {
+  async run(): Promise<unknown> {
+    return null;
+  }
+}
+
+@Workflow({ name: 'payroll', description: 'Runs the payroll.', input: z.object({}), version: 1, permissions: ['finance:run'] })
+export class Payroll {
+  async run(): Promise<unknown> {
+    return null;
+  }
+}
+
+/** The replies of the scripted model, in order, and each request that it received. */
+export const script: { replies: string[]; requests: ModelRequest[] } = { replies: [], requests: [] };
+
+/** A model adapter that returns the replies of `script` in order. A call after the last reply fails. */
+@ModelAdapterKind({ kind: 'chat-scripted' })
+class ScriptedChatModel {
+  readonly capabilities = { tools: false, structuredOutput: false, contextTokens: 100_000 };
+  constructor(readonly config: object) {}
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async complete(request: ModelRequest): Promise<ModelResponse> {
+    script.requests.push(structuredClone(request));
+    const text = script.replies.shift();
+    if (text === undefined) throw new Error('The script has no more replies.');
+    return { content: [{ type: 'text', text }], stopReason: 'end', usage: { inputTokens: 0, outputTokens: 0 } };
+  }
+}
+
+/** A JSON reply of the model. */
+export const say = (action: Record<string, unknown>): string => JSON.stringify(action);
+
+@ZelkovaModule({
+  workflows: [MonthlySalesReport, WeeklyDigest, Payroll],
+  roles: defineRoles({
+    analyst: ['reports:run', 'model:default'],
+    payroll: ['finance:run', 'model:default'],
+    'no-model': ['reports:run'],
+  }),
+  models: { default: { target: ScriptedChatModel, config: {} } },
+})
+class ChatModule {}
+
+export interface ChatHarness {
+  db: Database;
+  app: StartedApplication;
+  modules: RunningModules;
+  clock: StepClock;
+  /** Each standard output line of the application. */
+  lines: string[];
+  /** The owner Alice, with the role `analyst`, in a session. */
+  alice: Caller;
+  /** The session cookie of Alice. */
+  aliceCookie: string;
+  /** A user adapter of Slack, and its credential. */
+  adapterId: AdapterRegistrationId;
+  credential: string;
+  /** Sends a message to the chat session manager. */
+  send(caller: Caller, thread: ThreadRef, message: IncomingMessage): Promise<Reply>;
+  /** A new active person with the roles, in a session. */
+  person(roles: string[]): Promise<Caller>;
+  /** Links the platform user to the account of the person, through the link flow. */
+  link(person: Caller, platformUserId: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+const ids = createIdGenerator(systemClock);
+
+export async function newChatHarness(config: Record<string, unknown> = {}): Promise<ChatHarness> {
+  script.replies.length = 0;
+  script.requests.length = 0;
+  const db = await newDatabase();
+  const project: Project = await newProject({
+    'zelkova.config.ts': configFile({ server: { publicUrl: PUBLIC_URL, port: 0 }, logs: { stdout: false }, ...config }),
+  });
+  await migrated(db, project.dir);
+  const clock = stepClock();
+  const lines: string[] = [];
+  const app = await Zelkova.create(ChatModule, { ...testOptions(db, project.dir), clock, allowNewModels: true, out: (line) => lines.push(line) });
+  await app.start();
+  const modules = app.modules()!;
+
+  const { account, inviteUrl } = await modules.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+  const response = await modules.server.fastify.inject({
+    method: 'POST',
+    url: `/auth/invite/${inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1)}`,
+    headers: { origin: PUBLIC_URL, 'content-type': 'application/json' },
+    payload: JSON.stringify({ password: PASSWORD }),
+  });
+  if (response.statusCode !== 200) throw new Error(`The invitation failed: ${response.statusCode} ${response.body}`);
+  const setCookie = response.headers['set-cookie'];
+  const aliceCookie = (Array.isArray(setCookie) ? setCookie : [String(setCookie)]).map((c) => c.split(';')[0]).join('; ');
+  await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'analyst', $1)`, [account.id]);
+  const alice: Caller = { accountId: account.id, accountKind: 'person', via: { kind: 'session' } };
+  const { registration, credential } = await modules.identity.admin.registerAdapter(alice, { name: 'slack-main', provider: 'slack', tenant: 'T1' });
+
+  return {
+    db,
+    app,
+    modules,
+    clock,
+    lines,
+    alice,
+    aliceCookie,
+    adapterId: registration.id,
+    credential,
+    send: (caller, thread, message) => modules.access.scope(() => modules.chat.handle(caller, thread, message)),
+    async person(roles) {
+      const id = ids('acc') as AccountId;
+      await db.pg.query(
+        `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', $2, $3, 'active', 'member')`,
+        [id, id, `${id.toLowerCase()}@example.com`],
+      );
+      for (const role of roles) {
+        await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, $2, $3)`, [id, role, account.id]);
+      }
+      return { accountId: id, accountKind: 'person', via: { kind: 'session' } };
+    },
+    async link(person, platformUserId) {
+      const { url } = await modules.identity.links.startFromChannel(registration.id, platformUserId);
+      const { code } = await modules.identity.links.confirmOnWeb(person, url.slice(url.lastIndexOf('/') + 1));
+      await modules.identity.links.confirmFromChannel(registration.id, platformUserId, code);
+    },
+    async close() {
+      await app.stop();
+      await project.remove();
+      await db.close();
+    },
+  };
+}
