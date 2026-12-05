@@ -236,8 +236,8 @@ sequenceDiagram
 ```
 
 - The page is a child of the app route, so `requireSession` sends a person without a session to sign-in with the page as `return`. `safeReturnPath` keeps `/link/<token>`.
-- Identity answers `404` for a token that is unknown, expired or used. The page then shows one message, and it shows no confirm button.
-- The confirm mutation has `gcTime: 0`, and the code lives only in the state of the page. After the person leaves the page, the code is gone. A later visit asks for the confirmation again.
+- Identity answers `404` for a token that is unknown, expired or used. The read and the confirm give the same `404`. The page then shows one message, and it shows no confirm button.
+- The confirm mutation has `gcTime: 0`, and the code lives only in the state of the page. After the person leaves the page, the code is gone. A `pageshow` from the back-forward cache also removes the code. A later visit asks for the confirmation again.
 - The page does not link the account itself. Identity creates the link when the bot passes the matching code from the same chat account.
 
 ### Start a run

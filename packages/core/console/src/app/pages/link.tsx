@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 
 import { ApiError } from '../api.js';
 import type { LinkChallenge, LinkCode } from '../api.js';
@@ -38,10 +39,21 @@ export function LinkPage({ token }: { token: string }) {
     mutationFn: () => api.request<LinkCode>(linkChallengePath(token, 'confirm'), { method: 'POST', body: {} }),
     gcTime: 0,
   });
+  const { reset } = confirm;
+  // The browser can keep the page in its back-forward cache. Back from a different site then removes the code.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent): void => {
+      if (event.persisted) reset();
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, [reset]);
 
   let body;
   if (challenge.isPending) body = <Loading />;
   else if (challenge.isError) body = isGone(challenge.error) ? <Gone /> : <ErrorMessage error={challenge.error} />;
+  // The token can expire between the page load and the confirmation. The page then shows no confirm button.
+  else if (confirm.isError && isGone(confirm.error)) body = <Gone />;
   else if (confirm.isSuccess) {
     body = (
       <Alert role="status">
@@ -67,7 +79,7 @@ export function LinkPage({ token }: { token: string }) {
             {confirm.isPending ? t('link.pending') : t('link.confirm')}
           </Button>
         </div>
-        {confirm.isError && (isGone(confirm.error) ? <Gone /> : <ErrorMessage error={confirm.error} />)}
+        {confirm.isError && <ErrorMessage error={confirm.error} />}
       </div>
     );
   }

@@ -103,7 +103,7 @@ The page reads `GET /v1/me/link-challenges/<token>`, and it sends
 The page **My account** shows your account, your chat accounts and the MCP clients
 that have access to it. Each person sees the page. Click **My account** in the header to open it.
 
-The page has three sections:
+The page has four sections:
 
 | Section | What it shows |
 | --- | --- |
