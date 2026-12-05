@@ -270,7 +270,8 @@ export function AdaptersPage() {
     );
   }
 
-  const busy = rotate.isPending || revoke.isPending;
+  // One action at a time: two answers with a credential must not share the dialog.
+  const busy = register.isPending || rotate.isPending || revoke.isPending;
 
   return (
     <>
@@ -293,7 +294,7 @@ export function AdaptersPage() {
             <Input id="adapter-tenant" name="tenant" maxLength={256} autoComplete="off" />
           </div>
           <div className="flex items-end">
-            <Button type="submit" disabled={register.isPending}>
+            <Button type="submit" disabled={busy}>
               {register.isPending ? t('adapters.registerPending') : t('adapters.registerSubmit')}
             </Button>
           </div>
