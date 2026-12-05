@@ -1,0 +1,31 @@
+# The Slack app of trial 0004 and of the Slack adapter (#398). README.md states how to
+# create the app from this manifest. The app uses Socket Mode, so it has no request URL.
+display_information:
+  name: Zelkova trial
+  description: A Zelkova instance in Slack
+features:
+  bot_user:
+    display_name: zelkova
+    always_online: true
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read # the app_mention event
+      - chat:write # replies, buttons and questions
+      - im:history # the message.im event
+      - im:write # conversations.open, for a question to a person in a direct message
+      - users:read # users.info
+      - users:read.email # the email of the person, for the automatic link
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

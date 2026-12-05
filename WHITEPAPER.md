@@ -1083,7 +1083,7 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 | IDs and schedules | `ulid`; croner | Sortable IDs; cron with IANA time zones and clock changes | UUIDv7; cron-parser | MIT |
 | Operational logs | pino | Fast JSON lines on standard output, alongside the logger's records | None needed | MIT |
 | Console | React, Vite, TanStack Query and Router, react-jsonschema-form | A static single-page app, with forms generated from workflow and wait schemas | Any framework that builds to static files | MIT; react-jsonschema-form: Apache-2.0 |
-| First adapters | `@slack/bolt` and discord.js for chat; googleapis, the AWS S3 client, and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, S3, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Bolt: MIT. discord.js, googleapis, AWS: Apache-2.0 |
+| First adapters | `@slack/web-api` and `@slack/socket-mode` for Slack, and discord.js, for chat; googleapis, the AWS S3 client, and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, S3, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Slack SDK: MIT. discord.js, googleapis, AWS: Apache-2.0 |
 | Browser automation (milestone 7) | Playwright, with `run-server` in the browser worker and its official Docker image | Playwright gives the scripts, `storageState` for sessions, and a server that the core reaches over WebSocket | Steel Browser as the worker, with its own sessions and live view; noVNC for the login view if the CDP screencast is not enough. Browserless is under SSPL or a commercial licence, so it is not a dependency. A spike compares the choices and confirms each licence | Playwright, Steel Browser: Apache-2.0. noVNC: MPL-2.0 |
 | Testing | Vitest with its SWC transform; PGlite, an embedded PostgreSQL, inside the testing module; Playwright for the console | Tests never connect to a database server, so they need nothing installed and cannot touch real data | Jest | Vitest, unplugin-swc: MIT. PGlite, Playwright, SWC: Apache-2.0 |
 | Repository and image | pnpm workspaces built with tsc; Changesets; the public npm registry under the @zelkovajs scope, from a GitHub Actions workflow with trusted publishing; a distroless Node.js image | One package per module, all on one version, and one image per application. tsc keeps the decorator metadata that injection reads, which bundlers built on esbuild, such as tsup, drop | Turborepo or Nx; GitHub Packages, which requires the GitHub owner's name as the scope | pnpm, Changesets: MIT. TypeScript: Apache-2.0. Distroless: Apache-2.0, with Debian packages inside under their own licences |
@@ -1192,6 +1192,8 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 - Console: the Schedules and Adapters pages.
 
 **Leaves out.** Discord, budgets, restricted contexts, and production deployment.
+
+**Settles.** The cron library for time zones and clock changes, and DBOS scheduled workflows against a tick of Zelkova's own. Also client credentials in Better Auth, and Slack in Socket Mode with no public URL.
 
 ### 5. Safe with real data
 
