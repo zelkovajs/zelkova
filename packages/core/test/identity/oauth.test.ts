@@ -442,6 +442,7 @@ describe('the migration of the OAuth tables', () => {
       expect(await findPendingMigrations(db, [loggerContribution, identityContribution])).toEqual([
         OAUTH_MIGRATION,
         '202612030260_identity_client-grants',
+        '202612050270_identity_adapter-registrations',
       ]);
       await db.destroy();
 

@@ -5,6 +5,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { systemClock } from '../../src/contracts/index.js';
 import type {
   Account,
+  AdapterRegistrationList,
   AdminAccountPage,
   ClientGrant,
   ClientGrantList,
@@ -14,8 +15,10 @@ import type {
   LogPage,
   Me,
   ModelList,
+  RegisteredAdapter,
   ReissuedInvitation,
   RoleList,
+  RotatedAdapterCredential,
   RunPage,
   RunStatus,
   RunView,
@@ -63,6 +66,10 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /admin/roles': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
+  'GET /admin/adapters': true,
+  'POST /admin/adapters': true,
+  'POST /admin/adapters/:id/rotate': true,
+  'DELETE /admin/adapters/:id': true,
   'GET /openapi.json': true,
 };
 
@@ -84,6 +91,9 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/invitation']>().toEqualTypeOf<ReissuedInvitation>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
+    expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
+    expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
+    expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
   });
 
   it('are the types that the modules return', () => {
@@ -100,6 +110,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<IdentityAccount>().toEqualTypeOf<Account>();
     expectTypeOf<IdentityClientGrant>().toEqualTypeOf<ClientGrant>();
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['reissueInvite']>>>().toEqualTypeOf<ReissuedInvitation>();
+    expectTypeOf<Awaited<ReturnType<IdentityAdmin['registerAdapter']>>>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
   });

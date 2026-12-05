@@ -1,21 +1,31 @@
-import type { Account, AccountId, AccountStatus, Caller, ClientGrant, GrantId, Permission, SystemRole } from '../contracts/index.js';
+import type {
+  Account,
+  AccountId,
+  AccountStatus,
+  AdapterRegistration,
+  AdapterRegistrationId,
+  Caller,
+  ClientGrant,
+  GrantId,
+  Permission,
+  SystemRole,
+} from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Identity", part
 // "2. Public interface". Milestone 1 builds a part of that interface. The comments
 // name each part that a later milestone adds.
 
-// The core contracts own `Account` and `ClientGrant`, because `/v1/me` and
-// `/v1/me/grants` return them. Identity exports them again.
-export type { Account, AccountStatus, ClientGrant, SystemRole };
+// The core contracts own `Account`, `ClientGrant` and `AdapterRegistration`, because
+// `/v1` routes return them. Identity exports them again.
+export type { Account, AccountStatus, AdapterRegistration, ClientGrant, SystemRole };
 
 /** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
 export type TokenResource = 'api' | 'mcp';
 
 /**
  * Turns credentials into callers. Used only by entry points. `bearer` accepts the
- * tokens of client grants. The tokens of service accounts, `adapter` and
- * `adapterOnly` arrive in milestone 4.
+ * tokens of client grants. The tokens of service accounts arrive in a later milestone.
  */
 export interface Authenticator {
   /**
@@ -33,6 +43,25 @@ export interface Authenticator {
    *   active. `permission_denied` with `details.reason = 'suspended'` for a suspended account.
    */
   bearer(token: string, resource: TokenResource): Promise<Caller>;
+  /**
+   * A registered user adapter that acts for one platform user. The checks, in order:
+   * an active registration for the credential, a link of the platform user on the
+   * provider and the tenant of the registration, and an active account. A valid call
+   * sets `last_used_at` of the registration, at most once a minute. The link flows
+   * read `hints` in a later issue.
+   * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential, or an
+   *   account that is not active. `unauthenticated` with `details.reason = 'not_linked'`
+   *   for a platform user without a link. `permission_denied` with
+   *   `details.reason = 'suspended'` for a suspended account. `invalid_input` for an
+   *   empty platform user ID, or one longer than 256 characters.
+   */
+  adapter(credential: string, platformUserId: string, hints?: { verifiedEmail?: string }): Promise<Caller>;
+  /**
+   * A registered user adapter that acts for itself, for the outbox endpoints. A valid
+   * call sets `last_used_at`, as `adapter` does.
+   * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential.
+   */
+  adapterOnly(credential: string): Promise<AdapterRegistration>;
 }
 
 /** Read side, for access management. */
@@ -90,8 +119,7 @@ export interface CreateOwnerInput {
 /**
  * Administration. Every method checks the actor's permissions through access
  * management and writes an `admin` log entry in the transaction of the change.
- * Milestone 2 builds the methods below. `setSystemRole`, the service accounts and the
- * adapter registrations arrive in later milestones.
+ * `setSystemRole` and the service accounts arrive in later milestones.
  */
 export interface IdentityAdmin {
   /**
@@ -136,6 +164,34 @@ export interface IdentityAdmin {
    * define the role, so an administrator can remove a role that a deploy removed.
    */
   removeRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
+  /**
+   * Registers a user adapter, such as a Slack bot. Needs `zelkova:adapters`. The
+   * credential is `zka_` and 32 random bytes in base64url. Only this response holds
+   * it, and identity stores only its SHA-256.
+   * @throws {ZelkovaError} `invalid_input` for a bad name, provider or tenant.
+   *   `conflict` if a different registration has the name, also a revoked one.
+   */
+  registerAdapter(actor: Caller, input: { name: string; provider: string; tenant?: string; autoLinkByEmail?: boolean }):
+    Promise<{ registration: AdapterRegistration; credential: string }>;
+  /**
+   * Replaces the credential of an active registration. The old credential fails at
+   * once. Needs `zelkova:adapters`.
+   * @throws {ZelkovaError} `not_found` for an unknown registration. `conflict` for a
+   *   revoked registration.
+   */
+  rotateAdapterCredential(actor: Caller, id: AdapterRegistrationId): Promise<{ credential: string }>;
+  /**
+   * Sets the registration `revoked`. The next request with its credential fails.
+   * Needs `zelkova:adapters`. A revoked registration does not change.
+   * @throws {ZelkovaError} `not_found` for an unknown registration.
+   */
+  revokeAdapter(actor: Caller, id: AdapterRegistrationId): Promise<void>;
+  /**
+   * Each registration, the newest first, revoked registrations included. Needs
+   * `zelkova:adapters`. The spec does not name this method, so it is an addition for
+   * `GET /v1/admin/adapters`.
+   */
+  listAdapters(actor: Caller): Promise<AdapterRegistration[]>;
   /** Needs `zelkova:accounts`. The accounts come in the order of their IDs. */
   listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
     Promise<{ items: Account[]; next?: string }>;
@@ -155,7 +211,7 @@ export interface AdminAccess {
 }
 
 /**
- * The identity module of milestones 1 to 3. `links` and the other credentials arrive
+ * The identity module of milestones 1 to 4. `links` and the service credentials arrive
  * in later milestones.
  */
 export interface IdentityModule {

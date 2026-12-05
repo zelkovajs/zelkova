@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
 import type { Permission } from '../contracts/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
@@ -80,6 +80,15 @@ export const inviteBody = z
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
+export const adapterParams = z.object({ id: z.string().min(1).max(128) });
+export const registerAdapterBody = z
+  .object({
+    name: z.string().regex(NAME_PATTERN),
+    provider: z.string().regex(NAME_PATTERN),
+    tenant: z.string().max(256).optional(),
+    autoLinkByEmail: z.boolean().optional(),
+  })
+  .strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
 
@@ -98,6 +107,9 @@ export type ResponseSchema =
   | 'ReissuedInvitation'
   | 'RoleList'
   | 'ModelList'
+  | 'AdapterRegistrationList'
+  | 'RegisteredAdapter'
+  | 'RotatedAdapterCredential'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -233,6 +245,37 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     permissions: [MODELS_PERMISSION],
     params: modelParams,
     body: modelBody,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/adapters': {
+    summary: 'List the user adapter registrations, without their credentials.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'AdapterRegistrationList',
+  },
+  'POST /admin/adapters': {
+    summary: 'Register a user adapter. Only this response holds its credential.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    body: registerAdapterBody,
+    status: 201,
+    response: 'RegisteredAdapter',
+  },
+  'POST /admin/adapters/:id/rotate': {
+    summary: 'Replace the credential of a user adapter. The old credential fails at once.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
+    status: 200,
+    response: 'RotatedAdapterCredential',
+  },
+  'DELETE /admin/adapters/:id': {
+    summary: 'Revoke a user adapter. The next request with its credential fails.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
     status: 204,
     response: null,
   },

@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -104,6 +104,35 @@ export interface ClientGrant {
 /** The body of `GET /v1/me/grants`: the grants of the caller, the newest first, revoked grants included. */
 export interface ClientGrantList {
   items: ClientGrant[];
+}
+
+/**
+ * A registered user adapter, such as a Slack bot. Identity owns it. No response holds
+ * its credential after the response of the registration or the rotation.
+ */
+export interface AdapterRegistration {
+  id: AdapterRegistrationId; name: string; provider: string; tenant: string;
+  autoLinkByEmail: boolean; status: 'active' | 'revoked';
+  createdAt: Timestamp; lastUsedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations included. */
+export interface AdapterRegistrationList {
+  items: AdapterRegistration[];
+}
+
+/**
+ * The body of `POST /v1/admin/adapters`: the new registration and its credential.
+ * Only this response holds the credential.
+ */
+export interface RegisteredAdapter {
+  registration: AdapterRegistration;
+  credential: string;
+}
+
+/** The body of `POST /v1/admin/adapters/{id}/rotate`: the new credential. The old one fails at once. */
+export interface RotatedAdapterCredential {
+  credential: string;
 }
 
 /** The permissions of a caller and where they come from. Access management owns it. */

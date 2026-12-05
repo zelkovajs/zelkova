@@ -222,6 +222,34 @@ const SCHEMAS: Json = {
       price: { type: ['object', 'null'] },
     },
   }),
+  AdapterRegistration: {
+    type: 'object',
+    required: ['id', 'name', 'provider', 'tenant', 'autoLinkByEmail', 'status', 'createdAt', 'lastUsedAt'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      autoLinkByEmail: { type: 'boolean' },
+      status: { type: 'string', enum: ['active', 'revoked'] },
+      createdAt: timestamp,
+      lastUsedAt: nullableTimestamp,
+    },
+  },
+  AdapterRegistrationList: list('AdapterRegistration'),
+  RegisteredAdapter: {
+    type: 'object',
+    required: ['registration', 'credential'],
+    properties: {
+      registration: { $ref: '#/components/schemas/AdapterRegistration' },
+      credential: { type: 'string', description: 'The credential of the adapter. No later response holds it.' },
+    },
+  },
+  RotatedAdapterCredential: {
+    type: 'object',
+    required: ['credential'],
+    properties: { credential: { type: 'string', description: 'The new credential. The old one fails at once.' } },
+  },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 
@@ -237,7 +265,7 @@ const SECURITY_SCHEMES: Json = {
     type: 'http',
     scheme: 'bearer',
     description:
-      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`.',
+      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A user adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
   },
 };
 
