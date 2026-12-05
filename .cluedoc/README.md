@@ -76,7 +76,7 @@ The top-level features of the core:
 - [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
 - [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
-- [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, and starts the run after a yes.
+- [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.

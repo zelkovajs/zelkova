@@ -661,13 +661,19 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'retention', stop: () => retention.stop() });
         const chat = createChat({
           router: runtime.router,
+          runs: runtime.runs,
+          records: runtime.records,
+          publicUrl: values.server.publicUrl,
           links: identity.links,
           llm,
           store,
           settings: values.chat,
+          timerClock: options.instanceLockClock ?? options.clock ?? systemClock,
           ...clockOption,
           ...quiet,
         });
+        // The server stops first and ends its long polls. Then the relays stop, before the runtime.
+        stoppers.push({ name: 'chat', stop: async () => chat.close() });
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;

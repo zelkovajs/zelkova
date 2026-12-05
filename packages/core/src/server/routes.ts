@@ -99,6 +99,12 @@ export const incomingMessageBody = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('confirm'), sessionId: z.string().min(1).max(128), start: z.boolean() }).strict(),
   z.object({ kind: z.literal('answer'), runId: z.string().min(1).max(128), waitId: z.string().min(1).max(128), value: z.unknown() }).strict(),
 ]);
+/** An outbox cursor: the `seq` of an item. */
+const outboxCursor = z.string().regex(/^\d{1,18}$/, 'Use the id of an outbox item.');
+/** The query of `GET /v1/adapter/outbox`. A `wait` above 30 seconds counts as 30. */
+export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.coerce.number().min(0).optional() });
+/** The body of `POST /v1/adapter/outbox/ack`. */
+export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
 

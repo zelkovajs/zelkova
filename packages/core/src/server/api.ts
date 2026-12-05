@@ -24,6 +24,7 @@ import type {
   LogPage,
   Me,
   ModelList,
+  OutboxItem,
   RegisteredAdapter,
   IncomingMessage,
   ReissuedInvitation,
@@ -41,7 +42,7 @@ import type {
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
-import { ROLES_PERMISSION } from '../identity/index.js';
+import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import type { SecretInfo } from '../store/index.js';
 
@@ -54,6 +55,7 @@ import {
   SECRETS_PERMISSION,
   accountParams,
   accountRoleParams,
+  ackBody,
   adapterParams,
   answerBody,
   cancelBody,
@@ -69,6 +71,7 @@ import {
   listRunsQuery,
   modelBody,
   modelParams,
+  outboxQuery,
   registerAdapterBody,
   runParams,
   secretBody,
@@ -85,6 +88,12 @@ import type { ServerModules } from './types.js';
 export const MAX_WAIT_SECONDS = 30;
 /** The route pattern of the chat endpoint, with the `/v1` prefix. */
 export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
+/**
+ * The route patterns of the outbox endpoints, with the `/v1` prefix. They take only the
+ * credential of a user adapter without a platform user. No caller of the OpenAPI
+ * description has that credential, so `ApiResponses` and the description do not hold them.
+ */
+export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -187,9 +196,34 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
+  /** The user adapter of an outbox request, by request. */
+  const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
+
+  /**
+   * Authenticates an outbox request: the adapter credential without a platform user.
+   * @throws {ZelkovaError} `unauthenticated` without a valid credential, and
+   *   `permission_denied` with `details.reason = 'adapter_required'` for each other valid credential.
+   */
+  const authenticateOutbox = async (request: FastifyRequest, reply: FastifyReply): Promise<AdapterRegistrationId> => {
+    const token = bearerTokenOf(request.headers.authorization ?? '');
+    if (token !== null && token.startsWith(ADAPTER_CREDENTIAL_PREFIX)) {
+      const registration = await identity.authenticate.adapterOnly(token);
+      if (request.headers[PLATFORM_USER_HEADER] === undefined) return registration.id;
+    } else {
+      // A request without a valid credential gets 401, as on each other route.
+      await authenticate(identity.authenticate, origins, request, reply);
+    }
+    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a user adapter, without a platform user.', {
+      reason: 'adapter_required',
+    });
+  };
 
   // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
+    if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
+      outboxAdapters.set(request, await authenticateOutbox(request, reply));
+      return;
+    }
     try {
       options.setCaller(request, await authenticate(identity.authenticate, origins, request, reply));
     } catch (error) {
@@ -584,6 +618,50 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         });
       }
       return access.scope(() => chat.handle(caller, ref, message));
+    },
+  });
+
+  const outboxAdapterOf = (request: FastifyRequest): AdapterRegistrationId => {
+    const adapterId = outboxAdapters.get(request);
+    if (adapterId === undefined) throw new ZelkovaError('internal', 'The outbox request has no adapter after authentication.');
+    return adapterId;
+  };
+
+  // The outbox of a user adapter: one long poll for all its threads.
+  api.route({
+    method: 'GET',
+    url: '/adapter/outbox',
+    handler: async (request): Promise<{ items: OutboxItem[]; cursor: string | null }> => {
+      const { after, wait } = parse(outboxQuery, request.query, 'query');
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      const adapterId = outboxAdapterOf(request);
+      const cursor = after ?? null;
+      const ms = draining.aborted ? 0 : Math.min(wait ?? 0, MAX_WAIT_SECONDS) * 1_000;
+      if (ms === 0) return chat.outbox(adapterId, cursor, 0);
+      // A shutdown ends the long poll at once with the items that wait now.
+      let stop!: () => void;
+      const stopped = new Promise<'drained'>((resolve) => {
+        stop = () => resolve('drained');
+      });
+      draining.addEventListener('abort', stop, { once: true });
+      try {
+        const result = await Promise.race([chat.outbox(adapterId, cursor, ms), stopped]);
+        return result === 'drained' ? chat.outbox(adapterId, cursor, 0) : result;
+      } finally {
+        draining.removeEventListener('abort', stop);
+      }
+    },
+  });
+
+  api.route({
+    method: 'POST',
+    url: '/adapter/outbox/ack',
+    handler: async (request, reply): Promise<null> => {
+      const { upTo } = parse(ackBody, request.body, 'body');
+      if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
+      await chat.ack(outboxAdapterOf(request), upTo);
+      reply.code(204);
+      return null;
     },
   });
 }

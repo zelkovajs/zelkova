@@ -17,6 +17,9 @@ export interface ChatSessionsTable {
   updated_at: ColumnType<Date, Date | undefined, Date>;
   /** Equal to `expires_at`. PostgreSQL computes it for the retention job. */
   purge_after: ColumnType<Date, never, never>;
+  /** For an answer that waits for a yes: the run and its wait. `input_enc` then holds the answer. */
+  run_id: string | null;
+  wait_id: string | null;
 }
 
 /** A row of the `chat_runs` table: the thread that a run started from. */
@@ -26,12 +29,34 @@ export interface ChatRunsTable {
   adapter_id: string | null;
   thread: string;
   created_at: ColumnType<Date, Date | undefined, Date>;
+  /** The time that the relays saw the end of the run. `null` while the run is not finished. */
+  finished_at: Date | null;
+  /** One day after `finished_at`, for the retention job. */
+  purge_after: Date | null;
+}
+
+/** A row of the `chat_outbox` table: an item that an adapter posts to a thread. */
+export interface ChatOutboxTable {
+  /** The cursor. PostgreSQL returns a `bigint` as a string. */
+  seq: ColumnType<string, never, never>;
+  adapter_id: string;
+  thread: string;
+  run_id: string;
+  /** For example `wait:wait_01J...` or `succeeded`. */
+  event: string;
+  /** The encrypted `OutboxItem` without its `id`. */
+  item_enc: Buffer;
+  acked_at: Date | null;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  /** Seven days after `created_at`, for the retention job. An item without an ack expires too. */
+  purge_after: Date;
 }
 
 declare module '../store/index.js' {
   interface Database {
     chat_sessions: ChatSessionsTable;
     chat_runs: ChatRunsTable;
+    chat_outbox: ChatOutboxTable;
   }
 }
 
@@ -71,7 +96,39 @@ export const chatMigrations: Migration[] = [
       `create index chat_runs_by_thread on chat_runs (thread_key)`,
     ],
   },
+  {
+    // The relays and the answer flow of issue #396. The migration only adds columns with
+    // no default and a table, so an older instance runs on the new schema.
+    id: '202612050610_chat_outbox',
+    sql: [
+      `alter table chat_sessions add column run_id text, add column wait_id text`,
+      `alter table chat_runs add column finished_at timestamptz, add column purge_after timestamptz`,
+      `create index chat_runs_unfinished on chat_runs (run_id) where finished_at is null`,
+      `create index chat_runs_by_purge on chat_runs (purge_after)`,
+      `create table chat_outbox (
+        seq         bigserial primary key,
+        adapter_id  text not null,
+        thread      text not null,
+        run_id      text not null,
+        event       text not null,
+        item_enc    bytea not null,
+        acked_at    timestamptz,
+        created_at  timestamptz not null default now(),
+        purge_after timestamptz not null,
+        unique (run_id, event)
+      )`,
+      `create index chat_outbox_pending on chat_outbox (adapter_id, seq) where acked_at is null`,
+      `create index chat_outbox_by_purge on chat_outbox (purge_after)`,
+    ],
+  },
 ];
 
-/** The retention targets of the chat session manager: each expired session. */
-export const chatRetention: RetentionTarget[] = [{ table: 'chat_sessions', column: 'purge_after' }];
+/**
+ * The retention targets of the chat session manager: each expired session, each
+ * `chat_runs` row a day after its run finished, and each outbox item after 7 days.
+ */
+export const chatRetention: RetentionTarget[] = [
+  { table: 'chat_sessions', column: 'purge_after' },
+  { table: 'chat_runs', column: 'purge_after', idColumn: 'run_id' },
+  { table: 'chat_outbox', column: 'purge_after', idColumn: 'seq' },
+];

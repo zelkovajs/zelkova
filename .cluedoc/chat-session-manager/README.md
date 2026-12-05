@@ -2,8 +2,8 @@
 title: Chat session manager
 sources:
   - packages/core/src/chat/
-  - packages/core/src/contracts/chat.ts  # the wire types IncomingMessage, Reply and ThreadRef
-  - packages/core/src/server/api.ts  # POST /v1/threads/{thread}/messages
+  - packages/core/src/contracts/chat.ts  # the wire types IncomingMessage, Reply, ThreadRef and OutboxItem
+  - packages/core/src/server/api.ts  # POST /v1/threads/{thread}/messages and the outbox routes
   - packages/core/src/application.ts  # starts the manager after the runtime
   - SPECS.md  # section "Chat session manager"
 ---
@@ -27,7 +27,12 @@ flowchart LR
     links["Identity: links"]
     sessions[("chat_sessions: encrypted")]
     runsT[("chat_runs")]
-    ret["Retention job: at expiry"]
+    ret["Retention job"]
+    answerF["Answer flow"]
+    relays["Relays and sweep"]
+    runsS["Run service: onChange, get, answer"]
+    outbox[("chat_outbox: encrypted")]
+    poll["GET /v1/adapter/outbox and ack"]
 
     adapter --> route
     web --> route
@@ -41,17 +46,26 @@ flowchart LR
     converse --> check -->|"startable and schema"| sessions
     router -->|"run started"| runsT
     ret -->|"deletes expired"| sessions
+    rate -->|"answer, or text to an open wait"| answerF
+    answerF -->|"text: one call, then a yes"| llm
+    answerF -->|"runs.answer"| runsS
+    runsS -->|"each status change"| relays
+    runsT --> relays
+    relays -->|"one item per event"| outbox
+    adapter --> poll --> outbox
+    ret -->|"1 day after the end, 7 days"| runsT
+    ret --> outbox
 ```
 
 ## Abstract
 
-The chat session manager turns a chat conversation into one workflow and its input. It shows the proposal to the person, and it starts the run only after the person says yes. It also answers a chat account without a link with a link URL.
+The chat session manager turns a chat conversation into one workflow and its input. It shows the proposal to the person, and it starts the run only after the person says yes. Then it relays the questions and the result of the run to the thread through an outbox. It also passes answers from the thread to the run. It answers a chat account without a link with a link URL.
 
 ## Introduction
 
 A person in Slack does not know the names of workflows or their input schemas. A model can read free text and pick a workflow. But a model can also read injected text, so the manager limits what the model can do. The model sees only the workflows that the person may start. The manager checks each proposal, and the person sees each proposal before a run starts. The start itself needs no model.
 
-This milestone builds the conversation flow and the confirm flow. The answer flow, the outbox and the relays of questions and results come in issue #396.
+Issue #395 built the conversation flow and the confirm flow. Issue #396 added the answer flow, the outbox and the relays of questions and results.
 
 ## Related Work
 
@@ -78,9 +92,11 @@ If identity reports the platform user as `not_linked`, the authentication hook o
 `handle` decides in this order:
 
 1. More than `chat.messageRate` messages of the account in the last minute: a "too fast" message, and nothing else.
-2. An `answer` message: `invalid_input`, until issue #396 adds the answer flow.
+2. An `answer` message, or a text in a thread with a wait that the caller may answer: the answer flow.
 3. A `confirm` message, or a text while the session is `confirming`: the confirm flow.
 4. Each other text: the conversation flow. The manager deletes an expired session first.
+
+A yes or a no to a parsed answer comes before the search for an open wait. Otherwise the model reads the yes again as a new answer.
 
 ### The conversation flow
 
@@ -111,9 +127,34 @@ stateDiagram-v2
 
 A Start press or a word of `chat.yesWords` starts the run with `router.submit`. The request has the trigger `chat`, the thread of an adapter, and the session ID as the idempotency key. So two presses give one run. The manager writes `chat_runs` and deletes the session in one transaction. A press for a session that is gone gives a message, and nothing starts.
 
+### The answer flow
+
+A structured `answer` goes straight to `runs.answer`. The run service checks who may answer, also `humanOnly`. So an approver who presses a button of the adapter answers as their own account, and the run records that account.
+
+For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a wait that the caller may answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
+
+The yes deletes the session first, with `returning`, so two yes taps send one answer. A refusal of `runs.answer` becomes a reply: `permission_denied` and `not_found` say that the person cannot answer, and `conflict` says that the question is not open. The run does not change.
+
+### The relays and the outbox
+
+The manager subscribes to `runs.onChange`. For each change of a run in `chat_runs`, `relay` reads the current state of the run and makes the item of that state:
+
+| State | Event | Item |
+| --- | --- | --- |
+| `waiting`, with an open wait | `wait:<wait id>` | `question`, with the answer schema, `humanOnly` and the console link |
+| `succeeded` | `succeeded` | `result`, cut at `chat.maxResultChars`, with the console link |
+| `failed` | `failed` | `failed`, with the error code and the message. An `internal` error gets the general message |
+| `cancelled` | `cancelled` | `cancelled`, with the reason |
+
+The insert uses `on conflict (run_id, event) do nothing`. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
+
+A listener can lose a notification. So a sweep runs `relay` for each `chat_runs` row with no `finished_at`, every `SWEEP_INTERVAL_MS`.
+
+`outbox` reads at most `OUTBOX_LIMIT` items after the cursor, without an ack, in `seq` order. If no item waits, it waits for a wake or the end of `waitMs`. Each `relay` on the instance wakes the waits of its adapter after the insert, also when a different instance inserted the item first. A sweep on a different instance does not wake the wait, so the adapter then sees the item at its next poll. `ack` sets `acked_at` on each item up to the cursor.
+
 ### Data
 
-`chat_sessions` holds one open conversation for each person in each thread. The store encrypts the input and the messages, with the row ID in the context. `purge_after` equals `expires_at`, so the retention job deletes an expired session at once. `chat_runs` records the thread of each run that chat started. The relays of issue #396 read it.
+`chat_sessions` holds one open conversation for each person in each thread. The store encrypts the input and the messages, with the row ID in the context. `purge_after` equals `expires_at`, so the retention job deletes an expired session at once. `chat_runs` records the thread of each run that chat started. The retention job deletes a row a day after the end of its run. `chat_outbox` holds the encrypted `OutboxItem`, with `<run id>:<event>` in the encryption context. The retention job deletes an item 7 days after its creation, also without an ack.
 
 ### A chat account without a link
 
@@ -129,4 +170,6 @@ The chat session manager lets a model pick a workflow, but the model cannot star
 - The settings: `packages/core/src/chat/settings.ts`.
 - The tables: `packages/core/src/chat/migrations.ts`.
 - The route and the unlinked case: `packages/core/src/server/api.ts`.
-- The tests: `packages/core/test/chat/chat.test.ts`.
+- The relays, the outbox and the answer flow: `relay`, `itemOf`, `outbox` and `parseAnswer` in `packages/core/src/chat/manager.ts`.
+- The outbox routes: `authenticateOutbox` in `packages/core/src/server/api.ts`.
+- The tests: `packages/core/test/chat/chat.test.ts` and `packages/core/test/chat/outbox.test.ts`.
