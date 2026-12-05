@@ -241,9 +241,12 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   }
 
   const models = new Map<string, ModelState>();
+  // The last failed key read or open of each model, for `models()`.
+  const lastErrors = new Map<string, { code: ErrorCode; at: string }>();
   const failure = (name: string) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
     // The message can hold the key or a vendor reply, so only the code goes out.
     const fields = { model: name, error: toZelkovaError(error).code };
+    if (stage !== 'close') lastErrors.set(name, { code: fields.error, at: clock.now().toISOString() });
     if (stage === 'close') {
       writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
     } else if (replacing) {
@@ -518,6 +521,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
           kind: model.kind,
           allowed: allowed.get(model.name) === true,
           available: model.swap.available,
+          lastErrorCode: lastErrors.get(model.name)?.code ?? null,
+          lastErrorAt: lastErrors.get(model.name)?.at ?? null,
           capabilities: capabilities === undefined
             ? null
             : { tools: capabilities.tools, structuredOutput: capabilities.structuredOutput, contextTokens: capabilities.contextTokens },

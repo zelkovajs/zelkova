@@ -290,6 +290,9 @@ export const en = {
   'adapters.connection.noError': 'None',
   'adapters.connection.status.available': 'Available',
   'adapters.connection.status.unavailable': 'Unavailable',
+  'adapters.models': 'Models',
+  'adapters.modelsNone': 'The application has no model.',
+  'adapters.model.column.name': 'Model',
 
   'status.queued': 'Queued',
   'status.running': 'Running',

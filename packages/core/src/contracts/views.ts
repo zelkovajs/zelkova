@@ -180,9 +180,22 @@ export interface ConnectionView {
   lastErrorAt: Timestamp | null;
 }
 
-/** The body of `GET /v1/admin/connections`: each data and storage adapter of the application. */
+/** One model and the state of its adapter, in `GET /v1/admin/connections`. The LLM provider owns it. */
+export interface ModelConnectionView {
+  name: string;
+  kind: string;
+  status: 'available' | 'unavailable';
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
+}
+
+/**
+ * The body of `GET /v1/admin/connections`: each data and storage adapter of the
+ * application in `items`, and each registered model in `models`, in name order.
+ */
 export interface ConnectionList {
   items: ConnectionView[];
+  models: ModelConnectionView[];
 }
 
 /** The permissions of a caller and where they come from. Access management owns it. */
@@ -278,6 +291,9 @@ export interface ModelView {
   kind: string;
   allowed: boolean;
   available: boolean;
+  /** The code of the last failed key read or adapter open, or `null` when none failed. */
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
   capabilities: ModelCapabilities | null;
   price: ModelPrice | null;
 }

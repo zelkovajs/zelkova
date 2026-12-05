@@ -72,7 +72,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/account` | My account: the profile, the permissions by namespace, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/admin/people` | the people, the invitation, role assignment and suspension | `/v1/admin/accounts`, `GET /v1/admin/roles` |
-| `/admin/adapters` | the user adapter registrations with register, rotate and revoke, and the data and storage connections | `/v1/admin/adapters`, `GET /v1/admin/connections` |
+| `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
@@ -124,14 +124,18 @@ The header shows Adapters only when the permissions of `GET /v1/me` hold `zelkov
  |   Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
  |   slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
  +-- Data and storage connections
-     Adapter | Kind     | Secret           | Status      | Last error
-     crm-db  | postgres | No credential    | Available   | None
-     files   | gdrive   | connection.files | Unavailable | not_found 10:02
+ |   Adapter | Kind     | Secret           | Status      | Last error
+ |   crm-db  | postgres | No credential    | Available   | None
+ |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
+ +-- Models
+     Model   | Kind      | Status      | Last error
+     default | anthropic | Available   | None
+     fast    | openai    | Unavailable | source_unavailable 10:02
 ```
 
 - A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
 - A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
-- The connections come from access management through `GET /v1/admin/connections`. The section only shows the state. The Secrets page of a later milestone changes a connection credential.
+- The connections come from access management, and the models come from the LLM provider, through `GET /v1/admin/connections`. The two sections only show the state. The Secrets page of a later milestone changes a connection credential.
 - A failed action shows the message of the error above the page.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
