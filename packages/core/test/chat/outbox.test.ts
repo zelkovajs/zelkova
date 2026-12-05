@@ -91,7 +91,8 @@ describe('the relays', () => {
   }, TIMEOUT_MS);
 
   it('gives a result item cut at chat.maxResultChars, with the console link, and ends the chat run', async () => {
-    const h = await open({ chat: { maxResultChars: 10 } });
+    // A slash at the end of server.publicUrl does not give a double slash in the link.
+    const h = await open({ chat: { maxResultChars: 10 }, server: { publicUrl: `${PUBLIC_URL}/`, port: 0 } });
     const { runId } = await startFromChat(h, 'export-data');
     const [item] = await next(h);
     expect(item).toMatchObject({ runId, kind: 'result' });
@@ -211,7 +212,7 @@ describe('the answer flow', () => {
     });
     // A text from the same person: the reply says so, with no model call.
     const calls = script.requests.length;
-    expect(await h.send(bob, thread, { kind: 'text', text: 'approved' })).toEqual({ kind: 'message', text: 'You cannot answer this question.' });
+    expect((await h.send(bob, thread, { kind: 'text', text: 'approved' })).text).toContain('You cannot answer the open question of this thread.');
     expect(script.requests).toHaveLength(calls);
     // A text answer from an approver who loses the role before the yes.
     const carol = await slackUser(h, await h.person(['approver']), 'U2');

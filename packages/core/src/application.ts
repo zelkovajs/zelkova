@@ -663,7 +663,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           router: runtime.router,
           runs: runtime.runs,
           records: runtime.records,
-          publicUrl: values.server.publicUrl,
+          publicUrl: values.server.publicUrl.replace(/\/+$/, ''),
           links: identity.links,
           llm,
           store,

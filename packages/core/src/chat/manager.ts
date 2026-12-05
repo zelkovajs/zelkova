@@ -155,6 +155,7 @@ const TEXT = {
   answerSent: 'I sent your answer to the run.',
   answerCancelled: 'OK. I did not send an answer.',
   mayNotAnswer: 'You cannot answer this question.',
+  threadWaits: 'You cannot answer the open question of this thread. Write in a different thread to start a workflow.',
   waitClosed: 'This question is not open any more.',
   answerUnclear: 'I did not understand your answer. Write it again, or answer in the Zelkova console.',
 };
@@ -305,6 +306,8 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         .execute();
       await tx.deleteFrom('chat_sessions').where('id', '=', session.id).execute();
     });
+    // The first changes of a fast run can come before the chat_runs row, so relay once now.
+    void relayLogged(run.id);
     return { kind: 'started', text: `I started ${session.workflow}. The run ID is ${run.id}.`, runId: run.id };
   };
 
@@ -531,11 +534,15 @@ export function createChat(options: ChatOptions): ChatSessionManager {
   const relay = async (runId: string): Promise<void> => {
     const link = await store.db
       .selectFrom('chat_runs')
-      .select(['adapter_id', 'thread'])
+      .select(['adapter_id', 'thread', 'finished_at'])
       .where('run_id', '=', runId)
-      .where('finished_at', 'is', null)
       .executeTakeFirst();
     if (link === undefined) return;
+    if (link.finished_at !== null) {
+      // A different instance relayed the end already. The long polls on this instance still wake.
+      if (link.adapter_id !== null) wake(link.adapter_id);
+      return;
+    }
     const row = await records.read(runId as RunId);
     // A web thread gets no relays. The web app follows the run itself.
     if (row !== undefined && link.adapter_id !== null) {
@@ -715,7 +722,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       }
       // A text in a thread with a waiting run is an answer. A person who may not answer gets no model call.
       const target = await openWaitOf(caller, threadKey);
-      if (target === 'refused') return { kind: 'message', text: TEXT.mayNotAnswer };
+      if (target === 'refused') return { kind: 'message', text: TEXT.threadWaits };
       if (target !== null) return parseAnswer(caller, threadKey, session, target, message.text);
       // Step 3: the confirm flow of a proposed run.
       if (confirming !== null && confirming.answer === null) {

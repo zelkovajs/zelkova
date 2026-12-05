@@ -108,6 +108,7 @@ A person can answer a question of a run in the thread in two ways:
 While a run of the thread waits, the chat session manager reads each text in the
 thread as an answer. Each person in the thread who may answer can answer through their own
 account. If a person cannot answer, the reply says so, and the run does not change.
+While the question is open, that person can start a workflow in a different thread.
 
 A question with `humanOnly` comes from an approval. The item gives the console link in
 its text. A person can answer it with a button of the adapter, and the run records that
