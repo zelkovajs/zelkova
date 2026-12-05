@@ -249,7 +249,7 @@ function dueTimes(expr, zone, from, count) {
     basePath: '/auth',
     secret: randomBytes(32).toString('hex'),
     emailAndPassword: { enabled: true, disableSignUp: true },
-    // The paths that Zelkova turns off (packages/core/src/identity/engine/oauth.ts).
+    // Some of the paths that Zelkova turns off (OAUTH_DISABLED_PATHS in packages/core/src/identity/engine/oauth.ts).
     disabledPaths: ['/token', '/oauth2/register', '/oauth2/create-client', '/oauth2/update-client', '/oauth2/delete-client'],
     plugins: [
       jwt({ disableSettingJwtHeader: true }),
@@ -375,7 +375,8 @@ function dueTimes(expr, zone, from, count) {
   check('check 4: client_credentials refuses the scope offline_access', offline.status === 400, { status: offline.status, error: (await offline.json()).error });
 
   const code = await tokenRequest({ grant_type: 'authorization_code', code: 'x', redirect_uri: 'http://localhost/cb', code_verifier: 'x'.repeat(43) });
-  check('check 4: the client cannot use the authorization_code grant', code.status >= 400, { status: code.status, error: (await code.json()).error });
+  const codeError = (await code.json()).error;
+  check('check 4: the client cannot use the authorization_code grant', codeError === 'unauthorized_client', { status: code.status, error: codeError });
 }
 
 console.log(failures === 0 ? 'RESULT: all checks passed' : `RESULT: ${failures} check(s) failed`);

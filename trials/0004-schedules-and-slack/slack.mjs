@@ -95,7 +95,8 @@ async function readEmail(userId) {
   const { user } = await web.users.info({ user: userId });
   // The script prints only whether the email exists, not the email.
   const detail = { hasEmail: typeof user?.profile?.email === 'string' && user.profile.email.length > 0, is_email_confirmed: user?.is_email_confirmed ?? null };
-  if (detail.hasEmail) pass('5h', detail);
+  // The SPECS rule reads is_email_confirmed, so the part needs the field as well as the email.
+  if (detail.hasEmail && typeof detail.is_email_confirmed === 'boolean') pass('5h', detail);
   else fail('5h', detail);
 }
 
