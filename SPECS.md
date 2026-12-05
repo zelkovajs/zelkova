@@ -1153,7 +1153,7 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 
 **Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). `IdentityAdmin` gets a `Caller`, not the request headers. So identity starts a session for the administrator, makes the call with its cookie, and deletes the session after the call. Service accounts always have the system role `member`.
 
-A revoke sets `revoked_at` and disables the OAuth client, so the token endpoint gives it no new token. If identity cannot record a new credential, for example because a third one came at the same moment, it deletes the client. Each change writes an `admin` log entry (`account.create-service`, `service-credential.issue`, `service-credential.revoke`) in its transaction. No entry holds the secret.
+A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint gives it no new token and no secret hash stays. If identity cannot record a new credential, for example because a third one came at the same moment, it deletes the client. Each change writes an `admin` log entry (`account.create-service`, `service-credential.issue`, `service-credential.revoke`) in its transaction. No entry holds the secret.
 
 **Roles.**
 

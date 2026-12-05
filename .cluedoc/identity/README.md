@@ -283,7 +283,7 @@ sequenceDiagram
 - **The session.** The server-only endpoint of the library reads the administrator from a session cookie. The admin methods get a caller, not the request headers, so identity starts a session for the call and deletes it after.
 - **The privilege hook.** The library asks a hook of identity for each client action. The hook allows only an account with `zelkova:accounts`.
 - **A failed write.** If the transaction fails, for example for a third credential at the same moment, identity deletes the new client.
-- **A revoke.** A revoke sets the revoke time and disables the client, so the token endpoint gives it no new token. The check of a token reads the credential, so a token that has not expired fails too.
+- **A revoke.** A revoke sets the revoke time and deletes the client, so the token endpoint gives it no new token and no secret hash stays. The check of a token reads the credential, so a token that has not expired fails too.
 
 ### User adapter registrations
 

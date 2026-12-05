@@ -181,8 +181,9 @@ describe('service credentials', () => {
     await h.identity.admin.revokeServiceCredential(h.alice, one.id);
     await expect(h.identity.authenticate.bearer(oneToken, 'api')).rejects.toMatchObject({ code: 'unauthenticated' });
     await expect(h.identity.authenticate.bearer(twoToken, 'api')).resolves.toMatchObject({ accountId });
-    // The revoked client gets no new token.
+    // The revoked client gets no new token, and its client row is gone.
     expect((await tokenRequest(h, one.clientId, one.clientSecret)).status).not.toBe(200);
+    expect((await h.pg.query('select client_id from auth_oauth_clients where client_id = $1', [one.clientId])).rows).toHaveLength(0);
     // A revoke of a revoked credential changes nothing, and a new credential fits again.
     await h.identity.admin.revokeServiceCredential(h.alice, one.id);
     await expect(h.identity.admin.issueServiceCredential(h.alice, accountId)).resolves.toMatchObject({ clientId: expect.any(String) });

@@ -164,15 +164,14 @@ export interface LinkChallengesTable {
 }
 
 /**
- * The OAuth client rows that identity reads. Better Auth writes them. Identity sets
- * `disabled` when it revokes a service credential, and removes the client of a
- * credential that it could not record.
+ * The OAuth client rows that identity reads. Better Auth writes them. Identity deletes
+ * the client of a revoked service credential, and the client of a credential that it
+ * could not record.
  */
 export interface AuthOAuthClientsTable {
   id: string;
   client_id: string;
   name: string | null;
-  disabled: ColumnType<boolean | null, never, boolean>;
 }
 
 /** The signing keys of the `jwt` plugin. Identity reads the public keys to check an access token. */

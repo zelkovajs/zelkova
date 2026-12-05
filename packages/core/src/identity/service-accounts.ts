@@ -188,9 +188,9 @@ export function createServiceAdmin(
         // A revoked credential is no change, so no entry.
         if (row.revoked_at !== null) return;
         await tx.updateTable('service_credentials').set({ revoked_at: deps.clock.now() }).where('id', '=', id).execute();
-        // The token endpoint refuses a disabled client, so the client gets no new token.
-        // `Authenticator.bearer` reads the row, so a token that has not expired fails too.
-        await tx.updateTable('auth_oauth_clients').set({ disabled: true }).where('client_id', '=', row.oauth_client_id).execute();
+        // Without its client, the token endpoint gives no new token, and no secret hash
+        // stays. `Authenticator.bearer` reads the row, so a token that has not expired fails too.
+        await tx.deleteFrom('auth_oauth_clients').where('client_id', '=', row.oauth_client_id).execute();
         await deps.logger.writeInTx(tx, {
           kind: 'admin',
           accountId: actor.accountId,
