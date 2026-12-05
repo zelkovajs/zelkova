@@ -309,7 +309,10 @@ A person reads and removes their own links through the HTTP API:
 | `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
 
 After a removal, the next request of the adapter for that platform user gives `401`
-with `details.reason = 'not_linked'`. Identity writes an `admin` log entry for each
+with `details.reason = 'not_linked'`. On a registration with `autoLinkByEmail`, a
+request with a verified email that matches makes a new link at once. To stop the links
+by email, revoke the registration. Then register a new adapter without
+`autoLinkByEmail`. Identity writes an `admin` log entry for each
 link and for each removal.
 
 ## Effective permissions

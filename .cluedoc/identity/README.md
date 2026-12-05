@@ -309,7 +309,7 @@ sequenceDiagram
 - **The page.** `challenge` and `confirmOnWeb` need a session. A challenge that a different account confirmed gives "not found". The same account can confirm again and gets a new code.
 - **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`.
 - **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
-- **List and remove.** A person lists and removes their own links. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
+- **List and remove.** A person lists and removes their own links. On a registration with `autoLinkByEmail`, the next request with the verified email links the platform user again. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
 
 Identity stores only the SHA-256 of the token and of the code. Each new link and each removal writes an admin entry in its transaction.
 

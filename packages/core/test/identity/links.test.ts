@@ -210,18 +210,19 @@ describe('the link from a chat channel', () => {
     const h = await open();
     const { token, code } = await confirmed(h, h.alice, 'U1');
     const read = await h.identity.links.challenge(h.alice, token);
+    // While the challenge is open, it holds only the hash of the code.
+    const [challenge] = await rows(h, "select code_hash, t::text as row from link_challenges t");
+    expect(Buffer.from(challenge.code_hash).toString('hex')).toBe(createHash('sha256').update(code).digest('hex'));
+    expect(challenge.row).not.toContain(code);
     expect(await h.identity.links.confirmFromChannel(h.adapterId, 'U1', code)).toBe('linked');
     const listed = await h.identity.links.list(h.alice, h.alice.accountId);
     await h.logger.flush();
     const tables = await rows(h, "select table_name from information_schema.tables where table_schema = 'public'");
-    // A six-digit code can occur by chance in a time or an ID, so the check reads it with its hash.
-    const codeHash = createHash('sha256').update(code).digest('hex');
     expect(JSON.stringify([read, listed])).not.toContain(token);
     for (const line of h.lines) expect(line).not.toContain(token);
     for (const { table_name } of tables) {
       for (const { row } of await rows(h, `select t::text as row from "${table_name}" t`)) expect(row).not.toContain(token);
     }
-    expect(JSON.stringify(await rows(h, 'select * from link_challenges'))).not.toContain(codeHash);
     for (const line of h.lines) expect(line).not.toMatch(new RegExp(`"${code}"`));
     for (const { meta } of await rows(h, 'select meta from logs')) expect(JSON.stringify(meta ?? {})).not.toContain(code);
   });
@@ -270,6 +271,17 @@ describe('the automatic link by email', () => {
     await h.logger.flush();
     const entries = await rows(h, `select account_id, meta from logs where kind = 'admin' and meta->>'action' = 'link.create'`);
     expect(entries).toEqual([{ account_id: h.bob.accountId, meta: expect.objectContaining({ verifiedVia: 'email-policy' }) }]);
+  });
+
+  it('links the platform user again at its next request with the email, after a removal', async () => {
+    const h = await open({ autoLinkByEmail: true });
+    await h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' });
+    const [link] = await h.identity.links.list(h.bob, h.bob.accountId);
+    await h.identity.links.remove(h.bob, link!.id);
+    await expect(h.identity.authenticate.adapter(h.credential, 'U1')).rejects.toMatchObject({ details: { reason: 'not_linked' } });
+    await expect(h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' })).resolves.toMatchObject({
+      accountId: h.bob.accountId,
+    });
   });
 
   it('gives not_linked for an email with no active person account', async () => {
