@@ -91,6 +91,14 @@ export const registerAdapterBody = z
     autoLinkByEmail: z.boolean().optional(),
   })
   .strict();
+/** The thread of the chat endpoint: at most 256 characters after the server decodes the URL. */
+export const threadParams = z.object({ thread: z.string().min(1).max(256) });
+/** An `IncomingMessage` of the core contracts. The chat session manager checks each value again. */
+export const incomingMessageBody = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('confirm'), sessionId: z.string().min(1).max(128), start: z.boolean() }).strict(),
+  z.object({ kind: z.literal('answer'), runId: z.string().min(1).max(128), waitId: z.string().min(1).max(128), value: z.unknown() }).strict(),
+]);
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
 
@@ -116,6 +124,7 @@ export type ResponseSchema =
   | 'RegisteredAdapter'
   | 'RotatedAdapterCredential'
   | 'ConnectionList'
+  | 'ChatReply'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -307,6 +316,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     permissions: [ADAPTERS_PERMISSION],
     status: 200,
     response: 'ConnectionList',
+  },
+  'POST /threads/:thread/messages': {
+    summary:
+      'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+    params: threadParams,
+    body: incomingMessageBody,
+    status: 200,
+    response: 'ChatReply',
   },
   'GET /openapi.json': {
     summary: 'Read this OpenAPI description. It lists only the routes and the workflows that the caller may use.',
