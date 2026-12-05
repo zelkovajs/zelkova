@@ -964,6 +964,11 @@ describe('console in the browser', () => {
     const files = page.locator('[data-connection="files"]');
     await files.locator('[data-connection-status="unavailable"]').waitFor();
     expect(await files.textContent()).toContain('connection.files');
+    // The models of the LLM provider show with their state and their last error.
+    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
+    const fast = page.locator('[data-model="fast"]');
+    await fast.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await fast.textContent()).toContain('source_unavailable');
 
     await page.getByLabel('Name', { exact: true }).fill('slack-main');
     await page.getByLabel('Provider').fill('slack');

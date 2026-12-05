@@ -53,7 +53,7 @@ caller with an OAuth token gets `403` with `details.reason = 'session_required'`
 
 | Request | What it does | Permission |
 | --- | --- | --- |
-| `GET /v1/admin/models` | Lists each registered model with `allowed`, `available`, its capabilities and its price | `zelkova:models` |
+| `GET /v1/admin/models` | Lists each registered model with `allowed`, `available`, the last error code and time, its capabilities and its price | `zelkova:models` |
 | `PUT /v1/admin/models/<name>` | Allows or disallows the model. The body is `{"allowed": true}` or `{"allowed": false}`. The answer is `204`. | `zelkova:models` |
 
 Each change writes an `admin` log entry. [Allow the models](../guides/deploy.md#allow-the-models)

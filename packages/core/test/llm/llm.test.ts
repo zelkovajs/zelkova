@@ -797,10 +797,21 @@ describe('the allowed setting and the model permission', () => {
         kind: 'scripted',
         allowed: true,
         available: true,
+        lastErrorCode: null,
+        lastErrorAt: null,
         capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000 },
         price,
       },
-      { name: 'keyless', kind: 'scripted', allowed: false, available: false, capabilities: null, price: null },
+      {
+        name: 'keyless',
+        kind: 'scripted',
+        allowed: false,
+        available: false,
+        lastErrorCode: 'not_found',
+        lastErrorAt: expect.any(String),
+        capabilities: null,
+        price: null,
+      },
     ]);
   });
 

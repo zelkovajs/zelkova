@@ -2194,7 +2194,7 @@ export interface LlmProvider {
   /** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
   forChat(caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
   /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
-  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
+  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; lastErrorCode: ErrorCode | null; lastErrorAt: Timestamp | null; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
     setBudget(actor: Caller, budget: { scope: 'account' | 'workflow' | 'run'; target: string; limitUsd: number | null }): Promise<void>;

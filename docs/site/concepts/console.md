@@ -19,7 +19,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
-| Adapters | `/admin/adapters` | The user adapters and the data and storage connections. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
+| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header shows Home, Inbox, Workflows and Runs. The application can add more links
@@ -234,6 +234,13 @@ application. A row holds the adapter name, its kind and the name of its connecti
 secret. It also holds the status, **Available** or **Unavailable**, and the last error
 code with its time. This section only shows the state. To change a connection
 credential, send `PUT /v1/admin/secrets/<name>` through the API.
+
+### Models
+
+The section **Models** shows each registered model of the application. A row holds the
+model name, its kind, the status and the last error code with its time. A model is
+**Unavailable** when the secret store has no key for it, or its adapter did not open.
+To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
 
 The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
 `POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
