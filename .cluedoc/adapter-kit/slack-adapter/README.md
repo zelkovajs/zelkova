@@ -78,7 +78,7 @@ With `autoLinkByEmail` or `SLACK_AUTO_LINK_BY_EMAIL=true`, the adapter calls `us
 
 ### Stop
 
-`stop()` disconnects the socket, and then stops the kit. The kit also calls `stop()` after a `401`, so the socket closes and the process can exit.
+`stop()` disconnects the socket, waits for the email lookups, and then stops the kit. Slack has an acknowledgement for each event in a lookup already, so the kit must get that event. The kit also calls `stop()` after a `401`, so the socket closes and the process can exit.
 
 ## Conclusion
 

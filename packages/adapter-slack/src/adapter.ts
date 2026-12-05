@@ -165,10 +165,14 @@ export class SlackAdapter extends ConversationalAdapter {
     await this.#web.chat.postMessage({ ...place(thread), text, blocks });
   }
 
-  /** Disconnects from Slack, and then stops the kit. */
-  override stop(): Promise<void> {
+  /**
+   * Disconnects from Slack, waits for the email lookups, and then stops the kit. Slack has an
+   * acknowledgement for each event in a lookup already, so the kit must get it.
+   */
+  override async stop(): Promise<void> {
     this.#disconnect ??= this.#socket.disconnect().catch((error: unknown) => this.log(`The disconnect from Slack failed: ${String(error)}`));
-    return Promise.all([super.stop(), this.#disconnect]).then(() => undefined);
+    while (this.#lookups.size > 0) await Promise.all(this.#lookups.values());
+    await Promise.all([super.stop(), this.#disconnect]);
   }
 
   #onEnvelope({ type, body, ack }: SlackEnvelope): void {

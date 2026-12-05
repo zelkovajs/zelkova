@@ -229,6 +229,21 @@ describe('the Slack adapter', () => {
     ]);
   });
 
+  it('with autoLinkByEmail, a stop waits for an email lookup, and the event reaches Zelkova', async () => {
+    await setup({ autoLinkByEmail: true });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    web.users.info = async () => {
+      await held;
+      return { user: { is_email_confirmed: true, profile: { email: 'ann@example.com' } } };
+    };
+    socket.deliver('events_api', direct('Ev1', 'one'));
+    const stopped = adapter.stop();
+    release();
+    await stopped;
+    expect(zelkova.received().map((r) => r.verifiedEmail)).toEqual(['ann@example.com']);
+  });
+
   it('without autoLinkByEmail, does not read the email', async () => {
     await setup();
     web.people = { U1: { is_email_confirmed: true, profile: { email: 'ann@example.com' } } };
