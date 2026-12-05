@@ -148,7 +148,13 @@ The manager subscribes to `runs.onChange`. For each change of a run in `chat_run
 
 The insert uses `on conflict (run_id, event) do nothing`. It runs in a transaction that holds an advisory lock for the adapter. So the items of one adapter commit in `seq` order, and a cursor skips no item. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
 
-A listener can lose a notification. So a sweep runs `relay` for each `chat_runs` row with no `finished_at`, every `SWEEP_INTERVAL_MS`.
+Three triggers run `relay` for a run:
+
+- the change notification of the run;
+- one call directly after the start, because the first changes of a fast run can come before the `chat_runs` row exists;
+- a sweep for each `chat_runs` row with no `finished_at`, every `SWEEP_INTERVAL_MS`, because a listener can lose a notification.
+
+If `relay` finds a `chat_runs` row that has a `finished_at` already, it adds no item. It still wakes the waits of the adapter, because a different instance added the last item.
 
 `outbox` reads at most `OUTBOX_LIMIT` items after the cursor, without an ack, in `seq` order. If no item waits, it waits for a wake or the end of `waitMs`. Each `relay` on the instance wakes the waits of its adapter after the insert, also when a different instance inserted the item first. A sweep on a different instance does not wake the wait, so the adapter then sees the item at its next poll. `ack` sets `acked_at` on each item up to the cursor.
 
