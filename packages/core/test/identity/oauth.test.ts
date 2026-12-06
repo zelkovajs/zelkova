@@ -446,6 +446,7 @@ describe('the migration of the OAuth tables', () => {
         '202612050270_identity_adapter-registrations',
         '202612050280_identity_link-challenges',
         '202612050290_identity_service-credentials',
+        '202612060300_identity_link-blocks',
       ]);
       await db.destroy();
 

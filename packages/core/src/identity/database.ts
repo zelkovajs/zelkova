@@ -143,6 +143,19 @@ export interface LinkedIdentitiesTable {
 }
 
 /**
+ * A row of `link_blocks`: one chat account that the automatic link by email does not
+ * link. A link removal writes it. A link with a code, or an administrator, deletes it.
+ */
+export interface LinkBlocksTable {
+  provider: string;
+  tenant: ColumnType<string, string | undefined, string>;
+  external_id: string;
+  /** The account that removed the link. */
+  blocked_by: string;
+  created_at: CreatedAt;
+}
+
+/**
  * A row of `link_challenges`: one open link of a platform user, from `startFromChannel`
  * to `confirmFromChannel`. Identity stores only the hashes of the token and the code.
  */
@@ -197,6 +210,7 @@ declare module '../store/index.js' {
     adapter_registrations: AdapterRegistrationsTable;
     linked_identities: LinkedIdentitiesTable;
     link_challenges: LinkChallengesTable;
+    link_blocks: LinkBlocksTable;
     auth_oauth_clients: AuthOAuthClientsTable;
     auth_jwks: AuthJwksTable;
     auth_oauth_refresh_tokens: AuthOAuthRowOfUser;

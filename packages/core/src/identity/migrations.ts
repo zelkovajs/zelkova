@@ -256,6 +256,23 @@ export const identityMigrations: Migration[] = [
       `create index service_credentials_by_purge on service_credentials (purge_after) where purge_after is not null`,
     ],
   },
+  {
+    // The blocks of the automatic link by email (issue #454). A link removal stores a
+    // block for the chat account, and the link with a code deletes it. A block has no
+    // retention rule: it stays until a code link or an administrator removes it. The
+    // new table is empty, so a database of an earlier version migrates.
+    id: '202612060300_identity_link-blocks',
+    sql: [
+      `create table link_blocks (
+        provider     text not null,
+        tenant       text not null default '',
+        external_id  text not null,
+        blocked_by   text not null references accounts(id),
+        created_at   timestamptz not null default now(),
+        primary key (provider, tenant, external_id)
+      )`,
+    ],
+  },
 ];
 
 /**

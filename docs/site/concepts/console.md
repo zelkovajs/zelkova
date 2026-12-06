@@ -147,9 +147,9 @@ To close the dialog and change nothing, click **Keep the link**. After the remov
 the next message of that chat account does not act as you.
 
 A link with **Verified email** comes from an adapter registration that links by
-email. While that registration links by email, the link comes back at the next
-message from the chat account. The dialog states this. To stop these links, ask an
-administrator to revoke the registration.
+email. After the removal, Zelkova does not link that chat account by email again. The
+dialog states this. To link the chat account again, send a message to the bot from
+it. Then follow the link URL in the reply, and send the code to the bot.
 
 ### Revoke the access of a client
 

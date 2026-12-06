@@ -277,7 +277,7 @@ sequenceDiagram
 - Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
 - The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
 - The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
-- Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that the link comes back at the next message while the registration links by email.
+- Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
 - The page has no password change. No milestone builds it yet.
 
 ### The link page

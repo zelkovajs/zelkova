@@ -312,11 +312,14 @@ A person reads and removes their own links through the HTTP API:
 | `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
 
 After a removal, the next request of the adapter for that platform user gives `401`
-with `details.reason = 'not_linked'`. On a registration with `autoLinkByEmail`, a
-request with a verified email that matches makes a new link at once. To stop the links
-by email, revoke the registration. Then register a new adapter without
-`autoLinkByEmail`. Identity writes an `admin` log entry for each
-link and for each removal.
+with `details.reason = 'not_linked'`. The removal also blocks the automatic link by
+email for that chat account. So on a registration with `autoLinkByEmail`, a request
+with a verified email that matches does not make a new link. The chat account gets
+the reply for a chat account without a link.
+
+The link with the six-digit code still works, because the person starts it. That link
+removes the block. Identity writes an `admin` log entry for each link and for each
+removal.
 
 ## Effective permissions
 
