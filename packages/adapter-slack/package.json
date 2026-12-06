@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-slack",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The Slack adapter of Zelkova: a service that connects one Slack workspace to Zelkova in Socket Mode.",
   "license": "Apache-2.0",
   "repository": {
