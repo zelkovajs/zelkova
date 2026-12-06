@@ -149,6 +149,8 @@ describe('ModelToolSet.check', () => {
         '```json',
         '{\n  "note": "Hello"\n}',
         '```',
+        '',
+        'Do you approve this call?',
       ].join('\n'),
     );
     expect(crm.calls).toEqual([]);
@@ -231,10 +233,17 @@ describe('approvalQuestion', () => {
     expect(question).not.toContain('characters');
   });
 
+  it('ends with a question that the answer buttons answer, also after a cut', () => {
+    const short = approvalQuestion({ name: 'add_note', description: 'Add a note' }, { note: 'Hi' }, 2_000);
+    const cut = approvalQuestion({ name: 'add_note', description: 'Add a note' }, { note: 'x'.repeat(50) }, 20);
+    expect(short.endsWith('\n\nDo you approve this call?')).toBe(true);
+    expect(cut.endsWith('characters.\n\nDo you approve this call?')).toBe(true);
+  });
+
   it('uses a fence longer than each backtick run of the input', () => {
     const question = approvalQuestion({ name: 'add_note', description: 'Add a note' }, { note: '````' }, 2_000);
     expect(question).toContain('`````json\n');
-    expect(question.endsWith('\n`````')).toBe(true);
+    expect(question).toContain('\n`````\n');
   });
 });
 
