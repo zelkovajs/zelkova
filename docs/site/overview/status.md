@@ -11,29 +11,27 @@ also states the main limits of this version, and the reason for each limit.
 | 1. First run | A developer writes the report workflow, and runs it from the console | Complete |
 | 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
-| 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Planned |
+| 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
 | 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Planned. Some parts are available |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
-milestones 1 to 3.
+milestones 1 to 4.
 
 ## Parts of later milestones that are available now
 
-Some parts of milestones 4, 5 and 6 came early. You can use them now:
+Some parts of milestones 5 and 6 came early. You can use them now:
 
 - two or more instances on one database, with the recovery of the runs of a lost
   instance;
 - the health endpoints, a graceful shutdown and OpenTelemetry metrics;
 - `zelkova check`, and `zelkova keys rewrap` for a new master key;
 - the HTTP API adapter;
-- service accounts with client credentials, for CI and other programs;
-- the Logs page of the console;
-- scheduled runs, with rules for missed runs and for runs that overlap.
+- the Logs page of the console.
 
-[Deploy an instance](../guides/deploy.md), [The master key](../guides/master-key.md)
-and [Run a workflow on a schedule](../guides/schedules.md) state these parts.
+[Deploy an instance](../guides/deploy.md) and [The master key](../guides/master-key.md)
+state these parts.
 
 ## Planned features
 
@@ -41,9 +39,6 @@ This version does not have these features. They come in later milestones.
 
 | Feature | Milestone |
 | --- | --- |
-| Chat channels, such as Slack, through user adapters | 4 |
-| The chat session manager, which turns a chat message into a request for a workflow | 4 |
-| Links between a Zelkova account and an account on a chat platform | 4 |
 | Restricted data contexts, which allow only approved models to see their data | 5 |
 | Budgets for model use, for each account, each workflow or each run | 5 |
 | Key services for the master key: AWS KMS, Google Cloud KMS and Vault | 5 |

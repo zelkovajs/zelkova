@@ -126,6 +126,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.0
         version: 0.6.0
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../../packages/adapter-kit
       '@zelkovajs/cli':
         specifier: workspace:*
         version: link:../../packages/cli

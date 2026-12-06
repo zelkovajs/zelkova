@@ -28,6 +28,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'The first run', link: '/getting-started/first-run' },
       { text: 'Add an approval', link: '/getting-started/approval' },
       { text: 'From an AI assistant', link: '/getting-started/from-an-ai-assistant' },
+      { text: 'Every night, and from Slack', link: '/getting-started/every-night-and-from-slack' },
     ],
   },
   {

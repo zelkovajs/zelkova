@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
@@ -7,7 +8,7 @@ import { CrmContext } from '../src/contexts/crm.context.js';
 import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
-import { DRAFT_INSTRUCTIONS, MonthlySalesReport } from '../src/workflows/monthly-sales-report.workflow.js';
+import { DRAFT_INSTRUCTIONS, MonthlySalesReport, ReportInput, SUMMARY_INSTRUCTIONS, currentMonth } from '../src/workflows/monthly-sales-report.workflow.js';
 
 const DRAFT = '# Sales summary\nAcme led November.';
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
@@ -170,5 +171,52 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     const { t } = await testing();
 
     await expect(t.start('monthly-sales-report', { month: 'November', region: 'kr' })).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+});
+
+describe('MonthlySalesReport, every night', () => {
+  it('takes the month in the time zone of the region', () => {
+    // 2026-11-30 16:00 UTC is 2026-12-01 01:00 in Seoul, and still November in New York and Berlin.
+    const now = new Date('2026-11-30T16:00:00Z');
+    expect(currentMonth('kr', now)).toBe('2026-12');
+    expect(currentMonth('us', now)).toBe('2026-11');
+    expect(currentMonth('eu', now)).toBe('2026-11');
+  });
+
+  it('gives sendReminders the default true in the input schema, so the schedule form of the console shows a ticked box', () => {
+    const schema = z.toJSONSchema(ReportInput, { io: 'input' }) as { properties: Record<string, { default?: unknown }>; required?: string[] };
+    expect(schema.properties['sendReminders']?.default).toBe(true);
+    expect(schema.required).toEqual(['region']);
+  });
+
+  it('a schedule fires at 02:00 Asia/Seoul, the run acts as the service account, and the model gets no action tool', async () => {
+    // #region schedule-test
+    const { t } = await testing();
+    const schedule = await t.schedules.create({
+      name: 'nightly-kr-report',
+      workflow: 'monthly-sales-report',
+      input: { region: 'kr', sendReminders: false },
+      when: { cron: '0 2 * * *', timezone: 'Asia/Seoul' },
+      runAs: { name: 'nightly-reports', via: 'service-credentials', permissions: roles['sales-analyst'] },
+    });
+
+    await t.clock.advance('1d');
+
+    const requests = await t.logs({ kind: ['request'] });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.meta).toMatchObject({ trigger: 'schedule', scheduleId: schedule.id });
+    expect(requests[0]?.accountId).toBe(schedule.runAs);
+    const run = t.run(requests[0]!.runId!);
+    expect(run.status).toBe('waiting');
+    expect(run.wait?.question).toMatch(/^Publish the kr report for \d{4}-\d{2}\?/);
+    // #endregion schedule-test
+    // The scheduler checks the due time once each tick of one hour, so the run starts between 02:00 and 03:00.
+    const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', hourCycle: 'h23' }).format(new Date(requests[0]!.at));
+    expect(hour).toBe('02');
+    const calls = t.modelCalls(run);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.request.tools?.map((tool) => tool.name)).toEqual(['lookup_customer']);
+    expect(JSON.stringify(calls[0]?.request)).toContain(SUMMARY_INSTRUCTIONS);
+    expect(JSON.stringify(calls[0]?.request)).not.toContain('send_invoice_reminder');
   });
 });
