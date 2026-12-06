@@ -150,6 +150,9 @@ const TESTING_CONFIG = {
   // hours or days, so a tick of one hour keeps a drive fast. A due time waits up to one
   // tick, so the grace for a missed due time is one tick too.
   scheduler: { tick: '1h', missedGrace: '1h' },
+  // The retention job also runs on the test clock. Its default of 10 minutes gives 432 runs in a
+  // `clock.advance('3d')`, and each run reads each table. One day keeps a drive fast.
+  store: { retention: { interval: '1d' } },
 };
 
 /** The text that the testing module adds to the problem of missing decorator metadata. */

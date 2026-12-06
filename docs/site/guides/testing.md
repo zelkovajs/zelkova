@@ -138,6 +138,9 @@ The testing module sets `scheduler.tick` and `scheduler.missedGrace` to `1h`. If
 change `scheduler.tick` with the `config` option, change `scheduler.missedGrace` too.
 Otherwise the scheduler skips each due time that is older than the grace.
 
+The testing module also sets `store.retention.interval` to `1d`. The retention job runs
+on the test clock, so a shorter interval makes a long `clock.advance` slow.
+
 ## Test a custom console in a browser
 
 `startTestInstance` takes the application module and starts it on a free local port.

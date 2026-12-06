@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -103,7 +105,11 @@ describe('login', () => {
 
   it('listens on the given port', async () => {
     const seen: string[] = [];
-    const port = 40000 + Math.floor(Math.random() * 9000);
+    // The OS gives a free port. A random port can be busy on a loaded machine.
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
     await login({ ...base(), port, open: browser(seen) });
     expect(new URL(seen[0]!).searchParams.get('redirect_uri')).toBe(`http://127.0.0.1:${port}`);
   });
