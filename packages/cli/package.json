@@ -1,16 +1,16 @@
 {
   "name": "@zelkovajs/cli",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The zelkova command: start, dev, check, config, migrate, keys rewrap and accounts create-owner.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/cli#readme",
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/cli#readme",
   "bugs": {
-    "url": "https://github.com/KontextMachine/zelkova/issues"
+    "url": "https://github.com/zelkovajs/zelkova/issues"
   },
   "type": "module",
   "files": [

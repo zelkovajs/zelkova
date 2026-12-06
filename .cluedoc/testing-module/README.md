@@ -4,6 +4,7 @@ sources:
   - packages/core/src/testing/
   - packages/core/test/testing/
   - packages/core/src/runtime/memory-executor.ts  # the list of executions and their watchers
+  - packages/core/src/scheduler/scheduler.ts  # the admin method that schedules.create calls
   - packages/core/src/config.ts               # configuration values in place of the file
   - packages/core/src/application.ts          # the wrapper of the tool set of each model call, the CIMD transport
   - SPECS.md  # section "Testing module"
@@ -31,7 +32,7 @@ flowchart LR
     fakes["Fake contexts"]
     model["Scripted model"]
 
-    test -->|"start, advance, answer, approve, decline, cancel, restart"| tm
+    test -->|"start, advance, answer, approve, decline, cancel, restart, schedules.create"| tm
     tm -->|"test caller, request"| router
     router --> access
     router --> engine
@@ -133,6 +134,14 @@ A restart of a run acts as a crash of the instance. The engine abandons the exec
 A test run answers its open wait and cancels itself through the real run service. So the answer rule, the answer schema and the cancel rule apply. The starter of the run acts by default, and the test can give a different caller. After the action, the testing module drives the runs, so the test reads the result at once. The open wait of a run shows what the starter sees, for example the question and whether the starter may answer.
 
 The engine holds a run at a wait with a timer of the test clock. So a wait timeout fires only when the test advances the clock, and it needs no real delay.
+
+### Schedules
+
+The scheduler takes the timer of its tick from the test clock. So `clock.advance` fires the ticks, and the drive waits for the end of each tick before the runs move. The testing module sets `scheduler.tick` to `1h`, so a drive over days stays fast. A due time waits up to one tick, so the testing module also sets `scheduler.missedGrace` to `1h`. With the default grace of five minutes, the scheduler skips most due times.
+
+`schedules.create` creates a schedule through the admin method of the scheduler, so the real checks apply. A test caller cannot hold a `zelkova:` permission. So the testing module creates one account with the system role admin, and that account creates each schedule. The field `runAs` is a test caller, and it becomes a real account as for `start`. The default is the default caller of the module.
+
+After each drive, the testing module reads each run in the database, also a run that a schedule started. So `run(id)` gives a current state for such a run. The request log entry of the run holds its ID.
 
 ### Approvals of a model's tool calls
 

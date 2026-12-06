@@ -5,6 +5,8 @@ import { ZelkovaError } from '../../src/contracts/index.js';
 import type { Clock, ModelCallUsage, RunId } from '../../src/contracts/index.js';
 import { Workflow, runHooks } from '../../src/runtime/index.js';
 import { runRetention } from '../../src/store/index.js';
+import { chatClient, modelClient } from '../../src/tools/index.js';
+import type { ModelClientOptions } from '../../src/tools/index.js';
 import type { RunStatus, WorkflowContext, WorkflowDefinition, WorkflowInstance } from '../../src/runtime/index.js';
 
 // These tests call `createLlm` with the secrets, the logger and the log lines of a
@@ -151,14 +153,14 @@ interface Start {
   granted?: readonly string[];
   /** Replaces the system store of the provider. It receives the store of the harness. */
   store?: (store: Harness['store']) => LlmOptions['store'];
-  /** The tools module of the provider. */
-  tools?: LlmOptions['tools'];
+  /** The tools module of the tool loop. */
+  tools?: ModelClientOptions['tools'];
 }
 
 async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
   const instantiate = (workflow: WorkflowDefinition): WorkflowInstance => {
     const Target = workflow.target as unknown as new (client: LlmClient) => WorkflowInstance;
-    return new Target(llm!.client());
+    return new Target(modelClient({ llm: llm!, hooks: runHooks, ...(options.tools !== undefined ? { tools: options.tools } : {}) }));
   };
   const names = Object.keys(options.models);
   const granted = (options.granted ?? names).map((name) => `model:${name}` as const);
@@ -176,12 +178,10 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
   llm = await createLlm({
     models: options.models,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
-    hooks: runHooks,
     secrets: h.store.secrets,
     secretChanges: h.store,
     store: options.store?.(h.store) ?? h.store,
     access: h.access,
-    ...(options.tools !== undefined ? { tools: options.tools } : {}),
     allowNewModels: options.allowNewModels ?? true,
     logger: h.logger,
     ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
@@ -549,7 +549,7 @@ describe('LLM provider', () => {
 
   it('refuses a call outside a run with internal', async () => {
     const { llm: provider } = await start({ models: { default: ScriptedModel.configure(scripted([])) } });
-    await expect(provider.client().generate('draft', { instructions: 'x', input: 'x' })).rejects.toMatchObject({ code: 'internal' });
+    await expect(modelClient({ llm: provider, hooks: runHooks }).generate('draft', { instructions: 'x', input: 'x' })).rejects.toMatchObject({ code: 'internal' });
   });
 
   it('opens the adapter with the stored key model.<credentials>', async () => {
@@ -797,10 +797,21 @@ describe('the allowed setting and the model permission', () => {
         kind: 'scripted',
         allowed: true,
         available: true,
+        lastErrorCode: null,
+        lastErrorAt: null,
         capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000 },
         price,
       },
-      { name: 'keyless', kind: 'scripted', allowed: false, available: false, capabilities: null, price: null },
+      {
+        name: 'keyless',
+        kind: 'scripted',
+        allowed: false,
+        available: false,
+        lastErrorCode: 'not_found',
+        lastErrorAt: expect.any(String),
+        capabilities: null,
+        price: null,
+      },
     ]);
   });
 
@@ -812,7 +823,6 @@ describe('the allowed setting and the model permission', () => {
 
     llm = await createLlm({
       models,
-      hooks: runHooks,
       secrets: h.store.secrets,
       store: h.store,
       access: h.access,
@@ -870,7 +880,6 @@ describe('LLM provider startup', () => {
     await expect(
       createLlm({
         models: { other: ScriptedModel.configure(scripted([])) },
-        hooks: runHooks,
         secrets: h.store.secrets,
         store: h.store,
         access: h.access,
@@ -1099,5 +1108,114 @@ describe('usage records', () => {
       ['run', second],
       ['workflow', 'drafter'],
     ]);
+  });
+});
+
+describe('chat calls', () => {
+  /** Each `model_calls` row of a chat call, in creation order. */
+  async function chatRows(h: Harness): Promise<UsageRow[]> {
+    const { rows } = await h.pg.query<UsageRow>("select * from model_calls where purpose = 'chat' order by id");
+    return rows;
+  }
+
+  async function chatError(fn: () => Promise<unknown>): Promise<{ code: string; details: unknown }> {
+    try {
+      await fn();
+    } catch (error) {
+      if (error instanceof ZelkovaError) return { code: error.code, details: error.details ?? null };
+      throw error;
+    }
+    throw new Error('The chat call did not fail.');
+  }
+
+  it('acceptance 14: a chat call records purpose chat with no run, step or workflow, and adds only to the account', async () => {
+    const price = { inputPerMTok: 3, outputPerMTok: 15 };
+    const config = scripted([{ text: 'Hello.' }], { price });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const result = await chatClient(provider, sessionCaller(h.alice)).generate({
+      instructions: 'Chat.',
+      input: 'And now?',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi.' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Hi there.' }] }],
+    });
+
+    expect(result).toMatchObject({ text: 'Hello.', model: 'default', turns: 1, stopReason: 'end' });
+    // The messages come before the input, and the request offers no tools.
+    expect(config.calls[0]!.request.messages.map((m) => [m.role, m.content])).toEqual([
+      ['user', [{ type: 'text', text: 'Hi.' }]],
+      ['assistant', [{ type: 'text', text: 'Hi there.' }]],
+      ['user', [{ type: 'text', text: 'And now?' }]],
+    ]);
+    expect(config.calls[0]!.request.tools).toBeUndefined();
+    const [row, ...rest] = await chatRows(h);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({ run_id: null, step: null, workflow: null, account_id: h.alice, purpose: 'chat', model: 'default', input_tokens: 1_000 });
+    expect((await spendRows(h)).map((r) => [r.scope, r.target, r.input_tokens])).toEqual([['account', h.alice, '1000']]);
+  });
+
+  it('a caller without model:<name> gets permission_denied, and the adapter is not called', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h, llm: provider } = await start({
+      models: { default: ScriptedModel.configure(scripted([])), private: ScriptedModel.configure(config) },
+      granted: ['default'],
+    });
+
+    const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate({ model: 'private', instructions: 'Chat.', input: 'x' }));
+    expect(error).toMatchObject({ code: 'permission_denied', details: { missing: ['model:private'] } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('a model that nobody allowed gives model_not_allowed', async () => {
+    const config = scripted([{ text: 'unused' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, allowNewModels: false });
+
+    const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate({ instructions: 'Chat.', input: 'x' }));
+    expect(error).toEqual({ code: 'model_not_allowed', details: { reason: 'not_allowed', model: 'default' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('returns the parsed output, and fails as a workflow call does for an invalid output', async () => {
+    const config = scripted([{ text: '{"action":"reply"}' }, { text: 'not JSON' }, { text: '{"action":7}' }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    const output = z.object({ action: z.string() });
+
+    const result = await chat.generate({ instructions: 'Chat.', input: 'x', output });
+    expect(result.output).toEqual({ action: 'reply' });
+
+    const error = await chatError(() => chat.generate({ instructions: 'Chat.', input: 'x', output }));
+    expect(error).toEqual({ code: 'non_retryable', details: { reason: 'invalid_model_output', model: 'default', call: 'chat' } });
+    expect(config.calls).toHaveLength(3);
+  });
+
+  it('refuses a chat call with tools', async () => {
+    const config = scripted([]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const request = { instructions: 'Chat.', input: 'x', tools: ['lookup_customer'] };
+    const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate(request));
+    expect(error).toMatchObject({ code: 'invalid_input', details: { field: 'tools' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('acceptance 15: no prompt or response text of a chat call appears in model_calls or in a log entry', async () => {
+    const marker = 'MARKER-15-chat';
+    const config = scripted([{ text: `${marker} response` }]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    await chatClient(provider, sessionCaller(h.alice)).generate({
+      instructions: `${marker} instructions`,
+      input: `${marker} input`,
+      messages: [{ role: 'user', content: [{ type: 'text', text: `${marker} earlier` }] }],
+    });
+
+    await h.logger.flush();
+    const { rows } = await h.pg.query<LogRow>("select * from logs where kind = 'model.call' order by id");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ account_id: h.alice, run_id: null, data_enc: null });
+    expect(JSON.stringify(rows)).not.toContain(marker);
+    const calls = await chatRows(h);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain(marker);
   });
 });

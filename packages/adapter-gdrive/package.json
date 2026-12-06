@@ -1,16 +1,16 @@
 {
   "name": "@zelkovajs/adapter-gdrive",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The Google Drive storage adapter of Zelkova: files in a shared drive or in My Drive.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
     "directory": "packages/adapter-gdrive"
   },
-  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/adapter-gdrive#readme",
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/adapter-gdrive#readme",
   "bugs": {
-    "url": "https://github.com/KontextMachine/zelkova/issues"
+    "url": "https://github.com/zelkovajs/zelkova/issues"
   },
   "type": "module",
   "files": [

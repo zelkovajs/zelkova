@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ERROR_CODES } from '../contracts/index.js';
-import type { Permission, StartableWorkflow } from '../contracts/index.js';
+import type { Caller, Permission, StartableWorkflow } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 
@@ -70,6 +70,20 @@ const SCHEMAS: Json = {
     },
   },
   StartableWorkflowList: list('StartableWorkflow'),
+  ChatReply: {
+    type: 'object',
+    description: 'A `Reply` of the chat session manager. `kind` tells which other fields it holds.',
+    required: ['kind', 'text'],
+    properties: {
+      kind: { type: 'string', enum: ['message', 'question', 'confirm', 'started', 'link'] },
+      text: { type: 'string' },
+      sessionId: { type: 'string', description: 'For `confirm`: the session to confirm.' },
+      workflow: { type: 'string', description: 'For `confirm`: the proposed workflow.' },
+      input: { description: 'For `confirm`: the proposed input.' },
+      runId: { type: 'string', description: 'For `started`: the new run.' },
+      url: { type: 'string', description: 'For `link`: the URL of the link page.' },
+    },
+  },
   RunView: {
     type: 'object',
     required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt'],
@@ -176,6 +190,33 @@ const SCHEMAS: Json = {
       revokedAt: nullableTimestamp,
     },
   }),
+  LinkedIdentityList: list({
+    type: 'object',
+    required: ['id', 'accountId', 'provider', 'tenant', 'externalId', 'displayName', 'verifiedVia', 'verifiedAt'],
+    properties: {
+      id: { type: 'string' },
+      accountId: { type: 'string' },
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      externalId: { type: 'string', description: 'The user ID on the platform.' },
+      displayName: { type: ['string', 'null'] },
+      verifiedVia: { type: 'string', enum: ['oauth', 'channel-code', 'email-policy'] },
+      verifiedAt: timestamp,
+    },
+  }),
+  LinkChallenge: {
+    type: 'object',
+    required: ['provider', 'displayName', 'expiresAt'],
+    properties: { provider: { type: 'string' }, displayName: { type: ['string', 'null'] }, expiresAt: timestamp },
+  },
+  LinkCode: {
+    type: 'object',
+    required: ['code', 'expiresAt'],
+    properties: {
+      code: { type: 'string', description: 'The six-digit code to send to the bot. No later response holds it.' },
+      expiresAt: timestamp,
+    },
+  },
   SecretList: list({
     type: 'object',
     required: ['name', 'kind', 'usedBy', 'updatedAt', 'updatedBy'],
@@ -200,6 +241,20 @@ const SCHEMAS: Json = {
     properties: { account: { $ref: '#/components/schemas/AdminAccount' }, inviteUrl: { type: 'string' } },
   },
   ReissuedInvitation: { type: 'object', required: ['inviteUrl'], properties: { inviteUrl: { type: 'string' } } },
+  IssuedServiceCredential: {
+    type: 'object',
+    required: ['id', 'clientId', 'clientSecret'],
+    properties: {
+      id: { type: 'string' },
+      clientId: { type: 'string' },
+      clientSecret: { type: 'string', description: 'The client secret. No later response holds it.' },
+    },
+  },
+  ServiceCredentialList: list({
+    type: 'object',
+    required: ['id', 'clientId', 'createdAt', 'lastUsedAt'],
+    properties: { id: { type: 'string' }, clientId: { type: 'string' }, createdAt: timestamp, lastUsedAt: nullableTimestamp },
+  }),
   RoleList: list({
     type: 'object',
     required: ['name', 'description', 'permissions', 'accounts'],
@@ -212,16 +267,117 @@ const SCHEMAS: Json = {
   }),
   ModelList: list({
     type: 'object',
-    required: ['name', 'kind', 'allowed', 'available', 'capabilities', 'price'],
+    required: ['name', 'kind', 'allowed', 'available', 'lastErrorCode', 'lastErrorAt', 'capabilities', 'price'],
     properties: {
       name: { type: 'string' },
       kind: { type: 'string' },
       allowed: { type: 'boolean' },
       available: { type: 'boolean' },
+      lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+      lastErrorAt: nullableTimestamp,
       capabilities: { type: ['object', 'null'] },
       price: { type: ['object', 'null'] },
     },
   }),
+  AdapterRegistration: {
+    type: 'object',
+    required: ['id', 'name', 'provider', 'tenant', 'autoLinkByEmail', 'status', 'createdAt', 'lastUsedAt'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      autoLinkByEmail: { type: 'boolean' },
+      status: { type: 'string', enum: ['active', 'revoked'] },
+      createdAt: timestamp,
+      lastUsedAt: nullableTimestamp,
+    },
+  },
+  AdapterRegistrationList: list('AdapterRegistration'),
+  RegisteredAdapter: {
+    type: 'object',
+    required: ['registration', 'credential'],
+    properties: {
+      registration: { $ref: '#/components/schemas/AdapterRegistration' },
+      credential: { type: 'string', description: 'The credential of the adapter. No later response holds it.' },
+    },
+  },
+  RotatedAdapterCredential: {
+    type: 'object',
+    required: ['credential'],
+    properties: { credential: { type: 'string', description: 'The new credential. The old one fails at once.' } },
+  },
+  ConnectionList: {
+    type: 'object',
+    required: ['items', 'models'],
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['adapter', 'kind', 'secret', 'status', 'lastErrorCode', 'lastErrorAt'],
+          properties: {
+            adapter: { type: 'string' },
+            kind: { type: 'string' },
+            secret: { type: ['string', 'null'], description: 'The name of the connection secret. `null` when the adapter needs no credential.' },
+            status: { type: 'string', enum: ['available', 'unavailable'] },
+            lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+            lastErrorAt: nullableTimestamp,
+          },
+        },
+      },
+      models: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'kind', 'status', 'lastErrorCode', 'lastErrorAt'],
+          properties: {
+            name: { type: 'string' },
+            kind: { type: 'string' },
+            status: { type: 'string', enum: ['available', 'unavailable'] },
+            lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+            lastErrorAt: nullableTimestamp,
+          },
+        },
+      },
+    },
+  },
+  Schedule: {
+    type: 'object',
+    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      workflow: { type: 'string' },
+      input: { description: 'The input of each run.' },
+      when: {
+        description: 'A cron expression of five fields in an IANA time zone, or one firing at a time.',
+        oneOf: [
+          { type: 'object', required: ['cron', 'timezone'], properties: { cron: { type: 'string' }, timezone: { type: 'string' } } },
+          { type: 'object', required: ['at'], properties: { at: timestamp } },
+        ],
+      },
+      runAs: { type: 'string', description: 'The account of each run.' },
+      missed: { type: 'string', enum: ['skip', 'catch-up'] },
+      overlap: { type: 'string', enum: ['skip', 'queue', 'parallel'] },
+      enabled: { type: 'boolean' },
+      nextDueAt: nullableTimestamp,
+      pausedReason: { type: ['string', 'null'], enum: ['account-suspended', null] },
+      lastRunId: { type: ['string', 'null'] },
+    },
+  },
+  ScheduleList: list('Schedule'),
+  Firing: {
+    type: 'object',
+    required: ['dueAt', 'outcome', 'runId', 'errorCode'],
+    properties: {
+      dueAt: timestamp,
+      outcome: { type: 'string', enum: ['started', 'skipped-missed', 'skipped-overlap', 'failed'] },
+      runId: { type: ['string', 'null'] },
+      errorCode: { type: ['string', 'null'] },
+    },
+  },
+  FiringPage: page('Firing'),
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 
@@ -237,7 +393,7 @@ const SECURITY_SCHEMES: Json = {
     type: 'http',
     scheme: 'bearer',
     description:
-      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`.',
+      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A user adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
   },
 };
 
@@ -337,11 +493,12 @@ function startOperationOf(workflow: StartableWorkflow): Json {
   };
 }
 
-/** The routes that a caller may use, by the session and the permissions. */
-export function routesFor(session: boolean, permissions: ReadonlySet<Permission>): ApiRoute[] {
+/** The routes that a caller may use, by the kind of `Caller.via` and the permissions. */
+export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<Permission>): ApiRoute[] {
   return (Object.keys(ROUTE_DOCS) as ApiRoute[]).filter((route) => {
     const doc = ROUTE_DOCS[route];
-    if (doc.session === true && !session) return false;
+    if (doc.session === true && via !== 'session') return false;
+    if (doc.via !== undefined && !doc.via.includes(via)) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }

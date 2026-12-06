@@ -8,6 +8,13 @@
 # this hook prints a warning, so that a commit does not look checked.
 set -e
 sh .githooks/check-hooks
+# The template's own checks. Keep them when you set the two commands below.
+sh .githooks/check-commit
+python3 .githooks/lint-prose
+sh .githooks/check-skills
+if [ -d .githooks/tests ]; then
+  python3 -m unittest discover -q -s .githooks/tests
+fi
 
 LINT_CMD="pnpm lint"
 TEST_CMD="pnpm test"

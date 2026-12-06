@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { accountPath, accountRolePath, accountsPath, grantsPath, runPath } from '../../console/src/app/client.js';
+import { accountPath, accountRolePath, accountsPath, adminLinkPath, credentialPath, grantsPath, linkBlocksPath, runPath } from '../../console/src/app/client.js';
 
 describe('runPath', () => {
   it('adds wait, and the known status when the page gives one', () => {
@@ -11,11 +11,18 @@ describe('runPath', () => {
 });
 
 describe('the account paths', () => {
-  it('list only people, and encode each ID and role name', () => {
-    expect(accountsPath(50)).toBe('/v1/admin/accounts?kind=person&limit=50');
-    expect(accountsPath(50, 'c1')).toBe('/v1/admin/accounts?kind=person&limit=50&cursor=c1');
+  it('list one kind of account, and encode each ID and role name', () => {
+    expect(accountsPath('person', 50)).toBe('/v1/admin/accounts?kind=person&limit=50');
+    expect(accountsPath('service', 50, 'c1')).toBe('/v1/admin/accounts?kind=service&limit=50&cursor=c1');
     expect(accountPath('acc_1')).toBe('/v1/admin/accounts/acc_1');
     expect(accountPath('acc_1', 'suspend')).toBe('/v1/admin/accounts/acc_1/suspend');
+    expect(accountPath('acc_1', 'credentials')).toBe('/v1/admin/accounts/acc_1/credentials');
+    expect(credentialPath('svc/1')).toBe('/v1/admin/credentials/svc%2F1');
+    expect(accountPath('acc_1', 'links')).toBe('/v1/admin/accounts/acc_1/links');
+    expect(adminLinkPath('lnk/1')).toBe('/v1/admin/links/lnk%2F1');
+    expect(linkBlocksPath({ provider: 'slack', tenant: '', externalId: 'U 1&x' })).toBe(
+      '/v1/admin/link-blocks?provider=slack&tenant=&externalId=U+1%26x',
+    );
     expect(accountRolePath('acc/1', 'sales team')).toBe('/v1/admin/accounts/acc%2F1/roles/sales%20team');
   });
 });

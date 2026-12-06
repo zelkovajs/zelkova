@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { ApiError } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading } from '../components.js';
-import { t } from '../messages.js';
+import { APP_TITLE, t } from '../messages.js';
 import {
   INVALID_SIGNATURE,
   NoRedirectError,
@@ -112,7 +112,7 @@ function ConsentForm({ query, authorization }: { query: string; authorization: A
   };
 
   return (
-    <ConsentFrame description={<p>{t('consent.intro', { name })}</p>}>
+    <ConsentFrame description={<p>{t('consent.intro', { name, app: APP_TITLE })}</p>}>
       <dl className="mb-4 grid gap-2 text-sm">
         <div>
           <dt className="font-medium">{t('consent.client')}</dt>

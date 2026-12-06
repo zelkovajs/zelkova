@@ -4,6 +4,8 @@ export { DESCRIPTION_MAX, TOOL_NAME_PATTERN, defineTools, fromOperation, mergeDe
 export type { DefineToolsOptions, ToolEntry, ToolRegistry } from './registry.js';
 export { TOOL_SETTING_DEFAULTS, resolveToolSettings } from './settings.js';
 export type { ToolSettings, ToolSettingsInput } from './settings.js';
+export { chatClient, modelClient } from './model-loop.js';
+export type { ModelClientOptions, ModelTurns } from './model-loop.js';
 export { createTools, runtimeTools, typedTools } from './tools.js';
 export type { ToolsOptions } from './tools.js';
 export type * from './types.js';

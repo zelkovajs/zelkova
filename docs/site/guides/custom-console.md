@@ -6,7 +6,7 @@ explains the settings `console.root` and `console.enabled`, and the paths that t
 server keeps.
 
 The code samples come from the
-[example console](https://github.com/KontextMachine/zelkova/tree/staging/examples/custom-console).
+[example console](https://github.com/zelkovajs/zelkova/tree/staging/examples/custom-console).
 A browser test drives that console, so each sample works with this version. The
 example uses Vite and TypeScript, and no framework. Any tool that writes static files
 works too.
@@ -145,6 +145,9 @@ the body type of each `/v1` route that a console reads:
 | --- | --- |
 | `GET /v1/me` | `Me` |
 | `GET /v1/me/grants` | `ClientGrantList`, a list of `ClientGrant` |
+| `GET /v1/me/links` | `LinkedIdentityList`, a list of `LinkedIdentity` |
+| `GET /v1/me/link-challenges/<token>` | `LinkChallenge` |
+| `POST /v1/me/link-challenges/<token>/confirm` | `LinkCode` |
 | `GET /v1/workflows` | `StartableWorkflowList`, a list of `StartableWorkflow` |
 | `POST /v1/workflows/<name>/runs` | `RunView` |
 | `GET /v1/runs` | `RunPage` |
@@ -158,6 +161,7 @@ the body type of each `/v1` route that a console reads:
 | `POST /v1/admin/accounts` | `InvitedAccount` |
 | `POST /v1/admin/accounts/<id>/invitation` | `ReissuedInvitation` |
 | `GET /v1/admin/roles` | `RoleList`, a list of `RoleView` |
+| `GET /v1/admin/accounts/<id>/links` | `LinkedIdentityList`, a list of `LinkedIdentity` |
 
 Import them with `import type`. Then the build of the console takes no server code.
 The example console keeps no copy of these types:

@@ -3,7 +3,7 @@ import type { AuthInfo, CallToolResult, ListToolsResult } from '@modelcontextpro
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { ZelkovaError, toZelkovaError, writeLine } from '../contracts/index.js';
+import { ZelkovaError, hasIdPrefix, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { Caller, Clock, InternalRequest, OutputLine, RequestId, RunId, RunView } from '../contracts/index.js';
 import { bearerTokenOf, webHeaders } from '../server/authenticate.js';
 import { errorBody } from '../server/errors.js';
@@ -34,8 +34,47 @@ export interface McpEndpointOptions {
   requestIdOf(request: FastifyRequest): RequestId;
   /** Records the caller of a request, for the access log. */
   setCaller(request: FastifyRequest, caller: Caller): void;
+  /** Records the MCP method of a request, for the access log. */
+  setMcpCall(request: FastifyRequest, call: McpCall): void;
   /** Aborts when the web server starts to shut down. A quick-run wait then ends at once. */
   draining: AbortSignal;
+}
+
+/**
+ * The fields of an MCP request that the access log holds. They never include the
+ * arguments of a tool call or the responses of `tasks/update`, because these can hold
+ * data of a run.
+ */
+export interface McpCall {
+  /** The JSON-RPC method, for example `tools/call` or `tasks/update`. */
+  mcpMethod: string;
+  /** The task ID of a `tasks/*` method. Zelkova uses the run ID as the task ID. */
+  runId?: RunId;
+}
+
+/** The form of a method name that the access log accepts. A different value does not go to the log. */
+const METHOD_PATTERN = /^[A-Za-z0-9_./-]{1,64}$/;
+
+/**
+ * Reads the method and the task ID from the raw body of one MCP request. The SDK
+ * checks the request later. A body that is not JSON, a batch and a method with an
+ * unusual form give `undefined`.
+ */
+export function mcpCallOf(body: unknown): McpCall | undefined {
+  if (!Buffer.isBuffer(body) || body.length === 0) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+  const { method, params } = parsed as { method?: unknown; params?: unknown };
+  if (typeof method !== 'string' || !METHOD_PATTERN.test(method)) return undefined;
+  if (!method.startsWith('tasks/') || typeof params !== 'object' || params === null) return { mcpMethod: method };
+  const taskId = (params as { taskId?: unknown }).taskId;
+  // Only a value with the form of a run ID goes to the log. So a client cannot put other text there.
+  return typeof taskId === 'string' && hasIdPrefix(taskId, 'run') ? { mcpMethod: method, runId: taskId } : { mcpMethod: method };
 }
 
 /** The params of `tasks/get` and `tasks/cancel`. */
@@ -290,6 +329,8 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
       .send(errorBody(new ZelkovaError('unauthenticated', message), options.requestIdOf(request)));
 
   scope.all(MCP_PATH, async (request, reply) => {
+    const call = mcpCallOf(request.body);
+    if (call !== undefined) options.setMcpCall(request, call);
     const authorization = request.headers.authorization;
     const token = authorization === undefined ? null : bearerTokenOf(authorization);
     if (token === null) return challenge(request, reply, 'The MCP server needs an OAuth access token for the resource mcp.');

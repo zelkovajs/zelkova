@@ -20,6 +20,17 @@ export function formatTime(value: string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+/** The time of an ISO timestamp in an IANA time zone. An unknown zone gives the local form of the browser. */
+export function formatTimeIn(value: string, timeZone: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  try {
+    return date.toLocaleString(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
 /** The time from `from` to `to`, for example `1.2 s` or `3 min 4 s`. Without `to`, the time is not known. */
 export function formatDuration(from: string | null, to: string | null): string | null {
   if (from === null || to === null) return null;

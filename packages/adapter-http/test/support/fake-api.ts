@@ -34,6 +34,8 @@ export class FakeApi {
   ]);
   /** The header and the value that the fake accepts. Each other request gets `401`. */
   auth: { header: string; value: string } = { header: 'authorization', value: `Bearer ${FAKE_TOKEN}` };
+  /** If it is set, it decides about the `Authorization` header in place of `auth`. */
+  accept: ((authorization: string | undefined) => boolean) | null = null;
 
   #server: Server | null = null;
   #baseUrl: string | null = null;
@@ -71,7 +73,8 @@ export class FakeApi {
       res.end(JSON.stringify(body));
     };
 
-    if (req.headers[this.auth.header.toLowerCase()] !== this.auth.value) return json(401, { error: 'unauthorized' });
+    const accepted = this.accept !== null ? this.accept(req.headers.authorization) : req.headers[this.auth.header.toLowerCase()] === this.auth.value;
+    if (!accepted) return json(401, { error: 'unauthorized' });
 
     const customer = /^\/api\/customers\/([^/]+)$/.exec(url.pathname);
     if (req.method === 'GET' && customer !== null) {

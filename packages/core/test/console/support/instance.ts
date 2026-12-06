@@ -20,6 +20,8 @@ import type { RunningLogger } from '../../../src/logger/index.js';
 import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
+import { createScheduler, schedulerContribution } from '../../../src/scheduler/index.js';
+import type { RunningScheduler } from '../../../src/scheduler/index.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
@@ -50,6 +52,9 @@ export interface TestWait {
   /** The holders of this permission may answer, except the starter. */
   permission?: string;
 }
+
+/** The `console.title` of the instance. It holds `<` and `&`, so that the tests also check the escape. */
+export const CONSOLE_TITLE = 'km-console <&>';
 
 /** The `console.links` of the instance: a path on its origin and an `https` URL. */
 export const CONSOLE_LINKS = [
@@ -114,7 +119,9 @@ export interface Instance {
   identity: IdentityModule;
   server: RunningServer;
   executor: TestExecutor;
-  /** The owner Alice, with the role `reporter`. Her invitation is open. */
+  /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
+  scheduler: RunningScheduler;
+  /** The owner Alice, with the role `reporter`. She accepted her invitation. */
   alice: Person;
   /** The member Bob, with the roles `reporter` and `approver`. He accepted his invitation. */
   bob: Person;
@@ -185,7 +192,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const url = `http://localhost:${port}`;
 
   const pg = await newPglite();
-  const contributions = [loggerContribution, identityContribution, runtimeContribution];
+  const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution];
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
@@ -215,6 +222,11 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     identity: identity.roles,
     logger,
     secrets: store.secrets,
+    // Two connections for the Adapters page. The secret of `files` does not exist, so it is unavailable.
+    bindings: [
+      { adapter: 'crm-db', kind: 'postgres', secret: null, open: async () => ({}), close: async () => {} },
+      { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+    ],
     out: () => {},
   });
   // The admin methods of identity, for the People page, check each permission through access management.
@@ -231,6 +243,16 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   });
   logger.attachReader({ access, runStarters: (ids) => runStarters(store, ids) });
   const executor = test.executor();
+  const scheduler = createScheduler({
+    store,
+    logger,
+    access,
+    router: runtime.router,
+    workflows,
+    settings: { tick: '1h' },
+    out: () => {},
+  });
+  identity.on('account.suspended', (accountId) => void scheduler.pauseSchedulesOf(accountId));
 
   const server = createServer({
     identity,
@@ -239,10 +261,21 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     runs: runtime.runs,
     logger,
     store,
+    // Two models for the Adapters page. The key of `fast` did not read, so it is unavailable.
+    llm: {
+      models: async () => [
+        { name: 'default', kind: 'anthropic', allowed: true, available: true, lastErrorCode: null, lastErrorAt: null, capabilities: null, price: null },
+        { name: 'fast', kind: 'openai', allowed: true, available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z', capabilities: null, price: null },
+      ],
+      admin: { setAllowed: async () => {} },
+    },
     settings: { publicUrl: url, port },
-    console: { links: CONSOLE_LINKS },
+    schedules: scheduler.admin,
+    console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },
     contributions,
     consoleRoot,
+    // The build of the test is the built-in console in a different directory.
+    builtInConsole: true,
     host: 'localhost',
     out: () => {},
   });
@@ -278,6 +311,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   await activate(bob);
   await pg.query(`update accounts set system_role = 'member' where id = $1`, [bob.id]);
   const alice = await invite('alice@example.com', 'Alice');
+  await activate(alice);
   for (const id of [alice.id, bob.id]) {
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
@@ -298,6 +332,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     identity,
     server,
     executor,
+    scheduler,
     alice,
     bob,
     activate,
@@ -331,6 +366,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     },
     async close() {
       await server.close();
+      await scheduler.close();
       await runtime.close();
       await access.close();
       await logger.close();

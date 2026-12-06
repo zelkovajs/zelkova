@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
+import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
 import type { DataSettingsInput } from './data/index.js';
 import { IDENTITY_SETTING_DEFAULTS } from './identity/index.js';
@@ -14,6 +16,8 @@ import { CONSOLE_SETTING_DEFAULTS, SERVER_SETTING_DEFAULTS } from './server/inde
 import type { ConsoleSettingsInput, ServerSettingsInput } from './server/index.js';
 import { MCP_SETTING_DEFAULTS } from './mcp/index.js';
 import type { McpSettingsInput } from './mcp/index.js';
+import { SCHEDULER_SETTING_DEFAULTS } from './scheduler/index.js';
+import type { SchedulerSettingsInput } from './scheduler/index.js';
 import { STORE_SETTING_DEFAULTS } from './store/index.js';
 import type { StoreSettingsInput } from './store/index.js';
 import { TOOL_SETTING_DEFAULTS } from './tools/index.js';
@@ -51,6 +55,8 @@ export interface ZelkovaConfigInput {
   server?: Partial<ServerSettingsInput>;
   console?: ConsoleSettingsInput;
   mcp?: McpSettingsInput;
+  chat?: ChatSettingsInput;
+  scheduler?: SchedulerSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -132,6 +138,10 @@ export const CONFIG_SCHEMA = z.strictObject({
     invitationTtl: optional(
       duration,
       'How long an invitation from `invite` or `reissueInvite` stays valid. Use 1 second or more. The invitation of the first owner stays valid for 24 hours.',
+    ),
+    linkChallengeTtl: optional(
+      duration,
+      'How long a link URL that a chat bot gives to an unlinked chat account stays valid. The six-digit code of the link stays valid for the same time. Use 1 second or more.',
     ),
     oauth: z
       .strictObject({
@@ -220,9 +230,15 @@ export const CONFIG_SCHEMA = z.strictObject({
       'The directory of a custom console, relative to the project root. The directory must hold `index.html`. ' +
         'Without this setting, the web server serves the built-in console.',
     ),
+    title: optional(
+      z.string(),
+      'The name of the built-in console. The console shows it in the page title, in the header, on the consent page and on My account. ' +
+        'It does not change a custom console.',
+    ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
-      'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
+      'The links of the landing page of the built-in console at `/`. The console comes first, then each link in its order. ' +
+        'With no link, `/` redirects to Home at `/home`. Each link holds a `label` and an `href`. ' +
         'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
         'The environment variable holds a JSON array.',
     ),
@@ -245,6 +261,22 @@ export const CONFIG_SCHEMA = z.strictObject({
       'How long an MCP tool call waits for its run. A run that ends in this time returns its result. Each other run returns a task. `0s` always returns a task.',
     ),
     toolsListTtl: optional(duration, 'How long an MCP client may keep the list of tools. `0s` lets it keep no list.'),
+  }),
+  chat: z.strictObject({
+    model: optional(z.string(), 'The registered model of the chat session manager. The default is `llm.defaultModel`.'),
+    maxTurns: optional(count, 'The most model turns of one chat conversation without a valid proposal. Then the reply lists the workflows.'),
+    maxMessages: optional(count, 'The most messages that one chat conversation keeps.'),
+    sessionTimeout: optional(duration, 'A chat conversation with no message for this time expires, and nothing starts.'),
+    messageRate: optional(count, 'The most chat messages of one account in one minute.'),
+    yesWords: optional(z.array(z.string()), 'A reply that is exactly one of these words starts the proposed run. Case does not matter.'),
+    noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
+    maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
+  }),
+  scheduler: z.strictObject({
+    tick: optional(positive, 'The time between two ticks of the scheduler on one instance. Each tick starts the runs of the due schedules.'),
+    missedGrace: optional(positive, 'A due time older than this at a tick is missed. The `missed` policy of the schedule then applies.'),
+    maxCatchUp: optional(count, 'The most missed due times of a `catch-up` schedule that one tick starts. The other missed due times are skipped.'),
+    historyRetention: optional(positive, 'How long the scheduler keeps the record of a firing.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -313,6 +345,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.password.minLength', 'number'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
+  ['identity.linkChallengeTtl', 'string'],
   ['identity.oauth.accessTokenTtl', 'string'],
   ['identity.oauth.refreshTokenTtl', 'string'],
   ['runtime.maxRunning', 'number'],
@@ -350,6 +383,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.shutdownGrace', 'string'],
   ['console.enabled', 'boolean'],
   ['console.root', 'string'],
+  ['console.title', 'string'],
   ['console.links', 'object-list'],
   ['console.csp.scriptSrc', 'list'],
   ['console.csp.styleSrc', 'list'],
@@ -358,6 +392,18 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.connectSrc', 'list'],
   ['mcp.quickRunWait', 'string'],
   ['mcp.toolsListTtl', 'string'],
+  ['chat.model', 'string'],
+  ['chat.maxTurns', 'number'],
+  ['chat.maxMessages', 'number'],
+  ['chat.sessionTimeout', 'string'],
+  ['chat.messageRate', 'number'],
+  ['chat.yesWords', 'list'],
+  ['chat.noWords', 'list'],
+  ['chat.maxResultChars', 'number'],
+  ['scheduler.tick', 'string'],
+  ['scheduler.missedGrace', 'string'],
+  ['scheduler.maxCatchUp', 'number'],
+  ['scheduler.historyRetention', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -378,6 +424,8 @@ export function moduleDefaults(): Record<string, unknown> {
     server: SERVER_SETTING_DEFAULTS,
     console: CONSOLE_SETTING_DEFAULTS,
     mcp: MCP_SETTING_DEFAULTS,
+    chat: CHAT_SETTING_DEFAULTS,
+    scheduler: SCHEDULER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

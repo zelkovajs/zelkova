@@ -7,15 +7,19 @@ import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { AccountPage } from './pages/account.js';
+import { AdaptersPage } from './pages/adapters.js';
 import { ConsentPage } from './pages/consent.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
+import { LandingPage } from './pages/landing.js';
 import { Layout } from './pages/layout.js';
+import { LinkPage } from './pages/link.js';
 import { LogsPage } from './pages/logs.js';
 import { PeoplePage } from './pages/people.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
+import { SchedulesPage } from './pages/schedules.js';
 import { SignInPage } from './pages/sign-in.js';
 import { WorkflowPage } from './pages/workflow.js';
 import { WorkflowsPage } from './pages/workflows.js';
@@ -96,7 +100,19 @@ const appRoute = createRoute({
   ),
 });
 
-const homeRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage });
+/** `/` shows the landing page when `console.links` has entries. Else it sends the person to Home. */
+const landingRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/',
+  beforeLoad: ({ context }) => {
+    // The app route loaded `GET /v1/me` before this check.
+    const links = context.queryClient.getQueryData(meQuery.queryKey)?.console.links ?? [];
+    if (links.length === 0) throw redirect({ to: '/home', replace: true });
+  },
+  component: LandingPage,
+});
+
+const homeRoute = createRoute({ getParentRoute: () => appRoute, path: '/home', component: HomePage });
 
 const workflowsRoute = createRoute({ getParentRoute: () => appRoute, path: '/workflows', component: WorkflowsPage });
 
@@ -124,7 +140,20 @@ const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: '/inbox',
 
 const accountRoute = createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage });
 
+const linkRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/link/$token',
+  component: function Link() {
+    const { token } = linkRoute.useParams();
+    return <LinkPage key={token} token={token} />;
+  },
+});
+
 const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/people', component: PeoplePage });
+
+const schedulesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules', component: SchedulesPage });
+
+const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
 
 const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/logs', component: LogsPage });
 
@@ -132,7 +161,7 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, peopleRoute, logsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, adaptersRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

@@ -1,4 +1,6 @@
-import { request as httpRequest } from 'node:http';
+import { Agent, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 
 import inject from 'light-my-request';
@@ -7,13 +9,17 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type {
+  AdapterRegistrationId,
   AdminAccount,
   AdminAccountPage,
   Caller,
   Clock,
+  ConnectionList,
+  ConnectionView,
   GrantId,
   HttpRequestRecord,
   InvitedAccount,
+  IssuedServiceCredential,
   LogPage,
   ReissuedInvitation,
   RoleList,
@@ -25,15 +31,15 @@ import type {
 import type { NewLogEntry } from '../../src/logger/index.js';
 import { ModelAdapterKind, createLlm } from '../../src/llm/index.js';
 import type { ConfigurableModel, ModelConfig, ModelResponse, RunningLlm } from '../../src/llm/index.js';
-import { runHooks } from '../../src/runtime/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
 import { createWaitStore } from '../../src/runtime/waits.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
-import type { RunningServer } from '../../src/server/index.js';
+import type { RunningServer, ServerOptions } from '../../src/server/index.js';
 import { INDEX_HTML, PASSWORD, PUBLIC_URL, cookiesOf, newServerHarness } from './support/harness.js';
+import { ROUTE_DOCS } from '../../src/server/routes.js';
 import { API, MCP, flow } from '../identity/support/oauth.js';
 import type { ServerHarness } from './support/harness.js';
 
@@ -340,6 +346,51 @@ describe('entry points acceptance tests', () => {
     await closed;
   });
 
+  it('closes at once after a client aborts a long poll and keeps a connection that sent no request (#460)', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const server = h.serverWith({ host: '127.0.0.1', settings: { publicUrl: PUBLIC_URL, port: 0, shutdownGrace: '30s' } });
+    await server.listen();
+    const { port } = server.fastify.server.address() as AddressInfo;
+    const call = (path: string, headers: Record<string, string>, agent: Agent) =>
+      httpRequest({ host: '127.0.0.1', port, path, headers, agent });
+    const agent = new Agent({ keepAlive: true });
+
+    // 1. A long poll is open. The client aborts it.
+    const poll = call(`/v1/runs/${id}?wait=30`, { cookie: h.alice.cookie, origin: PUBLIC_URL }, agent);
+    poll.on('error', () => {});
+    poll.end();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    poll.destroy();
+
+    // 2. A revoked adapter credential gets 401 on a keep-alive connection. The HTTP client
+    //    also keeps a connection that sends no request, as the pool of fetch can do.
+    const refused = await new Promise<number>((resolve, reject) => {
+      const req = call('/v1/me', { authorization: 'Bearer zka_revoked' }, agent);
+      req.on('response', (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(refused).toBe(401);
+    const unused = connect(port, '127.0.0.1');
+    await new Promise((resolve) => unused.once('connect', resolve));
+
+    // 3. The close does not wait for server.shutdownGrace.
+    const started = Date.now();
+    const closed = await Promise.race([
+      server.close().then(() => 'closed'),
+      new Promise((resolve) => setTimeout(resolve, 5_000, 'waits')),
+    ]);
+    server.fastify.server.closeAllConnections();
+    agent.destroy();
+    unused.destroy();
+    expect(closed).toBe('closed');
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it('acceptance 18: the access log line has the route pattern and IDs but no body, query value or header value', async () => {
     const h = await open();
     const marker = 'MARKER-7f3a';
@@ -417,9 +468,9 @@ describe('conventions of /v1', () => {
     expect(typeof body.error.message).toBe('string');
   });
 
-  it('refuses an Authorization header that is not a Bearer token, and a user adapter credential', async () => {
+  it('refuses an Authorization header that is not a Bearer token', async () => {
     const h = await open();
-    for (const authorization of ['Basic YWxpY2U6c2VjcmV0', 'Bearer zka_adapter-credential']) {
+    for (const authorization of ['Basic YWxpY2U6c2VjcmV0']) {
       const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization } });
       expect(response.statusCode, authorization).toBe(401);
       expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'unsupported_credential' } } });
@@ -1452,7 +1503,6 @@ describe('the model administration endpoints', () => {
   const withModels = async (h: ServerHarness): Promise<RunningServer> => {
     provider ??= await createLlm({
       models: { default: StillModel.configure({ price: { inputPerMTok: 1, outputPerMTok: 2 } }) },
-      hooks: runHooks,
       secrets: h.store.secrets,
       store: h.store,
       access: h.access,
@@ -1476,6 +1526,8 @@ describe('the model administration endpoints', () => {
           kind: 'still',
           allowed: false,
           available: true,
+          lastErrorCode: null,
+          lastErrorAt: null,
           capabilities: { tools: false, structuredOutput: true, contextTokens: 1_000 },
           price: { inputPerMTok: 1, outputPerMTok: 2 },
         },
@@ -1694,6 +1746,28 @@ describe('the console files', () => {
     }
   });
 
+  it('writes console.title into the page title of the built-in console, and not of a custom console', async () => {
+    const h = await open();
+    const server = h.serverWith({ builtInConsole: true, console: { title: 'km-console <&>' } });
+    for (const path of ['/', '/index.html', '/runs/run_123']) {
+      const page = await send(h, path, { server });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toBe('<!doctype html><title>km-console &#60;&#38;&#62;</title>');
+      expect(page.headers['content-type']).toMatch(/^text\/html/);
+    }
+
+    // Without console.title, the built-in console gets the default title.
+    expect((await send(h, '/', { server: h.serverWith({ builtInConsole: true }) })).body).toBe(INDEX_HTML);
+    // A built-in console without index.html answers not_found, as sendFile does.
+    const missing = h.serverWith({ builtInConsole: true, consoleRoot: tmpdir() + '/zelkova-no-console-dir' });
+    expect((await send(h, '/', { server: missing })).statusCode).toBe(404);
+
+    const custom = h.serverWith({ console: { title: 'km-console' } });
+    for (const path of ['/', '/runs/run_123']) {
+      expect((await send(h, path, { server: custom })).body).toBe(INDEX_HTML);
+    }
+  });
+
   it('answers not_found for an unknown path when the server has no console', async () => {
     const h = await open();
     const server = h.serverWith({ consoleRoot: undefined });
@@ -1745,10 +1819,15 @@ describe('resolveConsoleSettings', () => {
   const DEFAULT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
   it('has no link and the default policy by default', () => {
-    expect(resolveConsoleSettings()).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
-    expect(resolveConsoleSettings({})).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings()).toEqual({ title: 'Zelkova', links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings({})).toEqual({ title: 'Zelkova', links: [], contentSecurityPolicy: DEFAULT_CSP });
     expect(resolveConsoleSettings(CONSOLE_SETTING_DEFAULTS).contentSecurityPolicy).toBe(DEFAULT_CSP);
     expect(resolveConsoleSettings({ csp: {} }).contentSecurityPolicy).toBe(DEFAULT_CSP);
+  });
+
+  it('keeps console.title, and refuses an empty title', () => {
+    expect(resolveConsoleSettings({ title: 'km-console' }).title).toBe('km-console');
+    expect(() => resolveConsoleSettings({ title: ' ' })).toThrow(/console.title/);
   });
 
   it('adds each valid source to its directive, in a fixed order', () => {
@@ -1938,5 +2017,356 @@ describe('OAuth access tokens on /v1', () => {
       const me = await bearer(h, '/v1/me', token);
       expect(me.json()).toMatchObject({ access: { permissions: ['crm:read'], narrowedByGrant: true } });
     });
+  });
+});
+
+describe('user adapters on /v1', () => {
+  /** A request of an adapter: its credential and the platform user, no cookie and no Origin header. */
+  function adapter(h: ServerHarness, url: string, credential: string, user: string | null, options: Omit<Send, 'cookie' | 'origin'> = {}) {
+    return send(h, url, {
+      ...options,
+      origin: null,
+      headers: { ...options.headers, authorization: `Bearer ${credential}`, ...(user !== null ? { 'zelkova-platform-user': user } : {}) },
+    });
+  }
+
+  /** Registers an adapter through the admin route, as Alice in the console. */
+  async function register(h: ServerHarness, name: string): Promise<{ id: string; credential: string }> {
+    const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.alice.cookie, body: { name, provider: 'slack', tenant: name } });
+    expect(response.statusCode).toBe(201);
+    const body = response.json<{ registration: { id: string }; credential: string }>();
+    return { id: body.registration.id, credential: body.credential };
+  }
+
+  async function link(h: ServerHarness, accountId: string, tenant: string, user: string): Promise<void> {
+    await h.pg.query(
+      `insert into linked_identities (id, account_id, provider, tenant, external_id, verified_via, verified_at)
+       values ($1, $2, 'slack', $3, $4, 'channel-code', now())`,
+      [ids('lnk'), accountId, tenant, user],
+    );
+  }
+
+  it('entry points acceptance 8: an adapter that calls GET /v1/runs for an unlinked user gets 401 not_linked', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-unlinked');
+    const response = await adapter(h, '/v1/runs', credential, 'U-nobody');
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'not_linked' } } });
+  });
+
+  it('starts a run for a linked platform user, with via adapter and the account of the link', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-run');
+    await link(h, h.bob.id, 'slack-run', 'U-bob');
+    const started = await adapter(h, '/v1/workflows/monthly-sales-report/runs', credential, 'U-bob', {
+      method: 'POST',
+      body: { input: { month: '2026-12' } },
+    });
+    expect(started.statusCode).toBe(202);
+    const { rows } = await h.pg.query<{ caller_account_id: string; caller: { via: Record<string, unknown> } }>(
+      'select caller_account_id, caller from runs where id = $1',
+      [started.json<{ id: string }>().id],
+    );
+    expect(rows[0]?.caller_account_id).toBe(h.bob.id);
+    expect(rows[0]?.caller.via).toEqual({ kind: 'adapter', adapterId: id, platformUserId: 'U-bob' });
+  });
+
+  it('gives 403 session_required on a /v1/admin route, also for an owner', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-owner');
+    await link(h, h.alice.id, 'slack-owner', 'U-alice');
+    for (const url of ['/v1/admin/adapters', '/v1/admin/accounts']) {
+      const response = await adapter(h, url, credential, 'U-alice');
+      expect(response.statusCode, url).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+  });
+
+  it('refuses an adapter credential without the platform user header, and does not fall back to the cookie', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-header');
+    const response = await send(h, '/v1/runs', { cookie: h.alice.cookie, headers: { authorization: `Bearer ${credential}` } });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'unauthenticated', details: { reason: 'platform_user_required' } } });
+  });
+
+  it('lists, rotates and revokes a registration through the admin routes', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-admin');
+    await link(h, h.bob.id, 'slack-admin', 'U-bob2');
+    const listed = await send(h, '/v1/admin/adapters', { cookie: h.alice.cookie });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json<{ items: { id: string }[] }>().items.map((item) => item.id)).toContain(id);
+    expect(listed.body).not.toContain(credential.slice(4));
+
+    const rotated = await send(h, `/v1/admin/adapters/${id}/rotate`, { method: 'POST', cookie: h.alice.cookie });
+    expect(rotated.statusCode).toBe(200);
+    const next = rotated.json<{ credential: string }>().credential;
+    expect((await adapter(h, '/v1/me', credential, 'U-bob2')).statusCode).toBe(401);
+    const me = await adapter(h, '/v1/me', next, 'U-bob2');
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ via: 'adapter', account: { id: h.bob.id } });
+
+    const revoked = await send(h, `/v1/admin/adapters/${id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(revoked.statusCode).toBe(204);
+    expect((await adapter(h, '/v1/me', next, 'U-bob2')).statusCode).toBe(401);
+  });
+
+  it('links a chat account through the link challenge routes, and removes the link through /v1/me/links', async () => {
+    const h = await open();
+    const { id, credential } = await register(h, 'slack-link');
+    const { url } = await h.identity.links.startFromChannel(id as AdapterRegistrationId, 'U-link', 'bob.slack');
+    const token = url.slice(url.lastIndexOf('/') + 1);
+
+    const read = await send(h, `/v1/me/link-challenges/${token}`, { cookie: h.bob.cookie });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({ provider: 'slack', displayName: 'bob.slack' });
+    // The confirm needs a session. An adapter caller gets 403.
+    await link(h, h.bob.id, 'slack-link', 'U-other');
+    const byAdapter = await adapter(h, `/v1/me/link-challenges/${token}/confirm`, credential, 'U-other', { method: 'POST' });
+    expect(byAdapter.statusCode).toBe(403);
+    const confirmed = await send(h, `/v1/me/link-challenges/${token}/confirm`, { method: 'POST', cookie: h.bob.cookie });
+    expect(confirmed.statusCode).toBe(200);
+    const { code } = confirmed.json<{ code: string }>();
+    expect(code).toMatch(/^\d{6}$/);
+    expect(await h.identity.links.confirmFromChannel(id as AdapterRegistrationId, 'U-link', code)).toBe('linked');
+    expect((await send(h, `/v1/me/link-challenges/${token}`, { cookie: h.bob.cookie })).statusCode).toBe(404);
+
+    const listed = await send(h, '/v1/me/links', { cookie: h.bob.cookie });
+    expect(listed.statusCode).toBe(200);
+    const created = listed.json<{ items: { id: string; externalId: string; verifiedVia: string }[] }>().items.find((l) => l.externalId === 'U-link');
+    expect(created).toMatchObject({ verifiedVia: 'channel-code' });
+    expect((await send(h, `/v1/me/links/${created!.id}`, { method: 'DELETE', cookie: h.bob.cookie })).statusCode).toBe(204);
+    const after = await adapter(h, '/v1/me', credential, 'U-link');
+    expect(after.statusCode).toBe(401);
+    expect(after.json()).toMatchObject({ error: { details: { reason: 'not_linked' } } });
+  });
+
+  /** The blocks of the automatic link by email for the tenant. */
+  async function blocks(h: ServerHarness, tenant: string): Promise<string[]> {
+    const { rows } = await h.pg.query<{ external_id: string }>('select external_id from link_blocks where tenant = $1', [tenant]);
+    return rows.map((row) => row.external_id);
+  }
+
+  it('lets an administrator list and remove the links of a different account, and remove the block, through the admin routes', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-admin-links');
+    await link(h, h.bob.id, 'slack-admin-links', 'U-admin-links');
+
+    const listed = await send(h, `/v1/admin/accounts/${h.bob.id}/links`, { cookie: h.alice.cookie });
+    expect(listed.statusCode).toBe(200);
+    // Other tests of the file link Bob too, so the test reads only its own tenant.
+    const ofTenant = (body: { items: { id: string; tenant: string }[] }) => body.items.filter((item) => item.tenant === 'slack-admin-links');
+    const items = ofTenant(listed.json());
+    expect(items).toEqual([expect.objectContaining({ accountId: h.bob.id, provider: 'slack', tenant: 'slack-admin-links', externalId: 'U-admin-links' })]);
+
+    const removed = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect((await adapter(h, '/v1/me', credential, 'U-admin-links')).statusCode).toBe(401);
+    expect(ofTenant((await send(h, `/v1/admin/accounts/${h.bob.id}/links`, { cookie: h.alice.cookie })).json())).toEqual([]);
+    expect(await blocks(h, 'slack-admin-links')).toEqual(['U-admin-links']);
+    const again = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(again.statusCode).toBe(404);
+
+    const url = '/v1/admin/link-blocks?provider=slack&tenant=slack-admin-links&externalId=U-admin-links';
+    const unblocked = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(unblocked.statusCode).toBe(204);
+    expect(await blocks(h, 'slack-admin-links')).toEqual([]);
+    // A chat account without a block does not change.
+    expect((await send(h, url, { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(204);
+
+    const noTenant = await send(h, '/v1/admin/link-blocks?provider=slack&externalId=U-admin-links', { method: 'DELETE', cookie: h.alice.cookie });
+    expect(noTenant.statusCode).toBe(400);
+    expect(noTenant.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'query' } } });
+  });
+
+  it('refuses the link admin routes to a member, also for the own links, and to a caller without a session', async () => {
+    const h = await open();
+    await link(h, h.bob.id, 'slack-member-links', 'U-member-links');
+    await h.pg.query(`insert into link_blocks (provider, tenant, external_id, blocked_by) values ('slack', 'slack-member-links', 'U-blocked', $1)`, [
+      h.alice.id,
+    ]);
+    const { rows } = await h.pg.query<{ id: string }>(`select id from linked_identities where tenant = 'slack-member-links'`);
+    const routes: [NonNullable<Send['method']>, string][] = [
+      ['GET', `/v1/admin/accounts/${h.bob.id}/links`],
+      ['DELETE', `/v1/admin/links/${rows[0]!.id}`],
+      ['DELETE', '/v1/admin/link-blocks?provider=slack&tenant=slack-member-links&externalId=U-blocked'],
+    ];
+    for (const [method, url] of routes) {
+      const response = await send(h, url, { method, cookie: h.bob.cookie });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:accounts'] } } });
+    }
+
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    for (const [method, url] of routes) {
+      const response = await send(h, url, { server, method });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+    expect((await h.pg.query(`select id from linked_identities where tenant = 'slack-member-links'`)).rows).toHaveLength(1);
+    expect(await blocks(h, 'slack-member-links')).toEqual(['U-blocked']);
+  });
+
+  it('refuses the admin routes to a member without zelkova:adapters', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.bob.cookie, body: { name: 'slack-bob', provider: 'slack' } });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
+  });
+});
+
+describe('GET /v1/admin/connections', () => {
+  const CONNECTIONS: ConnectionView[] = [
+    { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', status: 'available', lastErrorCode: null, lastErrorAt: null },
+    { adapter: 'files', kind: 'gdrive', secret: null, status: 'unavailable', lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+  ];
+
+  /** A server whose access management returns `CONNECTIONS`. */
+  const withConnections = (h: ServerHarness, changes: Partial<ServerOptions> = {}): RunningServer =>
+    h.serverWith({ access: { ...h.access, connections: () => CONNECTIONS }, ...changes });
+
+  it('returns access.connections() to an owner with zelkova:adapters, and no model without an LLM provider', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h), cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ items: CONNECTIONS, models: [] });
+  });
+
+  it('returns the availability and the last error of each model', async () => {
+    const h = await open();
+    const view = { allowed: true, capabilities: null, price: null };
+    const llm: ServerOptions['llm'] = {
+      models: async () => [
+        { ...view, name: 'default', kind: 'anthropic', available: true, lastErrorCode: null, lastErrorAt: null },
+        { ...view, name: 'fast', kind: 'openai', available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+      ],
+      admin: { setAllowed: async () => {} },
+    };
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h, { llm }), cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ConnectionList>().models).toEqual([
+      { name: 'default', kind: 'anthropic', status: 'available', lastErrorCode: null, lastErrorAt: null },
+      { name: 'fast', kind: 'openai', status: 'unavailable', lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
+    ]);
+  });
+
+  it('refuses a member without zelkova:adapters', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/connections', { server: withConnections(h), cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
+  });
+
+  it('gives 403 with session_required to an OAuth token of an owner', async () => {
+    const h = await open();
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = withConnections(h, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    const response = await send(h, '/v1/admin/connections', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+describe('service accounts on /v1', () => {
+  /** A request of a program: the token, no cookie and no Origin header. */
+  function bearer(h: ServerHarness, url: string, token: string, options: Omit<Send, 'cookie' | 'origin'> = {}) {
+    return send(h, url, { ...options, origin: null, headers: { ...options.headers, authorization: `Bearer ${token}` } });
+  }
+
+  let next = 0;
+  /** A service account with the role `reporter` and one credential, made through the API as Alice. */
+  async function serviceWithCredential(h: ServerHarness) {
+    next += 1;
+    const created = await send(h, '/v1/admin/service-accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { serviceName: `ci-${next}`, displayName: `CI ${next}`, appRoles: ['reporter'] },
+    });
+    expect(created.statusCode).toBe(201);
+    const account = created.json<AdminAccount>();
+    expect(account).toMatchObject({ kind: 'service', serviceName: `ci-${next}`, systemRole: 'member', status: 'active', unknownRoles: [] });
+    const issued = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { method: 'POST', cookie: h.alice.cookie });
+    expect(issued.statusCode).toBe(201);
+    return { account, credential: issued.json<IssuedServiceCredential>() };
+  }
+
+  /** The token request of a CI job, through the `/auth` mount. */
+  async function tokenFor(h: ServerHarness, credential: IssuedServiceCredential): Promise<string> {
+    const basic = Buffer.from(`${encodeURIComponent(credential.clientId)}:${encodeURIComponent(credential.clientSecret)}`).toString('base64');
+    const response = await send(h, '/auth/oauth2/token', {
+      method: 'POST',
+      origin: null,
+      headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', resource: API }).toString(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<{ access_token: string }>().access_token;
+  }
+
+  it('starts a run with a token of client credentials, and records via service-credentials on the run', async () => {
+    const h = await open();
+    const { account, credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    const started = await bearer(h, '/v1/workflows/monthly-sales-report/runs', token, { method: 'POST', body: { input: { month: '2026-11' } } });
+    expect(started.statusCode).toBe(202);
+    const { rows } = await h.pg.query<{ caller_account_id: string; caller: { via: unknown } }>(
+      'select caller_account_id, caller from runs where id = $1',
+      [started.json<{ id: string }>().id],
+    );
+    expect(rows[0]).toMatchObject({ caller_account_id: account.id, caller: { via: { kind: 'service-credentials' } } });
+
+    // No later response holds the secret.
+    const list = await send(h, '/v1/admin/accounts?limit=200&kind=service', { cookie: h.alice.cookie });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain(credential.clientSecret);
+    const credentials = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.alice.cookie });
+    expect(credentials.statusCode).toBe(200);
+    expect(credentials.json()).toEqual({
+      items: [{ id: credential.id, clientId: credential.clientId, createdAt: expect.any(String), lastUsedAt: expect.any(String) }],
+    });
+    expect(credentials.body).not.toContain(credential.clientSecret);
+    const logs = await send(h, '/v1/admin/logs?kind=admin', { cookie: h.alice.cookie });
+    expect(logs.body).not.toContain(credential.clientSecret);
+  });
+
+  it('gives 403 session_required on each /v1/admin route to a token of client credentials', async () => {
+    const h = await open();
+    const { credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    const routes = Object.keys(ROUTE_DOCS).filter((route) => route.split(' ')[1]!.startsWith('/admin/'));
+    expect(routes.length).toBeGreaterThan(10);
+    for (const route of routes) {
+      const [method, path] = route.split(' ') as ['GET' | 'POST' | 'PUT' | 'DELETE', string];
+      const url = `/v1${path.replace(/:[a-z]+/g, 'x')}`;
+      const response = await bearer(h, url, token, { method, ...(method === 'GET' || method === 'DELETE' ? {} : { body: {} }) });
+      expect(response.statusCode, route).toBe(403);
+      expect(response.json(), route).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+  });
+
+  it('refuses a revoked credential with 401, a suspended account with suspended, and a member on the routes', async () => {
+    const h = await open();
+    const { account, credential } = await serviceWithCredential(h);
+    const token = await tokenFor(h, credential);
+    expect((await bearer(h, '/v1/me', token)).statusCode).toBe(200);
+
+    const suspended = await send(h, `/v1/admin/accounts/${account.id}/suspend`, { method: 'POST', cookie: h.alice.cookie, body: { reason: 'Paused.' } });
+    expect(suspended.statusCode).toBe(204);
+    const refused = await bearer(h, '/v1/me', token);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'suspended' } } });
+    expect((await send(h, `/v1/admin/accounts/${account.id}/reactivate`, { method: 'POST', cookie: h.alice.cookie })).statusCode).toBe(204);
+
+    const denied = await send(h, `/v1/admin/accounts/${account.id}/credentials`, { method: 'POST', cookie: h.bob.cookie });
+    expect(denied.statusCode).toBe(403);
+    expect((await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.bob.cookie })).statusCode).toBe(403);
+    expect((await send(h, `/v1/admin/accounts/${account.id}/credentials`, { cookie: h.bob.cookie })).statusCode).toBe(403);
+
+    const revoked = await send(h, `/v1/admin/credentials/${credential.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(revoked.statusCode).toBe(204);
+    expect((await bearer(h, '/v1/me', token)).statusCode).toBe(401);
+    expect((await send(h, '/v1/admin/credentials/svc_nope', { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(404);
   });
 });

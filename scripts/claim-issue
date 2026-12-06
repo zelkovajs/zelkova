@@ -1,0 +1,62 @@
+#!/bin/sh
+# Claim an issue, create its worktree and push its branch.
+# Usage: scripts/claim-issue <issue> <type> <slug>
+# Example: scripts/claim-issue 42 fix empty-login
+#   -> claim ref refs/claims/42, branch fix/42-empty-login,
+#      worktree .worktrees/42-empty-login
+# A hotfix branch starts from origin/main. Each other branch starts from
+# origin/staging. The script stops at the first sign of a different owner.
+set -e
+[ $# -eq 3 ] || { sed -n '3,4p' "$0" >&2; exit 2; }
+issue=$1 type=$2 slug=$3
+branch="$type/$issue-$slug"
+dir=".worktrees/$issue-$slug"
+base=staging
+[ "$type" = hotfix ] && base=main
+top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+cd "$top"
+. .githooks/branch-name
+valid_branch "$branch" || { echo "claim-issue: '$branch' is not a valid branch name." >&2; exit 2; }
+stop() { echo "claim-issue: $1 Choose a different issue." >&2; exit 1; }
+
+if gh issue view "$issue" --json labels --jq '.labels[].name' | grep -qx in-progress; then
+  stop "issue #$issue has the in-progress label."
+fi
+blockers=$(gh issue view "$issue" --json blockedBy \
+  --jq '[.blockedBy.nodes[] | select(.state == "OPEN") | .number] | join(" ")')
+[ -z "$blockers" ] || stop "open issues block #$issue: $blockers."
+if [ -n "$(git ls-remote origin "refs/claims/$issue")" ]; then
+  git fetch -q origin "refs/claims/$issue"
+  stop "a claim exists: $(git log -1 --format=%s FETCH_HEAD)"
+fi
+[ -z "$(git ls-remote --heads origin "*/$issue-*")" ] || stop "a branch for #$issue exists on origin."
+! git worktree list | grep -q "/\.worktrees/$issue-" || stop "a worktree for #$issue exists."
+! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || stop "a local branch $branch exists."
+
+git fetch -q origin
+claim=$(git commit-tree "origin/$base^{tree}" -p "origin/$base" -m "Claim #$issue. Branch: $branch.")
+# The empty value after the colon makes the push create the ref only if it does
+# not exist. So only one of two agents that push at the same moment succeeds.
+if ! git push -q origin --force-with-lease="refs/claims/$issue:" "$claim:refs/claims/$issue"; then
+  [ -z "$(git ls-remote origin "refs/claims/$issue")" ] &&
+    { echo "claim-issue: the push of the claim ref failed. Nobody holds the claim." >&2; exit 1; }
+  stop "a different agent claimed #$issue first. Change nothing on the issue."
+fi
+
+# If a later step fails, remove what this run created, and keep only the claim.
+created=no
+undo() {
+  if [ "$created" = yes ]; then
+    git worktree remove --force "$dir" 2>/dev/null || true
+    git branch -D "$branch" >/dev/null 2>&1 || true
+  fi
+  echo "claim-issue: you hold the claim on #$issue. Fix the error, run scripts/release-claim $issue, then run this script again." >&2
+}
+trap undo EXIT
+gh issue edit "$issue" --add-label in-progress >/dev/null
+gh issue comment "$issue" --body "Claimed. Branch: $branch." >/dev/null
+git worktree add -q -b "$branch" "$dir" "origin/$base"
+created=yes
+git -C "$dir" push -q -u origin "$branch"
+trap - EXIT
+echo "$top/$dir"

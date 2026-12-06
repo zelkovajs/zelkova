@@ -11,6 +11,7 @@ describe('resolveIdentitySettings', () => {
       passwordMinLength: 12,
       signInMaxFailures: 10,
       invitationTtlMs: 7 * 86_400_000,
+      linkChallengeTtlMs: 900_000,
       oauthAccessTokenTtlMs: 3_600_000,
       oauthRefreshTokenTtlMs: 30 * 86_400_000,
     });
@@ -26,6 +27,7 @@ describe('resolveIdentitySettings', () => {
       [{ publicUrl: 'https://z.test', signIn: { maxFailures: 1.5 } }, 'identity.signIn.maxFailures'],
       [{ publicUrl: 'https://z.test', invitationTtl: '7x' }, 'identity.invitationTtl'],
       [{ publicUrl: 'https://z.test', invitationTtl: '500ms' }, 'identity.invitationTtl'],
+      [{ publicUrl: 'https://z.test', linkChallengeTtl: '15x' }, 'identity.linkChallengeTtl'],
       [{ publicUrl: 'https://z.test', oauth: { accessTokenTtl: '1x' } }, 'identity.oauth.accessTokenTtl'],
       [{ publicUrl: 'https://z.test', oauth: { refreshTokenTtl: '500ms' } }, 'identity.oauth.refreshTokenTtl'],
     ] as const;

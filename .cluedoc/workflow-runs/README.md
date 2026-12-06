@@ -52,7 +52,7 @@ A workflow is a class with a name, a description, a version, an input schema and
 - [System store](../system-store/README.md) — keeps the run record, and encrypts the input, the result and the step results.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — supplies the tool caller of each run.
 - [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
-- [LLM provider](../llm-provider/README.md) — saves each model turn as a sub-step of the run, through the run hooks.
+- [LLM provider](../llm-provider/README.md) — sends each model turn. The tool loop saves each turn as a sub-step of the run, through the run hooks.
 
 ## Description
 
@@ -146,7 +146,7 @@ sequenceDiagram
 
 ### Waits
 
-`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The LLM provider gives the wait its name, and the hook returns the answer and the account that answered it. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
+`ctx.waitForInput` opens a wait. `RunHooks.approval` opens the same wait for the approval of a tool call, with `humanOnly` always true. The tool loop gives the wait its name, and the hook returns the answer and the account that answered it. The wait follows decision 0002: the run does not give up its engine workflow. It waits in `DBOS.recv`, and the answer wakes it with `DBOS.send`.
 
 ```mermaid
 sequenceDiagram

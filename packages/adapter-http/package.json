@@ -1,16 +1,16 @@
 {
   "name": "@zelkovajs/adapter-http",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The HTTP API database adapter of Zelkova: named, reviewed requests to a REST API.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
     "directory": "packages/adapter-http"
   },
-  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/adapter-http#readme",
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/adapter-http#readme",
   "bugs": {
-    "url": "https://github.com/KontextMachine/zelkova/issues"
+    "url": "https://github.com/zelkovajs/zelkova/issues"
   },
   "type": "module",
   "files": [
@@ -18,6 +18,9 @@
     "LICENSE",
     "NOTICE"
   ],
+  "bin": {
+    "zelkova-http": "dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Copy a skill from an upstream tag, and change its version in AGENTS.md.
+# Usage: scripts/update-skill <cluedoc|ponytail> <tag>
+# The ponytail name updates both ponytail and ponytail-review. Open an issue
+# first. Read each new SKILL.md before you commit it.
+set -e
+[ $# -eq 2 ] || { sed -n '3p' "$0" >&2; exit 2; }
+tag=$2
+case "$1" in
+  cluedoc) repo=KeunwooPark/cluedoc skills=cluedoc dirs=.claude/skills ;;
+  ponytail) repo=DietrichGebert/ponytail skills="ponytail ponytail-review" dirs=".claude/skills .agents/skills" ;;
+  *) echo "update-skill: unknown skill '$1'. Use cluedoc or ponytail." >&2; exit 2 ;;
+esac
+cd "$(git rev-parse --show-toplevel)"
+# On an error, gh writes the error body to stdout. So test the exit status.
+if ! gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+  echo "update-skill: $repo has no tag $tag. Nothing changed." >&2
+  exit 1
+fi
+
+# Fetch each file into a temporary directory first. A failed fetch then
+# changes no file.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fetch() {
+  if ! gh api "repos/$repo/contents/$1?ref=$tag" --jq .content > "$tmp/b64" 2>/dev/null ||
+    ! base64 -d < "$tmp/b64" > "$2" 2>/dev/null || [ ! -s "$2" ]; then
+    echo "update-skill: $1 at $tag is empty or missing. Nothing changed." >&2
+    exit 1
+  fi
+}
+for s in $skills; do
+  mkdir -p "$tmp/$s"
+  if [ "$1" = cluedoc ]; then
+    fetch SKILL.md "$tmp/$s/SKILL.md"
+  else
+    fetch "skills/$s/SKILL.md" "$tmp/$s/SKILL.md"
+    fetch LICENSE "$tmp/$s/LICENSE"
+  fi
+done
+for dir in $dirs; do
+  for s in $skills; do
+    mkdir -p "$dir/$s"
+    cp "$tmp/$s/"* "$dir/$s/"
+  done
+done
+for s in $skills; do
+  # A temp file, not sed -i, so that BSD sed works too.
+  sed "s/^\(| \`$s\` |.*| \)tag \`[^\`]*\`/\1tag \`$tag\`/" AGENTS.md > "$tmp/agents"
+  cat "$tmp/agents" > AGENTS.md
+done
+echo "update-skill: $1 is now at $tag. Read each new SKILL.md before you commit it."

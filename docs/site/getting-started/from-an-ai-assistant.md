@@ -6,7 +6,7 @@ to send an invoice reminder. The person approves the reminder in the console, an
 report approver approves the report. Then the assistant shows the result.
 
 The code comes from the example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report).
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report).
 Do [Add an approval](./approval.md) before this page.
 
 ## 1. Add the customers to the database
@@ -64,7 +64,9 @@ The `tools` field of `llm.generate` names the tools that the model may call:
 - A call of `send_invoice_reminder` waits for the approval of a person. By default,
   the starter of the run approves. Only a person in the console can approve.
 - The wait `approve` of the report approver stays. So a run can wait twice.
-- The workflow has `version: 3`, because the model call now has tools.
+- The workflow had `version: 3`, because the model call now has tools. The example
+  now has `version: 4`, because [Every night, and from Slack](./every-night-and-from-slack.md)
+  makes the month optional.
 
 [Offer tools to a model](../guides/model-tools.md) explains the tool loop and the
 `approval` field.

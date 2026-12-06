@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { ClientGrantList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -139,17 +139,17 @@ export function runLogsPath(id: string, limit: number, cursor?: string): string 
 }
 
 /**
- * The path of `GET /v1/admin/accounts` with the page size and the cursor. The People
- * page lists only people. Service accounts come in a later milestone.
+ * The path of `GET /v1/admin/accounts` with the kind, the page size and the cursor. The
+ * People page lists the person accounts or the service accounts.
  */
-export function accountsPath(limit: number, cursor?: string): string {
-  const query = new URLSearchParams({ kind: 'person', limit: String(limit) });
+export function accountsPath(kind: 'person' | 'service', limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ kind, limit: String(limit) });
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/admin/accounts?${query.toString()}`;
 }
 
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
-export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation'): string {
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links'): string {
   const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }
@@ -157,6 +157,35 @@ export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'inv
 /** The path of `PUT` and `DELETE /v1/admin/accounts/<id>/roles/<role>`. */
 export function accountRolePath(id: string, role: string): string {
   return `${accountPath(id)}/roles/${encodeURIComponent(role)}`;
+}
+
+/** The path of `DELETE /v1/admin/credentials/<id>`: the revoke of a credential of a service account. */
+export function credentialPath(id: string): string {
+  return `/v1/admin/credentials/${encodeURIComponent(id)}`;
+}
+
+/** The path of `DELETE /v1/admin/links/<id>`: an administrator removes the link of a chat account. */
+export function adminLinkPath(id: string): string {
+  return `/v1/admin/links/${encodeURIComponent(id)}`;
+}
+
+/** The path of `DELETE /v1/admin/link-blocks` with the chat account of the block. */
+export function linkBlocksPath(chatAccount: { provider: string; tenant: string; externalId: string }): string {
+  return `/v1/admin/link-blocks?${new URLSearchParams(chatAccount).toString()}`;
+}
+
+/** The path of `/v1/admin/adapters`, of one registration with an ID, and of its rotation with `rotate`. */
+export function adaptersPath(id?: string, action?: 'rotate'): string {
+  if (id === undefined) return '/v1/admin/adapters';
+  const base = `/v1/admin/adapters/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `/v1/admin/schedules`, of one schedule with an ID, and of its `fire` or `firings` route. */
+export function schedulesPath(id?: string, action?: 'fire' | 'firings'): string {
+  if (id === undefined) return '/v1/admin/schedules';
+  const base = `/v1/admin/schedules/${encodeURIComponent(id)}`;
+  return action === undefined ? base : `${base}/${action}`;
 }
 
 /** The path of `GET /v1/me/grants`, or of `DELETE /v1/me/grants/<id>` with an ID. */
@@ -168,5 +197,23 @@ export function grantsPath(id?: string): string {
 export const grantsQuery = queryOptions({
   queryKey: ['me-grants'],
   queryFn: async ({ signal }) => (await api.request<ClientGrantList>(grantsPath(), { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
+
+/** The path of `GET /v1/me/link-challenges/<token>`, or of its `confirm` route. */
+export function linkChallengePath(token: string, action?: 'confirm'): string {
+  const base = `/v1/me/link-challenges/${encodeURIComponent(token)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of `GET /v1/me/links`, or of `DELETE /v1/me/links/<id>` with an ID. */
+export function linksPath(id?: string): string {
+  return id === undefined ? '/v1/me/links' : `/v1/me/links/${encodeURIComponent(id)}`;
+}
+
+/** The chat accounts that are linked to the person, the newest first. */
+export const linksQuery = queryOptions({
+  queryKey: ['me-links'],
+  queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(linksPath(), { signal })).items,
   refetchInterval: LIST_REFRESH_MS,
 });

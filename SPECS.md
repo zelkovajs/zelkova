@@ -896,6 +896,8 @@ export interface Links {
   confirmOnWeb(actor: Caller, token: string): Promise<{ code: string; expiresAt: Timestamp }>;
   list(actor: Caller, accountId: AccountId): Promise<LinkedIdentity[]>;
   remove(actor: Caller, linkId: LinkId): Promise<void>;
+  /** An administrator with zelkova:accounts deletes the block that a removal stored. */
+  unblock(actor: Caller, chatAccount: { provider: string; tenant: string; externalId: string }): Promise<void>;
 }
 
 export interface ClientGrant {
@@ -912,6 +914,10 @@ export interface Grants {
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
+export interface ServiceCredential {
+  id: ServiceCredentialId; clientId: string; createdAt: Timestamp; lastUsedAt: Timestamp | null;
+}
+
 export interface AdapterRegistration {
   id: AdapterRegistrationId; name: string; provider: string; tenant: string;
   autoLinkByEmail: boolean; status: 'active' | 'revoked';
@@ -926,6 +932,7 @@ export interface IdentityAdmin {
   createServiceAccount(actor: Caller, input: { serviceName: string; displayName: string; appRoles?: string[] }): Promise<Account>;
   issueServiceCredential(actor: Caller, accountId: AccountId):
     Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>; // the secret is returned once
+  listServiceCredentials(actor: Caller, accountId: AccountId): Promise<ServiceCredential[]>; // active only, newest first, no secret
   revokeServiceCredential(actor: Caller, id: ServiceCredentialId): Promise<void>;
   suspend(actor: Caller, accountId: AccountId, reason: string): Promise<void>;
   reactivate(actor: Caller, accountId: AccountId): Promise<void>;
@@ -961,6 +968,7 @@ export interface IdentityModule {
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
 | `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
+| `/v1/admin/service-accounts`, `/v1/admin/accounts/{id}/credentials`, `/v1/admin/credentials/{id}` | Web server | `admin` |
 
 ### 3. Data
 
@@ -1045,6 +1053,15 @@ create table link_challenges (
 );
 create index link_challenges_by_user on link_challenges (adapter_id, platform_user_id);
 
+create table link_blocks (                       -- a removed link blocks the automatic link by email
+  provider     text not null,
+  tenant       text not null default '',
+  external_id  text not null,
+  blocked_by   text not null references accounts(id),  -- the account that removed the link
+  created_at   timestamptz not null default now(),
+  primary key (provider, tenant, external_id)
+);
+
 create table client_grants (
   id               text primary key,               -- grant_...
   account_id       text not null references accounts(id),
@@ -1067,7 +1084,9 @@ create table service_credentials (
   created_by       text not null references accounts(id),
   created_at       timestamptz not null default now(),
   last_used_at     timestamptz,
-  revoked_at       timestamptz
+  revoked_at       timestamptz,
+  purge_after      timestamptz generated always as   -- revoked_at plus one year, for the retention job
+                     (((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC') stored
 );
 ```
 
@@ -1136,6 +1155,8 @@ The code in flow 2 is a deliberate addition to the whitepaper's flow. Without it
 
 A person can remove their own links; an administrator with `zelkova:accounts` can remove anyone's. Removal applies from the next request.
 
+A removal also stores a block for the chat account: the provider, the tenant and the external ID of the link. While a block exists, flow 3 does not link that chat account, and the person gets the reply for a chat account without a link. Flow 2 still works, because the person starts it, and a link from flow 2 deletes the block. An administrator with `zelkova:accounts` deletes a block with `links.unblock`, through `DELETE /v1/admin/link-blocks` or the People page. A link has no adapter registration, so the block covers each registration with the same provider and tenant.
+
 **Client grants.** A client grant is the record that a person allowed one OAuth client to act for them.
 
 - Clients use the authorization code flow with PKCE (S256 only). The only scopes are `zelkova` and `offline_access`; Zelkova's own permissions are never written as OAuth scopes.
@@ -1148,7 +1169,9 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 - Revoking a grant sets `revoked_at` and `revoked_by`. It deletes the client's refresh tokens, access token rows and consent for that account, and it writes an `admin` log entry (`grant.revoke`) in the same transaction. A refresh with a deleted token fails with `invalid_grant`. Revoking a revoked grant changes nothing.
 - A person lists and revokes their own grants at `/v1/me/grants`, with a session only. An OAuth client there gets `permission_denied` with `details.reason = 'session_required'`. An administrator with `zelkova:accounts` can list and revoke the grants of any account through `Grants`. Any other caller gets `permission_denied` for the list of a different account, and `not_found` for its grant.
 
-**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant; its secret is returned once and stored only by Better Auth, hashed. Service accounts always have the system role `member`.
+**Service accounts.** An administrator creates a service account and issues it up to two client credentials at once, so one can replace the other without a gap. Each credential is an OAuth client limited to the `client_credentials` grant. Identity returns its secret once, and only Better Auth stores it, hashed. Identity creates the client with the server-only `adminCreateOAuthClient` of `@better-auth/oauth-provider`, in the administrator's session; its `clientPrivileges` lets only an administrator with `zelkova:accounts` through (decision 0004). `IdentityAdmin` gets a `Caller`, not the request headers. So identity starts a session for the administrator, makes the call with its cookie, and deletes the session after the call. Service accounts always have the system role `member`.
+
+A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint gives it no new token and no secret hash stays. If identity cannot record a new credential, for example because a third one came at the same moment, it deletes the client. Each change writes an `admin` log entry (`account.create-service`, `service-credential.issue`, `service-credential.revoke`) in its transaction. No entry holds the secret.
 
 **Roles.**
 
@@ -1176,6 +1199,8 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 | Assigning a role that the roles file does not define | `invalid_input` |
 | Giving a service account the `admin` or `owner` role | `invalid_input` |
 | A third active credential for one service account | `conflict` |
+| A credential for a person account | `invalid_input` |
+| A service name that a different service account uses | `conflict` |
 | Demoting or suspending the last active owner | `conflict` |
 | An administrator without `zelkova:admins` changing a system role | `permission_denied` with `details.missing = ['zelkova:admins']` |
 | An assigned role that a deploy removed from the roles file | Kept in `role_assignments`, ignored by access management, shown as unknown in the console so an administrator can remove it |
@@ -1221,6 +1246,7 @@ A person can remove their own links; an administrator with `zelkova:accounts` ca
 | 15 | A service account with two credentials | A third is issued; then one is revoked | The third fails with `conflict`; tokens from the revoked one fail and the other still works |
 | 16 | Two administrators | Both assign the same role to Bob at once | One assignment row exists and both calls succeed |
 | 17 | Any invitation token, link token, code, adapter credential, or client secret | The flows above run | The value appears in no table, log entry, or API response after it is first returned; only its hash is stored |
+| 18 | A link by email of Bob on a registration with `autoLinkByEmail` | Bob removes it, and the next request carries his verified email | `not_linked`; a link with the code then works and deletes the block, and after `links.unblock` the email links again |
 
 Test 16 needs two connections at the same moment, so it is not automated in v0; see the Testing module.
 
@@ -1639,7 +1665,7 @@ Decision 0002 states why a waiting run does not cancel its own DBOS workflow. In
 
 If the instance stops between steps 4 and 5, the sweeper sends the message later. The run continues with the starter's permissions, never the answerer's.
 
-**Model calls and approvals.** A step never pauses, so a model call is not a step. `llm.generate(name, request)` is called at the workflow level; inside a step it throws `internal`. The LLM provider saves each model turn and each tool call as a step of its own, named under the call's name, through `RunHooks.subStep`, which is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps, opened through `RunHooks.approval` with `humanOnly: true` and `from` defaulting to the starter. After the answer, or after a restart, the saved turns are returned without calling the model again.
+**Model calls and approvals.** A step never pauses, so a model call is not a step. Workflow code calls `llm.generate(name, request)` at the workflow level. Inside a step, the call throws `internal`. The tool loop saves each model turn and each tool call as a step of its own, through `RunHooks.subStep`. Each of these steps has a name under the name of the call. `RunHooks.subStep` is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps. The loop opens it through `RunHooks.approval`, with `humanOnly: true` and the starter as the default `from`. After the answer, or after a restart, the loop gets the saved turns and does not call the model again.
 
 **Tools that must never repeat.** Before a tool declared `repeatSafe: false` runs, `RunHooks.markUnsafe` inserts a row for the run and step into `run_unsafe_calls` and commits. If the insert finds a row already there, an earlier attempt started this tool and did not finish, or another instance is running the same step; either way the tool is not called, and the run fails with `non_retryable` and the step's name, so a person can check whether the action happened. A step that used such a tool is never retried, whatever its error. This guard is Zelkova's own and does not depend on how DBOS recovers a run.
 
@@ -1841,7 +1867,7 @@ export interface ToolCaller {
   call<N extends ToolName>(name: N, input: ToolInput<N>): Promise<ToolOutput<N>>;
 }
 
-/** Used by the LLM provider to offer tools to a model. It calls each method inside a saved sub-step of its own. */
+/** Used by the tool loop to offer tools to a model. It calls each method inside a saved sub-step of its own. */
 export interface ModelToolSet {
   definitions: ReadonlyArray<{ name: string; description: string; inputSchema: object }>;
   /** Validates the call and checks permission, and says whether a person must approve it first.
@@ -1958,16 +1984,16 @@ export function DatabaseAdapter(options: { kind: string }): ClassDecorator;
 export function StorageAdapter(options: { kind: string }): ClassDecorator;
 ```
 
-**What this module needs from the runtime.** The runtime implements this internal interface. Only this module and the LLM provider may use it.
+**What this module needs from the runtime.** The runtime implements this internal interface. Only this module, with the tool loop of a model, may use it.
 
 ```ts
 export interface RunHooks {
-  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, for the usage records of the LLM provider
+  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, which the tool loop gives to the LLM provider for the usage records
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
-  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
-  subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
+  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; the tool loop gives it to the LLM provider
+  subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the turns and tool calls of the tool loop
   reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove
 }
@@ -2004,10 +2030,10 @@ Every permission declared by an operation or tool is handed to access management
 
 Direct calls from workflow code need no approval, whatever the effect.
 
-**A model calls a tool.** The LLM provider gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step, so each tool call the model makes is handled in three parts, and the provider saves the first and the last as sub-steps of their own:
+**A model calls a tool.** The tool loop gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step. So the loop handles each tool call of the model in three parts. It saves the first part and the last part as sub-steps of their own:
 
-1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results instead of throwing, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters; its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
-2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run. `RunHooks.approval` also returns the account that answered, and the provider gives it to `run` as `approver`.
+1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results. It does not throw them, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters. The question ends with "Do you approve this call?". Its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
+2. **Approval**, between the two sub-steps, only when `check` asked for one. The tool loop opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, and the tool does not run. If the person gave a note, the note becomes the message. `RunHooks.approval` also returns the account that answered, and the loop gives it to `run` as `approver`.
 3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned, so the sub-step retries as the runtime spec describes.
 
 **Effects are enforced.** A read tool's call scope refuses write operations: if a read tool, or a context operation called from one, reaches an operation with `effect: 'write'`, the call throws `internal`. `fromOperation` makes a write operation an action tool and a read operation a read tool. A class tool must declare `effect: 'action'` if it calls any write operation.
@@ -2101,9 +2127,9 @@ Adapters are configured in the application module, and their credentials are sto
 
 ### 1. Responsibility
 
-The LLM provider is the only path to model providers. Workflows call it through `LlmClient`, and the chat session manager calls it to interpret conversations. Before every model call it checks that the model is registered and allowed, that the caller holds the model's permission, that the run's restricted contexts approve the model, and that no budget is spent. It holds the model API keys, applies timeouts and retries, runs the tool loop when a model is offered tools, saves every model turn so a resumed step replays instead of asking the model again, and records token usage and cost.
+The LLM provider is the only path to model providers. The tool loop of a workflow call or a chat call sends each model turn to it. Before each turn, the provider checks the model, the permission of the caller, the restricted contexts of the run and the budgets. It holds the model API keys and applies timeouts and retries. It records the token usage and the cost of each adapter call. For a workflow call, the loop gives the provider a sub-step that saves each turn. So a step that resumes replays the turn and does not ask the model again.
 
-It does not run tools itself: `ModelToolSet` from the tools module validates, checks, and runs them, and the provider opens the approval wait between the check and the run. It owns model adapters and their interface.
+The provider sends one model turn for each call of `turn`. It does not run the tool loop. The runtime group runs the tool loop, in `packages/core/src/tools/model-loop.ts`. The loop sends each turn to the provider. `ModelToolSet` from the tools module checks and runs each tool call, and the loop opens the approval wait between the check and the run. The provider owns model adapters and their interface. It does not import the runtime or the tools module.
 
 ### 2. Public interface
 
@@ -2112,14 +2138,13 @@ Package `@zelkovajs/llm`, re-exported by `@zelkovajs/core`.
 ```ts
 // @zelkovajs/llm — what workflow code sees
 import type { z } from 'zod';
-import type { ModelToolOptions } from '@zelkovajs/tools';
 
 export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined> {
   model?: string;                     // a registered name; default llm.defaultModel
   instructions: string;               // the system prompt
   input: unknown;                     // a string, or JSON-serializable data sent as JSON
   tools?: readonly string[];          // registry names offered to the model
-  approval?: ModelToolOptions['approval'];
+  approval?: { from?: { permission: Permission; excludeStarter?: boolean } }; // who may approve an action call; default the starter
   output?: S;                         // a zod schema for structured output
   maxTurns?: number;                  // model turns in the tool loop; default 10
   maxOutputTokens?: number;           // per turn; default llm.defaultMaxOutputTokens
@@ -2190,11 +2215,14 @@ export interface ModelConfig {
 ```ts
 // @zelkovajs/llm — what other modules use
 export interface LlmProvider {
-  client(): LlmClient;                // becomes the injected LlmClient
-  /** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
-  forChat(caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
+  /** The llm settings that the tool loop reads. */
+  readonly defaults: { model: string; maxTurns: number; maxOutputTokens: number };
+  /** For the tool loop: undefined for a name that is not registered. structuredOutput comes from the current adapter. */
+  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
+  /** Checks 2 to 7, then one adapter call with the timeout, the retries and the usage records. */
+  turn(input: TurnInput): Promise<ModelResponse>;
   /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
-  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
+  models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; lastErrorCode: ErrorCode | null; lastErrorAt: Timestamp | null; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
     setBudget(actor: Caller, budget: { scope: 'account' | 'workflow' | 'run'; target: string; limitUsd: number | null }): Promise<void>;
@@ -2202,6 +2230,21 @@ export interface LlmProvider {
   };
   store: StoreContribution;
 }
+
+export interface TurnInput {
+  model: string;
+  call: string;                       // the name of the model call, for the log entry
+  step: string;                       // <call>/turn-<k>
+  request: ModelRequest;
+  caller: Caller;                     // for check 4
+  /** null for a chat call. save runs the adapter call in the sub-step of the turn, with its abort signal. */
+  run: { id: string; workflow: string; save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse> } | null;
+}
+
+// The runtime group, in packages/core/src/tools/model-loop.ts
+export function modelClient(options: { llm: LlmProvider; hooks: RunHooks; tools?: Pick<ToolsModule, 'forModel'> }): LlmClient; // becomes the injected LlmClient
+/** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
+export function chatClient(llm: LlmProvider, caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
 ```
 
 ### 3. Data
@@ -2283,7 +2326,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 The budget check reads totals before the call and the call adds to them after, so calls running at the same moment can overshoot a limit by what they cost together. The overshoot is bounded by the number of concurrent calls and is accepted in v0.
 
-**The tool loop.** Each `generate` call has a name, unique in the run. The provider reserves it through `RunHooks.reserveStep`, so a step and a call cannot share a name. Its turns and tool calls are saved as steps of their own under that name, so they have stable names. For turn `k` from 1:
+**The tool loop.** The runtime group runs the tool loop, and the provider runs steps 1 and 2 for each turn. Each `generate` call has a name, unique in the run. The loop reserves it through `RunHooks.reserveStep`, so a step and a call cannot share a name. The loop saves the turns and the tool calls as steps of their own under that name, so they have stable names. For turn `k` from 1:
 
 1. Run the checks above.
 2. In the sub-step `<name>/turn-<k>`, call the adapter with the instructions, the input, and the messages so far. The sub-step saves the response.
@@ -2300,7 +2343,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
 
-**Chat.** `forChat` runs the same checks except those about runs: no step, no restricted models, and only the account budget. It offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. A chat call that is interrupted is simply lost; the chat session manager asks again.
+**Chat.** `chatClient` runs the same loop without tools. The provider runs the same checks, except the checks about runs: no step, no restricted models, and only the account budget. A chat call offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. If a chat call stops before its end, the provider keeps nothing, and the chat session manager asks again.
 
 **Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry in the transaction of the change. `setAllowed` with a name that is not registered is `not_found`. `PUT /v1/admin/models/{name}` takes the body `{ "allowed": boolean }` and answers 204. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
 
@@ -2407,7 +2450,8 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
 | `PUT /v1/admin/accounts/{id}/system-role` | Session | `admin.setSystemRole` |
 | `PUT`, `DELETE /v1/admin/accounts/{id}/roles/{role}` | Session | `admin.assignRole`, `admin.removeRole` |
-| `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.issueServiceCredential`, `admin.revokeServiceCredential` |
+| `GET /v1/admin/accounts/{id}/links`; `DELETE /v1/admin/links/{id}`; `DELETE /v1/admin/link-blocks` | Session, `zelkova:accounts` | `links.list`, `links.remove`, `links.unblock`. The list is `{ items: LinkedIdentity[] }`. The block route takes the query `provider`, `tenant` and `externalId`. Each removal answers 204. The routes need `zelkova:accounts` also for the links of the caller |
+| `GET`, `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.listServiceCredentials`, `admin.issueServiceCredential`, `admin.revokeServiceCredential`. The list is `{ items: ServiceCredential[] }`: the active credentials, the newest first, without a secret |
 | `GET`, `POST /v1/admin/adapters`; `POST /v1/admin/adapters/{id}/rotate`; `DELETE /v1/admin/adapters/{id}` | Session | `admin.registerAdapter` and the rest |
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
 | `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session | `llm.admin.setBudget` |
@@ -2435,7 +2479,7 @@ export function createServer(app: ZelkovaApplication): Server;
 
 ### 3. Data
 
-The entry points have no tables and keep nothing between requests. Each request writes one line to the process's standard output: method, route pattern (not the raw path), status, duration, request ID, account ID. No body, query value, or header value is written there, so run IDs and thread names in paths never reach the access log in full.
+The entry points have no tables and keep nothing between requests. Each request writes one line to the process's standard output: method, route pattern (not the raw path), status, duration, request ID, account ID. No body, query value, or header value is written there, so run IDs and thread names in paths never reach the access log in full. The line of an `/mcp` request also holds `mcpMethod`, the JSON-RPC method, and for a `tasks/*` method `runId`, the task ID. The server reads only these two fields of the body. The line never holds the arguments of a tool call or the responses of `tasks/update`.
 
 ### 4. Behavior
 
@@ -2451,7 +2495,8 @@ The entry points have no tables and keep nothing between requests. Each request 
 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
-**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long, so a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last, and the server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run. User adapters use this to relay questions and results.
+**Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long. So a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last. The server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run.
+User adapters relay questions and results through the chat outbox, not through this poll.
 
 **Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
@@ -2641,6 +2686,8 @@ create table chat_sessions (
   expires_at     timestamptz not null,
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
+  run_id         text,                           -- for a parsed answer that waits for a yes
+  wait_id        text,                           -- input_enc then holds the answer
   unique (thread_key, account_id)                -- one open conversation per person per thread
 );
 
@@ -2649,7 +2696,9 @@ create table chat_runs (                         -- which thread a run started f
   thread_key  text not null,
   adapter_id  text,                              -- null for web threads, which get no relays
   thread      text not null,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  finished_at timestamptz,                       -- set when the relays see the end of the run
+  purge_after timestamptz                        -- finished_at + 1 day
 );
 create index chat_runs_by_thread on chat_runs (thread_key);
 
@@ -2662,6 +2711,7 @@ create table chat_outbox (
   item_enc    bytea not null,                    -- the OutboxItem, which may hold organization data
   acked_at    timestamptz,
   created_at  timestamptz not null default now(),
+  purge_after timestamptz not null,              -- created_at + 7 days, with or without an ack
   unique (run_id, event)                         -- every instance sees each change; only one item is kept
 );
 create index chat_outbox_pending on chat_outbox (adapter_id, seq) where acked_at is null;
@@ -2674,7 +2724,7 @@ A session row exists only while a conversation is open: starting the run deletes
 **Routing a message.** `handle` decides in this order:
 
 1. More than `chat.messageRate` messages from this account in the last minute: reply that it is going too fast, and do nothing else.
-2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait this caller may answer: the answer flow below.
+2. An `answer` message, or a `text` message in a thread that started a run now waiting on a wait: the answer flow below. If the caller may answer no such wait, the reply says that the person cannot answer, with no model call. So while such a wait is open, that person chats in a different thread.
 3. A `confirm` message, or a `text` message while this person's session in the thread is `confirming`: the confirm flow.
 4. Otherwise the conversation flow, in the open session or a new one. An expired session is deleted first, and the message starts a new one.
 
@@ -2702,6 +2752,8 @@ Starting is deterministic and makes no model call. The manager submits an `Inter
 - The run opens a wait: a `question` item with the question text. For a `humanOnly` wait, the item carries a console link, and adapters should render buttons only when they can send a structured `answer`.
 - The run succeeds: a `result` item. If the result is an object with a string `message`, that is the text; a string result is the text; anything else is shown as JSON, cut at `chat.maxResultChars`. Every result item ends with a link to the run in the console.
 - The run fails or is cancelled: a `failed` or `cancelled` item with the error code and, when the starter may read it, the message.
+
+A listener can lose a notification, for example while it reconnects. So a sweep on each instance runs every minute. It compares each `chat_runs` row of an unfinished run with the run, and adds a missing item the same way. The sweep sets `finished_at` when the run has finished, so it stops reading that row.
 
 Items go to the thread the run started in, so everyone in that thread sees them. Adapters for channels with many members should open conversations in direct messages or private threads.
 
@@ -2860,6 +2912,12 @@ create table schedule_firings (
 
 Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypted like a run's.
 
+The code adds three columns. `schedules.queued_due_at` holds the due time that waits for the previous run, for `overlap: 'queue'`. `schedule_firings.seq` is the row ID of the retention job. `schedule_firings.purge_after` is `created_at` plus `scheduler.historyRetention`.
+
+The route `GET /{id}` calls `get(actor, id)`. This method is an addition to `SchedulerAdmin`.
+
+The route `GET /v1/admin/schedules/workflows` calls `workflows(actor)`, a second addition. It lists each workflow with its name, description, version and input schema, in the form of `GET /v1/workflows`. The list does not depend on the permissions of the actor, because an administrator can schedule a workflow that the administrator may not start. The method needs `zelkova:schedules`, and the route needs a session. A new route is smaller than a change of `GET /v1/workflows`, which lists only the workflows that the caller may start.
+
 ### 4. Behavior
 
 **Creating and changing a schedule.** The workflow must exist, the input must pass its schema, the cron expression and time zone must parse, and `runAs` must be an active account that may start the workflow right now; otherwise `invalid_input`, or `permission_denied` naming the account. The administrator does not need the workflow's permissions themselves; the schedule acts only with `runAs`'s. Saving computes `next_due_at` from now, in the schedule's time zone.
@@ -2876,6 +2934,24 @@ Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypt
 5. Set `next_due_at` to the next due time after the last one handled and `last_run_id` to the newest run. A one-off schedule disables itself after it fires.
 
 The router call commits on its own, so a crash between it and the firing row's update leaves a firing without a run ID. The idempotency key makes the retry on the next tick return the same run instead of starting another.
+
+The code does the tick in this order:
+
+- First, the tick submits each firing again that has no run ID. The idempotency key gives back the first run.
+- The claim transaction does steps 1 to 3 and 5, and it inserts the firing row of each due time.
+- After the commit, the tick calls `router.submit` for each due time to fire (step 4).
+
+The router uses a connection of its own. An embedded PostgreSQL has one connection, and a held transaction blocks each other query. So the router call comes after the commit.
+
+Step 3 reads `last_run_id` from the `runs` table in the claim transaction. A firing that has no run ID also counts as an unfinished previous run. With `queue`, the waiting due time goes into `queued_due_at`, and `next_due_at` moves on. The claim also takes a schedule that has a `queued_due_at`. A waiting due time never becomes missed.
+
+With `catch-up`, the tick keeps the newest `scheduler.maxCatchUp` missed due times. One tick handles 1,000 due times of one schedule at most, and the next tick continues.
+
+With `queue`, one tick starts one run at most. When the previous run has ended and several due times remain, the oldest one fires, the next one waits, and the tick skips the others.
+
+A change of `workflow`, `input` or `runAs` fails with `conflict` while a firing of the schedule has no run ID. The retry of such a firing reads these fields from the schedule.
+
+A change that keeps `when` and `enabled` keeps `next_due_at`, so a due time that waits for the next tick still fires.
 
 **Time.** Cron expressions follow the usual five fields, evaluated in the schedule's time zone. When a clock change skips a local time, that firing happens at the next valid minute; when a local time repeats, it fires once.
 
@@ -2923,6 +2999,8 @@ The router call commits on its own, so a crash between it and the firing row's u
 
 Test 1 needs several instances at once, so it is not automated in v0; see the Testing module.
 
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` checks test 1 with two instances on a local PostgreSQL server.
+
 ## Console
 
 ### 1. Responsibility
@@ -2941,13 +3019,14 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Accept invitation | `/invite/<token>` | Invited people | `/auth/*` |
 | Link a chat account | `/link/<token>` | Signed-in people | Identity's link confirm endpoint; shows the six-digit code |
 | Approve an MCP client | `/consent` | Signed-in people | `/auth/oauth2/*`; the permission checklist from `GET /v1/me` |
-| Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
+| Landing page | `/` | Everyone, when `console.links` has entries | `GET /v1/me` |
+| Home | `/home` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor |
-| People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment |
+| People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person and the removal of a block |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
 | Adapters | `/admin/adapters` | `zelkova:adapters` | `/v1/admin/adapters`, `GET /v1/admin/connections` |
@@ -3072,7 +3151,7 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `5xx` | A message with the request ID, for support |
 | A run result containing HTML or a script | Shown as text |
 | A wait question containing HTML, a script, or a `javascript:` link | The question renders as Markdown; the HTML and the script are removed, and the link has no URL |
-| A `return` parameter pointing outside the console | Ignored; the person goes to the home page |
+| A `return` parameter pointing outside the console | Ignored; the person goes to `/` |
 
 ### 6. Configuration
 
@@ -3080,11 +3159,15 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | --- | --- | --- |
 | `console.enabled` | boolean; `false` serves no console | `true` |
 | `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
-| `console.title` | string shown in the header | `Zelkova` |
-| `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
+| `console.title` | string: the name of the built-in console | `Zelkova` |
+| `console.links` | list of `{ label, href }` shown on the landing page at `/` | `[]` |
 | `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
 
+The built-in console shows `console.title` in the page title of each page, in the header, on the consent page and on My account. A message that tells what Zelkova did keeps the name `Zelkova`. The web server writes the value, HTML-escaped, into the `<title>` element of `index.html`, so the sign-in page also shows it. A custom console, from `console.root` or from the `consoleRoot` option, keeps its `index.html` unchanged. Startup refuses an empty title.
+
 Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
+
+**The landing page.** With one or more entries in `console.links`, `/` is a landing page. Its first entry has the name in `console.title` and opens Home at `/home`. Each link of `console.links` follows in its order. An entry with an `https` URL has a mark that shows a different site. The header shows no link of `console.links`. The product name in the header links to `/`. With no entry, `/` redirects to `/home`. A sign-in without a `return` path opens `/`. A custom console does not change.
 
 **The decision about the CSP.** The policy stays fixed by default, and an application can add sources with `console.csp`. A custom console often loads fonts or images from a CDN, so a fixed policy is too strict for it. The setting can only add sources. These rules apply:
 
@@ -3337,7 +3420,15 @@ export interface TestingModule {
   modelCalls(run?: TestRun): Array<{ model: string; request: ModelRequest }>;
   logs(filter?: { kind?: LogKind[]; run?: TestRun }): Promise<LogEntry[]>;
   run(id: RunId): TestRun;              // the test run of a run ID, for example ctx.runId inside a step
+  readonly schedules: {
+    create(input: TestScheduleInput): Promise<Schedule>; // SchedulerAdmin.create, as an administrator of the test
+  };
   close(): Promise<void>;
+}
+
+/** The input of SchedulerAdmin.create, with a test caller as the account of each run. */
+export interface TestScheduleInput extends Omit<ScheduleInput, 'runAs'> {
+  runAs?: TestCaller;                   // the default is the caller option, as for start()
 }
 
 export interface TestInstanceOptions {
@@ -3418,6 +3509,12 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
+
+**Scheduled tasks.** The scheduler takes the timer of its tick from the clock of the application. So `clock.advance` fires the ticks. Each drive waits for the end of a tick before the runs of that tick move. The testing module sets `scheduler.tick` to `1h`, because a test advances the clock by hours or days. A due time waits up to one tick for its tick, so the testing module also sets `scheduler.missedGrace` to `1h`. The `config` option can change both.
+
+`schedules.create` creates a schedule through `SchedulerAdmin.create`, with the same checks as the admin API. A test caller cannot hold a `zelkova:` permission. So the testing module creates one account with the system role `admin`, and that account creates each schedule. `runAs` is a `TestCaller`, and it becomes a real account as for `start`. The default is the `caller` option. A run of the schedule has the `via` kind `schedule`, so the `via` of the test caller only chooses a person or a service account. After each drive, `run(id)` gives the current state of each run in the database, also of a run that a schedule started. The `request` log entry of such a run holds its run ID, `trigger: 'schedule'` and the `scheduleId`.
+
+The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 
 **Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Neither test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
@@ -3508,8 +3605,8 @@ export abstract class ConversationalAdapter {
 
 // @zelkovajs/adapter-kit/testing
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */
-export function fakeZelkova(): { url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
-                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> };
+export function fakeZelkova(): Promise<{ url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
+                                 received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> }>;
 ```
 
 ### 3. Data
@@ -3545,9 +3642,9 @@ After an item is posted, the kit acknowledges up to it. If posting fails, the ki
 | --- | --- |
 | An unlinked user writes | Zelkova replies with a link, which the kit posts like any reply; the user's six-digit code is an ordinary text event |
 | Someone presses a button on a question they may not answer | Zelkova refuses; the kit posts the refusal to the thread |
-| A button is pressed twice | Zelkova answers the second with a conflict; the kit posts nothing for it |
+| A button is pressed twice | Zelkova replies that the question or the proposal is not open any more; the kit posts that reply |
 | The platform redelivers an event | The adapter author should drop duplicates by the platform's event ID; the kit cannot know |
-| The adapter has no `sendRich` | Buttons become a line such as "Reply yes to start or no to cancel" |
+| The adapter has no `sendRich` | The `confirm` text already holds the reply words; the buttons of a question become a line such as "Reply with one of: Yes, No" |
 | An action token the kit cannot decode | Ignored, with a log line |
 
 ### 6. Configuration
@@ -3581,7 +3678,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | Adapter | Package | Kind | Credential |
 | --- | --- | --- | --- |
 | PostgreSQL | `@zelkovajs/adapter-postgres` | Database | The database user's password |
-| HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }` |
+| HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }`; with `oauth`, JSON `{ clientId, clientSecret, refreshToken }` |
 | S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
 | Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, or the `authorized_user` JSON of a person |
 | File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
@@ -3613,6 +3710,7 @@ export const crmQueries = {
 - The credential is optional. Without it, the adapter sends no credential. `open` sends no request, so the API rejects a wrong token at the first call.
 - The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. `408` and the adapter's own timeout are `timeout`. `400` and `422` are `invalid_input`. Each other status is `internal`.
 - An error holds the operation name and the status only: no URL, no query value, no header and no body.
+- OAuth access token (issue #351). With `oauth: { tokenUrl }`, the secret holds JSON `{ clientId, clientSecret, refreshToken }`. The token URL is in the code, not in the secret, so a changed secret cannot send the refresh token to a different host. The adapter gets an access token from the refresh token at the first call, and keeps it until shortly before `expires_in`. Concurrent calls share one refresh. If the token endpoint refuses the refresh token or the client (`400`, `401`, `403`), the call fails with `source_unavailable` and `credential_rejected`. If the API answers `401` to a cached token, the adapter refreshes once and sends the request once again. No error holds the access token, the client secret or the refresh token. The command `zelkova-http login` gives the first refresh token with the loopback flow of OAuth and PKCE, and `--manual` reads a pasted redirect address.
 
 **S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 
@@ -3622,4 +3720,4 @@ export const crmQueries = {
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
 
-**Slack.** Built on the adapter kit and Slack's Bolt library, connecting in Socket Mode, so it needs no public URL. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack, which Slack has verified for members of the workspace, and passes it as `verifiedEmail`. Its registration's `tenant` is the Slack team ID. Discord and other channels are not shipped in v0; they are written against the kit the same way.
+**Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.

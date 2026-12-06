@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 7 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 9 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -22,7 +22,7 @@ repository becomes public, npm makes provenance for each trusted publish.
 
 - An npm account with 2FA, and write access to the npm organization `zelkovajs`.
 - npm 11.15.0 or later on your computer: `npm install -g npm@latest`.
-- The GitHub CLI, `gh`, signed in to `KontextMachine`.
+- The GitHub CLI, `gh`, signed in to an account with access to `zelkovajs/zelkova`.
 
 ## The first publish of a new package
 
@@ -35,7 +35,7 @@ first release, `v0.1.0`, needs these steps for all 16 packages.
 2. Wait for the `Pack` job of the tag to pass.
 3. Download its tarballs into an empty folder:
 
-       gh run download <run-id> --repo KontextMachine/zelkova --name npm-tarballs --dir tarballs
+       gh run download <run-id> --repo zelkovajs/zelkova --name npm-tarballs --dir tarballs
 
 4. Sign in to npm: `npm login`.
 5. Publish each tarball. Run the loop in a terminal, because npm asks for 2FA at each
@@ -104,6 +104,17 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 user chose the steps of the next section for it. So its first version is `0.6.0`, and
 the release `v0.6.0` skips it in the `Stage on npm` job.
 
+`@zelkovajs/adapter-kit` (issue #397) is new after `v0.7.0`. It has no `@zelkovajs/*`
+dependency at run time, so these steps can publish it before the next release. If
+nobody publishes it first, the next release skips it in the `Stage on npm` job. Then
+use the steps of the next section.
+
+`@zelkovajs/adapter-slack` (issue #398) is new after `v0.7.0` too. At run time, it
+depends on `@zelkovajs/adapter-kit` of the same version. So publish it with these
+steps only after `@zelkovajs/adapter-kit` of that version is on npm. Otherwise, use
+the steps of the next section for both packages. In step 7, publish the adapter kit
+first.
+
 ## A new package that needs the same release of the core
 
 Some new packages use API of `@zelkovajs/core` that the version on npm does not have.
@@ -128,7 +139,7 @@ agent cannot do them.
 4. Check that npm has the new core: `npm view @zelkovajs/core version`.
 5. Download the tarballs of the `Pack` job of the tag into an empty folder:
 
-       gh run download <run-id> --repo KontextMachine/zelkova --name npm-tarballs --dir tarballs
+       gh run download <run-id> --repo zelkovajs/zelkova --name npm-tarballs --dir tarballs
 
 6. Sign in to npm: `npm login`.
 7. Publish only the tarball of the skipped package. npm asks for 2FA:
@@ -176,7 +187,7 @@ the tag of a release, or run the failed `Stage on npm` job again.
 
        for t in ./tarballs/*.tgz; do
          name=$(tar -xzOf "$t" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
-         npm trust github "$name" --repo KontextMachine/zelkova --file release.yml --allow-stage-publish --yes
+         npm trust github "$name" --repo zelkovajs/zelkova --file release.yml --allow-stage-publish --yes
          sleep 2
        done
 
@@ -186,12 +197,12 @@ the tag of a release, or run the failed `Stage on npm` job again.
 
    You can also check the status on npmjs.com. Open
    `https://www.npmjs.com/package/<name>/access`, and read the "Trusted Publisher"
-   section. It shows `KontextMachine/zelkova`, `release.yml`, the permission
+   section. It shows `zelkovajs/zelkova`, `release.yml`, the permission
    `npm stage publish` and the status. After the first stage from the workflow, the
    status is no longer "Pending validation".
 3. Set the repository variable:
 
-       gh variable set NPM_TRUSTED_PUBLISHING --repo KontextMachine/zelkova --body true
+       gh variable set NPM_TRUSTED_PUBLISHING --repo zelkovajs/zelkova --body true
 
 4. On npmjs.com, open each package. Then select Settings, Publishing access, and
    "Require two-factor authentication and disallow tokens". Trusted publishing
@@ -298,7 +309,7 @@ steps:
 
 1. Read the "Trusted Publisher" section of the package on npmjs.com. Start with the
    package that the error names.
-2. Check the settings: `KontextMachine/zelkova`, `release.yml`, no environment and the
+2. Check the settings: `zelkovajs/zelkova`, `release.yml`, no environment and the
    permission `npm stage publish`.
 3. If a trusted publisher is wrong or expired, delete it.
 4. Add it again with `npm trust github`. Step 1 of "Set up the trusted publishers"

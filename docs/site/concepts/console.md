@@ -11,22 +11,28 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Sign in | `/sign-in` | The form for the email and the password |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
-| Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
+| Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
+| Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
+| Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
-| My account | `/account` | Your profile, your permissions and the clients that have access to your account. The section [My account](#my-account) states the page |
-| People | `/admin/people` | The people of the instance. An administrator invites a person, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
+| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
+| Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
+| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The header shows Home, Inbox, Workflows and Runs. The application can add more links
-after Runs with the setting `console.links`. The next section states how.
+The header starts with the name of the console. The name links to `/`. Then the header
+shows Home, Inbox, Workflows and Runs.
 
-The header shows People and Logs after those links. The link **My account** is next to
-**Sign out**, for each person. It shows People only to a person
-with the permission `zelkova:accounts`, and Logs only to a person with `zelkova:logs`.
+The header shows People, Schedules, Adapters and Logs after Runs. The link **My
+account** is next to **Sign out**, for each person. It shows People only to a person
+with the permission `zelkova:accounts`. It shows Schedules only to a person with
+`zelkova:schedules`. It shows Adapters only to a person with `zelkova:adapters`, and
+Logs only to a person with `zelkova:logs`.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
@@ -74,17 +80,39 @@ URL with the client that you added. If you do not know the client, click **Deny*
 The connection request expires after 10 minutes. If it expires, the page tells you to
 start the connection in the client again.
 
+## Link a chat account
+
+A chat bot, such as a Slack bot, acts as you only after you link your chat account.
+[Identity and roles](./identity-and-roles.md) states the link rules.
+
+1. Send a message to the bot. The bot replies with a link URL `<publicUrl>/link/<token>`.
+2. Open the URL. If you have no session, sign in. The console then opens the link page again.
+3. Make sure that the page names your chat account.
+4. Click **This account is mine. Link it**. The page shows a six-digit code.
+5. Send the code to the bot from the same chat account.
+
+If the chat account is not yours, do not click the button. Close the page. The link
+URL stays valid for 15 minutes. If the URL expired or you used it, the page tells you
+to ask the bot for a new link.
+
+The page shows the code only while you stay on it. If you leave the page and come
+back, click the button again. Zelkova then makes a new code.
+
+The page reads `GET /v1/me/link-challenges/<token>`, and it sends
+`POST /v1/me/link-challenges/<token>/confirm`.
+
 ## My account
 
-The page **My account** shows your account and the MCP clients that have access to
-it. Each person sees the page. Click **My account** in the header to open it.
+The page **My account** shows your account, your chat accounts and the MCP clients
+that have access to it. Each person sees the page. Click **My account** in the header to open it.
 
-The page has three sections:
+The page has four sections:
 
 | Section | What it shows |
 | --- | --- |
 | Profile | Your name, your email, your system role and your application roles |
 | Permissions | Your permissions, grouped by namespace |
+| Chat accounts | Each chat account that has a link to your account |
 | Connected clients | Each client that has an active grant for your account |
 
 A row of **Connected clients** shows these values:
@@ -100,6 +128,30 @@ The list shows only your own grants. It does not show a revoked grant. The name 
 the metadata URL come from the client, so the page shows them as text. The page
 loads no logo of the client and shows no link of the client.
 
+A row of **Chat accounts** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Chat account | The display name from the chat platform, and the user ID on the platform |
+| Provider | The chat platform, for example `slack` |
+| Verified by | **Code from the chat**, **Verified email** or **Sign-in with the provider** |
+| Linked | The time of the link |
+
+### Remove the link of a chat account
+
+If a chat account is not yours, or you do not use it, remove its link.
+
+1. Click **Remove** in the row of the chat account. A dialog names the chat account.
+2. Click **Remove the link**.
+
+To close the dialog and change nothing, click **Keep the link**. After the removal,
+the next message of that chat account does not act as you.
+
+A link with **Verified email** comes from an adapter registration that links by
+email. After the removal, Zelkova does not link that chat account by email again. The
+dialog states this. To link the chat account again, send a message to the bot from
+it. Then follow the link URL in the reply, and send the code to the bot.
+
 ### Revoke the access of a client
 
 If you do not use a client, revoke its access.
@@ -112,12 +164,27 @@ To close the dialog and change nothing, click **Keep the access**. After the rev
 the next call of the client gets `401`, also with an access token that has not
 expired. To connect the client again, start the connection in the client.
 
-The page reads `GET /v1/me` and `GET /v1/me/grants`, and it sends
-`DELETE /v1/me/grants/<id>`.
+The page reads `GET /v1/me`, `GET /v1/me/links` and `GET /v1/me/grants`. It sends
+`DELETE /v1/me/links/<id>` and `DELETE /v1/me/grants/<id>`.
 [Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
 the routes. The page has no password change yet.
 
-## Links in the header
+## The name of the console
+
+The built-in console shows the name `Zelkova` by default. To show a different name,
+set `console.title` in `zelkova.config.ts`. The variable `ZELKOVA__CONSOLE__TITLE` also
+sets it.
+
+The console shows the name in the page title of each page and in the header. The
+**Connect a client** page and **My account** also use the name. They name the
+application that a client gets access to. A message that tells what Zelkova did keeps
+the name `Zelkova`, for example "Zelkova cancelled the run".
+
+The web server writes the name into the page title of `index.html`. So the sign-in page
+also shows the name. The setting does not change a custom console.
+[Configuration](../reference/configuration.md#console) lists the setting.
+
+## Links of the application
 
 An application can serve its own pages beside the console. To add a link to such a
 page, put the link in the list `console.links` in `zelkova.config.ts`.
@@ -125,6 +192,14 @@ page, put the link in the list `console.links` in `zelkova.config.ts`.
 Each link holds a `label` and an `href`. The `href` is a path on the origin of the
 console, such as `/services/`, or an `https` URL. Startup refuses each other value.
 The browser loads the page of a link in full, so the page need not be a console page.
+
+With one or more links, `/` is a landing page. The first entry has the name of the
+console and opens Home at `/home`. Each link follows in its order in the list. An entry
+with an `https` URL has a mark that shows a different site. The header shows no link
+of `console.links`.
+
+With no link, the console has no landing page, and `/` opens Home at `/home`. A sign-in
+with a `return` path opens that path. A sign-in without one opens `/`.
 
 The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
 [Configuration](../reference/configuration.md#console) lists the setting.
@@ -146,7 +221,7 @@ The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 Identity serves the OAuth metadata under `/.well-known`.
 
 A custom console must serve the pages that identity sends a person to: `/sign-in`,
-`/invite/<token>` and `/consent`. The section "Console" of `SPECS.md` states the values and the
+`/invite/<token>`, `/consent` and `/link/<token>`. The section "Console" of `SPECS.md` states the values and the
 calls of each page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 
@@ -179,6 +254,213 @@ and their application roles. An owner and an administrator have the permission
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+### Chat accounts
+
+The column **Chat accounts** shows each chat account that has a link to the person. A
+chat account shows its display name, its provider, its tenant and its external ID. A
+provider without tenants shows the tenant `(none)`.
+
+To remove the link of a chat account:
+
+1. Click **Remove** under the chat account. A dialog names the chat account and the
+   person.
+2. Click **Remove the link**.
+
+To close the dialog and change nothing, click **Cancel**. After the removal, the chat
+account cannot act as the person. The removal also blocks the automatic link by email
+of that chat account. The page then shows the provider, the tenant and the external ID
+of the block.
+
+To let Zelkova link the chat account by email again, remove the block:
+
+1. In the section **Allow the automatic link again**, type the provider, the tenant and
+   the external ID. If the tenant shows `(none)`, leave the tenant empty.
+2. Click **Remove the block**.
+
+The log entry `link.remove` also holds the three values. A chat account without a
+block does not change.
+
+The page reads `GET /v1/admin/accounts/<id>/links`. It sends
+`DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
+
+### Service accounts
+
+A service account is an account for a program, such as a CI job.
+[Run workflows from CI](../guides/service-accounts.md) states how a program uses it.
+To see the service accounts, choose **Service accounts** in the filter **Show**. The
+page then offers no invitation and no system role, because a service account always
+has the system role `member`.
+
+To create a service account:
+
+1. Type the service name, for example `nightly-reports`. Use lowercase letters,
+   digits, `-` and `_`.
+2. Type the display name.
+3. Tick the application roles that its workflows need.
+4. Click **Create**.
+
+The column **Credentials** shows each active credential of the account. A credential
+shows its client ID, its creation time and the time of its last use.
+
+To issue a credential:
+
+1. Click **Issue a credential** in the row of the service account. A dialog shows the
+   client ID and the client secret.
+2. Click **Copy** beside **Client secret**. Put the secret in the secret store of the
+   program.
+3. Click **Copy** beside **Client ID**. Put the client ID in the same store.
+4. Click **Close**.
+
+The console shows the secret only once. After you close the dialog, no page and no
+response of the API holds it. A service account holds up to two active credentials.
+If you issue a third one, the page shows an error that tells you to revoke one first.
+
+To revoke a credential:
+
+1. Click **Revoke** under the credential. A dialog names the client ID and the service
+   account.
+2. Click **Revoke the credential**.
+
+To close the dialog and change nothing, click **Cancel**. After the revoke, the next
+request with a token of the credential fails. You cannot undo a revoke. Roles,
+**Suspend** and **Reactivate** work for a service account as for a person.
+
+The page reads `GET /v1/admin/accounts` and `GET /v1/admin/accounts/<id>/credentials`.
+It sends `POST /v1/admin/service-accounts`, `POST /v1/admin/accounts/<id>/credentials`
+and `DELETE /v1/admin/credentials/<id>`.
+
+## Schedules
+
+The Schedules page shows each schedule of the instance. A schedule starts a workflow
+at set times as an account. [Schedules](../guides/schedules.md) states the rules. An
+owner and an administrator have the permission `zelkova:schedules`, so they see the
+page. If a person without the permission opens `/admin/schedules`, the page names the
+missing permission.
+
+A row of **All schedules** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Name | The unique name of the schedule |
+| Workflow | The workflow that the schedule starts |
+| Timetable | The cron expression and its time zone, or the time of a one-off schedule |
+| Runs as | The account in `runAs` |
+| Next due time | The next due time in the time zone of the schedule, or **None** |
+| Status | **Enabled** or **Paused**. A schedule that a suspension paused also shows the reason |
+
+### Create a schedule
+
+1. Type the name, for example `nightly-sales-kr`.
+2. Type or choose the workflow. The page then shows a form from the input schema of the
+   workflow.
+3. Choose **Repeat (cron)**, and type the cron expression and the time zone. For one
+   firing, choose **Once**, and choose the time.
+4. Choose the account in **Run as**. The list shows the service accounts first.
+5. Choose the policy for missed firings and the policy for a previous run that has not ended.
+6. Fill in the input form, and click **Create**.
+
+The list of workflows holds each workflow, also a workflow that you may not start. The
+schedule does not need your permissions. The time of **Once** is in the time zone of
+your browser.
+
+The server checks each value when you save. If the account in **Run as** may not start
+the workflow, the page names the account and the missing permissions next to the form.
+
+### Change, pause and delete a schedule
+
+- To change a schedule, click **Edit** in its row. Change the values, and click
+  **Save**. The page sends only the changed values.
+- To stop the firings for a time, click **Pause**. Click **Resume** to start them again.
+- To delete a schedule, click **Delete**. A dialog names the schedule. Click **Delete**
+  with the name of the schedule in the dialog. The runs that the schedule started stay.
+
+If a different change came first, or a firing has no run yet, the save fails with a
+message. Click **Reload the schedule**. The form then shows the current values. Make
+the change again, and click **Save**.
+
+A suspension of the account pauses each schedule that runs as that account. The row
+then shows the reason. A reactivation of the account does not resume the schedule.
+Reactivate the account or choose a different one. Then click **Resume**.
+
+### Fire now and the firings
+
+Click **Fire now** in the row of a schedule. The schedule starts one run at once, and
+the page shows the link of the run. The next due time does not change.
+
+Click **Firings** to see the latest firings of a schedule, newest first. A row holds
+the due time, the outcome, the link of the run and the error code. The outcome has one
+of four values: **Started**, **Skipped: missed**, **Skipped: overlap** or **Failed**.
+
+The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`,
+`GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
+`DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
+
+## Adapters
+
+The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
+shows the state of each data and storage connection of the application. An owner and an
+administrator have the permission `zelkova:adapters`, so they see the page. If a person
+without the permission opens `/admin/adapters`, the page names the missing permission.
+
+A row of **User adapters** shows these values:
+
+| Value | What it is |
+| --- | --- |
+| Name | The name of the registration |
+| Provider | The chat platform, for example `slack` |
+| Tenant | The workspace on the platform, or a dash for no tenant |
+| Link by email | **Yes** if the adapter can link a platform user by a verified email |
+| Status | **Active** or **Revoked** |
+| Last used | The last time that the adapter called the instance, or **Never** |
+
+### Register a user adapter
+
+1. Type the name and the provider. If the platform has a tenant, type it too.
+2. To link a platform user by a verified email, tick the box **Link by verified email
+   automatically**.
+3. Click **Register**. A dialog shows the credential of the adapter.
+4. Click **Copy**, and put the credential in the configuration of the adapter.
+5. Click **Close**.
+
+The console shows the credential only once. After you close the dialog, no page and no
+response of the API holds it. If you lose the credential, rotate it.
+
+### Rotate a credential
+
+Click **Rotate** in the row of the adapter. The dialog shows the new credential once, in
+the same way. The old credential fails at the next request of the adapter. So give the
+new credential to the adapter at once.
+
+### Revoke a user adapter
+
+1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
+   provider.
+2. Click **Revoke** with the name of the adapter in the dialog.
+
+To close the dialog and change nothing, click **Cancel**. After the revoke, the next
+request of the adapter fails. You cannot undo a revoke.
+
+### Data and storage connections
+
+The section **Data and storage connections** shows each data and storage adapter of the
+application. A row holds the adapter name, its kind and the name of its connection
+secret. It also holds the status, **Available** or **Unavailable**, and the last error
+code with its time. This section only shows the state. To change a connection
+credential, send `PUT /v1/admin/secrets/<name>` through the API.
+
+### Models
+
+The section **Models** shows each registered model of the application. A row holds the
+model name, its kind, the status and the last error code with its time. A model is
+**Unavailable** when the secret store has no key for it, or its adapter did not open.
+To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
+
+The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
+`POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
+`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
+states the adapter routes. `GET /v1/admin/connections` needs a session and
+`zelkova:adapters`.
 
 ## Logs
 

@@ -1,11 +1,10 @@
 import type { z } from 'zod';
 
+import type { Permission } from '../contracts/index.js';
 import type { AdapterCallContext, AdapterLifecycle } from '../data/index.js';
-import type { ModelToolOptions } from '../tools/index.js';
 
 // The types in this file are copied from SPECS.md, section "LLM provider", part
-// "2. Public interface". Milestone 1 builds a part of that interface. `forChat`, `models`
-// and `admin` of `LlmProvider` arrive in milestones 3 and 4.
+// "2. Public interface". `LlmProvider` itself is in `provider.ts`.
 
 // `@zelkovajs/data` owns `AdapterCallContext` and `AdapterLifecycle`. This module
 // exports them again, so a model adapter can import them with the LLM types.
@@ -16,7 +15,7 @@ export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined>
   instructions: string;               // the system prompt
   input: unknown;                     // a string, or JSON-serializable data sent as JSON
   tools?: readonly string[];          // registry names offered to the model; refused until milestone 3
-  approval?: ModelToolOptions['approval'];
+  approval?: { from?: { permission: Permission; excludeStarter?: boolean } }; // who may approve an action call; default the run's starter
   output?: S;                         // a zod schema for structured output
   maxTurns?: number;                  // model turns in the tool loop; default llm.defaultMaxTurns
   maxOutputTokens?: number;           // per turn; default llm.defaultMaxOutputTokens

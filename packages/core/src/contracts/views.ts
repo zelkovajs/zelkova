@@ -1,5 +1,5 @@
 import type { ErrorCode } from './errors.js';
-import type { AccountId, GrantId, RunId, Timestamp, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, GrantId, LinkId, RunId, ServiceCredentialId, Timestamp, WaitId } from './ids.js';
 import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
@@ -62,7 +62,10 @@ export interface StepList {
   items: StepView[];
 }
 
-/** A workflow that the caller may start, with its input schema as a JSON Schema. */
+/**
+ * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
+ * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
+ */
 export interface StartableWorkflow {
   name: string;
   description: string;
@@ -106,6 +109,98 @@ export interface ClientGrantList {
   items: ClientGrant[];
 }
 
+/**
+ * A registered user adapter, such as a Slack bot. Identity owns it. No response holds
+ * its credential after the response of the registration or the rotation.
+ */
+export interface AdapterRegistration {
+  id: AdapterRegistrationId; name: string; provider: string; tenant: string;
+  autoLinkByEmail: boolean; status: 'active' | 'revoked';
+  createdAt: Timestamp; lastUsedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations included. */
+export interface AdapterRegistrationList {
+  items: AdapterRegistration[];
+}
+
+/**
+ * The body of `POST /v1/admin/adapters`: the new registration and its credential.
+ * Only this response holds the credential.
+ */
+export interface RegisteredAdapter {
+  registration: AdapterRegistration;
+  credential: string;
+}
+
+/** The body of `POST /v1/admin/adapters/{id}/rotate`: the new credential. The old one fails at once. */
+export interface RotatedAdapterCredential {
+  credential: string;
+}
+
+/**
+ * A chat account, such as a Slack user, linked to one Zelkova account. Identity owns it.
+ * `externalId` is the user ID on the platform.
+ */
+export interface LinkedIdentity {
+  id: LinkId; accountId: AccountId; provider: string; tenant: string;
+  externalId: string; displayName: string | null;
+  verifiedVia: 'oauth' | 'channel-code' | 'email-policy'; verifiedAt: Timestamp;
+}
+
+/** The body of `GET /v1/me/links` and of `GET /v1/admin/accounts/{id}/links`: the links of one account, the newest first. */
+export interface LinkedIdentityList {
+  items: LinkedIdentity[];
+}
+
+/** The body of `GET /v1/me/link-challenges/{token}`: the chat account that the link page names. */
+export interface LinkChallenge {
+  provider: string;
+  displayName: string | null;
+  expiresAt: Timestamp;
+}
+
+/**
+ * The body of `POST /v1/me/link-challenges/{token}/confirm`: the six-digit code that
+ * the person sends to the bot. Only this response holds the code.
+ */
+export interface LinkCode {
+  code: string;
+  expiresAt: Timestamp;
+}
+
+/**
+ * One data or storage adapter and the state of its connection, in
+ * `GET /v1/admin/connections`. Access management owns it.
+ */
+export interface ConnectionView {
+  adapter: string;
+  kind: string;
+  /** The name of the connection secret, or `null` when the adapter needs no credential. */
+  secret: string | null;
+  status: 'available' | 'unavailable';
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
+}
+
+/** One model and the state of its adapter, in `GET /v1/admin/connections`. The LLM provider owns it. */
+export interface ModelConnectionView {
+  name: string;
+  kind: string;
+  status: 'available' | 'unavailable';
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
+}
+
+/**
+ * The body of `GET /v1/admin/connections`: each data and storage adapter of the
+ * application in `items`, and each registered model in `models`, in name order.
+ */
+export interface ConnectionList {
+  items: ConnectionView[];
+  models: ModelConnectionView[];
+}
+
 /** The permissions of a caller and where they come from. Access management owns it. */
 export interface Explanation {
   permissions: Permission[];
@@ -115,7 +210,7 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
-/** One link of `console.links`: a link in the header of the console, after Runs. */
+/** One link of `console.links`: an entry on the landing page of the console, after the console. */
 export interface ConsoleLink {
   /** The text of the link. */
   label: string;
@@ -160,6 +255,29 @@ export interface ReissuedInvitation {
   inviteUrl: string;
 }
 
+/**
+ * The body of `POST /v1/admin/accounts/{id}/credentials`: a new client credential of a
+ * service account. Only this response holds `clientSecret`.
+ */
+export interface IssuedServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** An active client credential of a service account. No response holds its secret after the issue. */
+export interface ServiceCredential {
+  id: ServiceCredentialId;
+  clientId: string;
+  createdAt: Timestamp;
+  lastUsedAt: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/accounts/{id}/credentials`: the active credentials, the newest first. */
+export interface ServiceCredentialList {
+  items: ServiceCredential[];
+}
+
 /** An account that holds a role, in `RoleView.accounts`. */
 export type RoleHolder = Pick<Account, 'id' | 'kind' | 'displayName' | 'email' | 'status'>;
 
@@ -199,6 +317,9 @@ export interface ModelView {
   kind: string;
   allowed: boolean;
   available: boolean;
+  /** The code of the last failed key read or adapter open, or `null` when none failed. */
+  lastErrorCode: ErrorCode | null;
+  lastErrorAt: Timestamp | null;
   capabilities: ModelCapabilities | null;
   price: ModelPrice | null;
 }

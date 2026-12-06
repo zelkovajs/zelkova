@@ -1,5 +1,5 @@
-export { MCP_PATH, registerMcp } from './endpoint.js';
-export type { McpEndpointOptions, McpModules } from './endpoint.js';
+export { MCP_PATH, mcpCallOf, registerMcp } from './endpoint.js';
+export type { McpCall, McpEndpointOptions, McpModules } from './endpoint.js';
 export { MCP_SETTING_DEFAULTS, resolveMcpSettings } from './settings.js';
 export type { McpSettings, McpSettingsInput } from './settings.js';
 export {

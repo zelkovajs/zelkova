@@ -1,0 +1,11 @@
+#!/bin/sh
+# Refuse a commit on a protected branch. A protected branch takes a change only
+# through a pull request.
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0
+case "$branch" in
+  staging|main)
+    echo "check-commit: do not commit on $branch. Create a task branch: scripts/claim-issue." >&2
+    exit 1
+    ;;
+esac
+exit 0

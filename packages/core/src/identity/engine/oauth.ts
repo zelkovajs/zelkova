@@ -116,6 +116,11 @@ export interface OAuthPluginOptions {
   clientMetadataFetch?: ClientMetadataFetch | undefined;
   /** Runs after the `jwt` plugin writes a new key to `auth_jwks`. */
   onKeyCreated?: (() => void) | undefined;
+  /**
+   * Resolves true if the account may create an OAuth client. Without it, each client
+   * action fails.
+   */
+  clientPrivileges?: ((accountId: string) => Promise<boolean>) | undefined;
 }
 
 /**
@@ -160,8 +165,11 @@ export function oauthPlugins(options: OAuthPluginOptions): BetterAuthPlugin[] {
       // This links the API resource as well.
       clientRegistrationDefaultResources: [mcpUrl, apiUrl],
       scopes: [...OAUTH_SCOPES],
-      // The `client_credentials` grant of service accounts comes in a later milestone.
-      grantTypes: ['authorization_code', 'refresh_token'],
+      // `client_credentials` is the grant of the clients of service accounts.
+      grantTypes: ['authorization_code', 'refresh_token', 'client_credentials'],
+      // Better Auth asks this hook for each client action. Identity creates a client
+      // only for a service account, as an administrator with `zelkova:accounts`.
+      clientPrivileges: async ({ user }) => user !== undefined && (await options.clientPrivileges?.(user.id)) === true,
       accessTokenExpiresIn: Math.floor(settings.oauthAccessTokenTtlMs / 1_000),
       refreshTokenExpiresIn: Math.floor(settings.oauthRefreshTokenTtlMs / 1_000),
       // A refresh token works once. A second use fails, also within a short time.

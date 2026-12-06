@@ -8,6 +8,7 @@ describe('safeReturnPath', () => {
     expect(safeReturnPath('/runs/run_01J?x=1#top')).toBe('/runs/run_01J?x=1#top');
     expect(safeReturnPath('/workflows/monthly-sales-report')).toBe('/workflows/monthly-sales-report');
     expect(safeReturnPath('/consent?client_id=x&sig=y')).toBe('/consent?client_id=x&sig=y');
+    expect(safeReturnPath('/link/abc_DEF-123')).toBe('/link/abc_DEF-123');
   });
 
   it('gives Home for a return parameter that points outside the console', () => {

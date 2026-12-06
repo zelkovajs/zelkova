@@ -1,12 +1,13 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
-import type { Permission } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import type { Caller, Permission } from '../contracts/index.js';
 import { ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
+import { SCHEDULES_PERMISSION } from '../scheduler/index.js';
 
 import type { ApiResponses } from './api.js';
 
@@ -62,6 +63,14 @@ export const secretParams = z.object({ name: z.string().min(1).max(256) });
 export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });
+export const credentialParams = z.object({ id: z.string().min(1).max(128) });
+export const createServiceAccountBody = z
+  .object({
+    serviceName: z.string().regex(NAME_PATTERN),
+    displayName: z.string().min(1).max(256),
+    appRoles: z.array(z.string().min(1).max(256)).max(100).optional(),
+  })
+  .strict();
 export const accountRoleParams = accountParams.extend({ role: z.string().min(1).max(256) });
 export const listAccountsQuery = z.object({
   status: z.enum(['invited', 'active', 'suspended']).optional(),
@@ -80,8 +89,57 @@ export const inviteBody = z
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
+export const linkParams = z.object({ id: z.string().min(1).max(128) });
+export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
+/** The chat account of a block. The tenant of a provider without tenants is the empty string. */
+export const linkBlockQuery = z.object({
+  provider: z.string().min(1).max(256),
+  tenant: z.string().max(256),
+  externalId: z.string().min(1).max(256),
+});
+export const adapterParams = z.object({ id: z.string().min(1).max(128) });
+export const registerAdapterBody = z
+  .object({
+    name: z.string().regex(NAME_PATTERN),
+    provider: z.string().regex(NAME_PATTERN),
+    tenant: z.string().max(256).optional(),
+    autoLinkByEmail: z.boolean().optional(),
+  })
+  .strict();
+/** The thread of the chat endpoint: at most 256 characters after the server decodes the URL. */
+export const threadParams = z.object({ thread: z.string().min(1).max(256) });
+/** An `IncomingMessage` of the core contracts. The chat session manager checks each value again. */
+export const incomingMessageBody = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('confirm'), sessionId: z.string().min(1).max(128), start: z.boolean() }).strict(),
+  z.object({ kind: z.literal('answer'), runId: z.string().min(1).max(128), waitId: z.string().min(1).max(128), value: z.unknown() }).strict(),
+]);
+/** An outbox cursor: the `seq` of an item. */
+const outboxCursor = z.string().regex(/^\d{1,18}$/, 'Use the id of an outbox item.');
+/** The query of `GET /v1/adapter/outbox`. A `wait` above 30 seconds counts as 30. */
+export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.coerce.number().min(0).optional() });
+/** The body of `POST /v1/adapter/outbox/ack`. */
+export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
+// The scheduler checks each value again: the workflow, the input, the cron expression, the time zone and the account.
+export const scheduleParams = z.object({ id: z.string().min(1).max(128) });
+const scheduleFields = {
+  name: z.string().regex(NAME_PATTERN),
+  workflow: z.string().regex(NAME_PATTERN),
+  input: z.unknown(),
+  when: z.union([
+    z.object({ cron: z.string().min(1).max(256), timezone: z.string().min(1).max(64).optional() }).strict(),
+    z.object({ at: isoTime }).strict(),
+  ]),
+  runAs: z.string().min(1).max(128),
+  missed: z.enum(['skip', 'catch-up']).optional(),
+  overlap: z.enum(['skip', 'queue', 'parallel']).optional(),
+  enabled: z.boolean().optional(),
+};
+export const createScheduleBody = z.object(scheduleFields).strict();
+export const updateScheduleBody = z.object(scheduleFields).partial().strict();
+export const listFiringsQuery = z.object({ cursor: z.string().min(1).max(512).optional() });
 
 /** A name of a response schema in `components.schemas` of the OpenAPI description. */
 export type ResponseSchema =
@@ -92,12 +150,27 @@ export type ResponseSchema =
   | 'StepList'
   | 'Me'
   | 'ClientGrantList'
+  | 'LinkChallenge'
+  | 'LinkCode'
+  | 'LinkedIdentityList'
   | 'SecretList'
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
+  | 'AdminAccount'
+  | 'IssuedServiceCredential'
+  | 'ServiceCredentialList'
   | 'RoleList'
   | 'ModelList'
+  | 'AdapterRegistrationList'
+  | 'RegisteredAdapter'
+  | 'RotatedAdapterCredential'
+  | 'ConnectionList'
+  | 'ChatReply'
+  | 'Schedule'
+  | 'ScheduleList'
+  | 'Firing'
+  | 'FiringPage'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -110,6 +183,11 @@ export interface RouteDoc {
    * lists the route only for a caller that holds each of them.
    */
   permissions?: readonly Permission[];
+  /**
+   * The kinds of `Caller.via` that the route takes. The description lists the route
+   * only for a caller of one of these kinds. Without it, the route takes each kind.
+   */
+  via?: readonly Caller['via']['kind'][];
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;
@@ -142,6 +220,22 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   'GET /me': { summary: 'Read the account of the caller and its permissions.', status: 200, response: 'Me' },
   'GET /me/grants': { summary: 'List the client grants of the caller.', session: true, status: 200, response: 'ClientGrantList' },
   'DELETE /me/grants/:id': { summary: 'Revoke a client grant of the caller.', session: true, params: grantParams, status: 204, response: null },
+  'GET /me/link-challenges/:token': {
+    summary: 'Read the chat account of a link URL, before the caller confirms the link.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkChallenge',
+  },
+  'POST /me/link-challenges/:token/confirm': {
+    summary: 'Confirm a link from a chat account. The response holds the six-digit code to send to the bot.',
+    session: true,
+    params: linkTokenParams,
+    status: 200,
+    response: 'LinkCode',
+  },
+  'GET /me/links': { summary: 'List the chat accounts that are linked to the caller.', status: 200, response: 'LinkedIdentityList' },
+  'DELETE /me/links/:id': { summary: 'Remove a link of a chat account of the caller.', params: linkParams, status: 204, response: null },
   'GET /admin/logs': {
     summary: 'Query the log.',
     session: true,
@@ -209,6 +303,38 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 200,
     response: 'ReissuedInvitation',
   },
+  'POST /admin/service-accounts': {
+    summary: 'Create a service account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    body: createServiceAccountBody,
+    status: 201,
+    response: 'AdminAccount',
+  },
+  'GET /admin/accounts/:id/credentials': {
+    summary: 'List the active client credentials of a service account, without their secrets.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 200,
+    response: 'ServiceCredentialList',
+  },
+  'POST /admin/accounts/:id/credentials': {
+    summary: 'Issue a client credential to a service account. Only this response holds the client secret.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 201,
+    response: 'IssuedServiceCredential',
+  },
+  'DELETE /admin/credentials/:id': {
+    summary: 'Revoke a client credential of a service account. The next request with its token fails.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: credentialParams,
+    status: 204,
+    response: null,
+  },
   'PUT /admin/accounts/:id/roles/:role': {
     summary: 'Assign a role to an account.',
     session: true,
@@ -225,6 +351,30 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 204,
     response: null,
   },
+  'GET /admin/accounts/:id/links': {
+    summary: 'List the chat accounts that are linked to an account, the newest first.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 200,
+    response: 'LinkedIdentityList',
+  },
+  'DELETE /admin/links/:id': {
+    summary: 'Remove the link of a chat account. The removal also blocks the automatic link by email of that chat account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: linkParams,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/link-blocks': {
+    summary: 'Remove the block of the automatic link by email of a chat account. A chat account without a block does not change.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    query: linkBlockQuery,
+    status: 204,
+    response: null,
+  },
   'GET /admin/roles': { summary: 'List the roles and the accounts that hold them.', session: true, permissions: [ROLES_PERMISSION, ACCOUNTS_PERMISSION], status: 200, response: 'RoleList' },
   'GET /admin/models': { summary: 'List the registered models.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'ModelList' },
   'PUT /admin/models/:name': {
@@ -235,6 +385,112 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     body: modelBody,
     status: 204,
     response: null,
+  },
+  'GET /admin/adapters': {
+    summary: 'List the user adapter registrations, without their credentials.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'AdapterRegistrationList',
+  },
+  'POST /admin/adapters': {
+    summary: 'Register a user adapter. Only this response holds its credential.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    body: registerAdapterBody,
+    status: 201,
+    response: 'RegisteredAdapter',
+  },
+  'POST /admin/adapters/:id/rotate': {
+    summary: 'Replace the credential of a user adapter. The old credential fails at once.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
+    status: 200,
+    response: 'RotatedAdapterCredential',
+  },
+  'DELETE /admin/adapters/:id': {
+    summary: 'Revoke a user adapter. The next request with its credential fails.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: adapterParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/connections': {
+    summary: 'List the data and storage adapters and the models, and the state of each one.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    status: 200,
+    response: 'ConnectionList',
+  },
+  'GET /admin/schedules': { summary: 'List the schedules.', session: true, permissions: [SCHEDULES_PERMISSION], status: 200, response: 'ScheduleList' },
+  'GET /admin/schedules/workflows': {
+    summary: 'List each workflow that a schedule can name, with its input schema. The list does not depend on the permissions of the caller.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    status: 200,
+    response: 'StartableWorkflowList',
+  },
+  'POST /admin/schedules': {
+    summary: 'Create a schedule. The account in `runAs` must be active and may start the workflow.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    body: createScheduleBody,
+    status: 201,
+    response: 'Schedule',
+  },
+  'GET /admin/schedules/:id': {
+    summary: 'Read a schedule.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 200,
+    response: 'Schedule',
+  },
+  'PATCH /admin/schedules/:id': {
+    summary:
+      'Change a schedule. A change of `when` or `enabled` computes the next due time from now. If a different change came first, or a firing has no run yet, the answer is 409 `conflict`: read the schedule again, then send the change again.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    body: updateScheduleBody,
+    status: 200,
+    response: 'Schedule',
+  },
+  'DELETE /admin/schedules/:id': {
+    summary: 'Delete a schedule and its firings.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 204,
+    response: null,
+  },
+  'POST /admin/schedules/:id/fire': {
+    summary: 'Fire a schedule once now. The overlap policy does not apply, and the next due time does not change.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    status: 200,
+    response: 'Firing',
+  },
+  'GET /admin/schedules/:id/firings': {
+    summary: 'List the firings of a schedule, newest first.',
+    session: true,
+    permissions: [SCHEDULES_PERMISSION],
+    params: scheduleParams,
+    query: listFiringsQuery,
+    status: 200,
+    response: 'FiringPage',
+  },
+  'POST /threads/:thread/messages': {
+    summary:
+      'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+    via: ['adapter', 'session'],
+    params: threadParams,
+    body: incomingMessageBody,
+    status: 200,
+    response: 'ChatReply',
   },
   'GET /openapi.json': {
     summary: 'Read this OpenAPI description. It lists only the routes and the workflows that the caller may use.',

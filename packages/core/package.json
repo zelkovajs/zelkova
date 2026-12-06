@@ -1,16 +1,16 @@
 {
   "name": "@zelkovajs/core",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The Zelkova framework: the application module, the workflow runtime, the system store, the web server, the console and the testing module.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KontextMachine/zelkova.git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
     "directory": "packages/core"
   },
-  "homepage": "https://github.com/KontextMachine/zelkova/tree/main/packages/core#readme",
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/core#readme",
   "bugs": {
-    "url": "https://github.com/KontextMachine/zelkova/issues"
+    "url": "https://github.com/zelkovajs/zelkova/issues"
   },
   "type": "module",
   "files": [
@@ -64,6 +64,7 @@
     "@opentelemetry/resources": "3.1.1",
     "@opentelemetry/sdk-metrics": "3.1.1",
     "better-auth": "1.7.29",
+    "croner": "11.0.1",
     "fastify": "5.12.8",
     "jose": "6.2.18",
     "kysely": "0.29.9",

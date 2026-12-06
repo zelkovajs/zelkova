@@ -101,6 +101,11 @@ export interface ConsoleSettingsInput {
    * Without it, the web server serves the built-in console. The application reads it.
    */
   root?: string;
+  /**
+   * `console.title`: the name of the built-in console. The web server writes it into
+   * the page title of `index.html`. It does not change a custom console.
+   */
+  title?: string;
   /** `console.links`. */
   links?: readonly ConsoleLink[];
   /** `console.csp`: more sources for some directives of the Content-Security-Policy. */
@@ -127,6 +132,7 @@ export interface ConsoleCspInput {
 
 /** The console settings after `resolveConsoleSettings` checked them. */
 export interface ConsoleSettings {
+  title: string;
   links: ConsoleLink[];
   /** The value of the `Content-Security-Policy` header of each response. */
   contentSecurityPolicy: string;
@@ -135,6 +141,7 @@ export interface ConsoleSettings {
 // `console.root` has no default: without it, the web server serves the built-in console.
 export const CONSOLE_SETTING_DEFAULTS = {
   enabled: true,
+  title: 'Zelkova',
   links: [],
   csp: { scriptSrc: [], styleSrc: [], imgSrc: [], fontSrc: [], connectSrc: [] },
 } as const satisfies Required<Omit<ConsoleSettingsInput, 'root'>>;
@@ -216,14 +223,19 @@ function contentSecurityPolicy(input: unknown): string {
 
 /**
  * Checks the console settings.
- * @throws {ZelkovaError} with the code `invalid_input` if a link has no label, or if its
+ * @throws {ZelkovaError} with the code `invalid_input` if `console.title` is empty, if a link has no label, or if its
  * `href` is not a same-origin path or an `https` URL. It also throws if a source of
  * `console.csp` is not valid. Startup then stops.
  */
 export function resolveConsoleSettings(input: ConsoleSettingsInput = {}): ConsoleSettings {
+  const title = input.title ?? CONSOLE_SETTING_DEFAULTS.title;
+  if (typeof title !== 'string' || title.trim() === '') {
+    throw invalid('console.title', 'The setting console.title must be a text that is not empty.');
+  }
   const links = input.links ?? CONSOLE_SETTING_DEFAULTS.links;
   if (!Array.isArray(links)) throw invalid('console.links', 'The setting console.links must be a list of links.');
   return {
+    title,
     links: links.map((link: unknown, index) => {
       const at = `console.links.${index}`;
       const { label, href } = (typeof link === 'object' && link !== null ? link : {}) as Partial<ConsoleLink>;

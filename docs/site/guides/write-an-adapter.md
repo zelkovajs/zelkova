@@ -21,7 +21,7 @@ uses a model adapter.
 ## The example project
 
 The example project
-[`examples/custom-adapter`](https://github.com/KontextMachine/zelkova/tree/staging/examples/custom-adapter)
+[`examples/custom-adapter`](https://github.com/zelkovajs/zelkova/tree/staging/examples/custom-adapter)
 holds one adapter of each kind. All three reach one system: an example service with
 an HTTP API. The service has a key-value store, a file store and a model.
 
@@ -180,8 +180,8 @@ The adapter has two more members:
 - `complete(request, ctx)` sends one request to the model, and returns the reply, the
   stop reason and the token counts.
 
-The LLM provider runs the tool loop and the retries. So `complete` sends exactly one
-request. Do not let the client library of the vendor retry a call.
+The runtime runs the tool loop, and the LLM provider runs the retries. So `complete`
+sends exactly one request. Do not let the client library of the vendor retry a call.
 
 <<< ../../../examples/custom-adapter/src/model.adapter.ts#adapter
 
@@ -205,8 +205,8 @@ A message and a reply hold a list of content parts. Each part has one of these t
 
 Some vendors need a block of the reply again in the next request of the tool loop. An
 example is a thinking block. Put such a block in a `vendor` part, with your `kind` as
-`vendor`. The LLM provider saves the part and sends it back in its place. It does not
-read the part. Ignore a `vendor` part of a different vendor.
+`vendor`. The runtime saves the part and sends it back in its place. It does not read
+the part. Ignore a `vendor` part of a different vendor.
 
 ## Register the adapters
 
@@ -297,7 +297,7 @@ For the tool round trip, the fake must answer a `tool_call` reply with the tool 
 It must also fill `tools`, `toolCalls` and `toolResults` in each request that it
 received.
 The example implements it in
-[`test/support/fake-service.ts`](https://github.com/KontextMachine/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
+[`test/support/fake-service.ts`](https://github.com/zelkovajs/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
 
 ## Publish the adapter
 
@@ -311,7 +311,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/core`. The example is a part of the Zelkova
   repository, so it uses `workspace:^`. In your own package, write a version range,
-  for example `^0.7.0`.
+  for example `^0.8.0`.
 - `devDependencies` holds `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
 - `exports` and `files` publish only the built files in `dist`.

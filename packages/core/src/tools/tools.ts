@@ -304,7 +304,8 @@ function modelProblem(error: unknown): { code: 'invalid_input' | 'permission_den
 /**
  * The question of the approval of a model's action call. It names the tool, quotes its
  * description, and shows the input as indented JSON. If the JSON text is longer than
- * `preview` characters, the question shows only the start, and states the cut.
+ * `preview` characters, the question shows only the start, and states the cut. The text
+ * ends with a sentence that asks for the approval.
  */
 export function approvalQuestion(tool: { name: string; description: string }, input: unknown, preview: number): string {
   let json: string;
@@ -335,5 +336,6 @@ export function approvalQuestion(tool: { name: string; description: string }, in
   if (shown.length < json.length) {
     lines.push('', `The input has ${json.length} characters. This question shows only the first ${preview} characters.`);
   }
+  lines.push('', 'Do you approve this call?');
   return lines.join('\n');
 }

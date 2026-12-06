@@ -6,7 +6,7 @@ sources:
   - WHITEPAPER.md
   - docs/decisions/
   - trials/
-  - examples/monthly-sales-report/  # the scenarios of milestones 1 to 3
+  - examples/monthly-sales-report/  # the scenarios of milestones 1 to 4
   - examples/custom-console/  # an example of a custom console
   - examples/custom-adapter/  # an example of three adapters that a user writes
   - examples/api-client/  # an example of a program that calls workflows through the HTTP API
@@ -76,9 +76,12 @@ The top-level features of the core:
 - [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
 - [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
+- [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
+- [Scheduler](./scheduler/README.md) — starts workflows at set times, with the policies for missed and overlapping runs.
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
+- [Adapter kit](./adapter-kit/README.md) — the library of a user adapter: a separate service that connects a chat platform to the chat endpoint and the outbox.
 - [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
 
 ## Description
@@ -97,9 +100,24 @@ Each part of the core depends only on the parts below it in this table. The core
 | 6 | Workflow runs | access management, logger, system store |
 | 7 | Tools and data contexts | access management, workflow runs, logger |
 | 7 | LLM provider | workflow runs, logger, system store |
+| 8 | Chat session manager | workflow runs, identity, LLM provider, system store |
+| 8 | Scheduler | workflow runs, identity, access management, system store |
 | 8 | Web server | identity, access management, workflow runs, system store |
 | 9 | Console | the web server, through the API only |
 | 10 | Application and command line | every part above |
+
+### The four groups of the core
+
+The whitepaper sorts the parts of the core in four groups. The groups exist only in the documents. The code has one folder for each part and no folder for a group. No lint rule checks the imports between the groups.
+
+| Group | Parts | Job |
+| --- | --- | --- |
+| Intake | the web server, with the MCP server | Turns each call into a request for the router |
+| Runtime | the workflow runs, with the router and the workflows; the tools | Decides what to do. It holds no credential |
+| Governance | identity, access management, the logger, the system store | Checks each call out of the core, and keeps the state and the secrets |
+| Outbound | the data contexts and their adapters; the LLM provider | Reaches outside with a credential |
+
+The paper [Tools and data contexts](./tools-and-data-contexts/README.md) covers two groups. The tools are in the runtime, and the data contexts are in the outbound group. A data context and the LLM provider each ask access management before each call out of the core.
 
 ### The npm packages
 
@@ -116,6 +134,8 @@ create-zelkova                   the starter of a new project
 @zelkovajs/adapter-http      ─┤  each one has the core as a peer dependency
 @zelkovajs/adapter-gdrive    ─┤
 @zelkovajs/model-anthropic   ─┘
+@zelkovajs/adapter-kit           the library of a user adapter service; no dependency on the core
+@zelkovajs/adapter-slack         the Slack user adapter service; depends on the adapter kit only
 ```
 
 An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
@@ -164,17 +184,18 @@ The [application module](./application/README.md) starts each part in the order 
 
 The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
 
-Two opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, and the waits. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
+Three opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, the waits, and the scheduler with two instances. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
-### The scenarios of milestones 1 to 3
+### The scenarios of milestones 1 to 4
 
-The example project `monthly-sales-report` holds the scenarios of the first three milestones. It has the `crm` data context over the PostgreSQL tables `sales`, `customers` and `invoice_reminders`, the `reports` file context, five tools, two roles and two workflows.
+The example project `monthly-sales-report` holds the scenarios of the first four milestones. It has the `crm` data context over the PostgreSQL tables `sales`, `customers` and `invoice_reminders`, the `reports` file context, five tools, two roles and two workflows.
 
 ```
- Alice (sales-analyst), in the console or from Claude over MCP
+ Alice (sales-analyst), in the console, from Claude over MCP or from a chat thread
+ or the schedule "0 2 * * *" Asia/Seoul, as the service account (sendReminders: false)
    | start
    v
- load-sales --> draft-report (model, up to 10 turns)
+ month (only without a month) --> load-sales --> draft-report (model, up to 10 turns)
    (crm-db)       | lookup_customer        (read tool: runs at once)
                   | send_invoice_reminder  (action tool)
                   |    wait ".../approval" <-- Alice approves in the console (humanOnly)
@@ -187,11 +208,11 @@ The example project `monthly-sales-report` holds the scenarios of the first thre
                 (reports-store)
 ```
 
-The workflow `monthly-sales-report` has version 3. It loads the sales of one month in a step, and a model drafts the summary. The model can call `lookup_customer` and `send_invoice_reminder`. The reminder tool adds a row to `invoice_reminders`, with the idempotency key of the call, so a repeat adds no second row. The starter approves each reminder in the console. An MCP client cannot approve it. Then it waits for a person with `reports:approve`, but not the starter. After the approval, the action tool `save_report` saves the draft as `monthly/<region>/<month>.md`. The workflow `read-report` reads the file back.
+The workflow `monthly-sales-report` has version 4. Without a month in the input, a step saves the current month in the time zone of the region. It loads the sales of one month in a step, and a model drafts the summary. The model can call `lookup_customer` and `send_invoice_reminder`. With `sendReminders: false`, as in the nightly schedule, the model gets only `lookup_customer`, because a service account cannot approve a reminder. The reminder tool adds a row to `invoice_reminders`, with the idempotency key of the call, so a repeat adds no second row. The starter approves each reminder in the console. An MCP client cannot approve it. Then it waits for a person with `reports:approve`, but not the starter. After the approval, the action tool `save_report` saves the draft as `monthly/<region>/<month>.md`. The workflow `read-report` reads the file back.
 
 The `reports` context routes `monthly/` to the adapter `reports-store`. `AppModule` puts the file system adapter there, and `GoogleDriveAppModule` puts the Google Drive adapter there. The script `dev:gdrive` starts the second module.
 
-Two tests run the example. The unit test uses fake contexts and a scripted model: Alice starts, Bob approves, and the file exists. The scenario test uses the real contexts, the real PostgreSQL adapter on the embedded database and the file system adapter on a temporary directory. It checks each sentence of the scenario: the restart while the run waits, the starter who cannot approve, the approver who cannot start, and the timeout after three days. The scenario test also runs milestone 3 with `createTestingModule`: the lookup, the reminder approval and a restart while the run waits for Bob. The MCP scenario test starts the example on `startTestInstance`. It acts as Claude Code on `/mcp` with a bearer token, and as the console with a session. It also checks that `tasks/update` cannot approve, that a revoked grant gets `401`, and that a disallowed model gives `model_not_allowed`. Three checklists in `docs/milestones/` repeat the scenarios by hand, with a PostgreSQL server in Docker, a real model, a real Google Drive for milestone 2, and Claude Code for milestone 3.
+Two tests run the example. The unit test uses fake contexts and a scripted model: Alice starts, Bob approves, and the file exists. The scenario test uses the real contexts, the real PostgreSQL adapter on the embedded database and the file system adapter on a temporary directory. It checks each sentence of the scenario. Examples are the restart while the run waits, the starter who cannot approve, the approver who cannot start and the timeout. The scenario test also runs milestone 3 with `createTestingModule`: the lookup, the reminder approval and a restart while the run waits for Bob. The MCP scenario test starts the example on `startTestInstance`. It acts as Claude Code on `/mcp` with a bearer token, and as the console with a session. It also checks that `tasks/update` cannot approve, that a revoked grant gets `401`, and that a disallowed model gives `model_not_allowed`. The unit test also fires a schedule at 02:00 in Seoul with the test clock. The chat scenario test starts the example on `startTestInstance` with a user adapter of the adapter kit over a chat platform in memory. It fires a schedule as a service account, links Alice and Bob with the six-digit code, and lets Alice start the report from a thread. Bob then approves with a button in the same thread. It also checks that Alice cannot approve, that a second press of Start starts nothing, and that a revoked registration stops the adapter. Four checklists in `docs/milestones/` repeat the scenarios by hand, with a PostgreSQL server in Docker and a real model. Milestone 2 adds a real Google Drive, milestone 3 adds Claude Code, and milestone 4 adds a real Slack workspace.
 
 ## Conclusion
 

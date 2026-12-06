@@ -1,22 +1,36 @@
-import type { Account, AccountId, AccountStatus, Caller, ClientGrant, GrantId, Permission, SystemRole } from '../contracts/index.js';
+import type {
+  Account,
+  AccountId,
+  AccountStatus,
+  AdapterRegistration,
+  AdapterRegistrationId,
+  Caller,
+  ClientGrant,
+  GrantId,
+  LinkChallenge,
+  LinkCode,
+  LinkId,
+  LinkedIdentity,
+  Permission,
+  ServiceCredential,
+  ServiceCredentialId,
+  SystemRole,
+  Timestamp,
+} from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are copied from SPECS.md, section "Identity", part
 // "2. Public interface". Milestone 1 builds a part of that interface. The comments
 // name each part that a later milestone adds.
 
-// The core contracts own `Account` and `ClientGrant`, because `/v1/me` and
-// `/v1/me/grants` return them. Identity exports them again.
-export type { Account, AccountStatus, ClientGrant, SystemRole };
+// The core contracts own `Account`, `ClientGrant` and `AdapterRegistration`, because
+// `/v1` routes return them. Identity exports them again.
+export type { Account, AccountStatus, AdapterRegistration, ClientGrant, LinkChallenge, LinkCode, LinkedIdentity, SystemRole };
 
 /** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
 export type TokenResource = 'api' | 'mcp';
 
-/**
- * Turns credentials into callers. Used only by entry points. `bearer` accepts the
- * tokens of client grants. The tokens of service accounts, `adapter` and
- * `adapterOnly` arrive in milestone 4.
- */
+/** Turns credentials into callers. Used only by entry points. */
 export interface Authenticator {
   /**
    * A browser session (console, web apps). Resolves null when there is no valid session cookie.
@@ -25,14 +39,40 @@ export interface Authenticator {
    */
   session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
   /**
-   * An OAuth access token of a client grant, for the resource `api` (`/v1`) or `mcp`.
-   * Each call reads the grant, so a revoke applies at once. A valid call sets
-   * `last_used_at` of the grant, at most once a minute.
+   * An OAuth access token, for the resource `api` (`/v1`) or `mcp`: the token of a client
+   * grant, or the token of the client credentials of a service account. Each call reads
+   * the grant or the credential, so a revoke applies at once. A valid call sets
+   * `last_used_at` of the grant or the credential, at most once a minute. The caller of
+   * a service credential has `via: { kind: 'service-credentials' }`.
    * @throws {ZelkovaError} `unauthenticated` for a bad, expired or opaque token, a token
-   *   of a different resource, a grant that is not active, or an account that is not
-   *   active. `permission_denied` with `details.reason = 'suspended'` for a suspended account.
+   *   of a different resource, a grant or a credential that is not active, or an account
+   *   that is not active. `permission_denied` with `details.reason = 'suspended'` for a
+   *   suspended account.
    */
   bearer(token: string, resource: TokenResource): Promise<Caller>;
+  /**
+   * A registered user adapter that acts for one platform user. The checks, in order:
+   * an active registration for the credential, a link of the platform user on the
+   * provider and the tenant of the registration, and an active account. A valid call
+   * sets `last_used_at` of the registration, at most once a minute.
+   *
+   * If the platform user has no link and no block, the registration has
+   * `autoLinkByEmail`, and `hints.verifiedEmail` matches exactly one active person
+   * account, the call links the platform user to that account with
+   * `verified_via: 'email-policy'` first. `Links.remove` stores the block.
+   * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential, or an
+   *   account that is not active. `unauthenticated` with `details.reason = 'not_linked'`
+   *   for a platform user without a link. `permission_denied` with
+   *   `details.reason = 'suspended'` for a suspended account. `invalid_input` for an
+   *   empty platform user ID, or one longer than 256 characters.
+   */
+  adapter(credential: string, platformUserId: string, hints?: { verifiedEmail?: string }): Promise<Caller>;
+  /**
+   * A registered user adapter that acts for itself, for the outbox endpoints. A valid
+   * call sets `last_used_at`, as `adapter` does.
+   * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential.
+   */
+  adapterOnly(credential: string): Promise<AdapterRegistration>;
 }
 
 /** Read side, for access management. */
@@ -76,6 +116,74 @@ export interface Grants {
   revoke(actor: Caller, grantId: GrantId): Promise<void>;
 }
 
+/**
+ * The links of chat accounts to Zelkova accounts. A link needs proof that the person
+ * holds both accounts. `startFromWeb` and the link with an OAuth sign-in to the
+ * platform arrive in a later milestone.
+ */
+export interface Links {
+  /**
+   * The chat session manager calls it for a platform user without a link. It returns a
+   * one-time URL `<publicUrl>/link/<token>` that is valid for `identity.linkChallengeTtl`.
+   * The URL replaces each older open URL of the same platform user. Identity stores
+   * only the SHA-256 of the token.
+   * @throws {ZelkovaError} `not_found` for an unknown or revoked registration.
+   *   `invalid_input` for a bad platform user ID or display name.
+   */
+  startFromChannel(adapterId: AdapterRegistrationId, platformUserId: string, displayName?: string):
+    Promise<{ url: string; expiresAt: Timestamp }>;
+  /**
+   * The chat session manager calls it with each six-digit message of a platform user.
+   * A code of the challenge of the same platform user creates the link with
+   * `verified_via: 'channel-code'`, deletes the challenge and writes an `admin` log
+   * entry. Each other code gives `no-match`. A wrong code counts against the challenge
+   * of the platform user, and the fifth wrong code deletes the challenge.
+   * @throws {ZelkovaError} `conflict` if the platform user has a link to a different
+   *   account. The message does not name that account.
+   */
+  confirmFromChannel(adapterId: AdapterRegistrationId, platformUserId: string, code: string):
+    Promise<'linked' | 'no-match'>;
+  /**
+   * What the `/link/<token>` page shows before the person confirms. Needs a session.
+   * @throws {ZelkovaError} `not_found` for an unknown or expired token, or a challenge
+   *   that a different account confirmed. `permission_denied` with
+   *   `details.reason = 'session_required'` for a caller without a session.
+   */
+  challenge(actor: Caller, token: string): Promise<LinkChallenge>;
+  /**
+   * The signed-in person confirms the challenge. Identity records the account on the
+   * challenge and returns a new six-digit code. Identity stores only the SHA-256 of the
+   * code. The errors are the same as for `challenge`.
+   */
+  confirmOnWeb(actor: Caller, token: string): Promise<LinkCode>;
+  /**
+   * The links of the account, the newest first. The links of a different account need
+   * `zelkova:accounts`.
+   * @throws {ZelkovaError} `permission_denied` for the links of a different account.
+   */
+  list(actor: Caller, accountId: AccountId): Promise<LinkedIdentity[]>;
+  /**
+   * Deletes the link and writes an `admin` log entry. The next request of the adapter
+   * for that platform user gives `not_linked`. The link of a different account needs
+   * `zelkova:accounts`.
+   *
+   * The call also stores a block for the chat account: the provider, the tenant and the
+   * external ID. While the block exists, the automatic link by email does not link that
+   * chat account. A link with a code from the chat deletes the block.
+   * @throws {ZelkovaError} `not_found` for an unknown link, or a link of a different
+   *   account without `zelkova:accounts`.
+   */
+  remove(actor: Caller, linkId: LinkId): Promise<void>;
+  /**
+   * Deletes the block of the chat account and writes an `admin` log entry. Then the
+   * automatic link by email can link that chat account again. A chat account without a
+   * block does not change. The `link.remove` log entry holds the three values.
+   * @throws {ZelkovaError} `permission_denied` without `zelkova:accounts`.
+   *   `invalid_input` for a value that is not a string.
+   */
+  unblock(actor: Caller, chatAccount: Pick<LinkedIdentity, 'provider' | 'tenant' | 'externalId'>): Promise<void>;
+}
+
 /** The input of `zelkova accounts create-owner`. */
 export interface CreateOwnerInput {
   email: string;
@@ -90,8 +198,7 @@ export interface CreateOwnerInput {
 /**
  * Administration. Every method checks the actor's permissions through access
  * management and writes an `admin` log entry in the transaction of the change.
- * Milestone 2 builds the methods below. `setSystemRole`, the service accounts and the
- * adapter registrations arrive in later milestones.
+ * `setSystemRole` arrives in a later milestone.
  */
 export interface IdentityAdmin {
   /**
@@ -112,6 +219,36 @@ export interface IdentityAdmin {
    *   suspended account. `invalid_input` for a service account.
    */
   reissueInvite(actor: Caller, accountId: AccountId): Promise<{ inviteUrl: string }>;
+  /**
+   * Creates an active service account with the system role `member`. Needs
+   * `zelkova:accounts`, and `zelkova:roles` for application roles.
+   * @throws {ZelkovaError} `conflict` if a different service account has the name.
+   *   `invalid_input` for a bad input or a role that the roles file does not define.
+   */
+  createServiceAccount(actor: Caller, input: { serviceName: string; displayName: string; appRoles?: string[] }): Promise<Account>;
+  /**
+   * Creates an OAuth client with only the `client_credentials` grant for the service
+   * account, and records it as a credential. Only this response holds the secret.
+   * Better Auth stores only its hash. Needs `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for a
+   *   person account. `conflict` if the account has two active credentials.
+   */
+  issueServiceCredential(actor: Caller, accountId: AccountId):
+    Promise<{ id: ServiceCredentialId; clientId: string; clientSecret: string }>;
+  /**
+   * The active credentials of the service account, the newest first. No item holds a
+   * secret. Needs `zelkova:accounts`.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for a
+   *   person account.
+   */
+  listServiceCredentials(actor: Caller, accountId: AccountId): Promise<ServiceCredential[]>;
+  /**
+   * Revokes the credential. The next request with a token of its client fails, and the
+   * client gets no new token. Needs `zelkova:accounts`. A revoked credential does not
+   * change.
+   * @throws {ZelkovaError} `not_found` for an unknown credential.
+   */
+  revokeServiceCredential(actor: Caller, id: ServiceCredentialId): Promise<void>;
   /**
    * Sets the account `suspended`, deletes its sessions, and emits `account.suspended`
    * after the commit. Needs `zelkova:accounts`, and `zelkova:admins` for an `admin`
@@ -136,6 +273,34 @@ export interface IdentityAdmin {
    * define the role, so an administrator can remove a role that a deploy removed.
    */
   removeRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
+  /**
+   * Registers a user adapter, such as a Slack bot. Needs `zelkova:adapters`. The
+   * credential is `zka_` and 32 random bytes in base64url. Only this response holds
+   * it, and identity stores only its SHA-256.
+   * @throws {ZelkovaError} `invalid_input` for a bad name, provider or tenant.
+   *   `conflict` if a different registration has the name, also a revoked one.
+   */
+  registerAdapter(actor: Caller, input: { name: string; provider: string; tenant?: string; autoLinkByEmail?: boolean }):
+    Promise<{ registration: AdapterRegistration; credential: string }>;
+  /**
+   * Replaces the credential of an active registration. The old credential fails at
+   * once. Needs `zelkova:adapters`.
+   * @throws {ZelkovaError} `not_found` for an unknown registration. `conflict` for a
+   *   revoked registration.
+   */
+  rotateAdapterCredential(actor: Caller, id: AdapterRegistrationId): Promise<{ credential: string }>;
+  /**
+   * Sets the registration `revoked`. The next request with its credential fails.
+   * Needs `zelkova:adapters`. A revoked registration does not change.
+   * @throws {ZelkovaError} `not_found` for an unknown registration.
+   */
+  revokeAdapter(actor: Caller, id: AdapterRegistrationId): Promise<void>;
+  /**
+   * Each registration, the newest first, revoked registrations included. Needs
+   * `zelkova:adapters`. The spec does not name this method, so it is an addition for
+   * `GET /v1/admin/adapters`.
+   */
+  listAdapters(actor: Caller): Promise<AdapterRegistration[]>;
   /** Needs `zelkova:accounts`. The accounts come in the order of their IDs. */
   listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
     Promise<{ items: Account[]; next?: string }>;
@@ -154,14 +319,12 @@ export interface AdminAccess {
   roles(): ReadonlyMap<string, unknown>;
 }
 
-/**
- * The identity module of milestones 1 to 3. `links` and the other credentials arrive
- * in later milestones.
- */
+/** The identity module of milestones 1 to 4. */
 export interface IdentityModule {
   authenticate: Authenticator;
   roles: RoleReader;
   accounts: AccountReader;
+  links: Links;
   grants: Grants;
   admin: IdentityAdmin;
   /**

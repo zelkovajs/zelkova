@@ -8,6 +8,8 @@ import { advisoryLockKey } from '../store/index.js';
 import type { Transaction } from '../store/index.js';
 
 import { EMAIL, OWNER_LOCK, appRolesOf, normalizeEmail, toAccount } from './accounts.js';
+import type { AdapterAdminMethod } from './adapters.js';
+import type { ServiceAdminMethod } from './service-accounts.js';
 import type { AccountsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
 import { issueInvitation } from './invitations.js';
@@ -45,7 +47,7 @@ function elevated(role: SystemRole): boolean {
 }
 
 /** Checks the permissions of the actor in a fresh scope, so the check reads the current roles. */
-async function requireOf(context: AdminContext, actor: Caller, permissions: readonly Permission[], attempt: string): Promise<void> {
+export async function requireOf(context: AdminContext, actor: Caller, permissions: readonly Permission[], attempt: string): Promise<void> {
   const access = context.access();
   await access.scope(() => access.require(actor, permissions, { attempt }));
 }
@@ -91,9 +93,10 @@ function decodeCursor(cursor: unknown): string {
 /**
  * `IdentityAdmin` of milestone 2. Each method checks the permissions first. Then one
  * transaction makes the change and writes the `admin` entry. A failed change rolls
- * the entry back with it.
+ * the entry back with it. `adapters.ts` builds the adapter methods, and
+ * `service-accounts.ts` builds the service account methods.
  */
-export function createIdentityAdmin(context: AdminContext): IdentityAdmin {
+export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, AdapterAdminMethod | ServiceAdminMethod> {
   const { deps } = context;
 
   /**

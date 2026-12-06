@@ -2,8 +2,9 @@
 title: LLM provider
 sources:
   - packages/core/src/llm/
-  - packages/core/src/application.ts  # gives the tools module to the provider
-  - packages/core/src/runtime/hooks.ts  # the run hooks give the workflow name for the usage records
+  - packages/core/src/tools/model-loop.ts  # the tool loop around the turns of the provider
+  - packages/core/src/application.ts  # builds the model clients from the provider and the tools module
+  - packages/core/src/runtime/hooks.ts  # the run hooks save the turns and open the approval waits
   - SPECS.md  # section "LLM provider"
 ---
 
@@ -12,12 +13,15 @@ sources:
 ```mermaid
 flowchart LR
     wf["Workflow code"]
-    subgraph llm["LLM provider"]
+    chat["Chat session manager"]
+    subgraph rt["Runtime group: model-loop.ts"]
+        loop["Tool loop: check, approval, run"]
+        out["Structured output, with one corrective turn"]
+    end
+    subgraph llm["LLM provider: turn"]
         checks["Checks before each turn"]
         turn["Turn: a saved sub-step"]
         retry["Call timeout and retries in place"]
-        out["Structured output, with one corrective turn"]
-        loop["Tool loop: check, approval, run"]
     end
     tools["Tools: the model tool set"]
     wait["Approval wait of a person"]
@@ -31,11 +35,12 @@ flowchart LR
     access["Access management: model:&lt;name&gt;"]
     admin["PUT /v1/admin/models/{name}"]
 
-    wf -->|"generate"| checks --> turn
+    wf -->|"generate"| loop
+    chat -->|"chatClient: no run, no tools"| loop
+    loop -->|"one turn"| checks --> turn
+    loop --> out
     turn -->|"saved by"| runs
     turn --> retry --> adapter
-    turn --> out
-    turn -->|"tool calls"| loop
     loop -->|"check and run"| tools
     loop -->|"action tool"| wait
     retry --> logger
@@ -49,13 +54,13 @@ flowchart LR
 
 ## Abstract
 
-The LLM provider is the only path from a workflow to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
+The LLM provider is the only path from a workflow or a chat to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
 
 ## Introduction
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The provider then runs a tool loop, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. The provider also records the tokens and the cost of each call to the model vendor. Restricted contexts and budgets come in later milestones.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. The provider also records the tokens and the cost of each call to the model vendor. Restricted contexts and budgets come in later milestones.
 
 ## Related Work
 
@@ -67,11 +72,19 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
 - [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
-- [Tools and data contexts](../tools-and-data-contexts/README.md) — the model tool set. It checks and runs each tool call of the model.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the tool loop and the model tool set. The loop sends each turn to the provider, and the tool set checks and runs each tool call of the model.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description
+
+### Its place in the core
+
+The whitepaper puts the LLM provider in the outbound group of the core, beside the data contexts. The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
+
+The runtime group runs the tool loop. The file `packages/core/src/tools/model-loop.ts` holds it, beside the model tool set of the [tools](../tools-and-data-contexts/README.md). The provider sends one turn for each call of `turn(input)`. It does not import the run hooks of the [workflow runs](../workflow-runs/README.md) or the tools module. The loop gives it the caller and the run as input.
+
+`modelClient` makes the `LlmClient` of the workflows, and `chatClient(provider, caller)` makes the client of the chat session manager. The application builds both from the provider.
 
 ### Models and their adapters
 
@@ -83,7 +96,7 @@ At startup, the provider checks the list of models:
 - Each adapter class carries a kind.
 - The default model is in the list.
 
-If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the key is missing, or the adapter does not open, the model becomes unavailable. The other models start as usual.
+If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the secret store has no key, or the adapter does not open, the model becomes unavailable. The provider keeps the error code and its time for `models()`. The other models start as usual.
 
 ### The allowed setting
 
@@ -101,22 +114,24 @@ If the fresh adapter does not open, the model keeps its current adapter, and the
 
 ### One model call
 
-A workflow calls the provider directly from the workflow code, with a name for the call. The provider reserves the name through the run hooks. A step and a model call share the names of the run. So the provider refuses a name that an earlier step or model call of the run used. The provider then does these steps:
+A workflow calls `generate` directly from the workflow code, with a name for the call. The loop reserves the name through the run hooks. A step and a model call share the names of the run. So the loop refuses a name that an earlier step or model call of the run used. The loop and the provider then do these steps:
 
-1. It checks that the call is not inside a step, that no earlier step or model call of the run used the name, and that the model is in the list.
-2. If the request offers tools, it gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
-3. Before each turn, it reads the allowed setting of the model again. If the model is not allowed, the call fails with "model not allowed". Then it asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
-4. It runs the turn as a sub-step of the run, with the name of the call and the turn number.
-5. If the reply asks for tools, the provider runs the tool loop below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
+1. The loop checks that the call is not inside a step, and that no earlier step or model call of the run used the name. It also checks that the model is in the list.
+2. If the request offers tools, the loop gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
+3. Before each turn, the provider reads the allowed setting of the model again. If an administrator has not allowed the model, the call fails with "model not allowed". Then the provider asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
+4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number.
+5. If the reply asks for tools, the loop handles the tool calls below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
 ```mermaid
 sequenceDiagram
     participant W as Workflow code
+    participant L as Tool loop
     participant P as LLM provider
     participant R as Workflow runs
     participant A as Model adapter
-    W->>P: generate("draft", request)
+    W->>L: generate("draft", request)
+    L->>P: turn("draft/turn-1")
     P->>P: checks, also the allowed setting and model:<name>
     P->>R: sub-step "draft/turn-1"
     alt a saved reply exists
@@ -127,7 +142,8 @@ sequenceDiagram
         A-->>P: reply
         P-->>R: save the reply
     end
-    P-->>W: text, usage, turns
+    P-->>L: the reply
+    L-->>W: text, usage, turns
 ```
 
 The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
@@ -151,13 +167,26 @@ flowchart TD
 ```
 
 - The check validates the input and the permissions. A problem goes back to the model as a result, so the model can correct the call. A tool that the call did not offer gets "invalid_input".
-- The approval wait is for a person only. By default the starter answers. The request can name a different permission. The run hooks return the account that answered, and the provider gives it to the run part. The tool call entry then holds the approver.
+- The approval wait is for a person only. By default the starter answers. The request can name a different permission. The run hooks return the account that answered, and the loop gives it to the run part. The tool call entry then holds the approver.
 - If the person declines, the tool does not run. The model gets "approval_refused", with the note as the message.
 - All results of one turn go back to the model in one tool message.
 
 The loop ends when a reply has no tool calls. It also ends after the maximum number of turns, with the stop reason "max_turns". The tool calls of that last turn do not run, because no turn reads their results.
 
 A restart or an answer replays the run from the start. Each saved turn, check and tool run returns its saved value, so the model and the tool do not run again for a finished part. A saved turn keeps its vendor parts, so the replay sends the same messages to the model.
+
+### A chat call
+
+The chat session manager asks the model about a chat message. That call is not part of a run. `chatClient(provider, caller)` gives a client for it, and `generate(request)` runs one call.
+
+- The request has no tools and no approval. A request with tools fails with "invalid_input".
+- The request can carry `messages`, the conversation so far. The loop sends them before the input.
+- Before each turn, the provider runs checks 2, 3 and 4. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`.
+- Structured output works as for a workflow call, with one corrective turn.
+- The provider saves no turn. If the call stops, the provider keeps nothing, and the chat session manager asks again.
+- The usage record has the purpose "chat", the account of the caller, and no run, step or workflow. The cost goes only to the account total.
+
+The account budget and the restricted contexts of a chat call come in milestone 5. The `model.call` log entry of a chat call holds the account, and no run.
 
 ### Timeouts and retries in place
 
@@ -167,7 +196,7 @@ If the model is unavailable, the turn fails with "source unavailable". The step 
 
 ### Structured output
 
-A workflow can give a schema for the output. If the adapter supports structured output, the provider sends the schema to the adapter. If not, the instructions ask the model for JSON that matches the schema. The provider parses the final text and validates it with the schema.
+A workflow can give a schema for the output. If the adapter supports structured output, the loop sends the schema to the adapter. If not, the instructions ask the model for JSON that matches the schema. The loop parses the final text and validates it with the schema.
 
 If the output is not valid, one more turn tells the model what is wrong. If that output is also not valid, the call fails as "non retryable". A step retry would not help, because the retry would replay the same saved turns.
 
@@ -193,6 +222,7 @@ flowchart LR
 ```
 
 - A call row holds the run, the sub-step path of the turn, the account, the workflow, the model, the tokens, the cost and the duration. It never holds a prompt or a reply.
+- A chat call row has the purpose "chat" and no run, step or workflow. It adds only to the account total.
 - The cost comes from the price of the model. A model without a price costs 0, and the provider still records its tokens.
 - A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
 - A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.

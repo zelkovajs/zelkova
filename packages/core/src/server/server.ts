@@ -1,3 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
+import { join } from 'node:path';
+
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -5,6 +10,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { REQUEST_ID_HEADER, ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { Caller, RequestId } from '../contracts/index.js';
 import { registerMcp, resolveMcpSettings } from '../mcp/index.js';
+import type { McpCall } from '../mcp/index.js';
 import { findPendingMigrations } from '../store/index.js';
 
 import { registerApi } from './api.js';
@@ -36,6 +42,9 @@ export const HOP_HEADERS: ReadonlySet<string> = new Set([
   'host',
 ]);
 
+/** The longest path parameter: a chat thread of 256 characters, each with 4 UTF-8 bytes as `%XX`. */
+const CHAT_THREAD_URL_MAX = 256 * 12;
+
 function isApiPath(path: string): boolean {
   return path === '/v1' || path.startsWith('/v1/');
 }
@@ -43,6 +52,10 @@ function isApiPath(path: string): boolean {
 /** The paths of identity: its endpoints under `/auth` and the OAuth metadata under `/.well-known`. */
 function isIdentityPath(path: string): boolean {
   return path.startsWith('/auth/') || path.startsWith('/.well-known/');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
 function pathOf(request: FastifyRequest): string {
@@ -69,6 +82,7 @@ export function createServer(options: ServerOptions): RunningServer {
 
   const started = new WeakMap<FastifyRequest, number>();
   const callers = new WeakMap<FastifyRequest, Caller>();
+  const mcpCalls = new WeakMap<FastifyRequest, McpCall>();
   const drain = new AbortController();
 
   const fastify = Fastify({
@@ -82,6 +96,9 @@ export function createServer(options: ServerOptions): RunningServer {
     // During a shutdown, `/readyz` answers 503 and each other request completes.
     return503OnClosing: false,
     forceCloseConnections: 'idle',
+    // A chat thread holds up to 256 characters after decoding. Each character can take
+    // 12 characters in the URL, so the default limit of 100 is too small.
+    routerOptions: { maxParamLength: CHAT_THREAD_URL_MAX },
   });
   const requestIdOf = (request: FastifyRequest): RequestId => request.id as RequestId;
 
@@ -100,7 +117,8 @@ export function createServer(options: ServerOptions): RunningServer {
   });
 
   // One access log line for each request. It holds the route pattern, never the raw
-  // path, a query value, a header value or the body.
+  // path, a query value, a header value or the body. For `/mcp`, it also holds the MCP
+  // method and the run ID of a `tasks/*` method, but no other field of the body.
   fastify.addHook('onResponse', async (request, reply) => {
     const start = started.get(request) ?? clock.now().getTime();
     const accountId = callers.get(request)?.accountId;
@@ -119,6 +137,7 @@ export function createServer(options: ServerOptions): RunningServer {
         durationMs,
         requestId: request.id,
         ...(accountId !== undefined ? { accountId } : {}),
+        ...mcpCalls.get(request),
       }),
     );
   });
@@ -143,12 +162,24 @@ export function createServer(options: ServerOptions): RunningServer {
     return reply.code(status).type('application/json; charset=utf-8').send(errorBody(error, requestId));
   });
 
+  const pageTitle = options.builtInConsole === true ? consoleSettings.title : undefined;
+  const sendIndex = async (reply: FastifyReply, root: string): Promise<FastifyReply> => {
+    if (pageTitle === undefined) return reply.code(200).sendFile('index.html');
+    const html = await readFile(join(root, 'index.html'), 'utf8').catch((error: unknown) => {
+      // `sendFile` answers 404 for a missing file, so this read does the same.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ZelkovaError('not_found', 'The path does not exist.');
+      throw error;
+    });
+    const title = `<title>${escapeHtml(pageTitle)}</title>`;
+    return reply.code(200).type('text/html; charset=utf-8').send(html.replace(/<title>[^<]*<\/title>/, () => title));
+  };
+
   fastify.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
     const path = pathOf(request);
     const page = request.method === 'GET' || request.method === 'HEAD';
     if (options.consoleRoot !== undefined && page && !isApiPath(path) && !isIdentityPath(path)) {
       // The console routes its pages in the browser, so an unknown path gets index.html.
-      return reply.code(200).sendFile('index.html');
+      return sendIndex(reply, options.consoleRoot);
     }
     throw new ZelkovaError('not_found', 'The path does not exist.');
   });
@@ -209,6 +240,7 @@ export function createServer(options: ServerOptions): RunningServer {
       out,
       requestIdOf,
       setCaller: (request, caller) => callers.set(request, caller),
+      setMcpCall: (request, call) => mcpCalls.set(request, call),
       draining: drain.signal,
     });
   });
@@ -232,9 +264,29 @@ export function createServer(options: ServerOptions): RunningServer {
   });
 
   if (options.consoleRoot !== undefined) {
+    const root = options.consoleRoot;
     // An unknown file goes to the not-found handler above, which serves index.html.
-    fastify.register(fastifyStatic, { root: options.consoleRoot, wildcard: true });
+    fastify.register(fastifyStatic, { root, wildcard: true });
+    // These routes win over the static files, so that index.html always gets the page title.
+    if (pageTitle !== undefined) {
+      for (const path of ['/', '/index.html']) fastify.get(path, async (_request, reply) => sendIndex(reply, root));
+    }
   }
+
+  // Node.js `closeIdleConnections` does not close a connection that has sent no request
+  // yet, and `close` stops the timer of `requestTimeout`. An HTTP client can open such a
+  // connection and keep it, for example after it aborts a long poll. So the server
+  // closes each connection without a request when the shutdown starts.
+  const unused = new Set<Socket>();
+  fastify.server.on('connection', (socket: Socket) => {
+    if (drain.signal.aborted) {
+      socket.destroy();
+      return;
+    }
+    unused.add(socket);
+    socket.once('close', () => unused.delete(socket));
+  });
+  fastify.server.on('request', (request: IncomingMessage) => unused.delete(request.socket));
 
   let closing: Promise<void> | null = null;
 
@@ -249,6 +301,7 @@ export function createServer(options: ServerOptions): RunningServer {
       if (closing !== null) return closing;
       // `/readyz` answers 503 from now, and each long poll ends with the current state.
       drain.abort();
+      for (const socket of unused) socket.destroy();
       closing = (async () => {
         // After the grace time, the server closes each connection that is still open.
         const timer = clock.setTimeout(() => fastify.server.closeAllConnections(), settings.shutdownGraceMs);

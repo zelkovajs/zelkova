@@ -19,6 +19,6 @@ export {
   retryDelayMs,
   usagePurgeAfter,
 } from './provider.js';
-export type { LlmOptions, LlmProvider, RunningLlm } from './provider.js';
+export type { ChatClient, ChatRequest, LlmOptions, LlmProvider, RunningLlm, TurnInput } from './provider.js';
 export { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
 export type { ModelCallsTable, ModelSettingsTable, ModelSpendTable } from './migrations.js';

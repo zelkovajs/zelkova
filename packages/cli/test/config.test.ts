@@ -48,7 +48,7 @@ describe('zelkova config', () => {
     expect(await main(['config'], context({ ZELKOVA__SERVER__PUBLIC_URL: 'http://localhost:8080' }))).toBe(0);
     expect(printed[0]).toBe('Configuration file: none. The defaults and the environment give each value.');
     const sections = new Set(printed.map((line) => /^([a-z]+)\.\S+\s/.exec(line)?.[1]).filter((s) => s !== undefined));
-    expect([...sections].sort()).toEqual(['app', 'console', 'data', 'identity', 'llm', 'logs', 'mcp', 'router', 'runtime', 'server', 'store', 'telemetry', 'tools']);
+    expect([...sections].sort()).toEqual(['app', 'chat', 'console', 'data', 'identity', 'llm', 'logs', 'mcp', 'router', 'runtime', 'scheduler', 'server', 'store', 'telemetry', 'tools']);
     expect(row('console.links')).toMatch(/^console\.links\s+\[\]\s+default$/);
   });
 

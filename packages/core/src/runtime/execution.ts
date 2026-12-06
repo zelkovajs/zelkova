@@ -158,7 +158,7 @@ function later(what: string): never {
 }
 
 /**
- * The `RunHooks` of the runtime, for the tools module and the LLM provider. `current`,
+ * The `RunHooks` of the runtime, for the tools module and its tool loop of a model. `current`,
  * `subStep`, `reserveStep`, `autoApproved`, `approval` and `markUnsafe` work in this
  * version. The other hooks arrive with later milestones.
  */

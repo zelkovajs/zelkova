@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
+import { createChat, resolveChatSettings } from './chat/index.js';
+import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ConfiguredAdapter, ContextRegistry } from './data/index.js';
@@ -17,11 +19,13 @@ import { createLogger } from './logger/index.js';
 import type { RunningLogger } from './logger/index.js';
 import { createRuntime, dbosExecutor, defineWorkflows, resolveRuntimeSettings, runHooks, runStarters } from './runtime/index.js';
 import type { ExecutorFactory, RuntimeUpgrade, RunExecutionOptions, RunningRuntime, WorkflowInstance, WorkflowRegistry } from './runtime/index.js';
+import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js';
+import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
-import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
+import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
@@ -135,6 +139,8 @@ export interface RunningModules {
   access: RunningAccess;
   llm: RunningLlm | null;
   runtime: RunningRuntime;
+  chat: ChatSessionManager;
+  scheduler: RunningScheduler;
   server: RunningServer;
 }
 
@@ -307,6 +313,11 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   );
   // An application with no models starts with no LLM provider.
   if (Object.keys(models).length > 0) problems.push(...checkModels(models, resolveLlmSettings(config.values.llm)));
+  const chatModel = attempt(() => resolveChatSettings(config.values.chat).model);
+  if (chatModel !== null && chatModel !== undefined && !Object.hasOwn(models, chatModel)) {
+    problems.push(`The setting chat.model names "${chatModel}", which is not a registered model.`);
+  }
+  attempt(() => resolveSchedulerSettings(config.values.scheduler));
 
   const container = new Container({
     workflows: workflowClasses,
@@ -552,20 +563,12 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
         // The tools module starts in step 7, after the provider. A model call runs only
-        // after startup, so the provider reads the module at the call.
+        // after startup, so the model client reads the module at the call.
         const late: { tools?: ToolsModule } = {};
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({
             models: registries.models,
             settings: values.llm,
-            hooks: runHooks,
-            tools: {
-              forModel(names, toolOptions) {
-                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
-                const toolSet = late.tools.forModel(names, toolOptions);
-                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
-              },
-            },
             secrets: store.secrets,
             secretChanges: store,
             store,
@@ -584,12 +587,24 @@ function createApplication(parts: ApplicationParts): StartedApplication {
               return provider.close();
             },
           });
-          registries.container.provideLlm(() => provider.client());
+          // The tool loop runs in the runtime group. The provider sends each turn.
+          const client = modelClient({
+            llm: provider,
+            hooks: runHooks,
+            tools: {
+              forModel(names, toolOptions) {
+                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
+                const toolSet = late.tools.forModel(names, toolOptions);
+                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
+              },
+            },
+          });
+          registries.container.provideLlm(() => client);
           started.llm = provider;
         }
 
-        // Step 7: the data contexts, the tools and the runtime with its executor.
-        // The scheduler and the chat session manager arrive in milestone 4.
+        // Step 7: the data contexts, the tools, the runtime with its executor, the chat
+        // session manager and the scheduler.
         step = 7;
         const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
         const tools = createTools({
@@ -652,6 +667,45 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // the runtime. So the job also stops before the runtime.
         const retention = startRetentionJob({ db: store.db, contributions, settings: values.store, ...clockOption, ...quiet });
         stoppers.push({ name: 'retention', stop: () => retention.stop() });
+        const provider = llm;
+        const chat = createChat({
+          router: runtime.router,
+          runs: runtime.runs,
+          records: runtime.records,
+          publicUrl: values.server.publicUrl.replace(/\/+$/, ''),
+          links: identity.links,
+          llm: provider === null ? null : { forChat: (caller) => chatClient(provider, caller) },
+          store,
+          settings: values.chat,
+          timerClock: options.instanceLockClock ?? options.clock ?? systemClock,
+          ...clockOption,
+          ...quiet,
+        });
+        // The server stops first and ends its long polls. Then the relays stop, before the runtime.
+        stoppers.push({ name: 'chat', stop: async () => chat.close() });
+        // The scheduler starts last, so it stops first after the server: no tick submits a run
+        // while the runtime hands back its runs. Its ticks use `clock`, so `clock.advance` of
+        // the testing module fires them.
+        const scheduler = createScheduler({
+          store,
+          logger,
+          access: accessModule,
+          router: runtime.router,
+          workflows: registries.workflows,
+          settings: values.scheduler,
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'scheduler', stop: () => scheduler.close() });
+        // A suspension disables each schedule that runs as the account (SPECS.md, "Scheduled tasks").
+        identity.on('account.suspended', (accountId) => {
+          scheduler.pauseSchedulesOf(accountId).catch((error: unknown) => {
+            writeLine(out, 'scheduler', 'error', 'The scheduler did not disable the schedules of a suspended account.', {
+              accountId,
+              error: (error as Error).message,
+            });
+          });
+        });
 
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
@@ -664,13 +718,15 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           store,
           llm,
+          chat,
+          schedules: scheduler.admin,
           settings: values.server,
           console: values.console,
           mcp: values.mcp,
           version: parts.version,
           contributions,
           metrics,
-          ...(consoleRoot !== null ? { consoleRoot } : {}),
+          ...(consoleRoot !== null ? { consoleRoot, builtInConsole: resolve(consoleRoot) === resolve(CONSOLE_ROOT) } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
           ...clockOption,
           ...quiet,
@@ -678,7 +734,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
 
-        modules = { store, logger, identity, access: accessModule, llm, runtime, server };
+        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
         writeLine(out, 'app', 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });

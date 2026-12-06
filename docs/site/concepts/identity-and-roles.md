@@ -53,7 +53,7 @@ caller with an OAuth token gets `403` with `details.reason = 'session_required'`
 
 | Request | What it does | Permission |
 | --- | --- | --- |
-| `GET /v1/admin/models` | Lists each registered model with `allowed`, `available`, its capabilities and its price | `zelkova:models` |
+| `GET /v1/admin/models` | Lists each registered model with `allowed`, `available`, the last error code and time, its capabilities and its price | `zelkova:models` |
 | `PUT /v1/admin/models/<name>` | Allows or disallows the model. The body is `{"allowed": true}` or `{"allowed": false}`. The answer is `204`. | `zelkova:models` |
 
 Each change writes an `admin` log entry. [Allow the models](../guides/deploy.md#allow-the-models)
@@ -103,6 +103,9 @@ A caller with an OAuth token gets `403` with `details.reason = 'session_required
 | `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
 | `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
 | `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
+| `GET /v1/admin/accounts/<id>/links` | Lists the chat accounts that are linked to the account, the newest first | `zelkova:accounts` |
+| `DELETE /v1/admin/links/<id>` | Removes the link of a chat account, and answers `204`. The removal also blocks the automatic link by email of that chat account. | `zelkova:accounts` |
+| `DELETE /v1/admin/link-blocks` | Removes the block of the automatic link by email, and answers `204`. The query takes `provider`, `tenant` and `externalId`. A chat account without a block does not change. | `zelkova:accounts` |
 
 A change to an account with the system role `admin` or `owner` also needs the
 permission `zelkova:admins`. An invitation with the system role `admin` or `owner`
@@ -118,6 +121,9 @@ The invitation of the first owner stays valid for 24 hours.
 A deploy can remove a role from the roles file. An account then keeps the role, but
 access management ignores it. `GET /v1/admin/accounts` lists such a role in
 `unknownRoles`. Remove it with the `DELETE` request.
+
+A program, such as a CI job, uses a service account. [Run workflows from CI](../guides/service-accounts.md)
+states how to create one and how to use its credentials.
 
 ## Invite a person in the console
 
@@ -228,6 +234,97 @@ applies at once, also to an access token that has not expired. A suspended accou
 gets `403` with `details.reason = 'suspended'`. After a reactivation, the same token
 works again. A valid request sets the last use time of the grant, at most once a
 minute.
+
+## User adapters
+
+A user adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
+An administrator registers each adapter, and identity gives it a credential. The
+adapter then acts for each platform user that has a link to an account.
+
+An administrator manages the registrations through the API. Each request needs a
+session and the permission `zelkova:adapters`. The system roles `admin` and `owner`
+hold it.
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/admin/adapters` | Lists the registrations, the newest first. The list also holds the revoked registrations. |
+| `POST /v1/admin/adapters` | Registers an adapter. The body holds `name`, `provider`, and optionally `tenant` and `autoLinkByEmail`. The answer is `201` with the registration and `credential`. |
+| `POST /v1/admin/adapters/<id>/rotate` | Gives the adapter a new credential. The old credential stops at once. |
+| `DELETE /v1/admin/adapters/<id>` | Revokes the registration. The next request of the adapter fails. The answer is `204`. |
+
+The `name` is unique, also among the revoked registrations. The `provider` names the
+platform, for example `slack`. The `tenant` names the workspace of the platform, for
+example the Slack team ID. Keep it empty when the user IDs of the platform are global.
+
+Only the response of the registration or of the rotation holds the credential.
+Identity stores only a hash of it, so give the credential to the adapter at once. The
+credential starts with `zka_`. Each change writes an `admin` log entry, and the
+retention job deletes a revoked registration one year after the revoke.
+
+The adapter sends the credential as `Authorization: Bearer <credential>`. It names the
+platform user in the `Zelkova-Platform-User` header. Identity then checks these
+conditions on each request:
+
+1. The registration of the credential is active. If not, the answer is `401`.
+2. The platform user has a link to an account on the provider and the tenant of the
+   registration. If not, the answer is `401` with `details.reason = 'not_linked'`.
+3. The account is active. A suspended account gets `403` with
+   `details.reason = 'suspended'`.
+
+A request of an adapter gets the permissions of the linked account, but no `zelkova:`
+permission. So an adapter on a `/v1/admin/` route gets `403` with
+`details.reason = 'session_required'`, also for an owner. A run that an adapter starts
+records `via.kind = 'adapter'` and the linked account.
+
+### Link a chat account
+
+A link connects one platform user, such as a Slack user, to one Zelkova account.
+Identity creates a link only when the person proves that they hold both accounts.
+
+A person links a chat account from the chat in these steps:
+
+1. Send a message to the bot. The bot replies with a link URL `<publicUrl>/link/<token>`.
+2. Open the URL, and sign in to Zelkova.
+3. Make sure that the page names your chat account. Then confirm.
+4. Send the six-digit code from the page to the bot, from the same chat account.
+
+The URL stays valid for 15 minutes. The setting `identity.linkChallengeTtl` changes
+this time. A new URL for the same platform user stops the old URL. An expired or used
+URL gives `404`.
+
+A code from a different platform user does not link. After five wrong codes, the URL
+stops, and the person must ask the bot for a new URL. Identity stores only a hash of
+the token and of the code.
+
+A registration with `autoLinkByEmail` links a platform user without these steps. The
+adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
+header. If one active person account has that email, identity links the platform user
+on that request. Otherwise the answer is `401` with `details.reason = 'not_linked'`.
+
+A platform user has a link to one account only. If it has a link to a different
+account, the new link gives `409` with the code `conflict`. The error does not name
+the other account.
+
+A person reads and removes their own links through the HTTP API:
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/me/links` | Lists the links of the caller, the newest first |
+| `DELETE /v1/me/links/<id>` | Removes the link, and answers `204`. A link of a different person gives `404`. |
+| `GET /v1/me/link-challenges/<token>` | Reads the chat account of a link URL. It needs a session. |
+| `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
+
+After a removal, the next request of the adapter for that platform user gives `401`
+with `details.reason = 'not_linked'`. The removal also blocks the automatic link by
+email for that chat account. So on a registration with `autoLinkByEmail`, a request
+with a verified email that matches does not make a new link. The chat account gets
+the reply for a chat account without a link.
+
+The link with the six-digit code still works, because the person starts it. That link
+removes the block. An administrator can also remove the block, with
+`DELETE /v1/admin/link-blocks` or on the People page of the console. Application code
+can call `app.modules().identity.links.unblock`. Identity writes an `admin` log entry
+for each link, for each removal and for each removal of a block.
 
 ## Effective permissions
 

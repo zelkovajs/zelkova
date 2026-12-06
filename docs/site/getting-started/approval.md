@@ -3,7 +3,7 @@
 This page adds a second person to a workflow. One person starts a run, and the run
 waits. A different person approves it, and then the run saves a file. The code comes
 from the example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report).
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report).
 
 Do [the first run](./first-run.md) before this page. Then add the parts below to your
 project, and start the instance again. The owner of the first run invites the two
@@ -57,8 +57,9 @@ approving the own run:
 - The wait fails the run with `timeout` if nobody answers within 3 days.
 - The step `save-report` runs only after the approval.
 - The workflow of this page had `version: 2`, because the wait and the step were new.
-  The example now has `version: 3`, because [From an AI assistant](./from-an-ai-assistant.md)
-  offers tools to the model. Leave out the `tools` field until you do that page.
+  The example now has `version: 4`. [From an AI assistant](./from-an-ai-assistant.md)
+  offers tools to the model, and [Every night, and from Slack](./every-night-and-from-slack.md)
+  makes the month optional. Leave out those changes until you do those pages.
 
 [Workflows and runs](../concepts/workflows-and-runs.md#waits) explains each option of
 a wait.

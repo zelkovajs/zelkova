@@ -7,7 +7,7 @@ workflow, with its own input and its own result.
 
 A workflow is a class with the `@Workflow` decorator. This workflow comes from the
 example project
-[`examples/monthly-sales-report`](https://github.com/KontextMachine/zelkova/tree/staging/examples/monthly-sales-report):
+[`examples/monthly-sales-report`](https://github.com/zelkovajs/zelkova/tree/staging/examples/monthly-sales-report):
 
 <<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#workflow
 
@@ -73,7 +73,7 @@ a step, it fails with `internal`.
 A role can grant only a permission that the application declares. So the workflow
 declares each permission of `from` in `answerPermissions`. A permission in
 `permissions` needs no second declaration. This workflow from the example project
-[`examples/api-client`](https://github.com/KontextMachine/zelkova/tree/staging/examples/api-client)
+[`examples/api-client`](https://github.com/zelkovajs/zelkova/tree/staging/examples/api-client)
 lets an approver answer:
 
 <<< ../../../examples/api-client/src/workflows/expense-approval.workflow.ts#workflow
@@ -172,10 +172,10 @@ need a new version:
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 3`. Version 1 had no wait and no step
+The example workflow above has `version: 4`. Version 1 had no wait and no step
 `save-report`, so version 2 added them. Version 3 offers two tools to the model in
-`draft-report`, so its steps changed again. If you add a step before `load-sales`,
-change it to `version: 4`.
+`draft-report`, so its steps changed again. Version 4 adds the step `month` for a run
+without a month. If you add a step before `load-sales`, change it to `version: 5`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new

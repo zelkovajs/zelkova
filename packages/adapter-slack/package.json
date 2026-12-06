@@ -1,0 +1,46 @@
+{
+  "name": "@zelkovajs/adapter-slack",
+  "version": "0.8.0",
+  "description": "The Slack adapter of Zelkova: a service that connects one Slack workspace to Zelkova in Socket Mode.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/adapter-slack"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/adapter-slack#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "slack-app-manifest.yaml",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "bin": {
+    "zelkova-slack": "dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@slack/socket-mode": "3.2.0",
+    "@slack/web-api": "8.5.0",
+    "@zelkovajs/adapter-kit": "workspace:^"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

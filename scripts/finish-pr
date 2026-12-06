@@ -1,0 +1,60 @@
+#!/bin/sh
+# Clean up after a merged task pull request.
+# Usage: scripts/finish-pr <pr>
+# The script fast-forwards the local base branch, removes the worktree, deletes
+# the branch on origin and in the local checkout, releases the claim and closes
+# the issue if it is still open. It stops if the pull request is not merged or
+# the worktree is not clean.
+set -e
+[ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
+top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+cd "$top"
+info=$(gh pr view "$1" --json state,headRefName,baseRefName,headRefOid \
+  --jq '[.state, .headRefName, .baseRefName, .headRefOid] | join(" ")')
+set -- "$1" $info
+state=$2 branch=$3 base=$4 head=$5
+[ "$state" = MERGED ] || { echo "finish-pr: #$1 is $state, not MERGED. Keep the branch." >&2; exit 1; }
+. .githooks/branch-name
+if ! valid_branch "$branch"; then
+  echo "finish-pr: '$branch' is not a task branch. Do not delete it." >&2
+  exit 1
+fi
+rest=${branch#*/}
+issue=${rest%%-*}
+
+git fetch -q origin
+if [ "$(git symbolic-ref --quiet --short HEAD)" = "$base" ]; then
+  git pull -q --ff-only
+else
+  git fetch -q origin "$base:$base"
+fi
+
+# GitHub can add a commit to the PR head, for example a suggestion. So check only
+# that the PR head holds each local commit.
+git fetch -q origin "refs/pull/$1/head" 2>/dev/null || git fetch -q origin "$branch" 2>/dev/null || true
+local_head=$(git rev-parse --verify --quiet "refs/heads/$branch" || true)
+if [ -n "$local_head" ] && ! git merge-base --is-ancestor "$local_head" "$head" 2>/dev/null; then
+  echo "finish-pr: local $branch holds commits that the pull request does not. Keep the branch." >&2
+  exit 1
+fi
+
+dir=$(git worktree list --porcelain |
+  awk -v b="refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0=="branch "b{print w}')
+if [ -n "$dir" ]; then
+  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+    echo "finish-pr: $dir has changes. Clean it, then run this script again." >&2
+    exit 1
+  fi
+  git worktree remove "$dir"
+fi
+git worktree prune
+if [ -n "$(git ls-remote --heads origin "$branch")" ]; then
+  git push -q origin --delete "$branch"
+fi
+git branch -D "$branch" 2>/dev/null || true
+git fetch -q --prune
+sh scripts/release-claim "$issue"
+if [ "$(gh issue view "$issue" --json state --jq .state)" = OPEN ]; then
+  gh issue close "$issue" >/dev/null
+fi
+echo "finish-pr: done for #$1 (issue #$issue, branch $branch)."

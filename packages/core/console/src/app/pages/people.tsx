@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 // A type-only import adds no code to the bundle. Issue 266 moves the other API types of the console to the contracts too.
 import type {
@@ -8,19 +8,36 @@ import type {
   AdminAccount,
   AdminAccountPage,
   InvitedAccount,
+  IssuedServiceCredential,
+  LinkedIdentity,
+  LinkedIdentityList,
   ReissuedInvitation,
   RoleList,
+  ServiceCredential,
+  ServiceCredentialList,
   SystemRole,
 } from '../../../../src/contracts/views.js';
 import { SYSTEM_ROLES } from '../api.js';
-import { LIST_PAGE_SIZE, LIST_REFRESH_MS, accountPath, accountRolePath, accountsPath, api } from '../client.js';
+import {
+  LIST_PAGE_SIZE,
+  LIST_REFRESH_MS,
+  accountPath,
+  accountRolePath,
+  accountsPath,
+  adminLinkPath,
+  api,
+  credentialPath,
+  linkBlocksPath,
+} from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
+import { formatTime } from '../format.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
+import { Checkbox } from '../ui/checkbox.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
@@ -29,6 +46,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 
 const ACCOUNTS_KEY = ['admin-accounts'] as const;
 const ROLES_KEY = ['admin-roles'] as const;
+const CREDENTIALS_KEY = ['admin-credentials'] as const;
+const LINKS_KEY = ['admin-links'] as const;
+
+/** The kind of account that the page lists: person accounts or service accounts. */
+type Kind = AdminAccount['kind'];
 
 const STATUS_VARIANTS: Record<AccountStatus, BadgeVariant> = {
   invited: 'outline',
@@ -42,20 +64,58 @@ interface ShownInvitation {
   url: string;
 }
 
+/** A client credential that the dialog shows once. The page keeps it only while the dialog is open. */
+interface ShownCredential {
+  name: string;
+  clientId: string;
+  clientSecret: string;
+}
+
 /**
- * The dialog that shows an invitation URL once, with a copy button and a warning.
- * When the dialog closes, the page removes the URL from its state.
+ * A read-only value with a copy button. Give `copyLabel` when the dialog has more than
+ * one copy button, so that each button has its own name.
  */
-function InvitationDialog({ invitation, onClose }: { invitation: ShownInvitation; onClose: () => void }) {
+function CopyField({
+  id,
+  label,
+  value,
+  failedText,
+  copyLabel,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  failedText: string;
+  copyLabel?: string;
+}) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copyUrl = async (): Promise<void> => {
+  const copyValue = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(invitation.url);
+      await navigator.clipboard.writeText(value);
       setCopy('copied');
     } catch {
       setCopy('failed');
     }
   };
+  return (
+    <div className="grid gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex gap-2">
+        <Input id={id} readOnly value={value} className="font-mono" onFocus={(event) => event.currentTarget.select()} />
+        <Button type="button" variant="outline" aria-label={copyLabel} onClick={() => void copyValue()}>
+          {copy === 'copied' ? t('people.copied') : t('people.copy')}
+        </Button>
+      </div>
+      {copy === 'failed' && <p className="text-sm text-destructive">{failedText}</p>}
+    </div>
+  );
+}
+
+/**
+ * The dialog that shows an invitation URL once, with a copy button and a warning.
+ * When the dialog closes, the page removes the URL from its state.
+ */
+function InvitationDialog({ invitation, onClose }: { invitation: ShownInvitation; onClose: () => void }) {
   return (
     <Dialog aria-labelledby="invitation-title" aria-describedby="invitation-text" onClose={onClose}>
       <DialogHeader>
@@ -67,22 +127,260 @@ function InvitationDialog({ invitation, onClose }: { invitation: ShownInvitation
           <p>{t('people.inviteUrlWarning')}</p>
         </AlertDescription>
       </Alert>
-      <div className="grid gap-1">
-        <Label htmlFor="invitation-url">{t('people.inviteUrl')}</Label>
-        <div className="flex gap-2">
-          <Input id="invitation-url" readOnly value={invitation.url} className="font-mono" onFocus={(event) => event.currentTarget.select()} />
-          <Button type="button" variant="outline" onClick={() => void copyUrl()}>
-            {copy === 'copied' ? t('people.copied') : t('people.copy')}
-          </Button>
-        </div>
-        {copy === 'failed' && <p className="text-sm text-destructive">{t('people.copyFailed')}</p>}
-      </div>
+      <CopyField id="invitation-url" label={t('people.inviteUrl')} value={invitation.url} failedText={t('people.copyFailed')} />
       <DialogFooter>
         <Button type="button" onClick={onClose}>
           {t('people.close')}
         </Button>
       </DialogFooter>
     </Dialog>
+  );
+}
+
+/**
+ * The dialog that shows a new client ID and its secret once, with copy buttons and a
+ * warning. When the dialog closes, the page removes the secret from its state.
+ */
+function CredentialDialog({ shown, onClose }: { shown: ShownCredential; onClose: () => void }) {
+  return (
+    <Dialog aria-labelledby="credential-title" aria-describedby="credential-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="credential-title" className="break-all">
+          {t('people.credentialTitle', { name: shown.name })}
+        </DialogTitle>
+        <DialogDescription id="credential-text">{t('people.credentialText', { name: shown.name })}</DialogDescription>
+      </DialogHeader>
+      <Alert variant="destructive">
+        <AlertDescription>
+          <p>{t('people.credentialWarning')}</p>
+        </AlertDescription>
+      </Alert>
+      <CopyField
+        id="credential-client-id"
+        label={t('people.clientId')}
+        value={shown.clientId}
+        failedText={t('people.copyValueFailed')}
+        copyLabel={t('people.copyClientId')}
+      />
+      <CopyField
+        id="credential-secret"
+        label={t('people.clientSecret')}
+        value={shown.clientSecret}
+        failedText={t('people.copyValueFailed')}
+        copyLabel={t('people.copySecret')}
+      />
+      <DialogFooter>
+        <Button type="button" onClick={onClose}>
+          {t('people.close')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/** The confirmation of a revoke. It names the client ID and the service account. */
+function RevokeCredentialDialog({
+  account,
+  credential,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  account: AdminAccount;
+  credential: ServiceCredential;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const values = { name: account.displayName, clientId: credential.clientId };
+  return (
+    <Dialog aria-labelledby="revoke-credential-title" aria-describedby="revoke-credential-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="revoke-credential-title" className="break-all">
+          {t('people.revokeCredentialTitle', values)}
+        </DialogTitle>
+        <DialogDescription id="revoke-credential-text" className="break-all">
+          {t('people.revokeCredentialText', values)}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          {t('people.cancel')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+          {t('people.revokeCredentialConfirm')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/**
+ * The active credentials of a service account, from
+ * `GET /v1/admin/accounts/<id>/credentials`, and the button that issues a new one.
+ * No item holds a secret.
+ */
+function ServiceCredentials({
+  account,
+  pending,
+  onIssue,
+  onRevoke,
+}: {
+  account: AdminAccount;
+  pending: boolean;
+  onIssue: () => void;
+  onRevoke: (credential: ServiceCredential) => void;
+}) {
+  const credentials = useQuery({
+    queryKey: [...CREDENTIALS_KEY, account.id],
+    queryFn: async ({ signal }) => (await api.request<ServiceCredentialList>(accountPath(account.id, 'credentials'), { signal })).items,
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  let list: ReactNode;
+  if (credentials.isPending) list = <Loading />;
+  else if (credentials.isError) list = <ErrorMessage error={credentials.error} />;
+  else if (credentials.data.length === 0) list = <span className="text-muted-foreground">{t('people.noCredentials')}</span>;
+  else {
+    list = (
+      <ul className="grid gap-2">
+        {credentials.data.map((credential) => (
+          <li key={credential.id} data-credential-id={credential.id} className="grid gap-1">
+            <span className="font-mono text-xs break-all">{credential.clientId}</span>
+            <span className="text-xs text-muted-foreground">
+              {t('people.credentialTimes', {
+                created: formatTime(credential.createdAt) ?? '',
+                used: formatTime(credential.lastUsedAt) ?? t('people.never'),
+              })}
+            </span>
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                aria-label={t('people.revokeCredentialLabel', { clientId: credential.clientId })}
+                disabled={pending}
+                onClick={() => onRevoke(credential)}
+              >
+                {t('people.revokeCredential')}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <div className="grid gap-2">
+      {list}
+      <div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={t('people.issueCredentialLabel', { name: account.displayName })}
+          disabled={pending}
+          onClick={onIssue}
+        >
+          {t('people.issueCredential')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The chat account of a block: the provider, the tenant and the external ID. */
+type ChatAccount = Pick<LinkedIdentity, 'provider' | 'tenant' | 'externalId'>;
+
+/** The name of a chat account in the text of the page: the display name, or the platform user ID. */
+function linkName(link: LinkedIdentity): string {
+  return link.displayName ?? link.externalId;
+}
+
+/** The three values of a block, each with its name, for the text of the page. An empty tenant shows as none. */
+function chatAccountText(chatAccount: ChatAccount): string {
+  return t('people.chatAccount', {
+    provider: chatAccount.provider,
+    tenant: chatAccount.tenant === '' ? t('people.noTenant') : chatAccount.tenant,
+    externalId: chatAccount.externalId,
+  });
+}
+
+/** The confirmation of a link removal. It names the chat account and the account. */
+function RemoveLinkDialog({
+  account,
+  link,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  account: AdminAccount;
+  link: LinkedIdentity;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const values = { link: linkName(link), name: account.displayName, chatAccount: chatAccountText(link) };
+  return (
+    <Dialog aria-labelledby="remove-admin-link-title" aria-describedby="remove-admin-link-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="remove-admin-link-title" className="break-all">
+          {t('people.removeLinkTitle', values)}
+        </DialogTitle>
+        <DialogDescription id="remove-admin-link-text" className="break-all">
+          {t('people.removeLinkText', values)}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          {t('people.cancel')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+          {t('people.removeLinkConfirm')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/** The chat accounts that are linked to a person, from `GET /v1/admin/accounts/<id>/links`, each with a Remove button. */
+function AccountLinks({
+  account,
+  pending,
+  onRemove,
+}: {
+  account: AdminAccount;
+  pending: boolean;
+  onRemove: (link: LinkedIdentity) => void;
+}) {
+  const links = useQuery({
+    queryKey: [...LINKS_KEY, account.id],
+    queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(accountPath(account.id, 'links'), { signal })).items,
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  if (links.isPending) return <Loading />;
+  if (links.isError) return <ErrorMessage error={links.error} />;
+  if (links.data.length === 0) return <span className="text-muted-foreground">{t('people.noLinks')}</span>;
+  return (
+    <ul className="grid gap-2">
+      {links.data.map((link) => (
+        <li key={link.id} data-link-id={link.id} className="grid gap-1">
+          <span className="break-all">{linkName(link)}</span>
+          <span className="font-mono text-xs break-all text-muted-foreground">{chatAccountText(link)}</span>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              aria-label={t('people.removeLinkLabel', { link: linkName(link), name: account.displayName })}
+              disabled={pending}
+              onClick={() => onRemove(link)}
+            >
+              {t('people.removeLink')}
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -109,7 +407,9 @@ function SuspendDialog({
         <DialogHeader>
           <DialogTitle id="suspend-title">{t('people.suspendTitle', { name: account.displayName })}</DialogTitle>
           <DialogDescription id="suspend-text">
-            {t('people.suspendText', { name: account.displayName, email: account.email ?? '' })}
+            {account.kind === 'service'
+              ? t('people.suspendServiceText', { name: account.displayName, service: account.serviceName ?? '' })
+              : t('people.suspendText', { name: account.displayName, email: account.email ?? '' })}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-1">
@@ -207,20 +507,29 @@ function AssignRole({
 }
 
 /**
- * `/admin/people`: the people of the instance, the invitation of a new person, a new
- * invitation for an account, role assignment, and suspension. The navigation shows the
- * page only to a caller with `zelkova:accounts`. The API checks each permission, and a
- * `403` names the missing permission.
+ * `/admin/people`: the accounts of the instance, with a filter for person accounts and
+ * service accounts. For a person: the invitation, a new invitation, the chat accounts
+ * with their removal, and the removal of a block of the automatic link. For a service
+ * account: the creation and its client credentials. For each account: role assignment
+ * and suspension. The navigation shows the page only to a caller with
+ * `zelkova:accounts`. The API checks each permission, and a `403` names the missing
+ * permission.
  */
 export function PeoplePage() {
   const queryClient = useQueryClient();
+  const [kind, setKind] = useState<Kind>('person');
   const [invitation, setInvitation] = useState<ShownInvitation | null>(null);
+  const [credential, setCredential] = useState<ShownCredential | null>(null);
   const [suspending, setSuspending] = useState<AdminAccount | null>(null);
+  const [revoking, setRevoking] = useState<{ account: AdminAccount; credential: ServiceCredential } | null>(null);
+  const [unlinking, setUnlinking] = useState<{ account: AdminAccount; link: LinkedIdentity } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [serviceRoles, setServiceRoles] = useState<readonly string[]>([]);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const accounts = useInfiniteQuery({
-    queryKey: ACCOUNTS_KEY,
-    queryFn: ({ pageParam, signal }) => api.request<AdminAccountPage>(accountsPath(LIST_PAGE_SIZE, pageParam), { signal }),
+    queryKey: [...ACCOUNTS_KEY, kind],
+    queryFn: ({ pageParam, signal }) => api.request<AdminAccountPage>(accountsPath(kind, LIST_PAGE_SIZE, pageParam), { signal }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next,
     refetchInterval: LIST_REFRESH_MS,
@@ -239,6 +548,8 @@ export function PeoplePage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY }),
       queryClient.invalidateQueries({ queryKey: ROLES_KEY }),
+      queryClient.invalidateQueries({ queryKey: CREDENTIALS_KEY }),
+      queryClient.invalidateQueries({ queryKey: LINKS_KEY }),
     ]);
   };
 
@@ -262,6 +573,58 @@ export function PeoplePage() {
       return changed();
     },
     onError: setActionError,
+  });
+  const createService = useMutation({
+    mutationFn: (body: { serviceName: string; displayName: string; appRoles: string[] }) =>
+      api.request<AdminAccount>('/v1/admin/service-accounts', { method: 'POST', body }),
+    onSuccess: changed,
+    onError: setActionError,
+  });
+  // The mutation keeps no secret in the cache. The dialog holds it, and a close resets the mutation.
+  const issue = useMutation({
+    mutationFn: (account: AdminAccount) =>
+      api.request<IssuedServiceCredential>(accountPath(account.id, 'credentials'), { method: 'POST', body: {} }),
+    gcTime: 0,
+    onSuccess: (result, account) => {
+      setCredential({ name: account.displayName, clientId: result.clientId, clientSecret: result.clientSecret });
+      return changed();
+    },
+    onError: setActionError,
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.request<null>(credentialPath(id), { method: 'DELETE' }),
+    onSuccess: () => {
+      setRevoking(null);
+      return changed();
+    },
+    onError: (error) => {
+      setRevoking(null);
+      setActionError(error);
+    },
+  });
+  const removeLink = useMutation({
+    mutationFn: (link: LinkedIdentity) => api.request<null>(adminLinkPath(link.id), { method: 'DELETE' }),
+    onSuccess: (_result, link) => {
+      setUnlinking(null);
+      setNotice(t('people.linkRemoved', { link: linkName(link), chatAccount: chatAccountText(link) }));
+      return changed();
+    },
+    onError: (error) => {
+      setUnlinking(null);
+      setNotice(null);
+      setActionError(error);
+    },
+  });
+  const unblock = useMutation({
+    mutationFn: (chatAccount: ChatAccount) => api.request<null>(linkBlocksPath(chatAccount), { method: 'DELETE' }),
+    onSuccess: (_result, chatAccount) => {
+      setActionError(null);
+      setNotice(t('people.unblocked', { chatAccount: chatAccountText(chatAccount) }));
+    },
+    onError: (error) => {
+      setNotice(null);
+      setActionError(error);
+    },
   });
   const suspend = useMutation({
     mutationFn: ({ account, reason }: { account: AdminAccount; reason: string }) =>
@@ -293,6 +656,11 @@ export function PeoplePage() {
     reinvite.reset();
   };
 
+  const closeCredential = (): void => {
+    setCredential(null);
+    issue.reset();
+  };
+
   const submitInvite = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -303,6 +671,39 @@ export function PeoplePage() {
     };
     invite.mutate(
       { email: text('email'), displayName: text('displayName'), systemRole: text('systemRole') as SystemRole },
+      { onSuccess: () => formElement.reset() },
+    );
+  };
+
+  const submitService = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const text = (name: string): string => {
+      const value = form.get(name);
+      return typeof value === 'string' ? value.trim() : '';
+    };
+    createService.mutate(
+      { serviceName: text('serviceName'), displayName: text('displayName'), appRoles: [...serviceRoles] },
+      {
+        onSuccess: () => {
+          formElement.reset();
+          setServiceRoles([]);
+        },
+      },
+    );
+  };
+
+  const submitUnblock = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const text = (name: string): string => {
+      const value = form.get(name);
+      return typeof value === 'string' ? value.trim() : '';
+    };
+    unblock.mutate(
+      { provider: text('provider'), tenant: text('tenant'), externalId: text('externalId') },
       { onSuccess: () => formElement.reset() },
     );
   };
@@ -318,13 +719,91 @@ export function PeoplePage() {
   }
 
   const items = accounts.data.pages.flatMap((page) => page.items);
-  const busy = role.isPending || suspend.isPending || reactivate.isPending || reinvite.isPending;
+  const busy =
+    role.isPending ||
+    suspend.isPending ||
+    reactivate.isPending ||
+    reinvite.isPending ||
+    issue.isPending ||
+    revoke.isPending ||
+    removeLink.isPending;
+  const service = kind === 'service';
 
   return (
     <>
       <PageTitle>{t('people.title')}</PageTitle>
       {actionError !== null && <ErrorMessage error={actionError} />}
+      {notice !== null && (
+        <Alert role="status">
+          <AlertDescription>
+            <p className="break-all">{notice}</p>
+          </AlertDescription>
+        </Alert>
+      )}
 
+      <div className="grid max-w-xs gap-1">
+        <Label htmlFor="people-kind">{t('people.kind')}</Label>
+        <NativeSelect
+          id="people-kind"
+          value={kind}
+          onChange={(event) => {
+            setActionError(null);
+            setNotice(null);
+            setKind(event.target.value as Kind);
+          }}
+        >
+          <NativeSelectOption value="person">{t('people.kind.person')}</NativeSelectOption>
+          <NativeSelectOption value="service">{t('people.kind.service')}</NativeSelectOption>
+        </NativeSelect>
+      </div>
+
+      {service ? (
+        <section aria-labelledby="people-create-service">
+          <SectionTitle id="people-create-service">{t('people.createService')}</SectionTitle>
+          <form aria-labelledby="people-create-service" className="grid gap-3 sm:grid-cols-3" onSubmit={submitService}>
+            <div className="grid gap-1">
+              <Label htmlFor="service-name">{t('people.serviceName')}</Label>
+              <Input
+                id="service-name"
+                name="serviceName"
+                required
+                maxLength={63}
+                pattern="[a-z][a-z0-9_\-]*"
+                title={t('people.serviceNameHelp')}
+                autoComplete="off"
+              />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="service-display-name">{t('people.displayName')}</Label>
+              <Input id="service-display-name" name="displayName" required maxLength={256} autoComplete="off" />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={createService.isPending}>
+                {createService.isPending ? t('people.createServicePending') : t('people.createServiceSubmit')}
+              </Button>
+            </div>
+            {roleNames.length > 0 && (
+              <fieldset className="grid gap-2 sm:col-span-3">
+                <legend className="mb-1 text-sm font-medium">{t('people.column.roles')}</legend>
+                <div className="flex flex-wrap gap-4">
+                  {roleNames.map((name) => (
+                    <div key={name} className="flex items-center gap-2">
+                      <Checkbox
+                        id={`service-role-${name}`}
+                        checked={serviceRoles.includes(name)}
+                        onCheckedChange={(checked) =>
+                          setServiceRoles((current) => (checked === true ? [...current, name] : current.filter((item) => item !== name)))
+                        }
+                      />
+                      <Label htmlFor={`service-role-${name}`}>{name}</Label>
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+          </form>
+        </section>
+      ) : (
       <section aria-labelledby="people-invite">
         <SectionTitle id="people-invite">{t('people.invite')}</SectionTitle>
         <form aria-labelledby="people-invite" className="grid gap-3 sm:grid-cols-4" onSubmit={submitInvite}>
@@ -353,6 +832,7 @@ export function PeoplePage() {
           </div>
         </form>
       </section>
+      )}
 
       <section aria-labelledby="people-accounts">
         <SectionTitle id="people-accounts">{t('people.accounts')}</SectionTitle>
@@ -363,15 +843,20 @@ export function PeoplePage() {
           </>
         )}
         {items.length === 0 ? (
-          <p className="text-muted-foreground">{t('people.none')}</p>
+          <p className="text-muted-foreground">{service ? t('people.noServiceAccounts') : t('people.none')}</p>
         ) : (
           <Table className="mb-4">
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t('people.column.name')}</TableHead>
                 <TableHead scope="col">{t('people.column.status')}</TableHead>
-                <TableHead scope="col">{t('people.column.systemRole')}</TableHead>
+                {!service && <TableHead scope="col">{t('people.column.systemRole')}</TableHead>}
                 <TableHead scope="col">{t('people.column.roles')}</TableHead>
+                {service ? (
+                  <TableHead scope="col">{t('people.column.credentials')}</TableHead>
+                ) : (
+                  <TableHead scope="col">{t('people.column.links')}</TableHead>
+                )}
                 <TableHead scope="col">{t('people.column.actions')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -380,14 +865,14 @@ export function PeoplePage() {
                 <TableRow key={account.id} data-account-id={account.id}>
                   <TableCell>
                     <div className="font-medium">{account.displayName}</div>
-                    <div className="text-xs text-muted-foreground">{account.email}</div>
+                    <div className="text-xs text-muted-foreground">{service ? account.serviceName : account.email}</div>
                   </TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANTS[account.status]} data-account-status={account.status}>
                       {t(`people.accountStatus.${account.status}` as MessageKey)}
                     </Badge>
                   </TableCell>
-                  <TableCell>{account.systemRole}</TableCell>
+                  {!service && <TableCell>{account.systemRole}</TableCell>}
                   <TableCell className="whitespace-normal">
                     <div className="grid gap-2">
                       <AccountRoles
@@ -403,9 +888,21 @@ export function PeoplePage() {
                       />
                     </div>
                   </TableCell>
+                  <TableCell className="whitespace-normal">
+                    {service ? (
+                      <ServiceCredentials
+                        account={account}
+                        pending={busy}
+                        onIssue={() => issue.mutate(account)}
+                        onRevoke={(item) => setRevoking({ account, credential: item })}
+                      />
+                    ) : (
+                      <AccountLinks account={account} pending={busy} onRemove={(item) => setUnlinking({ account, link: item })} />
+                    )}
+                  </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
-                      {account.status !== 'suspended' && (
+                      {!service && account.status !== 'suspended' && (
                         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => reinvite.mutate(account)}>
                           {t('people.reinvite')}
                         </Button>
@@ -433,7 +930,52 @@ export function PeoplePage() {
         )}
       </section>
 
+      {!service && (
+        <section aria-labelledby="people-unblock">
+          <SectionTitle id="people-unblock">{t('people.unblock')}</SectionTitle>
+          <p className="mb-3 text-sm text-muted-foreground">{t('people.unblockIntro')}</p>
+          <form aria-labelledby="people-unblock" className="grid gap-3 sm:grid-cols-4" onSubmit={submitUnblock}>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-provider">{t('people.provider')}</Label>
+              <Input id="unblock-provider" name="provider" required maxLength={256} autoComplete="off" />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-tenant">{t('people.tenant')}</Label>
+              <Input id="unblock-tenant" name="tenant" maxLength={256} title={t('people.tenantHelp')} autoComplete="off" />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-external-id">{t('people.externalId')}</Label>
+              <Input id="unblock-external-id" name="externalId" required maxLength={256} autoComplete="off" />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={unblock.isPending}>
+                {unblock.isPending ? t('people.unblockPending') : t('people.unblockSubmit')}
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {invitation !== null && <InvitationDialog invitation={invitation} onClose={closeInvitation} />}
+      {credential !== null && <CredentialDialog shown={credential} onClose={closeCredential} />}
+      {revoking !== null && (
+        <RevokeCredentialDialog
+          account={revoking.account}
+          credential={revoking.credential}
+          pending={revoke.isPending}
+          onConfirm={() => revoke.mutate(revoking.credential.id)}
+          onClose={() => setRevoking(null)}
+        />
+      )}
+      {unlinking !== null && (
+        <RemoveLinkDialog
+          account={unlinking.account}
+          link={unlinking.link}
+          pending={removeLink.isPending}
+          onConfirm={() => removeLink.mutate(unlinking.link)}
+          onClose={() => setUnlinking(null)}
+        />
+      )}
       {suspending !== null && (
         <SuspendDialog
           account={suspending}

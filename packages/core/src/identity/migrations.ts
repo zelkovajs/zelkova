@@ -168,6 +168,111 @@ export const identityMigrations: Migration[] = [
       `create index client_grants_by_purge on client_grants (purge_after) where purge_after is not null`,
     ],
   },
+  {
+    // The user adapter registrations of milestone 4, and the links that
+    // `Authenticator.adapter` reads. The link flows write the links. The retention job
+    // deletes a revoked registration one year after `revoked_at`, as for a grant. Each
+    // new table is empty, so a database of an earlier version migrates.
+    id: '202612050270_identity_adapter-registrations',
+    sql: [
+      `create table adapter_registrations (
+        id                  text primary key,
+        name                text not null unique,
+        provider            text not null,
+        tenant              text not null default '',
+        credential_hash     bytea not null unique,
+        auto_link_by_email  boolean not null default false,
+        status              text not null check (status in ('active','revoked')),
+        created_by          text not null references accounts(id),
+        created_at          timestamptz not null default now(),
+        revoked_at          timestamptz,
+        last_used_at        timestamptz,
+        purge_after         timestamptz generated always as (
+          ((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index adapter_registrations_by_purge on adapter_registrations (purge_after) where purge_after is not null`,
+      `create table linked_identities (
+        id            text primary key,
+        account_id    text not null references accounts(id),
+        provider      text not null,
+        tenant        text not null default '',
+        external_id   text not null,
+        display_name  text,
+        verified_via  text not null check (verified_via in ('oauth','channel-code','email-policy')),
+        verified_at   timestamptz not null,
+        created_at    timestamptz not null default now(),
+        unique (provider, tenant, external_id)
+      )`,
+      `create index linked_identities_by_account on linked_identities (account_id)`,
+    ],
+  },
+  {
+    // The open links from a chat channel of milestone 4. The retention job deletes a
+    // challenge one day after it expires, so `purge_after` adds the day in UTC, as the
+    // invitation column does. The new table is empty, so a database of an earlier
+    // version migrates.
+    id: '202612050280_identity_link-challenges',
+    sql: [
+      `create table link_challenges (
+        token_hash        bytea primary key,
+        adapter_id        text not null references adapter_registrations(id),
+        platform_user_id  text not null,
+        display_name      text,
+        account_id        text references accounts(id),
+        code_hash         bytea,
+        attempts          integer not null default 0,
+        expires_at        timestamptz not null,
+        created_at        timestamptz not null default now(),
+        purge_after       timestamptz generated always as (
+          ((expires_at at time zone 'UTC') + interval '1 day') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index link_challenges_by_user on link_challenges (adapter_id, platform_user_id)`,
+      `create index link_challenges_by_purge on link_challenges (purge_after)`,
+    ],
+  },
+  {
+    // The client credentials of service accounts of milestone 4. Each row names one
+    // OAuth client that has only the `client_credentials` grant. Better Auth holds the
+    // client and the hash of its secret. The retention job deletes a revoked credential
+    // one year after `revoked_at`, as for a grant. The new table is empty, so a database
+    // of an earlier version migrates.
+    id: '202612050290_identity_service-credentials',
+    sql: [
+      `create table service_credentials (
+        id               text primary key,
+        account_id       text not null references accounts(id),
+        oauth_client_id  text not null unique,
+        created_by       text not null references accounts(id),
+        created_at       timestamptz not null default now(),
+        last_used_at     timestamptz,
+        revoked_at       timestamptz,
+        purge_after      timestamptz generated always as (
+          ((revoked_at at time zone 'UTC') + interval '1 year') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index service_credentials_by_account on service_credentials (account_id, created_at)`,
+      `create index service_credentials_by_purge on service_credentials (purge_after) where purge_after is not null`,
+    ],
+  },
+  {
+    // The blocks of the automatic link by email (issue #454). A link removal stores a
+    // block for the chat account, and the link with a code deletes it. A block has no
+    // retention rule: it stays until a code link or an administrator removes it. The
+    // new table is empty, so a database of an earlier version migrates.
+    id: '202612060300_identity_link-blocks',
+    sql: [
+      `create table link_blocks (
+        provider     text not null,
+        tenant       text not null default '',
+        external_id  text not null,
+        blocked_by   text not null references accounts(id),
+        created_at   timestamptz not null default now(),
+        primary key (provider, tenant, external_id)
+      )`,
+    ],
+  },
 ];
 
 /**
@@ -175,17 +280,18 @@ export const identityMigrations: Migration[] = [
  * days after it expires. A used invitation has no `purge_after`, so it stays. An
  * expired Better Auth session or verification goes at once.
  *
- * A revoked client grant goes one year after `revoked_at`.
- *
- * SPECS.md also names link challenges, revoked service credentials and revoked
- * adapter registrations. They have no tables yet, so they have no rule. The job
- * never deletes an account, because runs and logs refer to accounts.
+ * A revoked client grant, a revoked service credential and a revoked adapter
+ * registration go one year after `revoked_at`. A link challenge goes one day after it
+ * expires. The job never deletes an account, because runs and logs refer to accounts.
  */
 export const identityRetention: RetentionTarget[] = [
   { table: 'invitations', column: 'purge_after' },
   { table: 'auth_sessions', column: 'purge_after' },
   { table: 'auth_verifications', column: 'purge_after' },
   { table: 'client_grants', column: 'purge_after' },
+  { table: 'service_credentials', column: 'purge_after' },
+  { table: 'adapter_registrations', column: 'purge_after' },
+  { table: 'link_challenges', column: 'purge_after', idColumn: 'token_hash' },
 ];
 
 /**

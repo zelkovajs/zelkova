@@ -10,6 +10,17 @@ const base = '/';
 // file under docs/site/, without the `.md` extension.
 const sidebar: DefaultTheme.Sidebar = [
   {
+    text: 'Overview',
+    link: '/overview/',
+    items: [
+      { text: 'Why Zelkova', link: '/overview/why' },
+      { text: 'The structure', link: '/overview/architecture' },
+      { text: 'Core ideas', link: '/overview/core-ideas' },
+      { text: 'Compared with other tools', link: '/overview/comparison' },
+      { text: 'Status and limits', link: '/overview/status' },
+    ],
+  },
+  {
     text: 'Getting started',
     link: '/getting-started/',
     items: [
@@ -17,6 +28,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'The first run', link: '/getting-started/first-run' },
       { text: 'Add an approval', link: '/getting-started/approval' },
       { text: 'From an AI assistant', link: '/getting-started/from-an-ai-assistant' },
+      { text: 'Every night, and from Slack', link: '/getting-started/every-night-and-from-slack' },
     ],
   },
   {
@@ -29,6 +41,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'The console', link: '/concepts/console' },
       { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
+      { text: 'Chat', link: '/concepts/chat' },
     ],
   },
   {
@@ -43,7 +56,11 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
+      { text: 'Write a user adapter', link: '/guides/user-adapter' },
+      { text: 'Connect Slack', link: '/guides/slack' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
+      { text: 'Run a workflow on a schedule', link: '/guides/schedules' },
+      { text: 'Run workflows from CI', link: '/guides/service-accounts' },
       { text: 'Testing', link: '/guides/testing' },
     ],
   },
@@ -71,16 +88,17 @@ export default defineConfig({
   srcExclude: ['README.md'],
   themeConfig: {
     nav: [
+      { text: 'Overview', link: '/overview/' },
       { text: 'Getting started', link: '/getting-started/' },
       { text: 'Concepts', link: '/concepts/' },
       { text: 'Guides', link: '/guides/' },
       { text: 'Reference', link: '/reference/' },
     ],
     sidebar,
-    socialLinks: [{ icon: 'github', link: 'https://github.com/KontextMachine/zelkova' }],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/zelkovajs/zelkova' }],
     search: { provider: 'local' },
     editLink: {
-      pattern: 'https://github.com/KontextMachine/zelkova/edit/staging/docs/site/:path',
+      pattern: 'https://github.com/zelkovajs/zelkova/edit/staging/docs/site/:path',
       text: 'Edit this page on GitHub',
     },
   },

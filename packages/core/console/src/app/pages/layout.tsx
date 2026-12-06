@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 
-import { ACCOUNTS_PERMISSION, LOGS_PERMISSION } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
-import { t } from '../messages.js';
+import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
 
 /**
@@ -16,9 +16,10 @@ export function Layout() {
   // The app route loads `GET /v1/me` before this frame shows, so the data is in the cache.
   const me = useQuery(meQuery).data;
   const account = me?.account;
-  const links = me?.console.links ?? [];
   // The API checks each permission. The navigation only hides the pages that the person cannot use.
   const showPeople = me?.access.permissions.includes(ACCOUNTS_PERMISSION) ?? false;
+  const showSchedules = me?.access.permissions.includes(SCHEDULES_PERMISSION) ?? false;
+  const showAdapters = me?.access.permissions.includes(ADAPTERS_PERMISSION) ?? false;
   const showLogs = me?.access.permissions.includes(LOGS_PERMISSION) ?? false;
 
   const signOut = async (): Promise<void> => {
@@ -35,10 +36,13 @@ export function Layout() {
     <>
       <header className="border-b bg-muted/40">
         <div className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-2">
-          <span className="font-semibold">{t('app.title')}</span>
+          {/* The name opens `/`: the landing page, or Home when `console.links` has no entry. */}
+          <Link to="/" className="font-semibold">
+            {APP_TITLE}
+          </Link>
           <nav aria-label={t('nav.label')} className="flex flex-1 gap-1">
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-              <Link to="/" activeOptions={{ exact: true }}>
+              <Link to="/home">
                 {t('nav.home')}
               </Link>
             </Button>
@@ -51,17 +55,19 @@ export function Layout() {
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
               <Link to="/runs">{t('nav.runs')}</Link>
             </Button>
-            {links.map((link, index) => (
-              // A plain `a`, not the router `Link`: the page of a link is not a console page, so
-              // the browser loads it in full.
-              <Button key={`${index}:${link.href}`} asChild variant="ghost" size="sm">
-                <a href={link.href}>{link.label}</a>
-              </Button>
-            ))}
-            {/* The administration pages come after the links of `console.links`, which follow Runs. */}
             {showPeople && (
               <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
                 <Link to="/admin/people">{t('nav.people')}</Link>
+              </Button>
+            )}
+            {showSchedules && (
+              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+                <Link to="/admin/schedules">{t('nav.schedules')}</Link>
+              </Button>
+            )}
+            {showAdapters && (
+              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+                <Link to="/admin/adapters">{t('nav.adapters')}</Link>
               </Button>
             )}
             {showLogs && (
