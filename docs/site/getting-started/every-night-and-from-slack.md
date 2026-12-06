@@ -54,7 +54,7 @@ Do these steps in the console as an administrator:
    workflow `monthly-sales-report`, the cron expression `0 2 * * *` and the time zone
    `Asia/Seoul`.
 3. Choose `nightly-reports` in **Run as**.
-4. Type `kr` in the input `region`. Set `sendReminders` to false, and leave `month`
+4. Type `kr` in the input `region`. Clear the ticked box `sendReminders`, and leave `month`
    empty.
 
 To see a run at once, click **Fire now** in the row of the schedule. The run acts as

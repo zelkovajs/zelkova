@@ -29,9 +29,9 @@ export const SUMMARY_TOOLS = ['lookup_customer'] as const;
 export const ReportInput = z.object({
   month: Month.optional().describe('The month of the report, for example 2026-11. The default is the current month in the region.'),
   region: Region,
-  sendReminders: z.boolean().optional().describe('Let the model ask for invoice reminders. The default is true.'),
+  sendReminders: z.boolean().default(true).describe('Let the model ask for invoice reminders.'),
 });
-export type ReportInput = z.infer<typeof ReportInput>;
+export type ReportInput = z.output<typeof ReportInput>;
 
 /** The time zone of each region. The default month of a run is the month in this time zone. */
 export const REGION_TIME_ZONES: Record<SalesQuery['region'], string> = {
@@ -86,7 +86,6 @@ export class MonthlySalesReport {
     const { region } = input;
     // A step saves the month, so a replay of the run uses the same month.
     const month = input.month ?? (await ctx.step('month', async () => currentMonth(region, new Date())));
-    const reminders = input.sendReminders ?? true;
 
     const rows = (await ctx.step('load-sales', () =>
       ctx.tools.call('sales_by_month', { month, region }),
@@ -96,9 +95,9 @@ export class MonthlySalesReport {
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
     const draft = await this.llm.generate('draft-report', {
-      instructions: reminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
+      instructions: input.sendReminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
       input: { month, region, sales: rows },
-      tools: reminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
+      tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
     });
 
     // A report approver answers. The analyst who started the run cannot approve it.

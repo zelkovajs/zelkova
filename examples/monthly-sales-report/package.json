@@ -2,7 +2,7 @@
   "name": "monthly-sales-report",
   "version": "0.1.0",
   "private": true,
-  "description": "The example project of milestones 1 to 4: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals a saved report, a nightly schedule and chat.",
+  "description": "The example project of milestones 1 to 4: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals, a saved report, a nightly schedule and chat.",
   "type": "module",
   "scripts": {
     "dev": "zelkova dev",

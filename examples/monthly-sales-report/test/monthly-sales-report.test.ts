@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
@@ -7,7 +8,7 @@ import { CrmContext } from '../src/contexts/crm.context.js';
 import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
-import { DRAFT_INSTRUCTIONS, MonthlySalesReport, SUMMARY_INSTRUCTIONS, currentMonth } from '../src/workflows/monthly-sales-report.workflow.js';
+import { DRAFT_INSTRUCTIONS, MonthlySalesReport, ReportInput, SUMMARY_INSTRUCTIONS, currentMonth } from '../src/workflows/monthly-sales-report.workflow.js';
 
 const DRAFT = '# Sales summary\nAcme led November.';
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
@@ -180,6 +181,12 @@ describe('MonthlySalesReport, every night', () => {
     expect(currentMonth('kr', now)).toBe('2026-12');
     expect(currentMonth('us', now)).toBe('2026-11');
     expect(currentMonth('eu', now)).toBe('2026-11');
+  });
+
+  it('gives sendReminders the default true in the input schema, so the schedule form of the console shows a ticked box', () => {
+    const schema = z.toJSONSchema(ReportInput, { io: 'input' }) as { properties: Record<string, { default?: unknown }>; required?: string[] };
+    expect(schema.properties['sendReminders']?.default).toBe(true);
+    expect(schema.required).toEqual(['region']);
   });
 
   it('a schedule fires at 02:00 Asia/Seoul, the run acts as the service account, and the model gets no action tool', async () => {

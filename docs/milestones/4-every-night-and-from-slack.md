@@ -98,7 +98,7 @@ Do these steps as the owner:
    | Workflow | `monthly-sales-report` |
    | Timetable | **Repeat (cron)**, `0 2 * * *`, time zone `Asia/Seoul` |
    | Run as | `nightly-reports` |
-   | Input | `region` = `kr`, `sendReminders` = false. Leave `month` empty |
+   | Input | `region` = `kr`. Clear the ticked box `sendReminders`. Leave `month` empty |
 
 - [ ] The row of the schedule shows the next due time at 02:00 in `Asia/Seoul`.
 - [ ] The row shows **Runs as** `nightly-reports` and the status **Enabled**.
