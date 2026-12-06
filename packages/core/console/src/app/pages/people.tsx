@@ -296,9 +296,13 @@ function linkName(link: LinkedIdentity): string {
   return link.displayName ?? link.externalId;
 }
 
-/** The three values of a block, for the text of the page. An empty tenant does not show. */
+/** The three values of a block, each with its name, for the text of the page. An empty tenant shows as none. */
 function chatAccountText(chatAccount: ChatAccount): string {
-  return [chatAccount.provider, chatAccount.tenant, chatAccount.externalId].filter((value) => value !== '').join(', ');
+  return t('people.chatAccount', {
+    provider: chatAccount.provider,
+    tenant: chatAccount.tenant === '' ? t('people.noTenant') : chatAccount.tenant,
+    externalId: chatAccount.externalId,
+  });
 }
 
 /** The confirmation of a link removal. It names the chat account and the account. */

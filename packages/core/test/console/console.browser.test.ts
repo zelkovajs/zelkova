@@ -1117,7 +1117,7 @@ describe('console in the browser', () => {
     const row = page.locator('tr', { hasText: 'bob@example.com' });
     const item = row.locator(`[data-link-id="${id}"]`);
     await item.waitFor();
-    expect(await item.textContent()).toContain('slack, slack-admin, U-admin');
+    expect(await item.textContent()).toContain('provider slack, tenant slack-admin, external ID U-admin');
 
     // Cancel keeps the link.
     const remove = row.getByRole('button', { name: 'Remove the link of bob.admin from Bob' });
@@ -1141,7 +1141,7 @@ describe('console in the browser', () => {
     await form.getByLabel('Tenant').fill('slack-admin');
     await form.getByLabel('External ID').fill('U-admin');
     await form.getByRole('button', { name: 'Remove the block' }).click();
-    await page.getByText('No block remains for the chat account slack, slack-admin, U-admin.').waitFor();
+    await page.getByText('No block remains for the chat account provider slack, tenant slack-admin, external ID U-admin.').waitFor();
     expect((await instance.pg.query(blocked)).rows).toEqual([]);
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);

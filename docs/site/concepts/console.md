@@ -249,7 +249,8 @@ to invite a person and assign a role.
 ### Chat accounts
 
 The column **Chat accounts** shows each chat account that has a link to the person. A
-chat account shows its display name, its provider, its tenant and its external ID.
+chat account shows its display name, its provider, its tenant and its external ID. A
+provider without tenants shows the tenant `(none)`.
 
 To remove the link of a chat account:
 
@@ -265,7 +266,7 @@ of the block.
 To let Zelkova link the chat account by email again, remove the block:
 
 1. In the section **Allow the automatic link again**, type the provider, the tenant and
-   the external ID. If the provider has no tenants, leave the tenant empty.
+   the external ID. If the tenant shows `(none)`, leave the tenant empty.
 2. Click **Remove the block**.
 
 The log entry `link.remove` also holds the three values. A chat account without a

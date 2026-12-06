@@ -306,6 +306,8 @@ export const en = {
   'people.copySecret': 'Copy the client secret',
   'people.copyValueFailed': 'The browser did not copy the value. Select it and copy it.',
   'people.column.links': 'Chat accounts',
+  'people.chatAccount': 'provider {provider}, tenant {tenant}, external ID {externalId}',
+  'people.noTenant': '(none)',
   'people.noLinks': 'No chat account',
   'people.removeLink': 'Remove',
   'people.removeLinkLabel': 'Remove the link of {link} from {name}',
