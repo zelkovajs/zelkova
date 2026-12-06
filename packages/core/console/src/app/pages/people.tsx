@@ -9,6 +9,8 @@ import type {
   AdminAccountPage,
   InvitedAccount,
   IssuedServiceCredential,
+  LinkedIdentity,
+  LinkedIdentityList,
   ReissuedInvitation,
   RoleList,
   ServiceCredential,
@@ -16,7 +18,17 @@ import type {
   SystemRole,
 } from '../../../../src/contracts/views.js';
 import { SYSTEM_ROLES } from '../api.js';
-import { LIST_PAGE_SIZE, LIST_REFRESH_MS, accountPath, accountRolePath, accountsPath, api, credentialPath } from '../client.js';
+import {
+  LIST_PAGE_SIZE,
+  LIST_REFRESH_MS,
+  accountPath,
+  accountRolePath,
+  accountsPath,
+  adminLinkPath,
+  api,
+  credentialPath,
+  linkBlocksPath,
+} from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { formatTime } from '../format.js';
@@ -35,6 +47,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 const ACCOUNTS_KEY = ['admin-accounts'] as const;
 const ROLES_KEY = ['admin-roles'] as const;
 const CREDENTIALS_KEY = ['admin-credentials'] as const;
+const LINKS_KEY = ['admin-links'] as const;
 
 /** The kind of account that the page lists: person accounts or service accounts. */
 type Kind = AdminAccount['kind'];
@@ -275,6 +288,98 @@ function ServiceCredentials({
   );
 }
 
+/** The chat account of a block: the provider, the tenant and the external ID. */
+type ChatAccount = Pick<LinkedIdentity, 'provider' | 'tenant' | 'externalId'>;
+
+/** The name of a chat account in the text of the page: the display name, or the platform user ID. */
+function linkName(link: LinkedIdentity): string {
+  return link.displayName ?? link.externalId;
+}
+
+/** The three values of a block, for the text of the page. An empty tenant does not show. */
+function chatAccountText(chatAccount: ChatAccount): string {
+  return [chatAccount.provider, chatAccount.tenant, chatAccount.externalId].filter((value) => value !== '').join(', ');
+}
+
+/** The confirmation of a link removal. It names the chat account and the account. */
+function RemoveLinkDialog({
+  account,
+  link,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  account: AdminAccount;
+  link: LinkedIdentity;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const values = { link: linkName(link), name: account.displayName, chatAccount: chatAccountText(link) };
+  return (
+    <Dialog aria-labelledby="remove-admin-link-title" aria-describedby="remove-admin-link-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="remove-admin-link-title" className="break-all">
+          {t('people.removeLinkTitle', values)}
+        </DialogTitle>
+        <DialogDescription id="remove-admin-link-text" className="break-all">
+          {t('people.removeLinkText', values)}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          {t('people.cancel')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+          {t('people.removeLinkConfirm')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/** The chat accounts that are linked to a person, from `GET /v1/admin/accounts/<id>/links`, each with a Remove button. */
+function AccountLinks({
+  account,
+  pending,
+  onRemove,
+}: {
+  account: AdminAccount;
+  pending: boolean;
+  onRemove: (link: LinkedIdentity) => void;
+}) {
+  const links = useQuery({
+    queryKey: [...LINKS_KEY, account.id],
+    queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(accountPath(account.id, 'links'), { signal })).items,
+    refetchInterval: LIST_REFRESH_MS,
+  });
+  if (links.isPending) return <Loading />;
+  if (links.isError) return <ErrorMessage error={links.error} />;
+  if (links.data.length === 0) return <span className="text-muted-foreground">{t('people.noLinks')}</span>;
+  return (
+    <ul className="grid gap-2">
+      {links.data.map((link) => (
+        <li key={link.id} data-link-id={link.id} className="grid gap-1">
+          <span className="break-all">{linkName(link)}</span>
+          <span className="font-mono text-xs break-all text-muted-foreground">{chatAccountText(link)}</span>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              aria-label={t('people.removeLinkLabel', { link: linkName(link), name: account.displayName })}
+              disabled={pending}
+              onClick={() => onRemove(link)}
+            >
+              {t('people.removeLink')}
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The confirmation of a suspension. It names the account and asks for the reason. */
 function SuspendDialog({
   account,
@@ -399,7 +504,8 @@ function AssignRole({
 
 /**
  * `/admin/people`: the accounts of the instance, with a filter for person accounts and
- * service accounts. For a person: the invitation and a new invitation. For a service
+ * service accounts. For a person: the invitation, a new invitation, the chat accounts
+ * with their removal, and the removal of a block of the automatic link. For a service
  * account: the creation and its client credentials. For each account: role assignment
  * and suspension. The navigation shows the page only to a caller with
  * `zelkova:accounts`. The API checks each permission, and a `403` names the missing
@@ -412,6 +518,8 @@ export function PeoplePage() {
   const [credential, setCredential] = useState<ShownCredential | null>(null);
   const [suspending, setSuspending] = useState<AdminAccount | null>(null);
   const [revoking, setRevoking] = useState<{ account: AdminAccount; credential: ServiceCredential } | null>(null);
+  const [unlinking, setUnlinking] = useState<{ account: AdminAccount; link: LinkedIdentity } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [serviceRoles, setServiceRoles] = useState<readonly string[]>([]);
   const [actionError, setActionError] = useState<unknown>(null);
 
@@ -437,6 +545,7 @@ export function PeoplePage() {
       queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY }),
       queryClient.invalidateQueries({ queryKey: ROLES_KEY }),
       queryClient.invalidateQueries({ queryKey: CREDENTIALS_KEY }),
+      queryClient.invalidateQueries({ queryKey: LINKS_KEY }),
     ]);
   };
 
@@ -486,6 +595,30 @@ export function PeoplePage() {
     },
     onError: (error) => {
       setRevoking(null);
+      setActionError(error);
+    },
+  });
+  const removeLink = useMutation({
+    mutationFn: (link: LinkedIdentity) => api.request<null>(adminLinkPath(link.id), { method: 'DELETE' }),
+    onSuccess: (_result, link) => {
+      setUnlinking(null);
+      setNotice(t('people.linkRemoved', { link: linkName(link), chatAccount: chatAccountText(link) }));
+      return changed();
+    },
+    onError: (error) => {
+      setUnlinking(null);
+      setNotice(null);
+      setActionError(error);
+    },
+  });
+  const unblock = useMutation({
+    mutationFn: (chatAccount: ChatAccount) => api.request<null>(linkBlocksPath(chatAccount), { method: 'DELETE' }),
+    onSuccess: (_result, chatAccount) => {
+      setActionError(null);
+      setNotice(t('people.unblocked', { chatAccount: chatAccountText(chatAccount) }));
+    },
+    onError: (error) => {
+      setNotice(null);
       setActionError(error);
     },
   });
@@ -557,6 +690,20 @@ export function PeoplePage() {
     );
   };
 
+  const submitUnblock = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const text = (name: string): string => {
+      const value = form.get(name);
+      return typeof value === 'string' ? value.trim() : '';
+    };
+    unblock.mutate(
+      { provider: text('provider'), tenant: text('tenant'), externalId: text('externalId') },
+      { onSuccess: () => formElement.reset() },
+    );
+  };
+
   if (accounts.isPending) return <Loading />;
   if (accounts.isError) {
     return (
@@ -569,13 +716,26 @@ export function PeoplePage() {
 
   const items = accounts.data.pages.flatMap((page) => page.items);
   const busy =
-    role.isPending || suspend.isPending || reactivate.isPending || reinvite.isPending || issue.isPending || revoke.isPending;
+    role.isPending ||
+    suspend.isPending ||
+    reactivate.isPending ||
+    reinvite.isPending ||
+    issue.isPending ||
+    revoke.isPending ||
+    removeLink.isPending;
   const service = kind === 'service';
 
   return (
     <>
       <PageTitle>{t('people.title')}</PageTitle>
       {actionError !== null && <ErrorMessage error={actionError} />}
+      {notice !== null && (
+        <Alert role="status">
+          <AlertDescription>
+            <p className="break-all">{notice}</p>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <div className="grid max-w-xs gap-1">
         <Label htmlFor="people-kind">{t('people.kind')}</Label>
@@ -584,6 +744,7 @@ export function PeoplePage() {
           value={kind}
           onChange={(event) => {
             setActionError(null);
+            setNotice(null);
             setKind(event.target.value as Kind);
           }}
         >
@@ -687,7 +848,11 @@ export function PeoplePage() {
                 <TableHead scope="col">{t('people.column.status')}</TableHead>
                 {!service && <TableHead scope="col">{t('people.column.systemRole')}</TableHead>}
                 <TableHead scope="col">{t('people.column.roles')}</TableHead>
-                {service && <TableHead scope="col">{t('people.column.credentials')}</TableHead>}
+                {service ? (
+                  <TableHead scope="col">{t('people.column.credentials')}</TableHead>
+                ) : (
+                  <TableHead scope="col">{t('people.column.links')}</TableHead>
+                )}
                 <TableHead scope="col">{t('people.column.actions')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -719,16 +884,18 @@ export function PeoplePage() {
                       />
                     </div>
                   </TableCell>
-                  {service && (
-                    <TableCell className="whitespace-normal">
+                  <TableCell className="whitespace-normal">
+                    {service ? (
                       <ServiceCredentials
                         account={account}
                         pending={busy}
                         onIssue={() => issue.mutate(account)}
                         onRevoke={(item) => setRevoking({ account, credential: item })}
                       />
-                    </TableCell>
-                  )}
+                    ) : (
+                      <AccountLinks account={account} pending={busy} onRemove={(item) => setUnlinking({ account, link: item })} />
+                    )}
+                  </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
                       {!service && account.status !== 'suspended' && (
@@ -759,6 +926,32 @@ export function PeoplePage() {
         )}
       </section>
 
+      {!service && (
+        <section aria-labelledby="people-unblock">
+          <SectionTitle id="people-unblock">{t('people.unblock')}</SectionTitle>
+          <p className="mb-3 text-sm text-muted-foreground">{t('people.unblockIntro')}</p>
+          <form aria-labelledby="people-unblock" className="grid gap-3 sm:grid-cols-4" onSubmit={submitUnblock}>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-provider">{t('people.provider')}</Label>
+              <Input id="unblock-provider" name="provider" required maxLength={256} autoComplete="off" />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-tenant">{t('people.tenant')}</Label>
+              <Input id="unblock-tenant" name="tenant" maxLength={256} title={t('people.tenantHelp')} autoComplete="off" />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="unblock-external-id">{t('people.externalId')}</Label>
+              <Input id="unblock-external-id" name="externalId" required maxLength={256} autoComplete="off" />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={unblock.isPending}>
+                {unblock.isPending ? t('people.unblockPending') : t('people.unblockSubmit')}
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {invitation !== null && <InvitationDialog invitation={invitation} onClose={closeInvitation} />}
       {credential !== null && <CredentialDialog shown={credential} onClose={closeCredential} />}
       {revoking !== null && (
@@ -768,6 +961,15 @@ export function PeoplePage() {
           pending={revoke.isPending}
           onConfirm={() => revoke.mutate(revoking.credential.id)}
           onClose={() => setRevoking(null)}
+        />
+      )}
+      {unlinking !== null && (
+        <RemoveLinkDialog
+          account={unlinking.account}
+          link={unlinking.link}
+          pending={removeLink.isPending}
+          onConfirm={() => removeLink.mutate(unlinking.link)}
+          onClose={() => setUnlinking(null)}
         />
       )}
       {suspending !== null && (

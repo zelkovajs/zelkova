@@ -19,7 +19,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
-| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. Only for the permission `zelkova:accounts` |
+| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
@@ -245,6 +245,34 @@ and their application roles. An owner and an administrator have the permission
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+### Chat accounts
+
+The column **Chat accounts** shows each chat account that has a link to the person. A
+chat account shows its display name, its provider, its tenant and its external ID.
+
+To remove the link of a chat account:
+
+1. Click **Remove** under the chat account. A dialog names the chat account and the
+   person.
+2. Click **Remove the link**.
+
+To close the dialog and change nothing, click **Cancel**. After the removal, the chat
+account cannot act as the person. The removal also blocks the automatic link by email
+of that chat account. The page then shows the provider, the tenant and the external ID
+of the block.
+
+To let Zelkova link the chat account by email again, remove the block:
+
+1. In the section **Allow the automatic link again**, type the provider, the tenant and
+   the external ID. If the provider has no tenants, leave the tenant empty.
+2. Click **Remove the block**.
+
+The log entry `link.remove` also holds the three values. A chat account without a
+block does not change.
+
+The page reads `GET /v1/admin/accounts/<id>/links`. It sends
+`DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
 
 ### Service accounts
 

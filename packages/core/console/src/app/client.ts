@@ -149,7 +149,7 @@ export function accountsPath(kind: 'person' | 'service', limit: number, cursor?:
 }
 
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
-export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials'): string {
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links'): string {
   const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }
@@ -162,6 +162,16 @@ export function accountRolePath(id: string, role: string): string {
 /** The path of `DELETE /v1/admin/credentials/<id>`: the revoke of a credential of a service account. */
 export function credentialPath(id: string): string {
   return `/v1/admin/credentials/${encodeURIComponent(id)}`;
+}
+
+/** The path of `DELETE /v1/admin/links/<id>`: an administrator removes the link of a chat account. */
+export function adminLinkPath(id: string): string {
+  return `/v1/admin/links/${encodeURIComponent(id)}`;
+}
+
+/** The path of `DELETE /v1/admin/link-blocks` with the chat account of the block. */
+export function linkBlocksPath(chatAccount: { provider: string; tenant: string; externalId: string }): string {
+  return `/v1/admin/link-blocks?${new URLSearchParams(chatAccount).toString()}`;
 }
 
 /** The path of `/v1/admin/adapters`, of one registration with an ID, and of its rotation with `rotate`. */

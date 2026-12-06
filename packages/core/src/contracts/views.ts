@@ -148,7 +148,7 @@ export interface LinkedIdentity {
   verifiedVia: 'oauth' | 'channel-code' | 'email-policy'; verifiedAt: Timestamp;
 }
 
-/** The body of `GET /v1/me/links`: the links of the caller, the newest first. */
+/** The body of `GET /v1/me/links` and of `GET /v1/admin/accounts/{id}/links`: the links of one account, the newest first. */
 export interface LinkedIdentityList {
   items: LinkedIdentity[];
 }

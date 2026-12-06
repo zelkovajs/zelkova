@@ -1155,7 +1155,7 @@ The code in flow 2 is a deliberate addition to the whitepaper's flow. Without it
 
 A person can remove their own links; an administrator with `zelkova:accounts` can remove anyone's. Removal applies from the next request.
 
-A removal also stores a block for the chat account: the provider, the tenant and the external ID of the link. While a block exists, flow 3 does not link that chat account, and the person gets the reply for a chat account without a link. Flow 2 still works, because the person starts it, and a link from flow 2 deletes the block. An administrator with `zelkova:accounts` deletes a block with `links.unblock`. A link has no adapter registration, so the block covers each registration with the same provider and tenant.
+A removal also stores a block for the chat account: the provider, the tenant and the external ID of the link. While a block exists, flow 3 does not link that chat account, and the person gets the reply for a chat account without a link. Flow 2 still works, because the person starts it, and a link from flow 2 deletes the block. An administrator with `zelkova:accounts` deletes a block with `links.unblock`, through `DELETE /v1/admin/link-blocks` or the People page. A link has no adapter registration, so the block covers each registration with the same provider and tenant.
 
 **Client grants.** A client grant is the record that a person allowed one OAuth client to act for them.
 
@@ -2450,6 +2450,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
 | `PUT /v1/admin/accounts/{id}/system-role` | Session | `admin.setSystemRole` |
 | `PUT`, `DELETE /v1/admin/accounts/{id}/roles/{role}` | Session | `admin.assignRole`, `admin.removeRole` |
+| `GET /v1/admin/accounts/{id}/links`; `DELETE /v1/admin/links/{id}`; `DELETE /v1/admin/link-blocks` | Session, `zelkova:accounts` | `links.list`, `links.remove`, `links.unblock`. The list is `{ items: LinkedIdentity[] }`. The block route takes the query `provider`, `tenant` and `externalId`. Each removal answers 204. The routes need `zelkova:accounts` also for the links of the caller |
 | `GET`, `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.listServiceCredentials`, `admin.issueServiceCredential`, `admin.revokeServiceCredential`. The list is `{ items: ServiceCredential[] }`: the active credentials, the newest first, without a secret |
 | `GET`, `POST /v1/admin/adapters`; `POST /v1/admin/adapters/{id}/rotate`; `DELETE /v1/admin/adapters/{id}` | Session | `admin.registerAdapter` and the rest |
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
@@ -3024,7 +3025,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor |
-| People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment |
+| People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person and the removal of a block |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
 | Adapters | `/admin/adapters` | `zelkova:adapters` | `/v1/admin/adapters`, `GET /v1/admin/connections` |

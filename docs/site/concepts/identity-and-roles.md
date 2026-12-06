@@ -103,6 +103,9 @@ A caller with an OAuth token gets `403` with `details.reason = 'session_required
 | `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
 | `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
 | `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
+| `GET /v1/admin/accounts/<id>/links` | Lists the chat accounts that are linked to the account, the newest first | `zelkova:accounts` |
+| `DELETE /v1/admin/links/<id>` | Removes the link of a chat account, and answers `204`. The removal also blocks the automatic link by email of that chat account. | `zelkova:accounts` |
+| `DELETE /v1/admin/link-blocks` | Removes the block of the automatic link by email, and answers `204`. The query takes `provider`, `tenant` and `externalId`. A chat account without a block does not change. | `zelkova:accounts` |
 
 A change to an account with the system role `admin` or `owner` also needs the
 permission `zelkova:admins`. An invitation with the system role `admin` or `owner`
@@ -318,10 +321,10 @@ with a verified email that matches does not make a new link. The chat account ge
 the reply for a chat account without a link.
 
 The link with the six-digit code still works, because the person starts it. That link
-removes the block. An administrator can also remove the block. Today only application
-code can do this, with `app.modules().identity.links.unblock`. No route or console control does
-it yet. Identity writes an `admin` log entry for each link, for each removal and for
-each removal of a block.
+removes the block. An administrator can also remove the block, with
+`DELETE /v1/admin/link-blocks` or on the People page of the console. Application code
+can call `app.modules().identity.links.unblock`. Identity writes an `admin` log entry
+for each link, for each removal and for each removal of a block.
 
 ## Effective permissions
 
