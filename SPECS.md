@@ -3383,7 +3383,15 @@ export interface TestingModule {
   modelCalls(run?: TestRun): Array<{ model: string; request: ModelRequest }>;
   logs(filter?: { kind?: LogKind[]; run?: TestRun }): Promise<LogEntry[]>;
   run(id: RunId): TestRun;              // the test run of a run ID, for example ctx.runId inside a step
+  readonly schedules: {
+    create(input: TestScheduleInput): Promise<Schedule>; // SchedulerAdmin.create, as an administrator of the test
+  };
   close(): Promise<void>;
+}
+
+/** The input of SchedulerAdmin.create, with a test caller as the account of each run. */
+export interface TestScheduleInput extends Omit<ScheduleInput, 'runAs'> {
+  runAs?: TestCaller;                   // the default is the caller option, as for start()
 }
 
 export interface TestInstanceOptions {
@@ -3465,7 +3473,9 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
 
-**Scheduled tasks.** The scheduler takes the timer of its tick from the clock of the application. So `clock.advance` fires the ticks. Each drive waits for the end of a tick before the runs of that tick move. The testing module sets `scheduler.tick` to `1h`, because a test advances the clock by hours or days. The `config` option can change it.
+**Scheduled tasks.** The scheduler takes the timer of its tick from the clock of the application. So `clock.advance` fires the ticks. Each drive waits for the end of a tick before the runs of that tick move. The testing module sets `scheduler.tick` to `1h`, because a test advances the clock by hours or days. A due time waits up to one tick for its tick, so the testing module also sets `scheduler.missedGrace` to `1h`. The `config` option can change both.
+
+`schedules.create` creates a schedule through `SchedulerAdmin.create`, with the same checks as the admin API. A test caller cannot hold a `zelkova:` permission. So the testing module creates one account with the system role `admin`, and that account creates each schedule. `runAs` is a `TestCaller`, and it becomes a real account as for `start`. The default is the `caller` option. A run of the schedule has the `via` kind `schedule`, so the `via` of the test caller only chooses a person or a service account. After each drive, `run(id)` gives the current state of each run in the database, also of a run that a schedule started. The `request` log entry of such a run holds its run ID, `trigger: 'schedule'` and the `scheduleId`.
 
 The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 

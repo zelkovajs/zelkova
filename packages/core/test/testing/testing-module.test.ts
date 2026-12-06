@@ -345,6 +345,41 @@ describe('the parts of the testing module', () => {
     expect((error as StartupError).message).toContain(VITEST_METADATA_HINT);
   });
 
+  it('creates a schedule, and clock.advance fires it as the default caller', async () => {
+    @Workflow({ name: 'hourly-ping', description: 'Pings.', input: z.object({ to: z.string() }), version: 1, permissions: ['ping:run'] })
+    class HourlyPing {
+      async run(input: { to: string }, ctx: WorkflowContext): Promise<unknown> {
+        return ctx.step('ping', async () => `pong ${input.to}`);
+      }
+    }
+    const t = await testing({ workflows: [HourlyPing] });
+
+    // #region create-schedule
+    const schedule = await t.schedules.create({ name: 'hourly', workflow: 'hourly-ping', input: { to: 'ops' }, when: { cron: '0 * * * *' } });
+    expect(await t.logs({ kind: ['request'] })).toEqual([]);
+
+    await t.clock.advance('1h');
+
+    const requests = await t.logs({ kind: ['request'] });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.meta).toMatchObject({ trigger: 'schedule', via: 'schedule', scheduleId: schedule.id });
+    expect(requests[0]?.accountId).toBe(schedule.runAs);
+    const run = t.run(requests[0]!.runId!);
+    expect(run.status).toBe('succeeded');
+    expect(run.result).toBe('pong ops');
+    // #endregion create-schedule
+  });
+
+  it('refuses a schedule whose runAs may not start the workflow', async () => {
+    const t = await testing({ workflows: [MonthlySalesReport] });
+    const error = await t.schedules
+      .create({ name: 'nightly', workflow: 'monthly-sales-report', input: { month: '2026-10' }, when: { cron: '0 0 * * *' }, runAs: { permissions: [] } })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ZelkovaError);
+    expect((error as ZelkovaError).code).toBe('permission_denied');
+    expect((error as ZelkovaError).details).toMatchObject({ field: 'runAs' });
+  });
+
   it('closes a module with an unfinished run', async () => {
     let run: RunId | undefined;
     @Workflow({ name: 'retry-forever', description: 'Fails.', input: z.object({}), version: 1, permissions: [] })
