@@ -1,5 +1,6 @@
 import { Agent, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 
 import inject from 'light-my-request';
@@ -1754,6 +1755,12 @@ describe('the console files', () => {
       expect(page.body).toBe('<!doctype html><title>km-console &#60;&#38;&#62;</title>');
       expect(page.headers['content-type']).toMatch(/^text\/html/);
     }
+
+    // Without console.title, the built-in console gets the default title.
+    expect((await send(h, '/', { server: h.serverWith({ builtInConsole: true }) })).body).toBe(INDEX_HTML);
+    // A built-in console without index.html answers not_found, as sendFile does.
+    const missing = h.serverWith({ builtInConsole: true, consoleRoot: tmpdir() + '/zelkova-no-console-dir' });
+    expect((await send(h, '/', { server: missing })).statusCode).toBe(404);
 
     const custom = h.serverWith({ console: { title: 'km-console' } });
     for (const path of ['/', '/runs/run_123']) {

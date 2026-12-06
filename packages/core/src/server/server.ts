@@ -165,7 +165,11 @@ export function createServer(options: ServerOptions): RunningServer {
   const pageTitle = options.builtInConsole === true ? consoleSettings.title : undefined;
   const sendIndex = async (reply: FastifyReply, root: string): Promise<FastifyReply> => {
     if (pageTitle === undefined) return reply.code(200).sendFile('index.html');
-    const html = await readFile(join(root, 'index.html'), 'utf8');
+    const html = await readFile(join(root, 'index.html'), 'utf8').catch((error: unknown) => {
+      // `sendFile` answers 404 for a missing file, so this read does the same.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ZelkovaError('not_found', 'The path does not exist.');
+      throw error;
+    });
     const title = `<title>${escapeHtml(pageTitle)}</title>`;
     return reply.code(200).type('text/html; charset=utf-8').send(html.replace(/<title>[^<]*<\/title>/, () => title));
   };
