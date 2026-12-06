@@ -3019,7 +3019,8 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Accept invitation | `/invite/<token>` | Invited people | `/auth/*` |
 | Link a chat account | `/link/<token>` | Signed-in people | Identity's link confirm endpoint; shows the six-digit code |
 | Approve an MCP client | `/consent` | Signed-in people | `/auth/oauth2/*`; the permission checklist from `GET /v1/me` |
-| Home | `/` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
+| Landing page | `/` | Everyone, when `console.links` has entries | `GET /v1/me` |
+| Home | `/home` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
@@ -3150,7 +3151,7 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `5xx` | A message with the request ID, for support |
 | A run result containing HTML or a script | Shown as text |
 | A wait question containing HTML, a script, or a `javascript:` link | The question renders as Markdown; the HTML and the script are removed, and the link has no URL |
-| A `return` parameter pointing outside the console | Ignored; the person goes to the home page |
+| A `return` parameter pointing outside the console | Ignored; the person goes to `/` |
 
 ### 6. Configuration
 
@@ -3159,12 +3160,14 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | `console.enabled` | boolean; `false` serves no console | `true` |
 | `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
 | `console.title` | string: the name of the built-in console | `Zelkova` |
-| `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
+| `console.links` | list of `{ label, href }` shown on the landing page at `/` | `[]` |
 | `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
 
 The built-in console shows `console.title` in the page title of each page, in the header, on the consent page and on My account. A message that tells what Zelkova did keeps the name `Zelkova`. The web server writes the value, HTML-escaped, into the `<title>` element of `index.html`, so the sign-in page also shows it. A custom console, from `console.root` or from the `consoleRoot` option, keeps its `index.html` unchanged. Startup refuses an empty title.
 
 Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
+
+**The landing page.** With one or more entries in `console.links`, `/` is a landing page. Its first entry has the name in `console.title` and opens Home at `/home`. Each link of `console.links` follows in its order. An entry with an `https` URL has a mark that shows a different site. The header shows no link of `console.links`. The product name in the header links to `/`. With no entry, `/` redirects to `/home`. A sign-in without a `return` path opens `/`. A custom console does not change.
 
 **The decision about the CSP.** The policy stays fixed by default, and an application can add sources with `console.csp`. A custom console often loads fonts or images from a CDN, so a fixed policy is too strict for it. The setting can only add sources. These rules apply:
 

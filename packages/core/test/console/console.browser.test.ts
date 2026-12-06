@@ -78,12 +78,17 @@ async function signIn(page: Page, person: Person): Promise<void> {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-/** Signs in from `/sign-in` and waits for Home. */
+/** The heading of the landing page at `/`. The instance sets `console.links`, so `/` shows it. */
+function landingHeading(page: Page) {
+  return page.getByRole('heading', { name: 'Pages', level: 1 });
+}
+
+/** Signs in from `/sign-in` and waits for the landing page. */
 async function signedIn(person: Person): Promise<Tab> {
   const tab = await newTab();
   await tab.page.goto('/sign-in');
   await signIn(tab.page, person);
-  await tab.page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+  await landingHeading(tab.page).waitFor();
   return tab;
 }
 
@@ -264,14 +269,14 @@ function navLinks(page: Page) {
 }
 
 describe('console in the browser', () => {
-  it('invitation: Alice chooses a password on /invite/<token> and sees Home', async () => {
+  it('invitation: Alice chooses a password on /invite/<token> and sees the landing page', async () => {
     const { page, problems } = await newTab();
     await page.goto(`/invite/${instance.alice.inviteToken}`);
     await expect.poll(() => page.getByText('alice@example.com').count()).toBe(1);
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByLabel('Type the password again').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     expect(new URL(page.url()).pathname).toBe('/');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -281,14 +286,21 @@ describe('console in the browser', () => {
     await page.goto('/');
     // Without a session, GET /v1/me answers 401, and the console goes to sign-in.
     await page.waitForURL((url) => url.pathname === '/sign-in');
+    expect(new URL(page.url()).searchParams.get('return')).toBe('/');
     // The web server writes `console.title` into the page title, also before sign-in.
     expect(await page.title()).toBe(CONSOLE_TITLE);
     await signIn(page, instance.bob);
+    // The sign-in opens `/` again: the landing page, because the instance sets `console.links`.
+    await landingHeading(page).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/');
+    await page.getByRole('main').getByRole('link', { name: CONSOLE_TITLE, exact: true }).click();
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/home');
     expect(await page.getByRole('banner').getByText(CONSOLE_TITLE, { exact: true }).count()).toBe(1);
 
-    // The instance sets two `console.links`, and the header shows them after Runs.
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', 'Services', 'Handbook']);
+    // The header shows no link of `console.links`.
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs']);
+    expect(await navLinks(page).getByText('Home').getAttribute('href')).toBe('/home');
     // My account is in the header beside Sign out, for each person.
     expect(await page.getByRole('banner').getByRole('link', { name: 'My account' }).getAttribute('href')).toBe('/account');
     const hrefs = await Promise.all((await page.locator('a').all()).map(async (link) => (await link.getAttribute('href')) ?? ''));
@@ -308,13 +320,27 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('console.links: the header shows each link after Runs, and a link opens with a full page load', async () => {
+  it('landing page: / lists the console and then each link of console.links, and a link opens with a full page load', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    const nav = page.getByRole('navigation', { name: 'Main' });
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', ...CONSOLE_LINKS.map((l) => l.label)]);
+    const main = page.getByRole('main');
+    const entries = main.getByRole('listitem').getByRole('link');
+    // The text of the `https` entry ends with the hidden text of its mark.
+    expect(await entries.allTextContents()).toEqual([CONSOLE_TITLE, 'Services', 'Handbook(a different site)']);
+    expect(await entries.first().getAttribute('href')).toBe('/home');
     for (const link of CONSOLE_LINKS) {
-      expect(await nav.getByRole('link', { name: link.label, exact: true }).getAttribute('href')).toBe(link.href);
+      expect(await main.getByRole('link', { name: link.label }).getAttribute('href')).toBe(link.href);
     }
+    // Only the entry with an `https` URL has the mark of a different site.
+    expect(await main.getByRole('link', { name: 'Handbook (a different site)', exact: true }).count()).toBe(1);
+    expect(await main.getByRole('link', { name: 'Services', exact: true }).count()).toBe(1);
+
+    // The product name in the header opens `/` from each console page.
+    await navLinks(page).getByText('Runs').click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    const name = page.getByRole('banner').getByRole('link', { name: CONSOLE_TITLE, exact: true });
+    expect(await name.getAttribute('href')).toBe('/');
+    await name.click();
+    await landingHeading(page).waitFor();
 
     // The application serves its own page at /services/. A route of the browser stands in for it.
     await page.route('**/services/', (route) =>
@@ -322,10 +348,31 @@ describe('console in the browser', () => {
     );
     // A full page load clears this mark. A move of the console router keeps it.
     await page.evaluate(() => Object.assign(globalThis, { consoleMark: true }));
-    await nav.getByRole('link', { name: 'Services', exact: true }).click();
+    await main.getByRole('link', { name: 'Services', exact: true }).click();
     await page.getByRole('heading', { name: 'Services of the application', level: 1 }).waitFor();
     expect(new URL(page.url()).pathname).toBe('/services/');
     expect(await page.evaluate(() => (globalThis as { consoleMark?: boolean }).consoleMark)).toBeUndefined();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('landing page: without console.links, / redirects to /home, and the header has no extra link', async () => {
+    const { page, problems } = await newTab();
+    // A route of the browser removes the links from `GET /v1/me`, as for an instance without the setting.
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { console: { links: unknown[] } };
+      await route.fulfill({ response, json: { ...body, console: { ...body.console, links: [] } } });
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/home');
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs']);
+
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/home');
+    expect(await landingHeading(page).count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -510,12 +557,12 @@ describe('console in the browser', () => {
     await page.getByRole('link', { name: id }).waitFor();
   }, BROWSER_TIMEOUT_MS);
 
-  it('a return parameter that points outside the console is ignored, and the person goes to Home', async () => {
+  it('a return parameter that points outside the console is ignored, and the person goes to /', async () => {
     for (const target of ['https://evil.example/', '//evil.example/x', '/v1/me', '/auth/oauth2/authorize?client_id=x', '/mcp']) {
       const { page } = await newTab();
       await page.goto(`/sign-in?return=${encodeURIComponent(target)}`);
       await signIn(page, instance.bob);
-      await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+      await landingHeading(page).waitFor();
       expect(new URL(page.url()).origin).toBe(instance.url);
       expect(new URL(page.url()).pathname).toBe('/');
     }
@@ -566,8 +613,11 @@ describe('console in the browser', () => {
 
     await page.goto('/sign-in');
     await signIn(page, instance.bob);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     await check('/');
+    await page.goto('/home');
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await check('/home');
     await page.goto('/workflows');
     await page.getByRole('link', { name: 'weekly-digest' }).waitFor();
     await check('/workflows');
@@ -593,7 +643,7 @@ describe('console in the browser', () => {
     await page.goto('/no-such-page');
     await check('not found');
 
-    expect(visited).toHaveLength(10);
+    expect(visited).toHaveLength(11);
     // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -610,7 +660,7 @@ describe('console in the browser', () => {
     });
     await page.goto('/sign-in');
     await signIn(page, instance.bob);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     await page.goto('/workflows/team-digest');
 
     // The array field is a fieldset with the title as its legend.
@@ -883,7 +933,7 @@ describe('console in the browser', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
     expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Adapters', 'Logs']);
     await navLinks(page).getByText('People').click();
@@ -1002,7 +1052,7 @@ describe('console in the browser', () => {
     });
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     await page.goto('/admin/people');
     await page.getByLabel('Show').selectOption('service');
     await page.getByRole('heading', { name: 'Create a service account' }).waitFor();
@@ -1170,7 +1220,7 @@ describe('console in the browser', () => {
     });
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     await navLinks(page).getByText('Adapters').click();
     await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
 
@@ -1288,6 +1338,7 @@ describe('console in the browser', () => {
 
     // Home shows the count of the runs that wait for Bob.
     const { page, problems, dialogs } = await signedIn(instance.bob);
+    await navLinks(page).getByText('Home').click();
     const count = page.locator('[data-waiting-count]');
     await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0').not.toBe('0');
 
@@ -1375,6 +1426,7 @@ describe('console in the browser', () => {
 
   it('the inbox shows a message when no run waits for the person', async () => {
     const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Home').click();
     await page.locator('[data-waiting-count="0"]').waitFor();
     await navLinks(page).getByText('Inbox').click();
     await page.getByText('No run waits for your answer.', { exact: true }).first().waitFor();
@@ -1475,7 +1527,7 @@ describe('console in the browser', () => {
     // A plain sign-in from this tab signs in, and /consent without a signed query explains the problem.
     await page.goto('/sign-in');
     await signIn(page, instance.bob);
-    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await landingHeading(page).waitFor();
     await page.goto('/consent');
     await page.getByText('This page needs a connection request from a client. Start the connection in the client.').waitFor();
   }, BROWSER_TIMEOUT_MS);

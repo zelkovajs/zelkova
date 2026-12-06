@@ -12,6 +12,7 @@ import { ConsentPage } from './pages/consent.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
+import { LandingPage } from './pages/landing.js';
 import { Layout } from './pages/layout.js';
 import { LinkPage } from './pages/link.js';
 import { LogsPage } from './pages/logs.js';
@@ -99,7 +100,19 @@ const appRoute = createRoute({
   ),
 });
 
-const homeRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage });
+/** `/` shows the landing page when `console.links` has entries. Else it sends the person to Home. */
+const landingRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/',
+  beforeLoad: ({ context }) => {
+    // The app route loaded `GET /v1/me` before this check.
+    const links = context.queryClient.getQueryData(meQuery.queryKey)?.console.links ?? [];
+    if (links.length === 0) throw redirect({ to: '/home', replace: true });
+  },
+  component: LandingPage,
+});
+
+const homeRoute = createRoute({ getParentRoute: () => appRoute, path: '/home', component: HomePage });
 
 const workflowsRoute = createRoute({ getParentRoute: () => appRoute, path: '/workflows', component: WorkflowsPage });
 
@@ -148,7 +161,7 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, adaptersRoute, logsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, adaptersRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

@@ -123,6 +123,9 @@ export const en = {
   'invite.pending': 'Accepting…',
   'invite.invalid': 'This invitation does not exist, was used, or expired. Ask an administrator for a new invitation.',
 
+  'landing.title': 'Pages',
+  'landing.otherSite': '(a different site)',
+
   'home.title': 'Home',
   'home.workflows': 'Workflows you can run',
   'home.recentRuns': 'Your recent runs',

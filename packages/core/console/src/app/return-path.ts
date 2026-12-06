@@ -1,4 +1,4 @@
-/** The page of the console that a person sees after sign-in when no safe `return` path exists. */
+/** The page of the console that a person sees after sign-in when no safe `return` path exists: the landing page, or Home through its redirect. */
 export const HOME_PATH = '/';
 
 /** The paths that the web server keeps for itself. A `return` path cannot point at them. */

@@ -12,7 +12,8 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
-| Home | `/` | The count of the runs that wait for your answer, the workflows and the recent runs |
+| Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
+| Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
@@ -24,10 +25,10 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The header shows Home, Inbox, Workflows and Runs. The application can add more links
-after Runs with the setting `console.links`. The next section states how.
+The header starts with the name of the console. The name links to `/`. Then the header
+shows Home, Inbox, Workflows and Runs.
 
-The header shows People, Schedules, Adapters and Logs after those links. The link **My
+The header shows People, Schedules, Adapters and Logs after Runs. The link **My
 account** is next to **Sign out**, for each person. It shows People only to a person
 with the permission `zelkova:accounts`. It shows Schedules only to a person with
 `zelkova:schedules`. It shows Adapters only to a person with `zelkova:adapters`, and
@@ -183,7 +184,7 @@ The web server writes the name into the page title of `index.html`. So the sign-
 also shows the name. The setting does not change a custom console.
 [Configuration](../reference/configuration.md#console) lists the setting.
 
-## Links in the header
+## Links of the application
 
 An application can serve its own pages beside the console. To add a link to such a
 page, put the link in the list `console.links` in `zelkova.config.ts`.
@@ -191,6 +192,14 @@ page, put the link in the list `console.links` in `zelkova.config.ts`.
 Each link holds a `label` and an `href`. The `href` is a path on the origin of the
 console, such as `/services/`, or an `https` URL. Startup refuses each other value.
 The browser loads the page of a link in full, so the page need not be a console page.
+
+With one or more links, `/` is a landing page. The first entry has the name of the
+console and opens Home at `/home`. Each link follows in its order in the list. An entry
+with an `https` URL has a mark that shows a different site. The header shows no link
+of `console.links`.
+
+With no link, the console has no landing page, and `/` opens Home at `/home`. A sign-in
+with a `return` path opens that path. A sign-in without one opens `/`.
 
 The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
 [Configuration](../reference/configuration.md#console) lists the setting.
