@@ -135,6 +135,7 @@ create-zelkova                   the starter of a new project
 @zelkovajs/adapter-gdrive    ─┤
 @zelkovajs/model-anthropic   ─┘
 @zelkovajs/adapter-kit           the library of a user adapter service; no dependency on the core
+@zelkovajs/adapter-slack         the Slack user adapter service; depends on the adapter kit only
 ```
 
 An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
