@@ -91,7 +91,7 @@ export const en = {
   'account.removeLinkText':
     'The chat account {name} ({provider}, {externalId}) can no longer act as you. The removal applies from the next message of that account.',
   'account.removeLinkEmail':
-    'Zelkova linked this account by its verified email. While its adapter registration links by email, the link comes back at the next message from this account. To stop these links, an administrator revokes the registration.',
+    'Zelkova linked this account by its verified email. After the removal, Zelkova does not link this account by email again. To link it again, send a message to the bot and follow the link in the reply.',
   'account.removeLinkConfirm': 'Remove the link',
   'account.removeLinkPending': 'Removing…',
   'account.removeLinkKeep': 'Keep the link',

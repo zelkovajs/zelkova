@@ -109,17 +109,26 @@ export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adap
       .executeTakeFirst();
     if (account === undefined) return undefined;
     // A request at the same moment can link the platform user first. Its link then wins.
-    const stored = await deps.store.transaction((tx) =>
-      insertLink(deps, tx, {
+    return deps.store.transaction(async (tx) => {
+      // A removed link blocks the automatic link of that chat account (issue #454).
+      const blocked = await tx
+        .selectFrom('link_blocks')
+        .select('external_id')
+        .where('provider', '=', registration.provider)
+        .where('tenant', '=', registration.tenant)
+        .where('external_id', '=', platformUserId)
+        .executeTakeFirst();
+      if (blocked !== undefined) return undefined;
+      const stored = await insertLink(deps, tx, {
         accountId: account.id,
         provider: registration.provider,
         tenant: registration.tenant,
         externalId: platformUserId,
         displayName: null,
         verifiedVia: 'email-policy',
-      }),
-    );
-    return { account_id: stored.accountId };
+      });
+      return { account_id: stored.accountId };
+    });
   };
 
   return {

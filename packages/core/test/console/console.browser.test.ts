@@ -1588,8 +1588,8 @@ describe('console in the browser', () => {
     await row.getByRole('button', { name: 'Remove the link of bob.remove' }).click();
     const dialog = page.getByRole('dialog', { name: 'Remove the link of bob.remove?' });
     await dialog.getByText('The chat account bob.remove (slack, U-remove) can no longer act as you.', { exact: false }).waitFor();
-    // A link by verified email comes back at the next message. The dialog states that.
-    await dialog.getByText('the link comes back at the next message', { exact: false }).waitFor();
+    // The removal blocks the automatic link by email. The dialog states that.
+    await dialog.getByText('Zelkova does not link this account by email again', { exact: false }).waitFor();
     await dialog.getByRole('button', { name: 'Keep the link' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
     expect(await row.count()).toBe(1);

@@ -237,8 +237,8 @@ function linkName(link: LinkedIdentity): string {
 }
 
 /**
- * The confirmation of a link removal. It names the chat account. A link by verified
- * email comes back at the next message, so the dialog states that for such a link.
+ * The confirmation of a link removal. It names the chat account. The removal blocks
+ * the automatic link by email, so the dialog states that for a link by verified email.
  */
 function RemoveLinkDialog({
   link,

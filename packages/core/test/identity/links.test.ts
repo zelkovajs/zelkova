@@ -273,15 +273,56 @@ describe('the automatic link by email', () => {
     expect(entries).toEqual([{ account_id: h.bob.accountId, meta: expect.objectContaining({ verifiedVia: 'email-policy' }) }]);
   });
 
-  it('links the platform user again at its next request with the email, after a removal', async () => {
+  it('does not link the platform user again by email after a removal, because the removal stores a block', async () => {
     const h = await open({ autoLinkByEmail: true });
     await h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' });
     const [link] = await h.identity.links.list(h.bob, h.bob.accountId);
     await h.identity.links.remove(h.bob, link!.id);
-    await expect(h.identity.authenticate.adapter(h.credential, 'U1')).rejects.toMatchObject({ details: { reason: 'not_linked' } });
+    await expect(h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' })).rejects.toMatchObject({
+      code: 'unauthenticated',
+      details: { reason: 'not_linked' },
+    });
+    expect(await rows(h, 'select id from linked_identities')).toEqual([]);
+    expect(await rows(h, 'select provider, tenant, external_id, blocked_by from link_blocks')).toEqual([
+      { provider: 'slack', tenant: 'T1', external_id: 'U1', blocked_by: h.bob.accountId },
+    ]);
+    // The block is for one chat account. A different platform user still links by email.
+    await expect(h.identity.authenticate.adapter(h.credential, 'U2', { verifiedEmail: 'alice@example.com' })).resolves.toMatchObject({
+      accountId: h.alice.accountId,
+    });
+  });
+
+  it('links a blocked platform user with the code, and that link removes the block', async () => {
+    const h = await open({ autoLinkByEmail: true });
+    await h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' });
+    const [link] = await h.identity.links.list(h.bob, h.bob.accountId);
+    await h.identity.links.remove(h.bob, link!.id);
+    const { code } = await confirmed(h, h.bob, 'U1');
+    expect(await h.identity.links.confirmFromChannel(h.adapterId, 'U1', code)).toBe('linked');
+    expect(await rows(h, 'select external_id from link_blocks')).toEqual([]);
+    expect(await h.identity.authenticate.adapter(h.credential, 'U1')).toMatchObject({ accountId: h.bob.accountId });
+  });
+
+  it('lets an administrator with zelkova:accounts remove a block, and the next message with the email links again', async () => {
+    const h = await open({ autoLinkByEmail: true });
+    await h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' });
+    const [link] = await h.identity.links.list(h.bob, h.bob.accountId);
+    await h.identity.links.remove(h.bob, link!.id);
+    await expect(h.identity.links.unblock(h.bob, link!)).rejects.toMatchObject({ code: 'permission_denied' });
+    expect(await rows(h, 'select external_id from link_blocks')).toHaveLength(1);
+
+    await h.identity.links.unblock(h.alice, { provider: 'slack', tenant: 'T1', externalId: 'U1' });
+    expect(await rows(h, 'select external_id from link_blocks')).toEqual([]);
+    // A chat account without a block is no change, so the second call writes no entry.
+    await h.identity.links.unblock(h.alice, { provider: 'slack', tenant: 'T1', externalId: 'U1' });
     await expect(h.identity.authenticate.adapter(h.credential, 'U1', { verifiedEmail: 'bob@example.com' })).resolves.toMatchObject({
       accountId: h.bob.accountId,
     });
+    await h.logger.flush();
+    const entries = await rows(h, `select account_id, meta from logs where kind = 'admin' and meta->>'action' = 'link.unblock'`);
+    expect(entries).toEqual([
+      { account_id: h.alice.accountId, meta: expect.objectContaining({ provider: 'slack', tenant: 'T1', externalId: 'U1' }) },
+    ]);
   });
 
   it('gives not_linked for an email with no active person account', async () => {

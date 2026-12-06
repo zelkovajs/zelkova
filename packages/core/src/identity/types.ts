@@ -56,9 +56,10 @@ export interface Authenticator {
    * provider and the tenant of the registration, and an active account. A valid call
    * sets `last_used_at` of the registration, at most once a minute.
    *
-   * If the platform user has no link, the registration has `autoLinkByEmail`, and
-   * `hints.verifiedEmail` matches exactly one active person account, the call links the
-   * platform user to that account with `verified_via: 'email-policy'` first.
+   * If the platform user has no link and no block, the registration has
+   * `autoLinkByEmail`, and `hints.verifiedEmail` matches exactly one active person
+   * account, the call links the platform user to that account with
+   * `verified_via: 'email-policy'` first. `Links.remove` stores the block.
    * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential, or an
    *   account that is not active. `unauthenticated` with `details.reason = 'not_linked'`
    *   for a platform user without a link. `permission_denied` with
@@ -165,10 +166,22 @@ export interface Links {
    * Deletes the link and writes an `admin` log entry. The next request of the adapter
    * for that platform user gives `not_linked`. The link of a different account needs
    * `zelkova:accounts`.
+   *
+   * The call also stores a block for the chat account: the provider, the tenant and the
+   * external ID. While the block exists, the automatic link by email does not link that
+   * chat account. A link with a code from the chat deletes the block.
    * @throws {ZelkovaError} `not_found` for an unknown link, or a link of a different
    *   account without `zelkova:accounts`.
    */
   remove(actor: Caller, linkId: LinkId): Promise<void>;
+  /**
+   * Deletes the block of the chat account and writes an `admin` log entry. Then the
+   * automatic link by email can link that chat account again. A chat account without a
+   * block does not change. The `link.remove` log entry holds the three values.
+   * @throws {ZelkovaError} `permission_denied` without `zelkova:accounts`.
+   *   `invalid_input` for a value that is not a string.
+   */
+  unblock(actor: Caller, chatAccount: Pick<LinkedIdentity, 'provider' | 'tenant' | 'externalId'>): Promise<void>;
 }
 
 /** The input of `zelkova accounts create-owner`. */

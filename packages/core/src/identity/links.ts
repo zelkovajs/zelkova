@@ -241,6 +241,13 @@ export function createLinks(context: LinksContext): Links {
           throw new ZelkovaError('conflict', 'This chat account has a link to a different account.', { reason: 'linked_elsewhere' });
         }
         await tx.deleteFrom('link_challenges').where('token_hash', '=', row.token_hash).execute();
+        // The person started this link, so it ends the block of the automatic link.
+        await tx
+          .deleteFrom('link_blocks')
+          .where('provider', '=', registration.provider)
+          .where('tenant', '=', registration.tenant)
+          .where('external_id', '=', platformUserId)
+          .execute();
         return 'linked';
       });
     },
@@ -291,6 +298,18 @@ export function createLinks(context: LinksContext): Links {
         const row = await tx.deleteFrom('linked_identities').where('id', '=', linkId).returningAll().executeTakeFirst();
         if (row === undefined) notFound();
         const link = row as Selectable<LinkedIdentitiesTable>;
+        // The block stops the automatic link by email from a new link of this chat account.
+        await tx
+          .insertInto('link_blocks')
+          .values({
+            provider: link.provider,
+            tenant: link.tenant,
+            external_id: link.external_id,
+            blocked_by: actor.accountId,
+            created_at: deps.clock.now(),
+          })
+          .onConflict((oc) => oc.columns(['provider', 'tenant', 'external_id']).doNothing())
+          .execute();
         await deps.logger.writeInTx(tx, {
           kind: 'admin',
           accountId: actor.accountId,
@@ -305,6 +324,32 @@ export function createLinks(context: LinksContext): Links {
             before: 'linked',
             after: 'none',
           },
+        });
+      });
+    },
+
+    async unblock(actor, chatAccount) {
+      const access = context.access();
+      await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.unblock' }));
+      const { provider, tenant, externalId } = chatAccount ?? {};
+      if (typeof provider !== 'string' || typeof tenant !== 'string' || typeof externalId !== 'string') {
+        throw new ZelkovaError('invalid_input', 'The chat account needs a provider, a tenant and an external ID.', { field: 'chatAccount' });
+      }
+      await deps.store.transaction(async (tx) => {
+        const row = await tx
+          .deleteFrom('link_blocks')
+          .where('provider', '=', provider)
+          .where('tenant', '=', tenant)
+          .where('external_id', '=', externalId)
+          .returning('external_id')
+          .executeTakeFirst();
+        // A chat account without a block is no change, so no entry.
+        if (row === undefined) return;
+        await deps.logger.writeInTx(tx, {
+          kind: 'admin',
+          accountId: actor.accountId,
+          outcome: 'ok',
+          meta: { action: 'link.unblock', provider, tenant, externalId, before: 'blocked', after: 'none' },
         });
       });
     },

@@ -305,7 +305,7 @@ flowchart TB
     cred["zka_ credential and platform user"] --> reg{"Active registration for the hash?"}
     reg -->|no| unauth["unauthenticated"]
     reg -->|yes| link{"Link on the provider and the tenant of the registration?"}
-    link -->|no| email{"autoLinkByEmail and one active person with the verified email?"}
+    link -->|no| email{"autoLinkByEmail, no block, and one active person with the verified email?"}
     email -->|no| notlinked["unauthenticated, reason not_linked"]
     email -->|yes| newlink["new link, email-policy"] --> account
     link -->|yes| account{"Account status"}
@@ -343,11 +343,22 @@ sequenceDiagram
 - **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.
 - **The code.** Only a code from the same platform user matches. The fifth wrong code deletes the challenge. A code from a different platform user gives `no-match` and does not count.
 - **The page.** `challenge` and `confirmOnWeb` need a session. A challenge that a different account confirmed gives "not found". The same account can confirm again and gets a new code.
-- **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`.
+- **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`. A block of the chat account stops this link.
 - **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
-- **List and remove.** A person lists and removes their own links. On a registration with `autoLinkByEmail`, the next request with the verified email links the platform user again. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
+- **List and remove.** A person lists and removes their own links. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
+- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`. No HTTP route calls `unblock` yet.
 
-Identity stores only the SHA-256 of the token and of the code. Each new link and each removal writes an admin entry in its transaction.
+```mermaid
+stateDiagram-v2
+    [*] --> Linked: link by email or by code
+    Linked --> Blocked: remove
+    Blocked --> Blocked: message with the verified email, not_linked
+    Blocked --> Linked: link by code
+    Blocked --> Open: unblock by an administrator
+    Open --> Linked: message with the verified email
+```
+
+Identity stores only the SHA-256 of the token and of the code. Each new link, each removal and each `unblock` that deletes a row writes an admin entry in its transaction.
 
 ### The limit of failed sign-ins
 

@@ -896,6 +896,8 @@ export interface Links {
   confirmOnWeb(actor: Caller, token: string): Promise<{ code: string; expiresAt: Timestamp }>;
   list(actor: Caller, accountId: AccountId): Promise<LinkedIdentity[]>;
   remove(actor: Caller, linkId: LinkId): Promise<void>;
+  /** An administrator with zelkova:accounts deletes the block that a removal stored. */
+  unblock(actor: Caller, chatAccount: { provider: string; tenant: string; externalId: string }): Promise<void>;
 }
 
 export interface ClientGrant {
@@ -1051,6 +1053,15 @@ create table link_challenges (
 );
 create index link_challenges_by_user on link_challenges (adapter_id, platform_user_id);
 
+create table link_blocks (                       -- a removed link blocks the automatic link by email
+  provider     text not null,
+  tenant       text not null default '',
+  external_id  text not null,
+  blocked_by   text not null references accounts(id),  -- the account that removed the link
+  created_at   timestamptz not null default now(),
+  primary key (provider, tenant, external_id)
+);
+
 create table client_grants (
   id               text primary key,               -- grant_...
   account_id       text not null references accounts(id),
@@ -1144,6 +1155,8 @@ The code in flow 2 is a deliberate addition to the whitepaper's flow. Without it
 
 A person can remove their own links; an administrator with `zelkova:accounts` can remove anyone's. Removal applies from the next request.
 
+A removal also stores a block for the chat account: the provider, the tenant and the external ID of the link. While a block exists, flow 3 does not link that chat account, and the person gets the reply for a chat account without a link. Flow 2 still works, because the person starts it, and a link from flow 2 deletes the block. An administrator with `zelkova:accounts` deletes a block with `links.unblock`. A link has no adapter registration, so the block covers each registration with the same provider and tenant.
+
 **Client grants.** A client grant is the record that a person allowed one OAuth client to act for them.
 
 - Clients use the authorization code flow with PKCE (S256 only). The only scopes are `zelkova` and `offline_access`; Zelkova's own permissions are never written as OAuth scopes.
@@ -1233,6 +1246,7 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | 15 | A service account with two credentials | A third is issued; then one is revoked | The third fails with `conflict`; tokens from the revoked one fail and the other still works |
 | 16 | Two administrators | Both assign the same role to Bob at once | One assignment row exists and both calls succeed |
 | 17 | Any invitation token, link token, code, adapter credential, or client secret | The flows above run | The value appears in no table, log entry, or API response after it is first returned; only its hash is stored |
+| 18 | A link by email of Bob on a registration with `autoLinkByEmail` | Bob removes it, and the next request carries his verified email | `not_linked`; a link with the code then works and deletes the block, and after `links.unblock` the email links again |
 
 Test 16 needs two connections at the same moment, so it is not automated in v0; see the Testing module.
 
