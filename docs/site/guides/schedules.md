@@ -109,5 +109,6 @@ firings for `scheduler.historyRetention` (default `90d`). The
 
 In `createTestingModule`, the scheduler uses the clock of the test. So
 `clock.advance` runs the checks of the scheduler, and each run that a check starts
-moves before `advance` returns. The testing module sets `scheduler.tick` to `1h`. The
-`config` option can change it.
+moves before `advance` returns. The testing module sets `scheduler.tick` and
+`scheduler.missedGrace` to `1h`. The `config` option can change them. The
+[testing guide](./testing.md#test-a-schedule) shows how a test creates a schedule.

@@ -8,7 +8,7 @@ export { pgliteConnection } from './pglite.js';
 export { scriptedLlm } from './scripted.js';
 export type { ScriptedTurn } from './scripted.js';
 export { DEFAULT_STALL_TIMEOUT, VITEST_METADATA_HINT, createTestingModule } from './testing-module.js';
-export type { TestCaller, TestRun, TestingModule, TestingOptions } from './testing-module.js';
+export type { TestCaller, TestRun, TestScheduleInput, TestingModule, TestingOptions } from './testing-module.js';
 export { startTestInstance } from './instance.js';
 export type { TestInstance, TestInstanceOptions } from './instance.js';
 export { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, TEST_REDIRECT_URI, testClientMetadataTransport } from './oauth.js';

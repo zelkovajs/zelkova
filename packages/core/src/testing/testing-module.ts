@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
 import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '../contracts/index.js';
-import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, WaitId } from '../contracts/index.js';
+import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
 import type { ConfiguredAdapter, ContextClass } from '../data/index.js';
@@ -25,6 +25,16 @@ import { pgliteConnection } from './pglite.js';
 
 // The types in this file follow SPECS.md, section "Testing module", part "2. Public
 // interface". `TestingModule.run` is an addition.
+
+/** The input of `SchedulerAdmin.create`, with a test caller as the account of each run. */
+export interface TestScheduleInput extends Omit<ScheduleInput, 'runAs'> {
+  /**
+   * The account of each run of the schedule. The default is the `caller` option, as for
+   * `start`. A run of a schedule has the `via` kind `schedule`, so the `via` of the test
+   * caller only chooses a person or a service account.
+   */
+  runAs?: TestCaller;
+}
 
 export interface TestCaller {
   /** The account gets exactly these permissions. */
@@ -113,6 +123,16 @@ export interface TestingModule {
   logs(filter?: { kind?: LogKind[]; run?: TestRun }): Promise<LogEntry[]>;
   /** The test run of a run ID, for example of `ctx.runId` inside a step. */
   run(id: RunId): TestRun;
+  readonly schedules: {
+    /**
+     * Creates a schedule with `SchedulerAdmin.create`, as an administrator of the test.
+     * `clock.advance` then fires it. The `request` log entry of each run has the
+     * `runId`, and its `meta` has `trigger: 'schedule'` and the `scheduleId`.
+     * @throws {ZelkovaError} the error of `SchedulerAdmin.create`, for example
+     *   `invalid_input`, or `permission_denied` when `runAs` may not start the workflow.
+     */
+    create(input: TestScheduleInput): Promise<Schedule>;
+  };
   /** Stops the application, which abandons each unfinished run, and closes the database. */
   close(): Promise<void>;
 }
@@ -127,8 +147,9 @@ const TESTING_CONFIG = {
   // A batch of one entry sends each entry to the database at once, so the buffer holds nothing.
   logs: { batchSize: 1, stdout: false },
   // `clock.advance` fires each tick, and a tick reads the database. A test advances by
-  // hours or days, so a tick of one hour keeps a drive fast.
-  scheduler: { tick: '1h' },
+  // hours or days, so a tick of one hour keeps a drive fast. A due time waits up to one
+  // tick, so the grace for a missed due time is one tick too.
+  scheduler: { tick: '1h', missedGrace: '1h' },
 };
 
 /** The text that the testing module adds to the problem of missing decorator metadata. */
@@ -323,6 +344,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
 
   const runs = new Map<RunId, TestRunState>();
   const refresh = async (): Promise<void> => {
+    // A run that the test did not start, for example a run of a schedule, also gets a current state.
+    for (const { id } of await modules.store.db.selectFrom('runs').select('id').execute()) testRun(id as RunId);
     for (const state of runs.values()) {
       const row = await modules.runtime.records.read(state.id);
       if (row === undefined) continue;
@@ -461,6 +484,18 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   };
   const defaultCaller: TestCaller = options.caller ?? { permissions: declared, name: '$default' };
 
+  // The administrator that creates each schedule. A test caller cannot hold zelkova:
+  // permissions, so this account gets the system role admin.
+  let scheduleAdmin: Caller | undefined;
+  const scheduleAdminOf = async (): Promise<Caller> => {
+    if (scheduleAdmin !== undefined) return scheduleAdmin;
+    const id = ids('acc');
+    await sql`insert into accounts (id, kind, display_name, email, service_name, status, system_role)
+      values (${id}, 'person', '$schedule-admin', 'schedule-admin@example.test', null, 'active', 'admin')`.execute(modules.store.db);
+    scheduleAdmin = { accountId: id, accountKind: 'person', via: { kind: 'session' } };
+    return scheduleAdmin;
+  };
+
   const of = <T extends { runId: RunId | undefined }>(list: T[], run: TestRun | undefined): T[] =>
     run === undefined ? list : list.filter((item) => item.runId === run.id);
 
@@ -517,6 +552,14 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
 
     run(id) {
       return testRun(id);
+    },
+
+    schedules: {
+      async create({ runAs, ...input }) {
+        const account = await callerOf(runAs ?? defaultCaller);
+        const actor = await scheduleAdminOf();
+        return modules.access.scope(() => modules.scheduler.admin.create(actor, { ...input, runAs: account.accountId }));
+      },
     },
 
     async close() {

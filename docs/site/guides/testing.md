@@ -116,6 +116,28 @@ These are the members for an approval:
 
 After an error, the run still waits.
 
+## Test a schedule
+
+`schedules.create` creates a schedule through the admin schedule API. It takes the
+input of `POST /v1/admin/schedules`, but `runAs` is a `TestCaller`. The default
+`runAs` is the `caller` option, as for `start`. The
+[schedules guide](./schedules.md) states the fields.
+
+Then `clock.advance` fires the schedule. The run of each due time moves before
+`advance` returns. The `request` log entry of the run holds the run ID, and its
+`meta` holds `trigger: 'schedule'` and the `scheduleId`. `run(id)` then gives the
+test run:
+
+<<< ../../../packages/core/test/testing/testing-module.test.ts#create-schedule
+
+`schedules.create` uses the real checks of the admin API. If `runAs` may not start
+the workflow, it fails with `permission_denied`. If the input does not match the
+schema of the workflow, it fails with `invalid_input`.
+
+The testing module sets `scheduler.tick` and `scheduler.missedGrace` to `1h`. If you
+change `scheduler.tick` with the `config` option, change `scheduler.missedGrace` too.
+Otherwise the scheduler skips each due time that is older than the grace.
+
 ## Test a custom console in a browser
 
 `startTestInstance` takes the application module and starts it on a free local port.
