@@ -218,6 +218,7 @@ stateDiagram-v2
 - The liveness check always answers "ok".
 - The readiness check answers 503 while the store is unhealthy, while the database lacks a migration, or during a shutdown.
 - At shutdown, each long poll ends at once with the current state of the run. The server waits up to 30 seconds by default, then closes each open connection.
+- At shutdown, the server closes each connection that has sent no request at once. Node.js does not close such a connection, and a client can keep one after it aborts a long poll.
 
 ### The console files and the headers
 

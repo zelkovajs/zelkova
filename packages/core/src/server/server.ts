@@ -1,3 +1,6 @@
+import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
+
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -247,6 +250,21 @@ export function createServer(options: ServerOptions): RunningServer {
     fastify.register(fastifyStatic, { root: options.consoleRoot, wildcard: true });
   }
 
+  // Node.js `closeIdleConnections` does not close a connection that has sent no request
+  // yet, and `close` stops the timer of `requestTimeout`. An HTTP client can open such a
+  // connection and keep it, for example after it aborts a long poll. So the server
+  // closes each connection without a request when the shutdown starts.
+  const unused = new Set<Socket>();
+  fastify.server.on('connection', (socket: Socket) => {
+    if (drain.signal.aborted) {
+      socket.destroy();
+      return;
+    }
+    unused.add(socket);
+    socket.once('close', () => unused.delete(socket));
+  });
+  fastify.server.on('request', (request: IncomingMessage) => unused.delete(request.socket));
+
   let closing: Promise<void> | null = null;
 
   return {
@@ -260,6 +278,7 @@ export function createServer(options: ServerOptions): RunningServer {
       if (closing !== null) return closing;
       // `/readyz` answers 503 from now, and each long poll ends with the current state.
       drain.abort();
+      for (const socket of unused) socket.destroy();
       closing = (async () => {
         // After the grace time, the server closes each connection that is still open.
         const timer = clock.setTimeout(() => fastify.server.closeAllConnections(), settings.shutdownGraceMs);
