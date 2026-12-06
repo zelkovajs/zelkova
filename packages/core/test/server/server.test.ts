@@ -1,4 +1,5 @@
-import { request as httpRequest } from 'node:http';
+import { Agent, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 
 import inject from 'light-my-request';
@@ -343,6 +344,51 @@ describe('entry points acceptance tests', () => {
     expect(result.status).toBe(202);
     expect(JSON.parse(result.body)).toMatchObject({ status: 'queued', trigger: 'api' });
     await closed;
+  });
+
+  it('closes at once after a client aborts a long poll and keeps a connection that sent no request (#460)', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const server = h.serverWith({ host: '127.0.0.1', settings: { publicUrl: PUBLIC_URL, port: 0, shutdownGrace: '30s' } });
+    await server.listen();
+    const { port } = server.fastify.server.address() as AddressInfo;
+    const call = (path: string, headers: Record<string, string>, agent: Agent) =>
+      httpRequest({ host: '127.0.0.1', port, path, headers, agent });
+    const agent = new Agent({ keepAlive: true });
+
+    // 1. A long poll is open. The client aborts it.
+    const poll = call(`/v1/runs/${id}?wait=30`, { cookie: h.alice.cookie, origin: PUBLIC_URL }, agent);
+    poll.on('error', () => {});
+    poll.end();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    poll.destroy();
+
+    // 2. A revoked adapter credential gets 401 on a keep-alive connection. The HTTP client
+    //    also keeps a connection that sends no request, as the pool of fetch can do.
+    const refused = await new Promise<number>((resolve, reject) => {
+      const req = call('/v1/me', { authorization: 'Bearer zka_revoked' }, agent);
+      req.on('response', (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(refused).toBe(401);
+    const unused = connect(port, '127.0.0.1');
+    await new Promise((resolve) => unused.once('connect', resolve));
+
+    // 3. The close does not wait for server.shutdownGrace.
+    const started = Date.now();
+    const closed = await Promise.race([
+      server.close().then(() => 'closed'),
+      new Promise((resolve) => setTimeout(resolve, 5_000, 'waits')),
+    ]);
+    server.fastify.server.closeAllConnections();
+    agent.destroy();
+    unused.destroy();
+    expect(closed).toBe('closed');
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it('acceptance 18: the access log line has the route pattern and IDs but no body, query value or header value', async () => {
