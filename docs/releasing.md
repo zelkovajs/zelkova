@@ -104,16 +104,12 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 user chose the steps of the next section for it. So its first version is `0.6.0`, and
 the release `v0.6.0` skips it in the `Stage on npm` job.
 
-`@zelkovajs/adapter-kit` (issue #397) is new after `v0.7.0`. It has no `@zelkovajs/*`
-dependency at run time, so these steps can publish it before the next release. If
-nobody publishes it first, the next release skips it in the `Stage on npm` job. Then
-use the steps of the next section.
-
-`@zelkovajs/adapter-slack` (issue #398) is new after `v0.7.0` too. At run time, it
-depends on `@zelkovajs/adapter-kit` of the same version. So publish it with these
-steps only after `@zelkovajs/adapter-kit` of that version is on npm. Otherwise, use
-the steps of the next section for both packages. In step 7, publish the adapter kit
-first.
+`@zelkovajs/adapter-kit` (issue #397) and `@zelkovajs/adapter-slack` (issue #398) are
+new after `v0.7.0`. Nobody published them before the release `v0.8.0`. So the
+`Stage on npm` job of `v0.8.0` skipped both packages. After the job, a maintainer
+published the first version `0.8.0` of each package by hand, the adapter kit first.
+Then the maintainer added a trusted publisher to each package. From the next release,
+the `Stage on npm` job stages both packages.
 
 ## A new package that needs the same release of the core
 
@@ -180,6 +176,12 @@ trusted publisher. The npm page states the deadline:
 
 So add the trusted publishers only when a release is ready. Before the deadline, push
 the tag of a release, or run the failed `Stage on npm` job again.
+
+Each trusted publisher names the repository and the workflow file:
+`zelkovajs/zelkova` and `release.yml`. If the name of the repository or of the
+workflow file changes, change the trusted publisher of each package on npm. Do it
+before the tag push of the next release. Otherwise, the `Stage on npm` job fails with
+`E401` for each package. The section "`E401` from `Stage on npm`" states the fix.
 
 1. Add a trusted publisher to each package. The loop reads the name of each package
    from its tarball, so it includes `create-zelkova`. Each call can stage only, not
@@ -304,8 +306,10 @@ Look at the log of the step `Stage each package`. If it shows
 `NODE_AUTH_TOKEN: XXXXX-XXXXX-XXXXX-XXXXX`, the OIDC exchange failed. npm then sent
 the placeholder token of `setup-node`, and the registry refused it.
 
-The usual cause is a trusted publisher that is missing, wrong or expired. Do these
-steps:
+The usual cause is a missing, wrong or expired trusted publisher. A trusted
+publisher is wrong when it names a different repository or a different workflow file.
+If the job fails for each package, look first for a change to one of these names. Do
+these steps:
 
 1. Read the "Trusted Publisher" section of the package on npmjs.com. Start with the
    package that the error names.
@@ -325,3 +329,9 @@ summary lists each package as staged, skipped or failed.
 The `E401` of `v0.2.1` had this cause. The trusted publishers came after `v0.1.0`. The
 `Pack` job of `v0.2.0` failed, so no publish came before the deadline. Attempt 3 of the
 run staged all 17 packages, after the maintainer added the trusted publishers again.
+
+The `E401` of `v0.8.0` came from wrong trusted publishers. The repository moved to
+`zelkovajs/zelkova`, and commit `b458d25` (#382) changed its URLs. The trusted
+publishers on npm still named the old repository. So in attempt 1 of run 47643367531,
+the job failed with `E401` for each of the 7 packages on npm. The maintainer changed
+the trusted publisher of each package on npmjs.com. Then `gh run rerun 47643367531 --failed` staged all 7 packages.
