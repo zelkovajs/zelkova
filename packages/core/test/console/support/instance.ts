@@ -121,7 +121,7 @@ export interface Instance {
   executor: TestExecutor;
   /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
   scheduler: RunningScheduler;
-  /** The owner Alice, with the role `reporter`. Her invitation is open. */
+  /** The owner Alice, with the role `reporter`. She accepted her invitation. */
   alice: Person;
   /** The member Bob, with the roles `reporter` and `approver`. He accepted his invitation. */
   bob: Person;
@@ -311,6 +311,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   await activate(bob);
   await pg.query(`update accounts set system_role = 'member' where id = $1`, [bob.id]);
   const alice = await invite('alice@example.com', 'Alice');
+  await activate(alice);
   for (const id of [alice.id, bob.id]) {
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }

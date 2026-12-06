@@ -269,10 +269,13 @@ function navLinks(page: Page) {
 }
 
 describe('console in the browser', () => {
-  it('invitation: Alice chooses a password on /invite/<token> and sees the landing page', async () => {
+  it('invitation: Erin chooses a password on /invite/<token> and sees the landing page', async () => {
+    const response = await aliceRequest('POST', '/v1/admin/accounts', { email: 'erin@example.com', displayName: 'Erin' });
+    expect(response.status).toBe(201);
+    const { inviteUrl } = (await response.json()) as { inviteUrl: string };
     const { page, problems } = await newTab();
-    await page.goto(`/invite/${instance.alice.inviteToken}`);
-    await expect.poll(() => page.getByText('alice@example.com').count()).toBe(1);
+    await page.goto(new URL(inviteUrl).pathname);
+    await expect.poll(() => page.getByText('erin@example.com').count()).toBe(1);
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByLabel('Type the password again').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
