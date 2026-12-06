@@ -5,8 +5,6 @@ import { ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration,
 import type { AccountId, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
-import type { RunHooks } from '../runtime/index.js';
-import type { ModelToolResult, ModelToolSet, ToolsModule } from '../tools/index.js';
 import { openCredentialSwap } from '../store/index.js';
 import type {
   CredentialFailureStage,
@@ -23,9 +21,7 @@ import { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migration
 import type { ConfiguredModel } from './adapter.js';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
-import { LlmClient } from './types.js';
 import type {
-  ContentPart,
   GenerateRequest,
   GenerateResult,
   Message,
@@ -33,7 +29,6 @@ import type {
   ModelConfig,
   ModelRequest,
   ModelResponse,
-  Usage,
 } from './types.js';
 
 /** The name of the store contribution of the LLM provider. */
@@ -101,13 +96,49 @@ export interface ChatClient {
   ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
 }
 
+/** One model turn: what `LlmProvider.turn` takes. */
+export interface TurnInput {
+  /** A registered model name. */
+  model: string;
+  /** The name of the model call, for the `model.call` log entry. */
+  call: string;
+  /** The name of the turn, `<call>/turn-<k>`. */
+  step: string;
+  request: ModelRequest;
+  /** The caller of the turn, for check 4. */
+  caller: Caller;
+  /** The run of the turn, or `null` for a chat call. A chat call saves nothing. */
+  run: {
+    id: string;
+    workflow: string;
+    /**
+     * Runs `send` in the sub-step of the turn, which saves the response. A replay of a
+     * saved turn does not call `send`. `send` takes the abort signal of the sub-step.
+     */
+    save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse>;
+  } | null;
+}
+
 /**
  * What other modules use. `admin.setBudget` and `admin.usage` arrive in milestone 5.
  */
 export interface LlmProvider {
-  client(): LlmClient;
-  /** For the chat session manager: no run, no tools and no saved turns. Checks 3 and 4 apply. */
-  forChat(caller: Caller): ChatClient;
+  /** The defaults of a model call, from the `llm` settings. */
+  readonly defaults: { model: string; maxTurns: number; maxOutputTokens: number };
+  /**
+   * The facts of a registered model that the tool loop needs, or `undefined` for a name
+   * that is not registered. `structuredOutput` comes from the current adapter.
+   */
+  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
+  /**
+   * Sends one model turn. It runs checks 3, 4 and 7 before each turn, also before a saved
+   * turn. Then it calls the adapter, with the timeout and the retries in place, and it
+   * records the usage of each adapter call. The runtime group runs the tool loop around it.
+   * @throws {ZelkovaError} `invalid_input` for a model that is not registered, or for tools
+   *   that the adapter does not support. `model_not_allowed` and `permission_denied` from
+   *   checks 3 and 4. `source_unavailable` if the model is unavailable.
+   */
+  turn(input: TurnInput): Promise<ModelResponse>;
   /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
   models(): Promise<ModelView[]>;
   admin: {
@@ -141,16 +172,6 @@ export interface LlmOptions {
   models: Readonly<Record<string, ConfiguredModel>>;
   /** The `llm` section of the configuration. */
   settings?: LlmSettingsInput;
-  /**
-   * The run hooks of the runtime. The turns and the tool calls of a model call are
-   * sub-steps of the run, and an approval of an action tool is a wait of the run.
-   */
-  hooks: RunHooks;
-  /**
-   * The tools module, for the tools that a model call offers. Without it, a model call
-   * that offers tools fails with `internal`.
-   */
-  tools?: Pick<ToolsModule, 'forModel'>;
   /** The secret store, for the model keys. */
   secrets: Pick<SecretStore, 'use'>;
   /** The system store, for the `model_settings`, `model_calls` and `model_spend` tables. */
@@ -220,7 +241,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const settings = resolveLlmSettings(options.settings);
   const clock = options.clock ?? systemClock;
   const out = options.out ?? standardOutput;
-  const { hooks, secrets, logger, store, access } = options;
+  const { secrets, logger, store, access } = options;
   const metrics = options.metrics ?? noMetrics;
   const newId = createIdGenerator(clock);
 
@@ -286,213 +307,40 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     void secretChanged(secretName);
   });
 
-  const client = new ProviderClient(async (name, request) => {
-    // Check 1: at the workflow level, with a name that is new in the run.
-    if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A model call needs a name.');
-    const current = hooks.current();
-    if (current.step !== null) {
-      throw new ZelkovaError('internal', `The model call "${name}" runs inside the step "${current.step}". Call generate from the workflow code.`, {
-        call: name,
-      });
-    }
-    // A step and a model call share the names of the run, so their saved results cannot collide.
-    hooks.reserveStep(name);
-    return generateWith(
-      name,
-      request,
-      [],
-      (modelName) => checkTurn(modelName, hooks.current().caller),
-      (model, step, modelRequest) => hooks.subStep(step, () => {
-        const current = hooks.current();
-        return turn(model, name, step, modelRequest, {
-          runId: current.runId,
-          step,
-          accountId: current.accountId,
-          workflow: current.workflow,
-          signal: current.signal,
-          idempotencyKey: `${current.runId}:${current.step ?? step}`,
-        });
-      }),
-    );
-  });
-
-  const forChat = (caller: Caller): ChatClient => ({
-    generate: ((request: ChatRequest<z.ZodTypeAny | undefined>) => {
-      if (typeof request !== 'object' || request === null) return Promise.reject(new ZelkovaError('invalid_input', 'A model call needs a request.'));
-      if ((request as GenerateRequest<undefined>).tools !== undefined || (request as GenerateRequest<undefined>).approval !== undefined) {
-        return Promise.reject(new ZelkovaError('invalid_input', 'A chat call offers no tools.', { field: 'tools' }));
-      }
-      const messages = request.messages ?? [];
-      if (!Array.isArray(messages)) {
-        return Promise.reject(new ZelkovaError('invalid_input', 'The field messages of a chat call must be a list.', { field: 'messages' }));
-      }
-      const chatId = newId('mcall');
-      // A chat call has no run, so nothing aborts it. Access management needs a scope for each check.
-      const signal = new AbortController().signal;
-      return generateWith(
-        'chat',
-        request,
-        messages,
-        (modelName) => access.scope(() => checkTurn(modelName, caller)),
-        (model, step, modelRequest) => turn(model, 'chat', step, modelRequest, {
-          runId: null,
-          step: null,
-          accountId: caller.accountId,
-          workflow: null,
-          signal,
-          idempotencyKey: `${chatId}:${step}`,
-        }),
-      );
-    }) as ChatClient['generate'],
-  });
-
-  /**
-   * The model call of a workflow or of a chat: check 2, the turns and the structured
-   * output. `history` comes before the input. `check` runs checks 3 and 4 before each
-   * turn, and `runTurn` runs one turn.
-   */
-  async function generateWith(
-    name: string,
-    request: GenerateRequest<z.ZodTypeAny | undefined>,
-    history: readonly Message[],
-    check: (modelName: string) => Promise<void>,
-    runTurn: (model: ModelState, step: string, request: ModelRequest) => Promise<ModelResponse>,
-  ): Promise<GenerateResult<unknown>> {
-    if (typeof request !== 'object' || request === null) throw new ZelkovaError('invalid_input', 'A model call needs a request.');
-    // Check 2, first part: the model is registered.
-    const modelName = request.model ?? settings.defaultModel;
-    const model = models.get(modelName);
+  const sendTurn = async (input: TurnInput): Promise<ModelResponse> => {
+    const model = models.get(input.model);
     if (model === undefined) {
-      throw new ZelkovaError('invalid_input', `The model "${modelName}" is not registered.`, { model: modelName });
+      throw new ZelkovaError('invalid_input', `The model "${input.model}" is not registered.`, { model: input.model });
     }
-    // The tools module checks each name. A model call with an empty list offers no tools.
-    const toolSet = offeredTools(request, modelName);
-    if (typeof request.instructions !== 'string') {
-      throw new ZelkovaError('invalid_input', 'A model call needs instructions as a string.', { model: modelName });
+    // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
+    // A chat call has no run, and access management needs a scope for each check.
+    if (input.run === null) await access.scope(() => checkTurn(input.model, input.caller));
+    else await checkTurn(input.model, input.caller);
+    // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
+    if (input.request.tools !== undefined && model.swap.current()?.capabilities.tools === false) {
+      throw new ZelkovaError('invalid_input', `The model "${input.model}" does not support tools.`, { model: input.model, reason: 'tools_not_supported' });
     }
-    const maxTurns = positive('maxTurns', request.maxTurns ?? settings.defaultMaxTurns);
-    const maxOutputTokens = positive('maxOutputTokens', request.maxOutputTokens ?? settings.defaultMaxOutputTokens);
-
-    const capabilities = model.swap.current()?.capabilities;
-    const schema = request.output;
-    let jsonSchema: object | undefined;
-    if (schema !== undefined) {
-      try {
-        jsonSchema = z.toJSONSchema(schema) as object;
-      } catch {
-        throw new ZelkovaError('invalid_input', 'The output schema of the model call has no JSON Schema form.', { model: modelName });
-      }
-    }
-    const nativeSchema = jsonSchema !== undefined && capabilities?.structuredOutput === true;
-    const system = jsonSchema !== undefined && !nativeSchema
-      ? `${request.instructions}\n\nReply with only a JSON value that matches this JSON Schema, and no other text:\n${JSON.stringify(jsonSchema)}`
-      : request.instructions;
-
-    const messages: Message[] = [...structuredClone(history), { role: 'user', content: [{ type: 'text', text: inputText(request.input) }] }];
-    const usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
-    let corrected = false;
-
-    for (let k = 1; ; k += 1) {
-      const step = `${name}/turn-${k}`;
-      // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
-      await check(modelName);
-      // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
-      if (toolSet !== undefined && model.swap.current()?.capabilities.tools === false) {
-        throw new ZelkovaError('invalid_input', `The model "${modelName}" does not support tools.`, { model: modelName, reason: 'tools_not_supported' });
-      }
-      const modelRequest: ModelRequest = {
-        system,
-        messages: structuredClone(messages),
-        ...(toolSet !== undefined ? { tools: toolSet.definitions.map((definition) => ({ ...definition })) } : {}),
-        ...(nativeSchema ? { responseSchema: jsonSchema! } : {}),
-        maxOutputTokens,
-        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
-      };
-      const response = await runTurn(model, step, modelRequest);
-      addUsage(usage, response.usage, model.config.price);
-      messages.push({ role: 'assistant', content: response.content });
-
-      const toolCalls = response.content.filter((part) => part.type === 'tool_call');
-      const text = textOf(response.content);
-      if (toolCalls.length > 0) {
-        // No turn reads the results of the last turn, so its tool calls do not run.
-        if (k >= maxTurns) return finish(text, 'max_turns', k);
-        const results: ContentPart[] = [];
-        for (const [index, toolCall] of toolCalls.entries()) {
-          results.push(await callTool(`${name}/tool-${k}-${index + 1}`, toolCall, toolSet));
-        }
-        messages.push({ role: 'tool', content: results });
-        continue;
-      }
-
-      const stopReason = response.stopReason === 'max_tokens' ? 'max_tokens' : 'end';
-      if (schema === undefined) return finish(text, stopReason, k);
-      const parsed = parseOutput(schema, text);
-      if (parsed.ok) return { ...finish(text, stopReason, k), output: parsed.value };
-      if (corrected) {
-        throw new ZelkovaError('non_retryable', `The model "${modelName}" did not return output that matches the schema.`, {
-          reason: 'invalid_model_output',
-          model: modelName,
-          call: name,
-        });
-      }
-      corrected = true;
-      messages.push({
-        role: 'user',
-        content: [{
-          type: 'text',
-          text: `Your reply does not match the JSON Schema: ${parsed.problem}\nReply again with only a JSON value that matches the schema.`,
-        }],
+    const { run } = input;
+    if (run === null) {
+      // A chat call has no run, so nothing aborts it.
+      return turn(model, input.call, input.step, input.request, {
+        runId: null,
+        step: null,
+        accountId: input.caller.accountId,
+        workflow: null,
+        signal: new AbortController().signal,
+        idempotencyKey: `${newId('mcall')}:${input.step}`,
       });
     }
-
-    function finish(text: string, stopReason: GenerateResult<unknown>['stopReason'], turns: number): GenerateResult<undefined> {
-      // Without a schema the result has no `output` key, so a workflow can return the result as JSON.
-      return { text, model: modelName, turns, stopReason, usage: { ...usage } } as GenerateResult<undefined>;
-    }
-  }
-
-  /** The tool set of a model call, or `undefined` if the call offers no tools. */
-  function offeredTools(request: GenerateRequest<z.ZodTypeAny | undefined>, modelName: string): ModelToolSet | undefined {
-    if (request.tools === undefined) return undefined;
-    if (!Array.isArray(request.tools) || !request.tools.every((tool) => typeof tool === 'string')) {
-      throw new ZelkovaError('invalid_input', 'The field tools of a model call must be a list of tool names.', { model: modelName, field: 'tools' });
-    }
-    if (request.tools.length === 0) return undefined;
-    if (options.tools === undefined) throw new ZelkovaError('internal', 'The LLM provider has no tools module.', { model: modelName });
-    return options.tools.forModel(request.tools, request.approval !== undefined ? { approval: request.approval } : {});
-  }
-
-  /**
-   * One tool call of the model: the check in the sub-step `<step>/check`, the approval
-   * wait `<step>/approval` when the check asks for one, and the run in the sub-step
-   * `<step>`. Each part saves its result, so a replay does not do the part again.
-   * Returns the result of the call for the model.
-   */
-  async function callTool(
-    step: string,
-    toolCall: Extract<ContentPart, { type: 'tool_call' }>,
-    toolSet: ModelToolSet | undefined,
-  ): Promise<ContentPart> {
-    const result = (outcome: ModelToolResult): ContentPart => ({ type: 'tool_result', callId: toolCall.id, ...toolResult(outcome) });
-    // The model asks for a tool, but the call offers none.
-    if (toolSet === undefined) {
-      return result({ ok: false, error: { code: 'invalid_input', message: `The tool "${toolCall.name}" is not offered.` } });
-    }
-    const checked = await hooks.subStep(`${step}/check`, () => toolSet.check(toolCall.name, toolCall.input));
-    if (!checked.ok) return result(checked);
-    let approver: AccountId | undefined;
-    if (checked.approval !== null) {
-      // The wait is outside each step, so the run can stop until a person answers.
-      const answer = await hooks.approval(`${step}/approval`, checked.approval.question, checked.approval.rule);
-      if (!answer.approve) {
-        const message = answer.note ?? `A person declined the call of the tool "${toolCall.name}".`;
-        return result({ ok: false, error: { code: 'approval_refused', message } });
-      }
-      approver = answer.approver;
-    }
-    return result(await hooks.subStep(step, () => toolSet.run(toolCall.name, toolCall.input, approver !== undefined ? { approver } : {})));
-  }
+    return run.save((signal) => turn(model, input.call, input.step, input.request, {
+      runId: run.id,
+      step: input.step,
+      accountId: input.caller.accountId,
+      workflow: run.workflow,
+      signal,
+      idempotencyKey: `${run.id}:${input.step}`,
+    }));
+  };
 
   /**
    * Check 3: an administrator allowed the model. Check 4: the caller holds `model:<name>`.
@@ -567,7 +415,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   };
 
   /**
-   * One turn: for a workflow, the body of the sub-step `<name>/turn-<k>`. It calls the
+   * The adapter calls of one turn: for a workflow, the body of the sub-step `<name>/turn-<k>`. It calls the
    * adapter, with retries in place. It records the usage of each adapter call before the
    * sub-step saves the response. A replay of a saved turn does not run this body, so it
    * records nothing.
@@ -745,8 +593,13 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   }
 
   return {
-    client: () => client,
-    forChat,
+    defaults: { model: settings.defaultModel, maxTurns: settings.defaultMaxTurns, maxOutputTokens: settings.defaultMaxOutputTokens },
+    modelOf: (name) => {
+      const model = models.get(name);
+      if (model === undefined) return undefined;
+      return { structuredOutput: model.swap.current()?.capabilities.structuredOutput === true, price: model.config.price };
+    },
+    turn: sendTurn,
     models: listModels,
     admin: { setAllowed },
     store: llmContribution(options.models),
@@ -767,46 +620,6 @@ interface TurnScope {
   workflow: string | null;
   signal: AbortSignal;
   idempotencyKey: string;
-}
-
-type GenerateFn = (name: string, request: GenerateRequest<z.ZodTypeAny | undefined>) => Promise<GenerateResult<unknown>>;
-
-class ProviderClient extends LlmClient {
-  constructor(private readonly fn: GenerateFn) {
-    super();
-  }
-
-  override generate<S extends z.ZodTypeAny | undefined = undefined>(
-    name: string,
-    request: GenerateRequest<S>,
-  ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>> {
-    return this.fn(name, request) as Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
-  }
-}
-
-function positive(field: string, value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new ZelkovaError('invalid_input', `The field ${field} of a model call must be a whole number of 1 or more.`, { field });
-  }
-  return value;
-}
-
-/** A string goes to the model as it is. Other data goes as JSON. */
-function inputText(input: unknown): string {
-  if (typeof input === 'string') return input;
-  const text = JSON.stringify(input);
-  if (text === undefined) throw new ZelkovaError('invalid_input', 'The input of a model call is not JSON.');
-  return text;
-}
-
-/** A value goes to the model as JSON. An error goes as `{ "error": { "code", "message" } }` with `isError: true`. */
-function toolResult(outcome: ModelToolResult): { content: string; isError: boolean } {
-  if (outcome.ok) return { content: JSON.stringify(outcome.value) ?? 'null', isError: false };
-  return { content: JSON.stringify({ error: { code: outcome.error.code, message: outcome.error.message } }), isError: true };
-}
-
-function textOf(content: readonly ContentPart[]): string {
-  return content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
 }
 
 const contentPart = z.discriminatedUnion('type', [
@@ -864,13 +677,6 @@ export function costOf(usage: ModelResponse['usage'], price: ModelConfig['price'
   return cost / 1_000_000;
 }
 
-function addUsage(sum: Usage, usage: ModelResponse['usage'], price: ModelConfig['price']): void {
-  sum.inputTokens += usage.inputTokens;
-  sum.outputTokens += usage.outputTokens;
-  sum.cachedInputTokens += usage.cachedInputTokens ?? 0;
-  sum.costUsd += costOf(usage, price);
-}
-
 /** The wait before in-place retry `attempt + 1`: `details.retryAfter`, at most 60 seconds, or a backoff from 1 second. */
 export function retryDelayMs(attempt: number, details: Record<string, unknown> | undefined): number {
   const asked = details?.retryAfter;
@@ -885,19 +691,4 @@ export function retryDelayMs(attempt: number, details: Record<string, unknown> |
   }
   if (ms === undefined) ms = RETRY_BACKOFF_FIRST_MS * 2 ** (attempt - 1);
   return Math.min(ms, RETRY_AFTER_MAX_MS);
-}
-
-/** Parses the final text as JSON and validates it with the schema. A code fence around the JSON is allowed. */
-function parseOutput(schema: z.ZodTypeAny, text: string): { ok: true; value: unknown } | { ok: false; problem: string } {
-  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/.exec(text);
-  const body = (fenced?.[1] ?? text).trim();
-  let value: unknown;
-  try {
-    value = JSON.parse(body);
-  } catch {
-    return { ok: false, problem: 'the reply is not valid JSON.' };
-  }
-  const result = schema.safeParse(value);
-  if (result.success) return { ok: true, value: result.data };
-  return { ok: false, problem: z.prettifyError(result.error) };
 }

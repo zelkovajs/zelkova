@@ -25,7 +25,7 @@ import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
-import { createTools, defineTools, mergeDeclared, runtimeTools } from './tools/index.js';
+import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
@@ -563,20 +563,12 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         identity.attachAccess(accessModule);
         let llm: RunningLlm | null = null;
         // The tools module starts in step 7, after the provider. A model call runs only
-        // after startup, so the provider reads the module at the call.
+        // after startup, so the model client reads the module at the call.
         const late: { tools?: ToolsModule } = {};
         if (Object.keys(registries.models).length > 0) {
           const provider = await createLlm({
             models: registries.models,
             settings: values.llm,
-            hooks: runHooks,
-            tools: {
-              forModel(names, toolOptions) {
-                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
-                const toolSet = late.tools.forModel(names, toolOptions);
-                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
-              },
-            },
             secrets: store.secrets,
             secretChanges: store,
             store,
@@ -595,7 +587,19 @@ function createApplication(parts: ApplicationParts): StartedApplication {
               return provider.close();
             },
           });
-          registries.container.provideLlm(() => provider.client());
+          // The tool loop runs in the runtime group. The provider sends each turn.
+          const client = modelClient({
+            llm: provider,
+            hooks: runHooks,
+            tools: {
+              forModel(names, toolOptions) {
+                if (late.tools === undefined) throw new ZelkovaError('internal', 'The tools module has not started.');
+                const toolSet = late.tools.forModel(names, toolOptions);
+                return options.modelTools !== undefined ? options.modelTools(toolSet) : toolSet;
+              },
+            },
+          });
+          registries.container.provideLlm(() => client);
           started.llm = provider;
         }
 
@@ -663,13 +667,14 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // the runtime. So the job also stops before the runtime.
         const retention = startRetentionJob({ db: store.db, contributions, settings: values.store, ...clockOption, ...quiet });
         stoppers.push({ name: 'retention', stop: () => retention.stop() });
+        const provider = llm;
         const chat = createChat({
           router: runtime.router,
           runs: runtime.runs,
           records: runtime.records,
           publicUrl: values.server.publicUrl.replace(/\/+$/, ''),
           links: identity.links,
-          llm,
+          llm: provider === null ? null : { forChat: (caller) => chatClient(provider, caller) },
           store,
           settings: values.chat,
           timerClock: options.instanceLockClock ?? options.clock ?? systemClock,

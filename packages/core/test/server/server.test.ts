@@ -30,7 +30,6 @@ import type {
 import type { NewLogEntry } from '../../src/logger/index.js';
 import { ModelAdapterKind, createLlm } from '../../src/llm/index.js';
 import type { ConfigurableModel, ModelConfig, ModelResponse, RunningLlm } from '../../src/llm/index.js';
-import { runHooks } from '../../src/runtime/index.js';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
@@ -1503,7 +1502,6 @@ describe('the model administration endpoints', () => {
   const withModels = async (h: ServerHarness): Promise<RunningServer> => {
     provider ??= await createLlm({
       models: { default: StillModel.configure({ price: { inputPerMTok: 1, outputPerMTok: 2 } }) },
-      hooks: runHooks,
       secrets: h.store.secrets,
       store: h.store,
       access: h.access,

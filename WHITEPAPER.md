@@ -94,7 +94,7 @@ Design rules for the module:
 
 The runtime decides what to do. The router dispatches each request to a workflow, and the workflow calls tools and models. The runtime holds no credential, so each call out of the core goes through governance to the outbound group.
 
-The runtime also runs the tool loop of a model. It sends each model turn to the LLM provider. For each tool call that the model asks for, it checks the call and runs it. If the tool needs an approval, the run first waits for a person. In the code of v0, the tool loop still runs in the LLM provider. Issue #405 moves it into the runtime.
+The runtime also runs the tool loop of a model. It sends each model turn to the LLM provider. For each tool call that the model asks for, it checks the call and runs it. If the tool needs an approval, the run first waits for a person.
 
 #### Router
 
@@ -210,7 +210,7 @@ A data context gives tools one domain-shaped view of data that an organization k
 
 #### LLM provider
 
-Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps. The LLM provider sends one model turn at a time. The runtime runs the tool loop around the turns. Until issue #405, the code of v0 runs the tool loop in the LLM provider.
+Every model call in Zelkova goes through one central LLM provider module. The chat session manager calls it to interpret conversations, and workflows call it for their LLM steps. The LLM provider sends one model turn at a time. The runtime runs the tool loop around the turns.
 
 Centralizing model access gives one place to:
 

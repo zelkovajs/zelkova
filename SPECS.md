@@ -1665,7 +1665,7 @@ Decision 0002 states why a waiting run does not cancel its own DBOS workflow. In
 
 If the instance stops between steps 4 and 5, the sweeper sends the message later. The run continues with the starter's permissions, never the answerer's.
 
-**Model calls and approvals.** A step never pauses, so a model call is not a step. `llm.generate(name, request)` is called at the workflow level; inside a step it throws `internal`. The LLM provider saves each model turn and each tool call as a step of its own, named under the call's name, through `RunHooks.subStep`, which is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps, opened through `RunHooks.approval` with `humanOnly: true` and `from` defaulting to the starter. After the answer, or after a restart, the saved turns are returned without calling the model again.
+**Model calls and approvals.** A step never pauses, so a model call is not a step. Workflow code calls `llm.generate(name, request)` at the workflow level. Inside a step, the call throws `internal`. The tool loop saves each model turn and each tool call as a step of its own, through `RunHooks.subStep`. Each of these steps has a name under the name of the call. `RunHooks.subStep` is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps. The loop opens it through `RunHooks.approval`, with `humanOnly: true` and the starter as the default `from`. After the answer, or after a restart, the loop gets the saved turns and does not call the model again.
 
 **Tools that must never repeat.** Before a tool declared `repeatSafe: false` runs, `RunHooks.markUnsafe` inserts a row for the run and step into `run_unsafe_calls` and commits. If the insert finds a row already there, an earlier attempt started this tool and did not finish, or another instance is running the same step; either way the tool is not called, and the run fails with `non_retryable` and the step's name, so a person can check whether the action happened. A step that used such a tool is never retried, whatever its error. This guard is Zelkova's own and does not depend on how DBOS recovers a run.
 
@@ -1867,7 +1867,7 @@ export interface ToolCaller {
   call<N extends ToolName>(name: N, input: ToolInput<N>): Promise<ToolOutput<N>>;
 }
 
-/** Used by the LLM provider to offer tools to a model. It calls each method inside a saved sub-step of its own. */
+/** Used by the tool loop to offer tools to a model. It calls each method inside a saved sub-step of its own. */
 export interface ModelToolSet {
   definitions: ReadonlyArray<{ name: string; description: string; inputSchema: object }>;
   /** Validates the call and checks permission, and says whether a person must approve it first.
@@ -1984,16 +1984,16 @@ export function DatabaseAdapter(options: { kind: string }): ClassDecorator;
 export function StorageAdapter(options: { kind: string }): ClassDecorator;
 ```
 
-**What this module needs from the runtime.** The runtime implements this internal interface. Only this module and the LLM provider may use it.
+**What this module needs from the runtime.** The runtime implements this internal interface. Only this module, with the tool loop of a model, may use it.
 
 ```ts
 export interface RunHooks {
-  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, for the usage records of the LLM provider
+  current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, which the tool loop gives to the LLM provider for the usage records
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
   restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
-  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; for the LLM provider
-  subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the LLM provider's turns and tool calls
+  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; the tool loop gives it to the LLM provider
+  subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the turns and tool calls of the tool loop
   reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove
 }
@@ -2030,10 +2030,10 @@ Every permission declared by an operation or tool is handed to access management
 
 Direct calls from workflow code need no approval, whatever the effect.
 
-**A model calls a tool.** The LLM provider gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step, so each tool call the model makes is handled in three parts, and the provider saves the first and the last as sub-steps of their own:
+**A model calls a tool.** The tool loop gets a `ModelToolSet` from `tools.forModel(names, options)`. A wait cannot happen inside a step. So the loop handles each tool call of the model in three parts. It saves the first part and the last part as sub-steps of their own:
 
 1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results. It does not throw them, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters. The question ends with "Do you approve this call?". Its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
-2. **Approval**, between the two sub-steps, only when `check` asked for one. The LLM provider opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, with the note as the message when one was given, and the tool does not run. `RunHooks.approval` also returns the account that answered, and the provider gives it to `run` as `approver`.
+2. **Approval**, between the two sub-steps, only when `check` asked for one. The tool loop opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, and the tool does not run. If the person gave a note, the note becomes the message. `RunHooks.approval` also returns the account that answered, and the loop gives it to `run` as `approver`.
 3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned, so the sub-step retries as the runtime spec describes.
 
 **Effects are enforced.** A read tool's call scope refuses write operations: if a read tool, or a context operation called from one, reaches an operation with `effect: 'write'`, the call throws `internal`. `fromOperation` makes a write operation an action tool and a read operation a read tool. A class tool must declare `effect: 'action'` if it calls any write operation.
@@ -2127,9 +2127,9 @@ Adapters are configured in the application module, and their credentials are sto
 
 ### 1. Responsibility
 
-The LLM provider is the only path to model providers. Workflows call it through `LlmClient`, and the chat session manager calls it to interpret conversations. Before every model call it checks that the model is registered and allowed, that the caller holds the model's permission, that the run's restricted contexts approve the model, and that no budget is spent. It holds the model API keys, applies timeouts and retries, runs the tool loop when a model is offered tools, saves every model turn so a resumed step replays instead of asking the model again, and records token usage and cost.
+The LLM provider is the only path to model providers. The tool loop of a workflow call or a chat call sends each model turn to it. Before each turn, the provider checks the model, the permission of the caller, the restricted contexts of the run and the budgets. It holds the model API keys and applies timeouts and retries. It records the token usage and the cost of each adapter call. For a workflow call, the loop gives the provider a sub-step that saves each turn. So a step that resumes replays the turn and does not ask the model again.
 
-It does not run tools itself: `ModelToolSet` from the tools module validates, checks, and runs them, and the provider opens the approval wait between the check and the run. It owns model adapters and their interface.
+The provider sends one model turn for each call of `turn`. It does not run the tool loop. The runtime group runs the tool loop, in `packages/core/src/tools/model-loop.ts`. The loop sends each turn to the provider. `ModelToolSet` from the tools module checks and runs each tool call, and the loop opens the approval wait between the check and the run. The provider owns model adapters and their interface. It does not import the runtime or the tools module.
 
 ### 2. Public interface
 
@@ -2138,14 +2138,13 @@ Package `@zelkovajs/llm`, re-exported by `@zelkovajs/core`.
 ```ts
 // @zelkovajs/llm — what workflow code sees
 import type { z } from 'zod';
-import type { ModelToolOptions } from '@zelkovajs/tools';
 
 export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined> {
   model?: string;                     // a registered name; default llm.defaultModel
   instructions: string;               // the system prompt
   input: unknown;                     // a string, or JSON-serializable data sent as JSON
   tools?: readonly string[];          // registry names offered to the model
-  approval?: ModelToolOptions['approval'];
+  approval?: { from?: { permission: Permission; excludeStarter?: boolean } }; // who may approve an action call; default the starter
   output?: S;                         // a zod schema for structured output
   maxTurns?: number;                  // model turns in the tool loop; default 10
   maxOutputTokens?: number;           // per turn; default llm.defaultMaxOutputTokens
@@ -2216,9 +2215,12 @@ export interface ModelConfig {
 ```ts
 // @zelkovajs/llm — what other modules use
 export interface LlmProvider {
-  client(): LlmClient;                // becomes the injected LlmClient
-  /** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
-  forChat(caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
+  /** The llm settings that the tool loop reads. */
+  readonly defaults: { model: string; maxTurns: number; maxOutputTokens: number };
+  /** For the tool loop: undefined for a name that is not registered. structuredOutput comes from the current adapter. */
+  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
+  /** Checks 2 to 7, then one adapter call with the timeout, the retries and the usage records. */
+  turn(input: TurnInput): Promise<ModelResponse>;
   /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
   models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; lastErrorCode: ErrorCode | null; lastErrorAt: Timestamp | null; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
@@ -2228,6 +2230,21 @@ export interface LlmProvider {
   };
   store: StoreContribution;
 }
+
+export interface TurnInput {
+  model: string;
+  call: string;                       // the name of the model call, for the log entry
+  step: string;                       // <call>/turn-<k>
+  request: ModelRequest;
+  caller: Caller;                     // for check 4
+  /** null for a chat call. save runs the adapter call in the sub-step of the turn, with its abort signal. */
+  run: { id: string; workflow: string; save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse> } | null;
+}
+
+// The runtime group, in packages/core/src/tools/model-loop.ts
+export function modelClient(options: { llm: LlmProvider; hooks: RunHooks; tools?: Pick<ToolsModule, 'forModel'> }): LlmClient; // becomes the injected LlmClient
+/** For the chat session manager: no run, no tools, not saved. Account budget and model permission still apply. */
+export function chatClient(llm: LlmProvider, caller: Caller): { generate<S extends z.ZodTypeAny | undefined>(request: Omit<GenerateRequest<S>, 'tools' | 'approval'> & { messages?: Message[] }): Promise<GenerateResult<any>> };
 ```
 
 ### 3. Data
@@ -2309,7 +2326,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 The budget check reads totals before the call and the call adds to them after, so calls running at the same moment can overshoot a limit by what they cost together. The overshoot is bounded by the number of concurrent calls and is accepted in v0.
 
-**The tool loop.** Each `generate` call has a name, unique in the run. The provider reserves it through `RunHooks.reserveStep`, so a step and a call cannot share a name. Its turns and tool calls are saved as steps of their own under that name, so they have stable names. For turn `k` from 1:
+**The tool loop.** The runtime group runs the tool loop, and the provider runs steps 1 and 2 for each turn. Each `generate` call has a name, unique in the run. The loop reserves it through `RunHooks.reserveStep`, so a step and a call cannot share a name. The loop saves the turns and the tool calls as steps of their own under that name, so they have stable names. For turn `k` from 1:
 
 1. Run the checks above.
 2. In the sub-step `<name>/turn-<k>`, call the adapter with the instructions, the input, and the messages so far. The sub-step saves the response.
@@ -2326,7 +2343,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
 
-**Chat.** `forChat` runs the same checks except those about runs: no step, no restricted models, and only the account budget. It offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. A chat call that is interrupted is simply lost; the chat session manager asks again.
+**Chat.** `chatClient` runs the same loop without tools. The provider runs the same checks, except the checks about runs: no step, no restricted models, and only the account budget. A chat call offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. If a chat call stops before its end, the provider keeps nothing, and the chat session manager asks again.
 
 **Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry in the transaction of the change. `setAllowed` with a name that is not registered is `not_found`. `PUT /v1/admin/models/{name}` takes the body `{ "allowed": boolean }` and answers 204. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
 
