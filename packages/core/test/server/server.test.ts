@@ -1745,6 +1745,22 @@ describe('the console files', () => {
     }
   });
 
+  it('writes console.title into the page title of the built-in console, and not of a custom console', async () => {
+    const h = await open();
+    const server = h.serverWith({ builtInConsole: true, console: { title: 'km-console <&>' } });
+    for (const path of ['/', '/index.html', '/runs/run_123']) {
+      const page = await send(h, path, { server });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toBe('<!doctype html><title>km-console &#60;&#38;&#62;</title>');
+      expect(page.headers['content-type']).toMatch(/^text\/html/);
+    }
+
+    const custom = h.serverWith({ console: { title: 'km-console' } });
+    for (const path of ['/', '/runs/run_123']) {
+      expect((await send(h, path, { server: custom })).body).toBe(INDEX_HTML);
+    }
+  });
+
   it('answers not_found for an unknown path when the server has no console', async () => {
     const h = await open();
     const server = h.serverWith({ consoleRoot: undefined });
@@ -1796,10 +1812,15 @@ describe('resolveConsoleSettings', () => {
   const DEFAULT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
   it('has no link and the default policy by default', () => {
-    expect(resolveConsoleSettings()).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
-    expect(resolveConsoleSettings({})).toEqual({ links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings()).toEqual({ title: 'Zelkova', links: [], contentSecurityPolicy: DEFAULT_CSP });
+    expect(resolveConsoleSettings({})).toEqual({ title: 'Zelkova', links: [], contentSecurityPolicy: DEFAULT_CSP });
     expect(resolveConsoleSettings(CONSOLE_SETTING_DEFAULTS).contentSecurityPolicy).toBe(DEFAULT_CSP);
     expect(resolveConsoleSettings({ csp: {} }).contentSecurityPolicy).toBe(DEFAULT_CSP);
+  });
+
+  it('keeps console.title, and refuses an empty title', () => {
+    expect(resolveConsoleSettings({ title: 'km-console' }).title).toBe('km-console');
+    expect(() => resolveConsoleSettings({ title: ' ' })).toThrow(/console.title/);
   });
 
   it('adds each valid source to its directive, in a fixed order', () => {

@@ -726,7 +726,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           version: parts.version,
           contributions,
           metrics,
-          ...(consoleRoot !== null ? { consoleRoot } : {}),
+          ...(consoleRoot !== null ? { consoleRoot, builtInConsole: consoleRoot === CONSOLE_ROOT } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
           ...clockOption,
           ...quiet,

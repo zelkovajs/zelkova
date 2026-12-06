@@ -168,6 +168,21 @@ The page reads `GET /v1/me`, `GET /v1/me/links` and `GET /v1/me/grants`. It send
 [Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
 the routes. The page has no password change yet.
 
+## The name of the console
+
+The built-in console shows the name `Zelkova` by default. To show a different name,
+set `console.title` in `zelkova.config.ts`. The variable `ZELKOVA__CONSOLE__TITLE` also
+sets it.
+
+The console shows the name in the page title of each page and in the header. The
+**Connect a client** page and **My account** also use the name. They name the
+application that a client gets access to. A message that tells what Zelkova did keeps
+the name `Zelkova`, for example "Zelkova cancelled the run".
+
+The web server writes the name into the page title of `index.html`. So the sign-in page
+also shows the name. The setting does not change a custom console.
+[Configuration](../reference/configuration.md#console) lists the setting.
+
 ## Links in the header
 
 An application can serve its own pages beside the console. To add a link to such a

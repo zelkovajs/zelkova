@@ -3,7 +3,7 @@ import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
-import { t } from '../messages.js';
+import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
 
 /**
@@ -37,7 +37,7 @@ export function Layout() {
     <>
       <header className="border-b bg-muted/40">
         <div className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-2">
-          <span className="font-semibold">{t('app.title')}</span>
+          <span className="font-semibold">{APP_TITLE}</span>
           <nav aria-label={t('nav.label')} className="flex flex-1 gap-1">
             <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
               <Link to="/" activeOptions={{ exact: true }}>

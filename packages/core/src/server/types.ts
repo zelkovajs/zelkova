@@ -58,6 +58,11 @@ export interface ServerOptions extends ServerModules {
    * console, and an unknown path outside `/v1` is `not_found`.
    */
   consoleRoot?: string;
+  /**
+   * True if `consoleRoot` holds the built-in console. The server then writes
+   * `console.title` into the page title of `index.html`. A custom console keeps its own.
+   */
+  builtInConsole?: boolean;
   /** The `console` settings of the configuration. `GET /v1/me` gives them to the console. */
   console?: ConsoleSettingsInput;
   /** The `mcp` settings of the configuration. */

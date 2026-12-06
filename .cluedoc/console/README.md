@@ -193,6 +193,22 @@ The header shows Adapters only when the permissions of `GET /v1/me` hold `zelkov
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
 
+### The name of the console
+
+The header starts with the name of the console. The default name is `Zelkova`. The setting `console.title` changes it.
+
+```mermaid
+flowchart LR
+    setting["console.title"] --> server["Web server writes it into the title of index.html"]
+    server --> page["document.title at startup"]
+    page --> uses["Page title, header, consent page, My account"]
+```
+
+- The console reads the name from the page title once, at startup. So the sign-in page shows the name before `GET /v1/me` answers.
+- The consent page and My account put the name in their texts, because the texts name the application that a client gets access to.
+- A message that tells what Zelkova did keeps the name `Zelkova`.
+- The tests of the message catalog run in Node.js without a document. There the name is `Zelkova`.
+
 ### Links of the application in the header
 
 An application can serve its own pages beside the console. The configuration can add a link to each such page. The header then shows the links after Runs.

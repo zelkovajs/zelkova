@@ -5,7 +5,7 @@ import type { ClientGrant, LinkedIdentity, Me } from '../api.js';
 import { api, grantsPath, grantsQuery, linksPath, linksQuery, meQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
-import { t } from '../messages.js';
+import { APP_TITLE, t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
 import { permissionGroups } from '../oauth.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
@@ -123,7 +123,7 @@ function RevokeDialog({
           {t('account.revokeTitle', { name: grant.clientName })}
         </DialogTitle>
         <DialogDescription id="revoke-text" className="break-all">
-          {t('account.revokeText', { name: grant.clientName, url: grant.clientId })}
+          {t('account.revokeText', { name: grant.clientName, url: grant.clientId, app: APP_TITLE })}
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>
@@ -392,7 +392,7 @@ export function AccountPage() {
       </section>
       <section aria-labelledby="account-grants">
         <SectionTitle id="account-grants">{t('account.grants')}</SectionTitle>
-        <p className="mb-3 text-sm text-muted-foreground">{t('account.grantsIntro')}</p>
+        <p className="mb-3 text-sm text-muted-foreground">{t('account.grantsIntro', { app: APP_TITLE })}</p>
         <Grants />
       </section>
     </>

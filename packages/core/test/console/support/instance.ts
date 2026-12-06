@@ -53,6 +53,9 @@ export interface TestWait {
   permission?: string;
 }
 
+/** The `console.title` of the instance. It holds `<` and `&`, so that the tests also check the escape. */
+export const CONSOLE_TITLE = 'km-console <&>';
+
 /** The `console.links` of the instance: a path on its origin and an `https` URL. */
 export const CONSOLE_LINKS = [
   { label: 'Services', href: '/services/' },
@@ -268,9 +271,11 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     },
     settings: { publicUrl: url, port },
     schedules: scheduler.admin,
-    console: { links: CONSOLE_LINKS },
+    console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },
     contributions,
     consoleRoot,
+    // The build of the test is the built-in console in a different directory.
+    builtInConsole: true,
     host: 'localhost',
     out: () => {},
   });
