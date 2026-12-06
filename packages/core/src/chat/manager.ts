@@ -23,7 +23,7 @@ import type {
 } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import type { Links } from '../identity/index.js';
-import type { LlmProvider, Message } from '../llm/index.js';
+import type { ChatClient, Message } from '../llm/index.js';
 import { INTERNAL_MESSAGE, waitEncContext } from '../runtime/index.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
 import { advisoryLockKey } from '../store/index.js';
@@ -103,8 +103,8 @@ export interface ChatOptions {
   /** `server.publicUrl`, for the console link of a run in an outbox item. */
   publicUrl: string;
   links: Pick<Links, 'startFromChannel' | 'confirmFromChannel'>;
-  /** The LLM provider. An application without models has none, and the conversation flow then replies that chat is unavailable. */
-  llm: Pick<LlmProvider, 'forChat'> | null;
+  /** The chat model client of the LLM provider. An application without models has none, and the conversation flow then replies that chat is unavailable. */
+  llm: { forChat(caller: Caller): ChatClient } | null;
   store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
   /** The `chat` section of the configuration. */
   settings?: ChatSettingsInput;

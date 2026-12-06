@@ -2,6 +2,7 @@ import type { z } from 'zod';
 
 import type { AnswerRule } from '../access/index.js';
 import type { AccountId, Permission, RunId } from '../contracts/index.js';
+import type { GenerateRequest } from '../llm/index.js';
 import type { ToolCaller as RuntimeToolCaller } from '../runtime/index.js';
 
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
@@ -41,7 +42,7 @@ export type ToolClass = abstract new (...args: any[]) => ToolHandler;
 
 export interface ModelToolOptions {
   /** Who may approve this model call's action calls. Default: the run's starter. humanOnly is always set. */
-  approval?: { from?: { permission: Permission; excludeStarter?: boolean } };
+  approval?: GenerateRequest['approval'];
 }
 
 /** One tool as a model sees it. */
@@ -68,7 +69,7 @@ export interface ModelRunOptions {
   approver?: AccountId;
 }
 
-/** Used by the LLM provider to offer tools to a model. It calls each method inside a saved sub-step of its own. */
+/** Used by the tool loop to offer tools to a model. It calls each method inside a saved sub-step of its own. */
 export interface ModelToolSet {
   definitions: ReadonlyArray<ModelToolDefinition>;
   /** Validates the call and checks permission, and says whether a person must approve it first.

@@ -180,8 +180,8 @@ The adapter has two more members:
 - `complete(request, ctx)` sends one request to the model, and returns the reply, the
   stop reason and the token counts.
 
-The LLM provider runs the tool loop and the retries. So `complete` sends exactly one
-request. Do not let the client library of the vendor retry a call.
+The runtime runs the tool loop, and the LLM provider runs the retries. So `complete`
+sends exactly one request. Do not let the client library of the vendor retry a call.
 
 <<< ../../../examples/custom-adapter/src/model.adapter.ts#adapter
 
@@ -205,8 +205,8 @@ A message and a reply hold a list of content parts. Each part has one of these t
 
 Some vendors need a block of the reply again in the next request of the tool loop. An
 example is a thinking block. Put such a block in a `vendor` part, with your `kind` as
-`vendor`. The LLM provider saves the part and sends it back in its place. It does not
-read the part. Ignore a `vendor` part of a different vendor.
+`vendor`. The runtime saves the part and sends it back in its place. It does not read
+the part. Ignore a `vendor` part of a different vendor.
 
 ## Register the adapters
 
