@@ -159,7 +159,7 @@ you have a personal Google account, use My Drive.
 Install the package first:
 
 ```sh
-npm install @zelkovajs/adapter-gdrive
+npm install @zelkovajs/adapter-gdrive @zelkovajs/adapter-kit
 ```
 
 | Config | What it does |

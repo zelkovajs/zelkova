@@ -8,10 +8,10 @@ the official SDK `@anthropic-ai/sdk`.
 
 ## Install
 
-    npm install @zelkovajs/model-anthropic
+    npm install @zelkovajs/model-anthropic @zelkovajs/adapter-kit
 
-The package needs `@zelkovajs/adapter-kit` as a peer dependency. `@zelkovajs/core`
-installs it.
+The package needs `@zelkovajs/adapter-kit` as a peer dependency. Install the version
+of `@zelkovajs/core` in the project.
 
 ## Configuration
 

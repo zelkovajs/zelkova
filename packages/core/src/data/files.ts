@@ -15,8 +15,6 @@ import type { ContextClass, FileAdapterClient } from './contexts.js';
 // management and `fromOperation` treat it as each other context. The path checks
 // follow part "4. Behavior", paragraph "Paths".
 
-export { MAX_PATH_BYTES, pathProblem } from '@zelkovajs/adapter-kit/contracts';
-
 /**
  * The problem of a prefix, or `null` for a valid prefix. A prefix is empty, or a
  * valid path, or a valid path and a final "/".

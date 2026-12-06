@@ -304,9 +304,9 @@ The example implements it in
 ## Publish the adapter
 
 Publish the adapter as its own npm package. Give the package `@zelkovajs/adapter-kit`
-as a peer dependency. `@zelkovajs/core` depends on the kit, so the application then
-gives the adapter the copy of the kit that the core uses. A second copy of the kit
-breaks `ZelkovaError` checks and the decorators.
+as a peer dependency. The application lists the kit with the version of its
+`@zelkovajs/core`, and the core uses the same copy. A second copy of the kit breaks
+`ZelkovaError` checks and the decorators.
 
 The package of the example has these fields:
 

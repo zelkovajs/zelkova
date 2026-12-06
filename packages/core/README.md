@@ -26,7 +26,9 @@ To add Zelkova to an existing project, install the packages:
 
 Add the adapter for each data source and each model vendor. For example:
 
-    npm install @zelkovajs/adapter-postgres @zelkovajs/model-anthropic
+    npm install @zelkovajs/adapter-postgres @zelkovajs/model-anthropic @zelkovajs/adapter-kit
+
+Each adapter names `@zelkovajs/adapter-kit` as a peer dependency, so install the kit too.
 
 ## Entry points
 

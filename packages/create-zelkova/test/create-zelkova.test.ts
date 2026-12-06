@@ -121,6 +121,7 @@ describe('create-zelkova', () => {
     expect(pkg.name).toBe('my-app');
     const zelkova = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([name]) => name.startsWith('@zelkovajs/'));
     expect(zelkova.map(([name]) => name).sort()).toEqual([
+      '@zelkovajs/adapter-kit',
       '@zelkovajs/adapter-postgres',
       '@zelkovajs/cli',
       '@zelkovajs/core',
