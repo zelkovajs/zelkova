@@ -2,8 +2,10 @@ import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, AdapterRegistrationId, Caller, IncomingMessage, Reply, ThreadRef } from '../../../src/contracts/index.js';
-import { ModelAdapterKind, NonRetryableError, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
-import type { ModelRequest, ModelResponse, RunningModules, StartedApplication, WorkflowContext } from '../../../src/index.js';
+import { NonRetryableError, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { RunningModules, StartedApplication, WorkflowContext } from '../../../src/index.js';
+import type { ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { RUNS_CHANNEL } from '../../../src/runtime/index.js';
 import type { StoreConnection } from '../../../src/store/index.js';
 import { stepClock } from '../../identity/support/harness.js';

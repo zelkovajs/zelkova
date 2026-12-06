@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import type { Duration } from './duration.js';
 import { decodeAction, encodeAction } from './tokens.js';
 import type { IncomingMessage, OutboxItem, Reply } from './wire.js';
 
@@ -21,8 +22,6 @@ export interface OutgoingMessage {
   buttons?: Array<{ label: string; action: string; style?: 'primary' | 'danger' }>;
   link?: { label: string; url: string };
 }
-
-export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
 
 export interface KitOptions {
   /** The URL of the Zelkova deployment. The default is `ZELKOVA_URL`. */

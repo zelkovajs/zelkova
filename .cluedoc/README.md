@@ -81,7 +81,7 @@ The top-level features of the core:
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
-- [Adapter kit](./adapter-kit/README.md) — the library of a user adapter: a separate service that connects a chat platform to the chat endpoint and the outbox.
+- [Adapter kit](./adapter-kit/README.md) — the contracts of each adapter kind. It is also the library of a user adapter, a service that connects a chat platform to Zelkova.
 - [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
 
 ## Description
@@ -127,18 +127,19 @@ One npm package holds every part of the core in the table above. It also holds t
 @zelkovajs/core                  every part of the core, the console, the testing module
  ├─ entry: application code      what an application imports
  ├─ entry: testing               the testing module and the conformance suites
- └─ entry: contracts             the interfaces for an adapter author
+ └─ entry: contracts             the shared types, such as the API response types
 @zelkovajs/cli                   the command line
 create-zelkova                   the starter of a new project
 @zelkovajs/adapter-postgres  ─┐  one package for each integration;
-@zelkovajs/adapter-http      ─┤  each one has the core as a peer dependency
+@zelkovajs/adapter-http      ─┤  each one has the adapter kit as a peer dependency
 @zelkovajs/adapter-gdrive    ─┤
 @zelkovajs/model-anthropic   ─┘
-@zelkovajs/adapter-kit           the library of a user adapter service; no dependency on the core
+@zelkovajs/adapter-kit           the adapter contracts, and the library of a user adapter service;
+ └─ entry: contracts             no dependency on the core. The core depends on it.
 @zelkovajs/adapter-slack         the Slack user adapter service; depends on the adapter kit only
 ```
 
-An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It names the core as a peer dependency. Thus a project holds one copy of the core, and the registries of the core see each adapter.
+An integration has its own third-party dependency, such as a database driver or a vendor SDK, so it is a separate package. It imports its contracts from `@zelkovajs/adapter-kit/contracts`, and it names the kit as a peer dependency. The core depends on the kit. Thus a project holds one copy of the kit, and the core sees the decorator of each adapter. Issue #472 made this change.
 
 ### The path of one request
 

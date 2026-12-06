@@ -5,8 +5,8 @@ import { drive as driveClient } from '@googleapis/drive';
 import type { drive_v3 } from '@googleapis/drive';
 import { JWT, UserRefreshClient } from 'google-auth-library';
 
-import { StorageAdapter, ZelkovaError, pathProblem } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/core/contracts';
+import { StorageAdapter, ZelkovaError, pathProblem } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 import { toDriveError } from './errors.js';
 

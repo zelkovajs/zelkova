@@ -29,8 +29,10 @@ import type {
   WaitId,
 } from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
-import { ModelAdapterKind, createLlm } from '../../src/llm/index.js';
-import type { ConfigurableModel, ModelConfig, ModelResponse, RunningLlm } from '../../src/llm/index.js';
+import { createLlm } from '../../src/llm/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { RunningLlm } from '../../src/llm/index.js';
+import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';

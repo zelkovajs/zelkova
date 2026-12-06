@@ -3,16 +3,16 @@ import { z } from 'zod';
 import {
   DataContext,
   DataSource,
-  DatabaseAdapter,
   Injectable,
   Operation,
   Workflow,
   ZelkovaModule,
-  configureAdapter,
   defineRoles,
   fromOperation,
 } from '@zelkovajs/core';
-import type { AdapterOperation, DataAdapter, DataAdapterClient } from '@zelkovajs/core';
+import type { DataAdapterClient } from '@zelkovajs/core';
+import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterOperation, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 // The application modules of the `zelkova check` tests. An entry file in a temporary
 // project imports this file, as the entry file of a real application imports its module.

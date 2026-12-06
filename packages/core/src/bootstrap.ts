@@ -6,7 +6,7 @@ import { chatContribution } from './chat/index.js';
 import type { ConnectionBinding } from './access/index.js';
 import { identityContribution } from './identity/index.js';
 import { llmContribution } from './llm/index.js';
-import type { ConfiguredModel } from './llm/index.js';
+import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import { createLogger, loggerContribution } from './logger/index.js';
 import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution, withUpgradeCancel } from './runtime/index.js';
 import type { RuntimeUpgrade } from './runtime/index.js';

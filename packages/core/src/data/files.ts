@@ -1,3 +1,4 @@
+import { pathProblem } from '@zelkovajs/adapter-kit/contracts';
 import { z } from 'zod';
 
 import { ZelkovaError } from '../contracts/index.js';
@@ -13,29 +14,6 @@ import type { ContextClass, FileAdapterClient } from './contexts.js';
 // operations: get, put, list and delete. So the registry, the operation proxy, access
 // management and `fromOperation` treat it as each other context. The path checks
 // follow part "4. Behavior", paragraph "Paths".
-
-/** The longest path, in UTF-8 bytes. */
-export const MAX_PATH_BYTES = 1024;
-
-// The C0 controls, DEL and the C1 controls.
-// eslint-disable-next-line no-control-regex -- the check looks for control characters.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-/** The problem of a path, or `null` for a valid path. */
-export function pathProblem(path: unknown): string | null {
-  if (typeof path !== 'string') return 'A path must be a string.';
-  if (path.length === 0) return 'A path must not be empty.';
-  if (path.startsWith('/')) return `The path "${path}" starts with "/". Use a relative path.`;
-  if (CONTROL.test(path)) return 'The path has a control character.';
-  if (path.normalize('NFC') !== path) return `The path "${path}" is not in Unicode NFC form.`;
-  if (Buffer.byteLength(path, 'utf8') > MAX_PATH_BYTES) return `The path has more than ${MAX_PATH_BYTES} bytes.`;
-  for (const segment of path.split('/')) {
-    if (segment === '' || segment === '.' || segment === '..') {
-      return `The path "${path}" has the segment "${segment}". A path must not have an empty, "." or ".." segment.`;
-    }
-  }
-  return null;
-}
 
 /**
  * The problem of a prefix, or `null` for a valid prefix. A prefix is empty, or a

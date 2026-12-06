@@ -9,9 +9,11 @@ import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClo
 import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
-import type { ConfiguredAdapter, ContextClass } from '../data/index.js';
-import { LLM_SETTING_DEFAULTS, ModelAdapterKind } from '../llm/index.js';
-import type { ConfiguredModel, ModelAdapter, ModelRequest } from '../llm/index.js';
+import type { ContextClass } from '../data/index.js';
+import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { LLM_SETTING_DEFAULTS } from '../llm/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfiguredModel, ModelAdapter, ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import type {} from '../logger/index.js';
 import { memoryExecutor, runHooks, workflowOptionsOf } from '../runtime/index.js';
 import type { MemoryExecutor, RunStatus, RunView, WorkflowClass, WorkflowContext, WorkflowInstance } from '../runtime/index.js';

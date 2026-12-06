@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
-import type { AdapterCallContext, DataAdapter } from '../data/index.js';
+import type { AdapterCallContext, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 /** An operation name and an input. */
 export type AdapterCall = readonly [operation: string, input: unknown];

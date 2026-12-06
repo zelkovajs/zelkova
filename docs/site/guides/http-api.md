@@ -5,7 +5,7 @@ API. It sends only the requests that its `operations` list. So a workflow or a m
 cannot send a request of its own. Install the package first:
 
 ```sh
-npm install @zelkovajs/adapter-http
+npm install @zelkovajs/adapter-http @zelkovajs/adapter-kit
 ```
 
 ## The configuration

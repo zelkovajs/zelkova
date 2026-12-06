@@ -16,20 +16,13 @@ import type {
   SystemStore,
 } from '../store/index.js';
 
-import { modelAdapterKindOf } from './adapter.js';
+import { modelAdapterKindOf } from '@zelkovajs/adapter-kit/contracts';
 import { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
-import type { ConfiguredModel } from './adapter.js';
+import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
-import type {
-  GenerateRequest,
-  GenerateResult,
-  Message,
-  ModelAdapter,
-  ModelConfig,
-  ModelRequest,
-  ModelResponse,
-} from './types.js';
+import type { GenerateRequest, GenerateResult } from './types.js';
+import type { Message, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
 /** The name of the store contribution of the LLM provider. */
 export const LLM_MODULE = 'llm';

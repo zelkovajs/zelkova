@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FileSystemAdapter, ZelkovaError, fileContext } from '../../src/index.js';
-import type { AdapterCallContext } from '../../src/index.js';
+import type { AdapterCallContext } from '@zelkovajs/adapter-kit/contracts';
 import { defineAdapters } from '../../src/data/index.js';
 import { storageAdapterConformance } from '../../src/testing/storage.js';
 

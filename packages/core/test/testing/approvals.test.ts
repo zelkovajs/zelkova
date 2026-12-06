@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { DataContext, DataSource, LlmClient, Operation, Workflow, ZelkovaError, fromOperation } from '../../src/index.js';
 import type { DataAdapterClient, WorkflowContext } from '../../src/index.js';
-import type { ModelRequest } from '../../src/llm/index.js';
+import type { ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 
 import { createTestingModule, fakeContext, scriptedLlm } from '../../src/testing/index.js';
 import type { ScriptedTurn, TestCaller, TestingModule } from '../../src/testing/index.js';

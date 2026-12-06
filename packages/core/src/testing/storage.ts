@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
-import type { AdapterCallContext, FileAdapter, FileInfo } from '../data/index.js';
+import type { AdapterCallContext, FileAdapter, FileInfo } from '@zelkovajs/adapter-kit/contracts';
 
 import { ABORT_LIMIT_MS } from './database.js';
 

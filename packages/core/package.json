@@ -59,6 +59,7 @@
     "@dbos-inc/dbos-sdk": "5.7.0",
     "@fastify/static": "10.1.12",
     "@modelcontextprotocol/server": "2.4.0",
+    "@zelkovajs/adapter-kit": "workspace:^",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-metrics-otlp-http": "0.301.2",
     "@opentelemetry/resources": "3.1.1",

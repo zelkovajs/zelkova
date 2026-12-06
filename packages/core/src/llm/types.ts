@@ -1,14 +1,10 @@
 import type { z } from 'zod';
 
 import type { Permission } from '../contracts/index.js';
-import type { AdapterCallContext, AdapterLifecycle } from '../data/index.js';
 
 // The types in this file are copied from SPECS.md, section "LLM provider", part
-// "2. Public interface". `LlmProvider` itself is in `provider.ts`.
-
-// `@zelkovajs/data` owns `AdapterCallContext` and `AdapterLifecycle`. This module
-// exports them again, so a model adapter can import them with the LLM types.
-export type { AdapterCallContext, AdapterLifecycle };
+// "2. Public interface". `LlmProvider` itself is in `provider.ts`. The types of a model
+// adapter are in `@zelkovajs/adapter-kit/contracts`.
 
 export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined> {
   model?: string;                     // a registered name; default llm.defaultModel
@@ -40,40 +36,4 @@ export abstract class LlmClient {
     name: string,
     request: GenerateRequest<S>,
   ): Promise<GenerateResult<S extends z.ZodTypeAny ? z.infer<S> : undefined>>;
-}
-
-export type ContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; content: string; isError: boolean }
-  // Only the model adapter of `vendor` reads `data`, a JSON value. The provider and the
-  // runtime keep the part in its place, and do not read it.
-  | { type: 'vendor'; vendor: string; data: unknown };
-
-export interface Message { role: 'user' | 'assistant' | 'tool'; content: ContentPart[] }
-
-export interface ModelRequest {
-  system: string;
-  messages: Message[];
-  tools?: Array<{ name: string; description: string; inputSchema: object }>;
-  responseSchema?: object;            // JSON Schema; sent only when the adapter supports it
-  maxOutputTokens: number;
-  temperature?: number;
-}
-
-export interface ModelResponse {
-  content: ContentPart[];             // text, tool_call and vendor parts
-  stopReason: 'end' | 'tool_calls' | 'max_tokens';
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
-}
-
-export interface ModelAdapter extends AdapterLifecycle {
-  readonly capabilities: { tools: boolean; structuredOutput: boolean; contextTokens: number };
-  complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse>;
-}
-
-/** Each adapter's configure() accepts at least these. */
-export interface ModelConfig {
-  credentials?: string;               // stored secret model.<credentials>
-  price?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number }; // USD
 }

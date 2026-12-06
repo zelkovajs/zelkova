@@ -14,7 +14,9 @@ Zelkova has three kinds of adapter:
 | Storage adapter | `FileAdapter` | `@StorageAdapter({ kind })` | `@zelkovajs/core/testing/storage` | `connection.<credentials>` |
 | Model adapter | `ModelAdapter` | `@ModelAdapterKind({ kind })` | `@zelkovajs/core/testing/model` | `model.<credentials>` |
 
-Import each interface and each decorator from `@zelkovajs/core/contracts`. A data
+Import each interface and each decorator from `@zelkovajs/adapter-kit/contracts`. An
+adapter does not import `@zelkovajs/core`. The conformance suites are in
+`@zelkovajs/core/testing`, so only the tests of an adapter use the core. A data
 context uses a data adapter. A file context uses a storage adapter. The LLM provider
 uses a model adapter.
 
@@ -69,7 +71,7 @@ it.
 
 ## Errors
 
-An adapter throws only `ZelkovaError`, from `@zelkovajs/core/contracts`. The code of
+An adapter throws only `ZelkovaError`, from `@zelkovajs/adapter-kit/contracts`. The code of
 the error tells Zelkova what to do next. For example, a step retries
 `source_unavailable` and `rate_limited`, and it does not retry `invalid_input`.
 
@@ -301,18 +303,20 @@ The example implements it in
 
 ## Publish the adapter
 
-Publish the adapter as its own npm package. Give the package `@zelkovajs/core` as a
-peer dependency. The application then gives the adapter its own copy of Zelkova. A
-second copy of `@zelkovajs/core` breaks `ZelkovaError` checks and the decorators.
+Publish the adapter as its own npm package. Give the package `@zelkovajs/adapter-kit`
+as a peer dependency. The application lists the kit with the version of its
+`@zelkovajs/core`, and the core uses the same copy. A second copy of the kit breaks
+`ZelkovaError` checks and the decorators.
 
 The package of the example has these fields:
 
 <<< ../../../examples/custom-adapter/package.json
 
-- `peerDependencies` holds `@zelkovajs/core`. The example is a part of the Zelkova
-  repository, so it uses `workspace:^`. In your own package, write a version range,
-  for example `^0.8.0`.
-- `devDependencies` holds `@zelkovajs/core` and `vitest` for the tests.
+- `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
+  Zelkova repository, so it uses `workspace:^`. In your own package, write a version
+  range, for example `^0.9.0`. Use the version of `@zelkovajs/core` in the application.
+- `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
+  `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
 - `exports` and `files` publish only the built files in `dist`.
 - The example has `"private": true`, so npm does not publish it. Remove that field

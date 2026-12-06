@@ -2,8 +2,9 @@ import { inspect } from 'node:util';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { ZelkovaError, defineAdapters, fileContext } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext } from '@zelkovajs/adapter-kit/contracts';
+import { defineAdapters, fileContext } from '@zelkovajs/core/contracts';
 import { storageAdapterConformance } from '@zelkovajs/core/testing/storage';
 
 import { GoogleDriveAdapter } from '../src/index.js';

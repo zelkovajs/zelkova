@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ZelkovaError, isPermission } from '../contracts/index.js';
 import type { Permission } from '../contracts/index.js';
 import type { DeclaredPermissions } from '../access/index.js';
-import { isZodSchema } from '../data/index.js';
+import { isZodSchema } from '@zelkovajs/adapter-kit/contracts';
 import type { ContextRegistry } from '../data/index.js';
 
 import { contextUsesOf, toolOptionsOf } from './decorators.js';

@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes seven npm packages:
+Zelkova publishes nine npm packages:
 
 | Package | Holds |
 | --- | --- |
@@ -59,17 +59,19 @@ Zelkova publishes seven npm packages:
 | `@zelkovajs/adapter-http` | The HTTP API database adapter |
 | `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
+| `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a user adapter |
+| `@zelkovajs/adapter-slack` | The Slack user adapter |
 
 ### Compatibility of the public interfaces
 
-A client that Zelkova does not build, such as a custom console, depends on three
-interfaces. They are the HTTP API under `/v1`, the entry point
-`@zelkovajs/core/contracts` and the identity contract of a console. Section Console,
-part 2, states the identity contract: the page paths, such as `/sign-in` and
-`/invite/<token>`, their query values and the `/auth` calls of each page. This rule
-controls a breaking change to the three interfaces. The rule starts at version 1.0.
+A custom console, an adapter and each other client that Zelkova does not build depend
+on four interfaces. They are the HTTP API under `/v1`, the identity contract of a
+console, `@zelkovajs/core/contracts` and `@zelkovajs/adapter-kit/contracts`. Section
+Console, part 2, states the identity contract. It holds the page paths, such as
+`/sign-in` and `/invite/<token>`, their query values and the `/auth` calls of each page. This rule
+controls a breaking change to the four interfaces. The rule starts at version 1.0.
 
-- Before 1.0, a minor version can hold a breaking change to one of the three
+- Before 1.0, a minor version can hold a breaking change to one of the four
   interfaces. The release notes name each such change.
 - A patch version holds no breaking change.
 - From 1.0, no breaking change comes inside one major version.
@@ -103,12 +105,14 @@ Application code imports from these entry points of `@zelkovajs/core`:
 | Entry point | Holds |
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter: the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
+| `@zelkovajs/core/contracts` | The shared types of the core contracts, data and LLM modules. The response types of the `/v1` API, for a console |
 | `@zelkovajs/core/testing` | The testing module. `@zelkovajs/core/testing/database`, `@zelkovajs/core/testing/storage` and `@zelkovajs/core/testing/model` hold the conformance suites. |
 
 `@zelkovajs/core/internal` holds what `@zelkovajs/cli` needs. It is not a public interface.
 
-A new module goes into `packages/core/src/`. Only a new integration with its own third-party dependency gets a new package. Each integration lists `@zelkovajs/core` as a peer dependency, so a project holds one copy of the core.
+An adapter imports its contracts from `@zelkovajs/adapter-kit/contracts`, not from the core. Section Adapter kit states that entry point. `@zelkovajs/core` keeps four of its types for application code: `ConfiguredAdapter`, `ConfiguredModel`, `FileInfo` and `FileObject`. It also keeps `ZelkovaError`, `ErrorCode`, `Duration` and the duration parser.
+
+A new module goes into `packages/core/src/`. Only a new integration with its own third-party dependency gets a new package. Each adapter package lists `@zelkovajs/adapter-kit` as a peer dependency, and it does not depend on the core. The core depends on the kit, so a project holds one copy of the kit. The core and each adapter then share its decorators and `ZelkovaError`.
 
 ## Core contracts
 
@@ -1953,7 +1957,7 @@ export function fileContext(name: string, options: {
 **Adapters.**
 
 ```ts
-// @zelkovajs/data/adapters.ts
+// @zelkovajs/adapter-kit/contracts (adapters.ts). The data module of the core imports them.
 export interface AdapterCallContext {
   readonly signal: AbortSignal;
   readonly idempotencyKey: string;
@@ -2171,7 +2175,7 @@ export abstract class LlmClient {
 ```
 
 ```ts
-// @zelkovajs/llm — model adapters
+// @zelkovajs/adapter-kit/contracts (model.ts) — model adapters. The LLM provider imports them.
 import type { AdapterLifecycle, AdapterCallContext } from '@zelkovajs/data';
 
 export type ContentPart =
@@ -3563,6 +3567,10 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 The kit keeps no state on disk. Everything durable lives in Zelkova.
 
+The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A user adapter does not load that entry point.
+
+The core imports the decorators, `modelAdapterKindOf` and `ZelkovaError` from the kit. So the core reads the kind that the decorator of an adapter records. An error that an adapter throws is a `ZelkovaError` in the core too. The kit does not depend on the core. The core keeps the conformance suites in `@zelkovajs/core/testing`, so only the tests of an adapter use the core.
+
 ### 2. Public interface
 
 ```ts
@@ -3602,6 +3610,19 @@ export abstract class ConversationalAdapter {
   run(): Promise<void>;
   stop(): Promise<void>;
 }
+
+// @zelkovajs/adapter-kit/contracts — the contracts of a database, storage and model adapter.
+// Section "Tools, data contexts, and adapters" (file adapters.ts) and section "LLM provider"
+// (model adapters) give the types. The entry point also exports these:
+export type ErrorCode = /* the codes of section "Core contracts" */;
+export class ZelkovaError extends Error { /* section "Core contracts" */ }
+export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
+export function parseDuration(value: string): number;      // throws ZelkovaError invalid_input
+export function isZodSchema(value: unknown): value is z.ZodType;
+export function pathProblem(path: unknown): string | null;  // the path rules of a file context
+export function configureAdapter<C>(adapter: new (config: C) => DataAdapter | FileAdapter, config: C): ConfiguredAdapter;
+export function adapterMetaOf(target: object): { kind: 'database' | 'storage'; system: string } | undefined;
+export function modelAdapterKindOf(target: object): string | undefined;
 
 // @zelkovajs/adapter-kit/testing
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */

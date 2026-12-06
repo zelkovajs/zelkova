@@ -72,6 +72,7 @@ All the packages share one version.
 | [`@zelkovajs/adapter-http`](packages/adapter-http) | The HTTP API database adapter: named, reviewed requests to a REST API |
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
+| [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a user adapter |
 
 `@zelkovajs/core` has these entry points:
 
@@ -79,10 +80,11 @@ All the packages share one version.
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
 | `@zelkovajs/core/testing` | The testing module and the conformance suites for adapters |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter or a model adapter |
+| `@zelkovajs/core/contracts` | The shared types of the core, such as the response types of the `/v1` API |
 
 Each module of the core is a directory under `packages/core/src/`. For example, the
-system store is in `packages/core/src/store/`.
+system store is in `packages/core/src/store/`. An adapter imports its contracts from
+`@zelkovajs/adapter-kit/contracts`, not from the core.
 
 Most projects import only from `@zelkovajs/core`. `packages/core/README.md` shows an
 application module.

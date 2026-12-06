@@ -2,6 +2,8 @@
 title: Core contracts
 sources:
   - packages/core/src/contracts/
+  - packages/adapter-kit/src/errors.ts
+  - packages/adapter-kit/src/duration.ts
   - SPECS.md  # section "Core contracts"
 ---
 
@@ -106,6 +108,8 @@ A permission has two parts: a namespace and an action, for example "crm:read". T
 ### Error codes
 
 Each error in the core carries one code from a fixed list. The code alone decides two facts: whether a step retries the error, and which HTTP status a client gets.
+
+The class `ZelkovaError` and the type `ErrorCode` come from `@zelkovajs/adapter-kit/contracts`, and `errors.ts` exports them again. So an error that an adapter throws is a `ZelkovaError` in the core too. The [adapter kit](../adapter-kit/README.md) also owns `parseDuration`. The table of rules stays in the core.
 
 | Code | Retry | HTTP status |
 | --- | --- | --- |

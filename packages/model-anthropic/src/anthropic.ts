@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import { ZelkovaError } from '@zelkovajs/core/contracts';
-import { ModelAdapterKind } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
 import type {
   AdapterCallContext,
   ConfigurableModel,
@@ -11,7 +11,7 @@ import type {
   ModelConfig,
   ModelRequest,
   ModelResponse,
-} from '@zelkovajs/core/contracts';
+} from '@zelkovajs/adapter-kit/contracts';
 
 // SPECS.md, section "Shipped adapters", part "Model adapters", states the rules of this
 // adapter. It sends text, structured output and tool calls.

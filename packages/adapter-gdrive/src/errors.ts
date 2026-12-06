@@ -1,4 +1,4 @@
-import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 
 /**
  * The OAuth error codes of the token endpoint that tell that Google rejected the

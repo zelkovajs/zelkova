@@ -121,6 +121,7 @@ describe('create-zelkova', () => {
     expect(pkg.name).toBe('my-app');
     const zelkova = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([name]) => name.startsWith('@zelkovajs/'));
     expect(zelkova.map(([name]) => name).sort()).toEqual([
+      '@zelkovajs/adapter-kit',
       '@zelkovajs/adapter-postgres',
       '@zelkovajs/cli',
       '@zelkovajs/core',
@@ -157,6 +158,7 @@ describe('create-zelkova', () => {
           paths: {
             '@zelkovajs/core/contracts': [join(packagesDir, 'core/src/exports/contracts.ts')],
             '@zelkovajs/core/testing': [join(packagesDir, 'core/src/testing/index.ts')],
+            '@zelkovajs/adapter-kit/contracts': [join(packagesDir, 'adapter-kit/src/contracts.ts')],
             '@zelkovajs/*': [join(packagesDir, '*/src/index.ts')],
           },
         },
@@ -178,6 +180,7 @@ export default mergeConfig(config, {
       { find: /^@zelkovajs\\/core\\/(contracts|internal)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/exports/$1.ts' },
       { find: /^@zelkovajs\\/core\\/testing$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/index.ts' },
       { find: /^@zelkovajs\\/core\\/testing\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/$1.ts' },
+      { find: /^@zelkovajs\\/adapter-kit\\/contracts$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'adapter-kit/src/contracts.ts' },
       { find: /^@zelkovajs\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/index.ts' },
     ],
   },

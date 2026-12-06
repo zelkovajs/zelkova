@@ -9,7 +9,7 @@ import { ZelkovaError } from '../contracts/index.js';
 
 import { StorageAdapter } from './adapters.js';
 import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from './adapters.js';
-import { pathProblem } from './files.js';
+import { pathProblem } from '@zelkovajs/adapter-kit/contracts';
 
 // The adapter follows SPECS.md, section "Shipped adapters", part "File system". SPECS.md
 // names the package `@zelkovajs/adapter-fs`. The adapter has no third-party dependency,

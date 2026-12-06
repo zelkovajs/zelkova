@@ -11,7 +11,6 @@ import type { RequestId } from '../src/contracts/index.js';
 import {
   LlmClient,
   METRIC_NAMES,
-  ModelAdapterKind,
   Workflow,
   Zelkova,
   ZelkovaError,
@@ -19,7 +18,9 @@ import {
   loadConfig,
   metricsUrl,
 } from '../src/index.js';
-import type { ConfigurableModel, ModelConfig, ModelResponse, StartedApplication, WorkflowContext } from '../src/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { StartedApplication, WorkflowContext } from '../src/index.js';
+import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { startTelemetry } from '../src/telemetry.js';
 import { BASE_CONFIG, CrmContext, adapters, configFile, migrated, newDatabase, newProject, testOptions, tools } from './support/app.js';
 import type { Database, Project, TestEngine } from './support/app.js';

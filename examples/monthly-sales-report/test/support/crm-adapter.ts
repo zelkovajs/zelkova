@@ -2,7 +2,7 @@ import type { PGlite } from '@electric-sql/pglite';
 
 import { PostgresAdapter } from '@zelkovajs/adapter-postgres';
 import type { PostgresConfig } from '@zelkovajs/adapter-postgres';
-import { DatabaseAdapter } from '@zelkovajs/core';
+import { DatabaseAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { crmQueries } from '../../src/queries/crm.js';
 import { pgliteDriver } from './pglite-driver.js';

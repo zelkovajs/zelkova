@@ -9,29 +9,24 @@ import { ALICE, FakeRoles, rejection, sessionCaller, startAccess } from '../acce
 import {
   DataContext,
   DataSource,
-  DatabaseAdapter,
   Operation,
-  StorageAdapter,
-  configureAdapter,
   createData,
   defineAdapters,
   defineContexts,
   fileContext,
-  pathProblem,
   prefixProblem,
   resolveDataSettings,
   withCallScope,
 } from '../../src/data/index.js';
+import { DatabaseAdapter, StorageAdapter, configureAdapter, pathProblem } from '@zelkovajs/adapter-kit/contracts';
+import type { CallScope, DataSettingsInput, FileAdapterClient } from '../../src/data/index.js';
 import type {
-  CallScope,
   ConfiguredAdapter,
   DataAdapter,
-  DataSettingsInput,
   FileAdapter,
-  FileAdapterClient,
   FileInfo,
   FileObject,
-} from '../../src/data/index.js';
+} from '@zelkovajs/adapter-kit/contracts';
 
 const calls: Array<{ adapter: string; method: string; path: string; limit?: number }> = [];
 

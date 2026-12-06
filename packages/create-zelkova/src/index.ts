@@ -99,6 +99,8 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
       typecheck: 'tsc -p tsconfig.json',
     },
     dependencies: {
+      // The two adapters name the kit as a peer dependency, so the project lists it.
+      '@zelkovajs/adapter-kit': version,
       '@zelkovajs/adapter-postgres': version,
       '@zelkovajs/core': version,
       '@zelkovajs/model-anthropic': version,
