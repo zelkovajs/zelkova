@@ -1,10 +1,16 @@
 /**
+ * The name of the console. The web server writes `console.title` into the page title
+ * of index.html, so the console reads the name from there.
+ */
+// The tests of the catalog run in Node.js, where no document exists.
+export const APP_TITLE: string = (globalThis as { document?: { title: string } }).document?.title ?? 'Zelkova';
+
+/**
  * The message catalog of the console. Each visible string of the console comes from
  * this catalog. Version 0 ships English only. A new language adds one more catalog
  * with the same keys.
  */
 export const en = {
-  'app.title': 'Zelkova',
   'app.loading': 'Loading…',
   'nav.label': 'Main',
   'nav.home': 'Home',
@@ -29,7 +35,7 @@ export const en = {
   'signIn.oauthNoRedirect': 'Zelkova did not send the next page of the connection. Start the connection in the client again.',
 
   'consent.title': 'Connect a client',
-  'consent.intro': '{name} asks for access to Zelkova as you. Choose the permissions that it gets.',
+  'consent.intro': '{name} asks for access to {app} as you. Choose the permissions that it gets.',
   'consent.client': 'Client',
   'consent.metadataUrl': 'Metadata URL',
   'consent.resources': 'Access to',
@@ -54,7 +60,7 @@ export const en = {
   'account.permissions': 'Permissions',
   'account.noPermissions': 'You have no permission. Ask an administrator for a role.',
   'account.grants': 'Connected clients',
-  'account.grantsIntro': 'These clients have access to Zelkova as you. Revoke the access of a client that you do not use.',
+  'account.grantsIntro': 'These clients have access to {app} as you. Revoke the access of a client that you do not use.',
   'account.noGrants': 'No client has access to your account.',
   'account.column.client': 'Client',
   'account.column.scope': 'Permissions',
@@ -68,7 +74,7 @@ export const en = {
   'account.revokeLabel': 'Revoke the access of {name}',
   'account.revokeTitle': 'Revoke the access of {name}?',
   'account.revokeText':
-    'The client {name} ({url}) loses its access to Zelkova at once. To connect it again, start the connection in the client.',
+    'The client {name} ({url}) loses its access to {app} at once. To connect it again, start the connection in the client.',
   'account.revokeConfirm': 'Revoke the access',
   'account.revokePending': 'Revoking…',
   'account.revokeKeep': 'Keep the access',

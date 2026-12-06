@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   CONSOLE_LINKS,
+  CONSOLE_TITLE,
   OAUTH_CLIENTS,
   OAUTH_REDIRECT_URI,
   PASSWORD,
@@ -280,8 +281,11 @@ describe('console in the browser', () => {
     await page.goto('/');
     // Without a session, GET /v1/me answers 401, and the console goes to sign-in.
     await page.waitForURL((url) => url.pathname === '/sign-in');
+    // The web server writes `console.title` into the page title, also before sign-in.
+    expect(await page.title()).toBe(CONSOLE_TITLE);
     await signIn(page, instance.bob);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(await page.getByRole('banner').getByText(CONSOLE_TITLE, { exact: true }).count()).toBe(1);
 
     // The instance sets two `console.links`, and the header shows them after Runs.
     expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', 'Services', 'Handbook']);
@@ -1401,6 +1405,7 @@ describe('console in the browser', () => {
     await page.getByRole('heading', { name: 'Connect a client', level: 1 }).waitFor();
     expect(new URL(page.url()).pathname).toBe('/consent');
     await page.getByText('<img src=x onerror="alert(1)">Hostile client', { exact: true }).waitFor();
+    await page.getByText(`asks for access to ${CONSOLE_TITLE} as you.`, { exact: false }).waitFor();
     expect(await page.locator('main img, main a').count()).toBe(0);
     // Alice is an owner. Her zelkova: permissions never go to a client, so the page does not list them.
     expect(await page.getByRole('checkbox').count()).toBe(1);
@@ -1465,6 +1470,7 @@ describe('console in the browser', () => {
     const grants = page.getByRole('region', { name: 'Connected clients' });
     const row = grants.locator('[data-grant-id]');
     await row.first().waitFor();
+    await grants.getByText(`These clients have access to ${CONSOLE_TITLE} as you.`, { exact: false }).waitFor();
     expect(await row.count()).toBe(1);
     expect(await row.getByText('Revoke test client', { exact: true }).count()).toBe(1);
     expect(await row.getByText(OAUTH_CLIENTS.revoke, { exact: true }).count()).toBe(1);
@@ -1474,7 +1480,7 @@ describe('console in the browser', () => {
     // The first confirmation keeps the access. The grant stays.
     await row.getByRole('button', { name: 'Revoke the access of Revoke test client' }).click();
     const dialog = page.getByRole('dialog', { name: 'Revoke the access of Revoke test client?' });
-    await dialog.getByText(`The client Revoke test client (${OAUTH_CLIENTS.revoke}) loses its access`).waitFor();
+    await dialog.getByText(`The client Revoke test client (${OAUTH_CLIENTS.revoke}) loses its access to ${CONSOLE_TITLE} at once.`).waitFor();
     await dialog.getByRole('button', { name: 'Keep the access' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
     expect((await bearerMe()).status).toBe(200);

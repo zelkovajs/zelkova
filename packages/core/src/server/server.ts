@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import type { Socket } from 'node:net';
+import { join } from 'node:path';
 
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
@@ -50,6 +52,10 @@ function isApiPath(path: string): boolean {
 /** The paths of identity: its endpoints under `/auth` and the OAuth metadata under `/.well-known`. */
 function isIdentityPath(path: string): boolean {
   return path.startsWith('/auth/') || path.startsWith('/.well-known/');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
 function pathOf(request: FastifyRequest): string {
@@ -156,12 +162,24 @@ export function createServer(options: ServerOptions): RunningServer {
     return reply.code(status).type('application/json; charset=utf-8').send(errorBody(error, requestId));
   });
 
+  const pageTitle = options.builtInConsole === true ? consoleSettings.title : undefined;
+  const sendIndex = async (reply: FastifyReply, root: string): Promise<FastifyReply> => {
+    if (pageTitle === undefined) return reply.code(200).sendFile('index.html');
+    const html = await readFile(join(root, 'index.html'), 'utf8').catch((error: unknown) => {
+      // `sendFile` answers 404 for a missing file, so this read does the same.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ZelkovaError('not_found', 'The path does not exist.');
+      throw error;
+    });
+    const title = `<title>${escapeHtml(pageTitle)}</title>`;
+    return reply.code(200).type('text/html; charset=utf-8').send(html.replace(/<title>[^<]*<\/title>/, () => title));
+  };
+
   fastify.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
     const path = pathOf(request);
     const page = request.method === 'GET' || request.method === 'HEAD';
     if (options.consoleRoot !== undefined && page && !isApiPath(path) && !isIdentityPath(path)) {
       // The console routes its pages in the browser, so an unknown path gets index.html.
-      return reply.code(200).sendFile('index.html');
+      return sendIndex(reply, options.consoleRoot);
     }
     throw new ZelkovaError('not_found', 'The path does not exist.');
   });
@@ -246,8 +264,13 @@ export function createServer(options: ServerOptions): RunningServer {
   });
 
   if (options.consoleRoot !== undefined) {
+    const root = options.consoleRoot;
     // An unknown file goes to the not-found handler above, which serves index.html.
-    fastify.register(fastifyStatic, { root: options.consoleRoot, wildcard: true });
+    fastify.register(fastifyStatic, { root, wildcard: true });
+    // These routes win over the static files, so that index.html always gets the page title.
+    if (pageTitle !== undefined) {
+      for (const path of ['/', '/index.html']) fastify.get(path, async (_request, reply) => sendIndex(reply, root));
+    }
   }
 
   // Node.js `closeIdleConnections` does not close a connection that has sent no request

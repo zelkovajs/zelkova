@@ -3157,9 +3157,11 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 | --- | --- | --- |
 | `console.enabled` | boolean; `false` serves no console | `true` |
 | `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
-| `console.title` | string shown in the header | `Zelkova` |
+| `console.title` | string: the name of the built-in console | `Zelkova` |
 | `console.links` | list of `{ label, href }` shown in the header after Runs | `[]` |
 | `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
+
+The built-in console shows `console.title` in the page title of each page, in the header, on the consent page and on My account. A message that tells what Zelkova did keeps the name `Zelkova`. The web server writes the value, HTML-escaped, into the `<title>` element of `index.html`, so the sign-in page also shows it. A custom console, from `console.root` or from the `consoleRoot` option, keeps its `index.html` unchanged. Startup refuses an empty title.
 
 Each `href` of `console.links` is a path on the origin of the console, such as `/services/`, or an `https` URL. Startup refuses each other value, a path that starts with `//`, and an `href` with a space, a control character or a backslash. The console gets the links from `GET /v1/me`. Each link is a plain link, not a console route, so the browser loads its page in full. An application can serve its own pages beside the console this way, for example from the folder that it gives as `consoleRoot`.
 

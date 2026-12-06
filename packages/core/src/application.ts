@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
@@ -726,7 +726,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           version: parts.version,
           contributions,
           metrics,
-          ...(consoleRoot !== null ? { consoleRoot } : {}),
+          ...(consoleRoot !== null ? { consoleRoot, builtInConsole: resolve(consoleRoot) === resolve(CONSOLE_ROOT) } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
           ...clockOption,
           ...quiet,

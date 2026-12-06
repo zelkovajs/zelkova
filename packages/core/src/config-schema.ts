@@ -230,6 +230,11 @@ export const CONFIG_SCHEMA = z.strictObject({
       'The directory of a custom console, relative to the project root. The directory must hold `index.html`. ' +
         'Without this setting, the web server serves the built-in console.',
     ),
+    title: optional(
+      z.string(),
+      'The name of the built-in console. The console shows it in the page title, in the header, on the consent page and on My account. ' +
+        'It does not change a custom console.',
+    ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
       'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
@@ -377,6 +382,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['server.shutdownGrace', 'string'],
   ['console.enabled', 'boolean'],
   ['console.root', 'string'],
+  ['console.title', 'string'],
   ['console.links', 'object-list'],
   ['console.csp.scriptSrc', 'list'],
   ['console.csp.styleSrc', 'list'],
