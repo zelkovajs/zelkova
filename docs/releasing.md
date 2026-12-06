@@ -18,6 +18,28 @@ then npm publishes it. The workflow cannot publish a package without that approv
 The repository is private, so npm makes no provenance for the packages. If the
 repository becomes public, npm makes provenance for each trusted publish.
 
+## The dependencies between the packages
+
+A package of Zelkova can need a different package of the same release. This table
+shows each such dependency.
+
+| Package | Needs at run time |
+| --- | --- |
+| `@zelkovajs/adapter-kit` | No other Zelkova package |
+| `@zelkovajs/core` | `@zelkovajs/adapter-kit` |
+| `@zelkovajs/cli` | `@zelkovajs/core` |
+| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `model-anthropic` | `@zelkovajs/adapter-kit`, as a peer dependency |
+| `@zelkovajs/adapter-slack` | `@zelkovajs/adapter-kit` |
+| `create-zelkova` | No other Zelkova package. It writes the versions into a new project. |
+
+So npm must have the adapter kit before each other package of the release. Approve
+`@zelkovajs/adapter-kit` first, then `@zelkovajs/core`, then the other packages. Until
+npm has the kit, `npm install` of the core of that release fails. `npm publish` does
+not check the dependencies, so the order of a first publish has no effect.
+
+From `0.9.0`, the four adapter packages do not depend on `@zelkovajs/core`. Issue
+#472 moved their contracts into the adapter kit.
+
 ## What you need
 
 - An npm account with 2FA, and write access to the npm organization `zelkovajs`.
@@ -131,7 +153,7 @@ agent cannot do them.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass. In the summary of
    `Stage on npm`, find the skipped package.
 3. Approve the staged versions of the release on npmjs.com, with
-   `@zelkovajs/core` first. The section "A later release" states how.
+   `@zelkovajs/adapter-kit` first and `@zelkovajs/core` second. The section "A later release" states how.
 4. Check that npm has the new core: `npm view @zelkovajs/core version`.
 5. Download the tarballs of the `Pack` job of the tag into an empty folder:
 
@@ -262,12 +284,13 @@ one. In that group, write one item for each change:
 To find each change, read the diff since the last tag. The server holds `/v1`.
 Identity holds `/auth` and the page paths of the identity contract.
 `packages/core/src/exports/contracts.ts` states the modules of
-`@zelkovajs/core/contracts`:
+`@zelkovajs/core/contracts`. `packages/adapter-kit/src/contracts.ts` states the modules
+of `@zelkovajs/adapter-kit/contracts`:
 
     git diff <last-tag>..origin/staging -- packages/core/src/server \
-      packages/core/src/identity \
+      packages/core/src/identity packages/core/src/index.ts \
       packages/core/src/exports/contracts.ts packages/core/src/contracts \
-      packages/core/src/data packages/core/src/llm
+      packages/core/src/data packages/core/src/llm packages/adapter-kit/src
 
 If the release holds no breaking change, leave out the group. A patch release never
 holds one.
@@ -278,7 +301,9 @@ holds one.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass.
 3. Open the Staged Packages tab on npmjs.com, or run `npm stage list`.
 4. Read each staged version. Then approve it on npmjs.com, or with
-   `npm stage approve <stage-id>`.
+   `npm stage approve <stage-id>`. Approve `@zelkovajs/adapter-kit` first and
+   `@zelkovajs/core` second. The section "The dependencies between the packages"
+   states why.
 
 If one package of a release fails, do not approve the others. Reject each staged
 version with `npm stage reject <stage-id>`. Then fix the cause, and release a new

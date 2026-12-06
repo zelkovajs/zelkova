@@ -19,12 +19,10 @@ import { newPglite, pgliteConnection } from '../../src/testing/pglite.js';
 import {
   DataContext,
   DataSource,
-  DatabaseAdapter,
   Injectable,
   Operation,
   Workflow,
   ZelkovaModule,
-  configureAdapter,
   defineRoles,
   fromOperation,
   loadConfig,
@@ -32,14 +30,9 @@ import {
   moduleContributions,
   setting,
 } from '../../src/index.js';
-import type {
-  AdapterOperation,
-  CreateOptions,
-  DataAdapter,
-  DataAdapterClient,
-  ExecutorDeps,
-  WorkflowContext,
-} from '../../src/index.js';
+import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { CreateOptions, DataAdapterClient, ExecutorDeps, WorkflowContext } from '../../src/index.js';
+import type { AdapterOperation, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 /** The host of each fake database adapter that opened, in open order. */
 export const opened: string[] = [];

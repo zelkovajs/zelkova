@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { DatabaseAdapter, ZelkovaError } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/core/contracts';
+import { DatabaseAdapter, ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { ServiceClient } from './service.js';
 import type { ServiceConfig } from './service.js';

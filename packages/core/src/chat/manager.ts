@@ -23,7 +23,8 @@ import type {
 } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import type { Links } from '../identity/index.js';
-import type { ChatClient, Message } from '../llm/index.js';
+import type { ChatClient } from '../llm/index.js';
+import type { Message } from '@zelkovajs/adapter-kit/contracts';
 import { INTERNAL_MESSAGE, waitEncContext } from '../runtime/index.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
 import { advisoryLockKey } from '../store/index.js';

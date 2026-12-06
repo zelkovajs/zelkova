@@ -1,15 +1,7 @@
-export { DatabaseAdapter, configureAdapter, defineAdapters } from './adapters.js';
-export type {
-  AdapterCallContext,
-  AdapterClass,
-  AdapterDefinition,
-  AdapterKind,
-  AdapterLifecycle,
-  AdapterOperation,
-  AdapterRegistry,
-  ConfiguredAdapter,
-  DataAdapter,
-} from './adapters.js';
+// `@zelkovajs/adapter-kit/contracts` exports the contracts of an adapter, so this module
+// does not export them again.
+export { defineAdapters } from './adapters.js';
+export type { AdapterDefinition, AdapterRegistry } from './adapters.js';
 export { DataContext, DataSource, Operation, contextOf, dataSourcesOf, operationsOf } from './contexts.js';
 export type {
   ContextClass,
@@ -25,12 +17,9 @@ export type { ContextDefinition, ContextRegistry, DefineContextsOptions, Operati
 export { PARTIAL_CODES, createData } from './data.js';
 export type { DataModule, DataOptions } from './data.js';
 export { currentCallScope, withCallScope } from './scope.js';
-export { isZodSchema } from './schema.js';
 export type { CallScope } from './scope.js';
-export { StorageAdapter } from './adapters.js';
-export type { FileAdapter, FileInfo, FileObject } from './adapters.js';
 export type { FileAdapterClient } from './contexts.js';
-export { MAX_PATH_BYTES, checkPath, checkPrefix, fileContext, fileContextOf, pathProblem, prefixProblem, routeOf } from './files.js';
+export { checkPath, checkPrefix, fileContext, fileContextOf, prefixProblem, routeOf } from './files.js';
 export type { FileContextMeta, FileContextOptions, FileRoute } from './files.js';
 export { DATA_SETTING_DEFAULTS, resolveDataSettings } from './settings.js';
 export type { DataSettings, DataSettingsInput } from './settings.js';

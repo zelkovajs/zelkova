@@ -6,17 +6,13 @@ import { LlmClient, costOf } from '../llm/index.js';
 import type {
   ChatClient,
   ChatRequest,
-  ContentPart,
   GenerateRequest,
   GenerateResult,
   LlmProvider,
-  Message,
-  ModelConfig,
-  ModelRequest,
-  ModelResponse,
   TurnInput,
   Usage,
 } from '../llm/index.js';
+import type { ContentPart, Message, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import type { RunHooks } from '../runtime/index.js';
 
 import type { ModelToolResult, ModelToolSet, ToolsModule } from './types.js';

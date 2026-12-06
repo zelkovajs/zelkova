@@ -3,6 +3,7 @@ title: Adapter kit
 sources:
   - packages/adapter-kit/
   - SPECS.md  # section "Adapter kit"
+  - packages/core/src/data/adapters.ts
   - docs/site/guides/user-adapter.md
 ---
 
@@ -36,19 +37,23 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-kit` is the library of a user adapter. A user adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
+`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter. Its main entry point is the library of a user adapter. A user adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
 
 ## Introduction
 
 The chat session manager talks to a user adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The [Slack adapter](./slack-adapter/README.md) (#398) uses it.
 
-The kit keeps no state on disk, and it has no run-time dependency on `@zelkovajs/core`. A dependency on the core would install DBOS, PGlite and Fastify into a small chat service.
+The kit keeps no state on disk, and it does not depend on `@zelkovajs/core`. A dependency on the core would install DBOS, PGlite and Fastify into a small chat service.
+
+Issue #472 moved the adapter contracts from the core into the kit. So an adapter author starts from one package for each adapter kind.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper.
 - [Chat session manager](../chat-session-manager/README.md) — the server side of the chat endpoint and the outbox.
 - [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a storage adapter.
+- [LLM provider](../llm-provider/README.md) — the core side of a model adapter.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
 - [Slack adapter](./slack-adapter/README.md) — the child paper: the first user adapter on the kit.
 
@@ -56,7 +61,28 @@ The kit keeps no state on disk, and it has no run-time dependency on `@zelkovajs
 
 ### The wire types
 
-`src/wire.ts` copies `IncomingMessage`, `Reply` and `OutboxItem` from `@zelkovajs/core/contracts`. The core is a development dependency only. `test/wire.test.ts` checks with `expectTypeOf` that each copy equals the type of the core, so the typecheck fails when the two differ.
+`src/wire.ts` copies `IncomingMessage`, `Reply` and `OutboxItem` from `@zelkovajs/core/contracts`. The kit does not depend on the core, not even for its tests. `packages/core/test/chat/kit-wire.test.ts` checks with `expectTypeOf` that each copy equals the type of the core, so the typecheck fails when the two differ.
+
+### The adapter contracts
+
+```mermaid
+flowchart LR
+    subgraph kitc["@zelkovajs/adapter-kit/contracts"]
+        err["ZelkovaError, ErrorCode"]
+        dur["Duration, parseDuration"]
+        deco["@DatabaseAdapter, @StorageAdapter, @ModelAdapterKind"]
+        types["DataAdapter, FileAdapter, ModelAdapter, helpers"]
+    end
+    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic"] -->|"imports"| kitc
+    core["@zelkovajs/core"] -->|"imports"| kitc
+    adapters -.->|"tests only: conformance suites"| core
+```
+
+`src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports four files: `errors.ts`, `duration.ts`, `adapters.ts` and `model.ts`. A user adapter does not load this entry point.
+
+Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
+
+The core does not export the adapter contracts again. It keeps `ConfiguredAdapter`, `ConfiguredModel`, `FileInfo` and `FileObject` in `@zelkovajs/core`, because application code uses them. It keeps `ZelkovaError`, `ErrorCode` and the duration parser in both entry points.
 
 ### Incoming events
 
@@ -113,10 +139,12 @@ The loop posts the items one at a time, so a failed item holds back each later i
 
 ## Conclusion
 
-The kit puts the chat client code in one place, without the core. An adapter author writes only the platform side, and `fakeZelkova` tests it without an instance.
+The kit puts the chat client code and the adapter contracts in one place, without the core. An adapter author writes only the platform side, and `fakeZelkova` tests it without an instance.
 
 ## Reading Guide
 
+- The adapter contracts: `packages/adapter-kit/src/contracts.ts`, then `adapters.ts` and `model.ts`.
+- How the core reads a decorator: `defineAdapters` in `packages/core/src/data/adapters.ts`.
 - The class and the outbox loop: `packages/adapter-kit/src/adapter.ts`.
 - The action tokens: `packages/adapter-kit/src/tokens.ts`.
 - The fake: `packages/adapter-kit/src/testing.ts`.

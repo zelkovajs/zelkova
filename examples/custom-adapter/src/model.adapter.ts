@@ -1,5 +1,5 @@
-import { ModelAdapterKind, ZelkovaError } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, ConfigurableModel, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/core/contracts';
+import { ModelAdapterKind, ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, ConfigurableModel, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
 import { ServiceClient } from './service.js';
 

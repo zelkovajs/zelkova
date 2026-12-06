@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FileSystemAdapter, ZelkovaModule } from '@zelkovajs/core';
-import type { ModelRequest } from '@zelkovajs/core/contracts';
+import type { ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 

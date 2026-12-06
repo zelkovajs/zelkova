@@ -73,6 +73,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../../packages/adapter-kit
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -145,6 +148,9 @@ importers:
         specifier: 11.3.4
         version: 11.3.4
     devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core
@@ -155,15 +161,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core
 
   packages/adapter-kit:
-    devDependencies:
-      '@zelkovajs/core':
-        specifier: workspace:*
-        version: link:../core
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/adapter-postgres:
     dependencies:
@@ -180,6 +189,9 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core
@@ -211,6 +223,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.0
         version: 0.6.0
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -247,6 +262,9 @@ importers:
       '@opentelemetry/sdk-metrics':
         specifier: 3.1.1
         version: 3.1.1(@opentelemetry/api@1.10.0)
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:^
+        version: link:../adapter-kit
       better-auth:
         specifier: 1.7.29
         version: 1.7.29(@opentelemetry/api@1.10.0)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vue@3.5.46(typescript@6.0.3))
@@ -369,6 +387,9 @@ importers:
         specifier: 1.14.0
         version: 1.14.0(zod@4.6.7)
     devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../core

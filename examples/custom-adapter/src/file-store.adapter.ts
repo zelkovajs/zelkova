@@ -1,5 +1,5 @@
-import { StorageAdapter, ZelkovaError } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/core/contracts';
+import { StorageAdapter, ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 import { ServiceClient } from './service.js';
 import type { ServiceConfig } from './service.js';

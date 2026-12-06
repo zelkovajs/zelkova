@@ -8,15 +8,15 @@ import { ALICE, FakeRoles, rejection, sessionCaller, startAccess } from '../acce
 import {
   DataContext,
   DataSource,
-  DatabaseAdapter,
   Operation,
-  configureAdapter,
   createData,
   defineAdapters,
   defineContexts,
   withCallScope,
 } from '../../src/data/index.js';
-import type { AdapterOperation, CallScope, ConfiguredAdapter, DataAdapter, DataAdapterClient } from '../../src/data/index.js';
+import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { CallScope, DataAdapterClient } from '../../src/data/index.js';
+import type { AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 const calls: Array<{ adapter: string; operation: string; input: unknown }> = [];
 

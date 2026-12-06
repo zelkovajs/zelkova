@@ -7,7 +7,8 @@ import type { AccountId, Caller, RequestId, RunId } from '../../../src/contracts
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RoleDefinition, RunningAccess } from '../../../src/access/index.js';
 import { createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
-import type { ConfiguredAdapter, ContextClass, DataModule } from '../../../src/data/index.js';
+import type { ContextClass, DataModule } from '../../../src/data/index.js';
+import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { identityContribution } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { NewLogEntry, RunningLogger } from '../../../src/logger/index.js';

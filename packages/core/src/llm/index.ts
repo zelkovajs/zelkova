@@ -1,7 +1,5 @@
 export { LlmClient } from './types.js';
 export type * from './types.js';
-export { ModelAdapterKind, modelAdapterKindOf } from './adapter.js';
-export type { ConfigurableModel, ConfiguredModel, ModelAdapterClass } from './adapter.js';
 export { LLM_SETTING_DEFAULTS, resolveLlmSettings } from './settings.js';
 export type { LlmSettings, LlmSettingsInput } from './settings.js';
 export {

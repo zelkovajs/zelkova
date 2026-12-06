@@ -1,7 +1,9 @@
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode, Permission } from '../contracts/index.js';
-import { DataContext, Operation, checkPath, checkPrefix, configureAdapter, contextOf, fileContext, operationsOf } from '../data/index.js';
-import type { ConfiguredAdapter, ContextClass, OperationContext } from '../data/index.js';
+import { DataContext, Operation, checkPath, checkPrefix, contextOf, fileContext, operationsOf } from '../data/index.js';
+import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { ContextClass, OperationContext } from '../data/index.js';
+import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { MemoryStorageAdapter } from './memory-storage.js';
 import type { MemoryFiles } from './memory-storage.js';

@@ -20,7 +20,6 @@ import { grantCaller, newHarness, request, sessionCaller } from '../runtime/supp
 import type { Harness, HarnessOptions } from '../runtime/support/harness.js';
 import {
   LlmClient,
-  ModelAdapterKind,
   RETRY_AFTER_MAX_MS,
   checkModels,
   costOf,
@@ -30,17 +29,16 @@ import {
   retryDelayMs,
   usagePurgeAfter,
 } from '../../src/llm/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { LlmOptions, LlmSettingsInput, RunningLlm } from '../../src/llm/index.js';
 import type {
   AdapterCallContext,
   ConfigurableModel,
   ConfiguredModel,
-  LlmOptions,
-  LlmSettingsInput,
   ModelConfig,
   ModelRequest,
   ModelResponse,
-  RunningLlm,
-} from '../../src/llm/index.js';
+} from '@zelkovajs/adapter-kit/contracts';
 
 /** One scripted reply: a response, an error, or a call that never ends. */
 type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string; vendor?: unknown } | { error: ZelkovaError } | 'hang';

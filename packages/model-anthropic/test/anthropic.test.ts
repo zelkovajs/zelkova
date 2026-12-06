@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ZelkovaError } from '@zelkovajs/core/contracts';
-import { modelAdapterKindOf } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import { modelAdapterKindOf } from '@zelkovajs/adapter-kit/contracts';
 import { modelAdapterConformance } from '@zelkovajs/core/testing';
 
 import type Anthropic from '@anthropic-ai/sdk';

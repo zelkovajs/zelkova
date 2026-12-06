@@ -20,7 +20,7 @@ export type ModelCallId = Id<'mcall'>;         // LLM provider: one recorded mod
 export type ChatSessionId = Id<'chs'>;         // chat session manager: one conversation
 
 export type Timestamp = string; // ISO 8601, UTC
-export type Duration = `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
+export type { Duration } from '@zelkovajs/adapter-kit/contracts';
 
 /** The prefix of each ID type above. */
 export const ID_PREFIXES = [

@@ -34,7 +34,7 @@ Add the adapter for each data source and each model vendor. For example:
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
 | `@zelkovajs/core/testing` | The testing module, and the conformance suites for adapters |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter or a model adapter |
+| `@zelkovajs/core/contracts` | The shared types of the core, such as the response types of the `/v1` API |
 
 The testing module runs PostgreSQL in PGlite, and it runs on Vitest. Install both
 before you import `@zelkovajs/core/testing`:

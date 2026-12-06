@@ -1,6 +1,6 @@
 // The wire types of the chat endpoint and the outbox. They are copies of the types in
-// `@zelkovajs/core/contracts`, so the kit has no run-time dependency on the core.
-// `test/wire.test.ts` checks that each copy equals the type of the core.
+// `@zelkovajs/core/contracts`, so the kit does not depend on the core.
+// `packages/core/test/chat/kit-wire.test.ts` checks that each copy equals the type of the core.
 
 export type ChatSessionId = `chs_${string}`;
 export type RunId = `run_${string}`;

@@ -1,4 +1,4 @@
-import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 
 /**
  * Turns a reply status that is not 2xx into a contract error, with the rules of
