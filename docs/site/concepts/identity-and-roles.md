@@ -318,8 +318,10 @@ with a verified email that matches does not make a new link. The chat account ge
 the reply for a chat account without a link.
 
 The link with the six-digit code still works, because the person starts it. That link
-removes the block. Identity writes an `admin` log entry for each link and for each
-removal.
+removes the block. An administrator can also remove the block. Today only application
+code can do this, with `app.modules().identity.links.unblock`. No route or console control does
+it yet. Identity writes an `admin` log entry for each link, for each removal and for
+each removal of a block.
 
 ## Effective permissions
 
