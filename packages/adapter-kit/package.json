@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-kit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The kit for a Zelkova user adapter: a service that connects a chat platform, such as Slack, to Zelkova.",
   "license": "Apache-2.0",
   "repository": {
