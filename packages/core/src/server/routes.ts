@@ -91,6 +91,12 @@ export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
 export const linkParams = z.object({ id: z.string().min(1).max(128) });
 export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
+/** The chat account of a block. The tenant of a provider without tenants is the empty string. */
+export const linkBlockQuery = z.object({
+  provider: z.string().min(1).max(256),
+  tenant: z.string().max(256),
+  externalId: z.string().min(1).max(256),
+});
 export const adapterParams = z.object({ id: z.string().min(1).max(128) });
 export const registerAdapterBody = z
   .object({
@@ -342,6 +348,30 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     session: true,
     permissions: [ROLES_PERMISSION],
     params: accountRoleParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/accounts/:id/links': {
+    summary: 'List the chat accounts that are linked to an account, the newest first.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: accountParams,
+    status: 200,
+    response: 'LinkedIdentityList',
+  },
+  'DELETE /admin/links/:id': {
+    summary: 'Remove the link of a chat account. The removal also blocks the automatic link by email of that chat account.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    params: linkParams,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/link-blocks': {
+    summary: 'Remove the block of the automatic link by email of a chat account. A chat account without a block does not change.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    query: linkBlockQuery,
     status: 204,
     response: null,
   },

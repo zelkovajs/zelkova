@@ -305,6 +305,27 @@ export const en = {
   'people.copyClientId': 'Copy the client ID',
   'people.copySecret': 'Copy the client secret',
   'people.copyValueFailed': 'The browser did not copy the value. Select it and copy it.',
+  'people.column.links': 'Chat accounts',
+  'people.chatAccount': 'provider {provider}, tenant {tenant}, external ID {externalId}',
+  'people.noTenant': '(none)',
+  'people.noLinks': 'No chat account',
+  'people.removeLink': 'Remove',
+  'people.removeLinkLabel': 'Remove the link of {link} from {name}',
+  'people.removeLinkTitle': 'Remove the link of {link}?',
+  'people.removeLinkText':
+    'The chat account {link} ({chatAccount}) can no longer act as {name}. The removal applies from the next message of that account. Zelkova also blocks the automatic link by email of this chat account.',
+  'people.removeLinkConfirm': 'Remove the link',
+  'people.linkRemoved': 'You removed the link of {link}. The block of the automatic link: {chatAccount}.',
+  'people.unblock': 'Allow the automatic link again',
+  'people.unblockIntro':
+    'A removed link blocks the automatic link by email of its chat account. To let Zelkova link that chat account by email again, remove the block. The message of the removal and the log entry link.remove show the three values.',
+  'people.provider': 'Provider',
+  'people.tenant': 'Tenant',
+  'people.tenantHelp': 'Leave the tenant empty for a provider without tenants.',
+  'people.externalId': 'External ID',
+  'people.unblockSubmit': 'Remove the block',
+  'people.unblockPending': 'Removing…',
+  'people.unblocked': 'No block remains for the chat account {chatAccount}.',
   'people.suspendServiceText':
     'The service account {name} ({service}) gets no access. Its credentials stop working until a reactivation, and Zelkova cancels its unfinished runs.',
 

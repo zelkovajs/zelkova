@@ -73,7 +73,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
-| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment and suspension | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles` |
+| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
@@ -102,12 +102,15 @@ The header shows People only when the permissions of `GET /v1/me` hold `zelkova:
  +-- Show: [People v]
  +-- Invite a person: Email  Name  System role  [Invite]
  +-- Accounts
-     Name / email | Status | System role | Application roles         | Actions
-     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]
-                  |        |             | [Choose a role v] [Assign] | [New invitation] [Suspend]
+     Name / email | Status | System role | Application roles         | Chat accounts           | Actions
+     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]                    |
+                  |        |             | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
+ +-- Allow the automatic link again: Provider  Tenant  External ID  [Remove the block]
 ```
 
 - A filter "Show" chooses the person accounts or the service accounts. The list reads `GET /v1/admin/accounts?kind=<kind>`, page by page.
+- Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the page shows the provider, the tenant and the external ID of the new block.
+- The form "Allow the automatic link again" sends `DELETE /v1/admin/link-blocks` with the three values. The form shows only for person accounts.
 
 ```
  People
@@ -541,7 +544,7 @@ The service account tests create a service account, see the secret once, and che
 
 The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
 
-A different My account test removes a link by email after the confirmation. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
+A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 
 ## Conclusion
 

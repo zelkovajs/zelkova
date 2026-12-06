@@ -346,7 +346,7 @@ sequenceDiagram
 - **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`. A block of the chat account stops this link.
 - **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
 - **List and remove.** A person lists and removes their own links. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
-- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`. No HTTP route calls `unblock` yet.
+- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`, through `DELETE /v1/admin/link-blocks` or the People page of the console.
 
 ```mermaid
 stateDiagram-v2

@@ -1104,6 +1104,49 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('people: an owner removes a link of a different person after the confirmation, and then removes its block', async () => {
+    // `DELETE /v1/admin/links/<id>` takes only an ID in the format of identity.
+    const id = `lnk_${ulid()}`;
+    await instance.pg.query(
+      `insert into linked_identities (id, account_id, provider, tenant, external_id, display_name, verified_via, verified_at)
+       values ($1, $2, 'slack', 'slack-admin', 'U-admin', 'bob.admin', 'email-policy', now())`,
+      [id, instance.bob.id],
+    );
+    const { page, problems, dialogs } = await signedIn(instance.alice);
+    await page.goto('/admin/people');
+    const row = page.locator('tr', { hasText: 'bob@example.com' });
+    const item = row.locator(`[data-link-id="${id}"]`);
+    await item.waitFor();
+    expect(await item.textContent()).toContain('provider slack, tenant slack-admin, external ID U-admin');
+
+    // Cancel keeps the link.
+    const remove = row.getByRole('button', { name: 'Remove the link of bob.admin from Bob' });
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: 'Remove the link of bob.admin?' });
+    await dialog.getByText('Zelkova also blocks the automatic link by email', { exact: false }).waitFor();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect(await item.count()).toBe(1);
+
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Remove the link' }).click();
+    await page.getByText('You removed the link of bob.admin.', { exact: false }).waitFor();
+    await expect.poll(() => item.count()).toBe(0);
+    expect((await instance.pg.query('select id from linked_identities where id = $1', [id])).rows).toEqual([]);
+    const blocked = "select external_id from link_blocks where tenant = 'slack-admin'";
+    expect((await instance.pg.query(blocked)).rows).toEqual([{ external_id: 'U-admin' }]);
+
+    const form = page.getByRole('form', { name: 'Allow the automatic link again' });
+    await form.getByLabel('Provider').fill('slack');
+    await form.getByLabel('Tenant').fill('slack-admin');
+    await form.getByLabel('External ID').fill('U-admin');
+    await form.getByRole('button', { name: 'Remove the block' }).click();
+    await page.getByText('No block remains for the chat account provider slack, tenant slack-admin, external ID U-admin.').waitFor();
+    expect((await instance.pg.query(blocked)).rows).toEqual([]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('people: a member who opens /admin/people sees the message with zelkova:accounts', async () => {
     const { page, problems } = await signedIn(instance.bob);
     expect(await navLinks(page).allTextContents()).not.toContain('People');

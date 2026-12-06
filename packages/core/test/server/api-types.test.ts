@@ -89,6 +89,9 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /admin/accounts/:id/credentials': true,
   'POST /admin/accounts/:id/credentials': true,
   'DELETE /admin/credentials/:id': true,
+  'GET /admin/accounts/:id/links': true,
+  'DELETE /admin/links/:id': true,
+  'DELETE /admin/link-blocks': true,
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
   'GET /admin/roles': true,
@@ -134,6 +137,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
     expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['GET /admin/accounts/:id/links']>().toEqualTypeOf<LinkedIdentityList>();
     expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
     expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();

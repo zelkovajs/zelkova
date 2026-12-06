@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
-import { ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
@@ -75,6 +75,7 @@ import {
   grantParams,
   incomingMessageBody,
   inviteBody,
+  linkBlockQuery,
   linkParams,
   linkTokenParams,
   listAccountsQuery,
@@ -160,6 +161,9 @@ export interface ApiResponses {
   'GET /admin/accounts/:id/credentials': ServiceCredentialList;
   'POST /admin/accounts/:id/credentials': IssuedServiceCredential;
   'DELETE /admin/credentials/:id': null;
+  'GET /admin/accounts/:id/links': LinkedIdentityList;
+  'DELETE /admin/links/:id': null;
+  'DELETE /admin/link-blocks': null;
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
   'GET /admin/roles': RoleList;
@@ -550,6 +554,34 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const { id } = parse(credentialParams, request.params, 'path');
     await identity.admin.revokeServiceCredential(caller, id as ServiceCredentialId);
+    reply.code(204);
+    return null;
+  });
+
+  // Identity lets a person read and remove their own links. The admin routes need zelkova:accounts, also for the own account.
+  const linksAdmin = async (caller: Caller): Promise<void> => {
+    requireSession(caller);
+    await access.require(caller, [ACCOUNTS_PERMISSION], { attempt: 'admin:links' });
+  };
+
+  route('GET /admin/accounts/:id/links', async ({ request, caller }) => {
+    await linksAdmin(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    return { items: await identity.links.list(caller, id as AccountId) };
+  });
+
+  route('DELETE /admin/links/:id', async ({ request, reply, caller }) => {
+    await linksAdmin(caller);
+    const { id } = parse(linkParams, request.params, 'path');
+    await identity.links.remove(caller, id as LinkId);
+    reply.code(204);
+    return null;
+  });
+
+  route('DELETE /admin/link-blocks', async ({ request, reply, caller }) => {
+    await linksAdmin(caller);
+    const chatAccount = parse(linkBlockQuery, request.query, 'query');
+    await identity.links.unblock(caller, chatAccount);
     reply.code(204);
     return null;
   });

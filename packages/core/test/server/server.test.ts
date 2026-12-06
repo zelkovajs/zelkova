@@ -2142,6 +2142,73 @@ describe('user adapters on /v1', () => {
     expect(after.json()).toMatchObject({ error: { details: { reason: 'not_linked' } } });
   });
 
+  /** The blocks of the automatic link by email for the tenant. */
+  async function blocks(h: ServerHarness, tenant: string): Promise<string[]> {
+    const { rows } = await h.pg.query<{ external_id: string }>('select external_id from link_blocks where tenant = $1', [tenant]);
+    return rows.map((row) => row.external_id);
+  }
+
+  it('lets an administrator list and remove the links of a different account, and remove the block, through the admin routes', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-admin-links');
+    await link(h, h.bob.id, 'slack-admin-links', 'U-admin-links');
+
+    const listed = await send(h, `/v1/admin/accounts/${h.bob.id}/links`, { cookie: h.alice.cookie });
+    expect(listed.statusCode).toBe(200);
+    // Other tests of the file link Bob too, so the test reads only its own tenant.
+    const ofTenant = (body: { items: { id: string; tenant: string }[] }) => body.items.filter((item) => item.tenant === 'slack-admin-links');
+    const items = ofTenant(listed.json());
+    expect(items).toEqual([expect.objectContaining({ accountId: h.bob.id, provider: 'slack', tenant: 'slack-admin-links', externalId: 'U-admin-links' })]);
+
+    const removed = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(removed.statusCode).toBe(204);
+    expect((await adapter(h, '/v1/me', credential, 'U-admin-links')).statusCode).toBe(401);
+    expect(ofTenant((await send(h, `/v1/admin/accounts/${h.bob.id}/links`, { cookie: h.alice.cookie })).json())).toEqual([]);
+    expect(await blocks(h, 'slack-admin-links')).toEqual(['U-admin-links']);
+    const again = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(again.statusCode).toBe(404);
+
+    const url = '/v1/admin/link-blocks?provider=slack&tenant=slack-admin-links&externalId=U-admin-links';
+    const unblocked = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
+    expect(unblocked.statusCode).toBe(204);
+    expect(await blocks(h, 'slack-admin-links')).toEqual([]);
+    // A chat account without a block does not change.
+    expect((await send(h, url, { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(204);
+
+    const noTenant = await send(h, '/v1/admin/link-blocks?provider=slack&externalId=U-admin-links', { method: 'DELETE', cookie: h.alice.cookie });
+    expect(noTenant.statusCode).toBe(400);
+    expect(noTenant.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'query' } } });
+  });
+
+  it('refuses the link admin routes to a member, also for the own links, and to a caller without a session', async () => {
+    const h = await open();
+    await link(h, h.bob.id, 'slack-member-links', 'U-member-links');
+    await h.pg.query(`insert into link_blocks (provider, tenant, external_id, blocked_by) values ('slack', 'slack-member-links', 'U-blocked', $1)`, [
+      h.alice.id,
+    ]);
+    const { rows } = await h.pg.query<{ id: string }>(`select id from linked_identities where tenant = 'slack-member-links'`);
+    const routes: [NonNullable<Send['method']>, string][] = [
+      ['GET', `/v1/admin/accounts/${h.bob.id}/links`],
+      ['DELETE', `/v1/admin/links/${rows[0]!.id}`],
+      ['DELETE', '/v1/admin/link-blocks?provider=slack&tenant=slack-member-links&externalId=U-blocked'],
+    ];
+    for (const [method, url] of routes) {
+      const response = await send(h, url, { method, cookie: h.bob.cookie });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:accounts'] } } });
+    }
+
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = h.serverWith({ identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    for (const [method, url] of routes) {
+      const response = await send(h, url, { server, method });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    }
+    expect((await h.pg.query(`select id from linked_identities where tenant = 'slack-member-links'`)).rows).toHaveLength(1);
+    expect(await blocks(h, 'slack-member-links')).toEqual(['U-blocked']);
+  });
+
   it('refuses the admin routes to a member without zelkova:adapters', async () => {
     const h = await open();
     const response = await send(h, '/v1/admin/adapters', { method: 'POST', cookie: h.bob.cookie, body: { name: 'slack-bob', provider: 'slack' } });
