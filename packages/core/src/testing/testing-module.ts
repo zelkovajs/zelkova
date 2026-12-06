@@ -486,15 +486,15 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
 
   // The administrator that creates each schedule. A test caller cannot hold zelkova:
   // permissions, so this account gets the system role admin.
-  let scheduleAdmin: Caller | undefined;
-  const scheduleAdminOf = async (): Promise<Caller> => {
-    if (scheduleAdmin !== undefined) return scheduleAdmin;
-    const id = ids('acc');
-    await sql`insert into accounts (id, kind, display_name, email, service_name, status, system_role)
-      values (${id}, 'person', '$schedule-admin', 'schedule-admin@example.test', null, 'active', 'admin')`.execute(modules.store.db);
-    scheduleAdmin = { accountId: id, accountKind: 'person', via: { kind: 'session' } };
-    return scheduleAdmin;
-  };
+  // The promise is kept, so two calls at the same time insert the account once.
+  let scheduleAdmin: Promise<Caller> | undefined;
+  const scheduleAdminOf = (): Promise<Caller> =>
+    (scheduleAdmin ??= (async () => {
+      const id = ids('acc');
+      await sql`insert into accounts (id, kind, display_name, email, service_name, status, system_role)
+        values (${id}, 'person', '$schedule-admin', 'schedule-admin@example.test', null, 'active', 'admin')`.execute(modules.store.db);
+      return { accountId: id, accountKind: 'person', via: { kind: 'session' } } satisfies Caller;
+    })());
 
   const of = <T extends { runId: RunId | undefined }>(list: T[], run: TestRun | undefined): T[] =>
     run === undefined ? list : list.filter((item) => item.runId === run.id);
