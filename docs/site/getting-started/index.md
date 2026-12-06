@@ -10,6 +10,8 @@ the pages in this order:
    the run saves a file.
 4. [From an AI assistant](./from-an-ai-assistant.md): start the run from Claude Code,
    and give the model two tools. A person approves the action of the model.
+5. [Every night, and from Slack](./every-night-and-from-slack.md): run the report each
+   night on a schedule, and start it from a Slack thread.
 
 ## What you need
 
@@ -21,6 +23,7 @@ the pages in this order:
 | An Anthropic API key | the model of the workflow |
 | `curl` | the storage of the two secrets |
 | Claude Code | the page From an AI assistant |
+| A Slack workspace that you own | the page Every night, and from Slack |
 
 The test of the new project needs no database and no API key. The test uses an
 embedded PostgreSQL in memory.

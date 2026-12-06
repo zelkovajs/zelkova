@@ -2,20 +2,50 @@ import { LlmClient, Workflow } from '@zelkovajs/core';
 import type { FileInfo, WorkflowContext } from '@zelkovajs/core';
 import { z } from 'zod';
 
-import { SalesQuery } from '../queries/crm.js';
-import type { CustomerTotal } from '../queries/crm.js';
+import { Month, Region } from '../queries/crm.js';
+import type { CustomerTotal, SalesQuery } from '../queries/crm.js';
 
 /** The result of a run: the path of the saved report, or the rejection of the approver. */
 export type MonthlySalesReportResult = { status: 'published'; path: string } | { status: 'rejected' };
 
-export const DRAFT_INSTRUCTIONS =
+/** The instructions of the model in `draft-report`, without reminders. */
+export const SUMMARY_INSTRUCTIONS =
   'Write a one-page sales summary for the leadership team. Use Markdown. Name the customers with the largest totals. ' +
-  'Look up each customer of the month by email with lookup_customer. ' +
-  'If a customer has an overdue invoice, send one reminder for that invoice with send_invoice_reminder, ' +
+  'Look up each customer of the month by email with lookup_customer.';
+
+/** The instructions of the model in `draft-report` when the run may send reminders. */
+export const DRAFT_INSTRUCTIONS =
+  SUMMARY_INSTRUCTIONS +
+  ' If a customer has an overdue invoice, send one reminder for that invoice with send_invoice_reminder, ' +
   'and state the reminder in the summary. A person approves each reminder before it goes out.';
 
-/** The tools that the model may call in `draft-report`. */
+/** The tools that the model may call in `draft-report` when the run may send reminders. */
 export const DRAFT_TOOLS = ['lookup_customer', 'send_invoice_reminder'] as const;
+
+/** The tools of `draft-report` when the run sends no reminders. The model gets no action tool. */
+export const SUMMARY_TOOLS = ['lookup_customer'] as const;
+
+/** The input of the workflow. A schedule gives no month, so the run uses the current month. */
+export const ReportInput = z.object({
+  month: Month.optional().describe('The month of the report, for example 2026-11. The default is the current month in the region.'),
+  region: Region,
+  sendReminders: z.boolean().optional().describe('Let the model ask for invoice reminders. The default is true.'),
+});
+export type ReportInput = z.infer<typeof ReportInput>;
+
+/** The time zone of each region. The default month of a run is the month in this time zone. */
+export const REGION_TIME_ZONES: Record<SalesQuery['region'], string> = {
+  kr: 'Asia/Seoul',
+  us: 'America/New_York',
+  eu: 'Europe/Berlin',
+};
+
+/** The month of `now` in the time zone of the region, for example `2026-11`. */
+export function currentMonth(region: SalesQuery['region'], now: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: REGION_TIME_ZONES[region], year: 'numeric', month: '2-digit' }).formatToParts(now);
+  const part = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}`;
+}
 
 /** The answer of the approver. */
 export const Approval = z.object({ approve: z.boolean().describe('Publish the report') });
@@ -33,13 +63,18 @@ export function reportPath(input: SalesQuery): string {
  * offers two tools to the model in `draft-report`: `lookup_customer` and the action tool
  * `send_invoice_reminder`. The starter of the run approves each reminder in the console.
  * Then the report approver approves the report.
+ *
+ * Version 4 makes `month` optional, for a schedule: the default is the current month in
+ * the time zone of the region. The optional `sendReminders` has the default `true`. With
+ * `false`, the model gets only `lookup_customer`. A nightly run then does not wait for an
+ * approval that only the starter can give, because a service account cannot answer.
  */
 // #region workflow
 @Workflow({
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region and file the report',
-  input: SalesQuery,
-  version: 3,
+  input: ReportInput,
+  version: 4,
   permissions: ['reports:run'],
   answerPermissions: ['reports:approve'],
   timeout: '2h',
@@ -47,24 +82,29 @@ export function reportPath(input: SalesQuery): string {
 export class MonthlySalesReport {
   constructor(private readonly llm: LlmClient) {}
 
-  async run(input: SalesQuery, ctx: WorkflowContext): Promise<MonthlySalesReportResult> {
+  async run(input: ReportInput, ctx: WorkflowContext): Promise<MonthlySalesReportResult> {
+    const { region } = input;
+    // A step saves the month, so a replay of the run uses the same month.
+    const month = input.month ?? (await ctx.step('month', async () => currentMonth(region, new Date())));
+    const reminders = input.sendReminders ?? true;
+
     const rows = (await ctx.step('load-sales', () =>
-      ctx.tools.call('sales_by_month', { month: input.month, region: input.region }),
+      ctx.tools.call('sales_by_month', { month, region }),
     )) as CustomerTotal[];
 
     // The LLM provider saves each model turn and each tool call as a step, so this call
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
     const draft = await this.llm.generate('draft-report', {
-      instructions: DRAFT_INSTRUCTIONS,
-      input: { month: input.month, region: input.region, sales: rows },
-      tools: DRAFT_TOOLS,
+      instructions: reminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
+      input: { month, region, sales: rows },
+      tools: reminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
     });
 
     // A report approver answers. The analyst who started the run cannot approve it.
     const { approve } = await ctx.waitForInput({
       name: 'approve',
-      question: `Publish the ${input.region} report for ${input.month}?\n\n${draft.text}`,
+      question: `Publish the ${region} report for ${month}?\n\n${draft.text}`,
       schema: Approval,
       from: { permission: 'reports:approve', excludeStarter: true },
       timeout: '3d',
@@ -72,7 +112,7 @@ export class MonthlySalesReport {
     if (!approve) return { status: 'rejected' };
 
     const file = (await ctx.step('save-report', () =>
-      ctx.tools.call('save_report', { path: reportPath(input), body: draft.text, contentType: 'text/markdown' }),
+      ctx.tools.call('save_report', { path: reportPath({ month, region }), body: draft.text, contentType: 'text/markdown' }),
     )) as FileInfo;
     return { status: 'published', path: file.path };
   }

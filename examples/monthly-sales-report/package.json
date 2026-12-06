@@ -2,7 +2,7 @@
   "name": "monthly-sales-report",
   "version": "0.1.0",
   "private": true,
-  "description": "The example project of milestones 1 to 3: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals and a saved report.",
+  "description": "The example project of milestones 1 to 4: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals a saved report, a nightly schedule and chat.",
   "type": "module",
   "scripts": {
     "dev": "zelkova dev",
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
+    "@zelkovajs/adapter-kit": "workspace:*",
     "@zelkovajs/cli": "workspace:*",
     "vitest": "5.1.2"
   }
