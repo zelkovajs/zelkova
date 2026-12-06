@@ -115,7 +115,7 @@ export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 export interface ApiOptions {
   modules: ServerModules;
   origins: ReadonlySet<string>;
-  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them in its header. */
+  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them on its landing page. */
   consoleLinks: readonly ConsoleLink[];
   clock: Clock;
   /** Returns the request ID that the server gave to the request. */

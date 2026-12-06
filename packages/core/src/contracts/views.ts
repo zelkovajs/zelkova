@@ -210,7 +210,7 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
-/** One link of `console.links`: a link in the header of the console, after Runs. */
+/** One link of `console.links`: an entry on the landing page of the console, after the console. */
 export interface ConsoleLink {
   /** The text of the link. */
   label: string;

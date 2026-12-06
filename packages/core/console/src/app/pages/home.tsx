@@ -30,7 +30,7 @@ function WaitingCount() {
   );
 }
 
-/** `/`: the count of the runs that wait for the person, the workflows that the person may run, and their recent runs. */
+/** `/home`: the count of the runs that wait for the person, the workflows that the person may run, and their recent runs. */
 export function HomePage() {
   const workflows = useQuery(workflowsQuery);
   const runs = useQuery(recentRunsQuery(RECENT_RUNS));

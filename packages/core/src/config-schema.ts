@@ -237,7 +237,8 @@ export const CONFIG_SCHEMA = z.strictObject({
     ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
-      'More links in the header of the console, after Runs. Each link holds a `label` and an `href`. ' +
+      'The links of the landing page of the built-in console at `/`. The console comes first, then each link in its order. ' +
+        'With no link, `/` redirects to Home at `/home`. Each link holds a `label` and an `href`. ' +
         'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
         'The environment variable holds a JSON array.',
     ),

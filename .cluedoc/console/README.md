@@ -65,7 +65,8 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/sign-in` | email and password; with a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email` |
 | `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
 | `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
-| `/` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
+| `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
+| `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
@@ -78,15 +79,15 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
-Each page after sign-in first reads `GET /v1/me`. The header shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. The header starts with the name of the console, which links to `/`. Then it shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
 
 ### The Logs page
 
 The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
 
 ```
- Zelkova | Home  Inbox  Workflows  Runs  <links>  Logs |  Alice  [Sign out]
-                                                  '-- only with zelkova:logs
+ Zelkova | Home  Inbox  Workflows  Runs  Logs |  Alice  [Sign out]
+                                         '-- only with zelkova:logs
 ```
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
@@ -212,14 +213,23 @@ flowchart LR
 - A message that tells what Zelkova did keeps the name `Zelkova`.
 - The tests of the message catalog run in Node.js without a document. There the name is `Zelkova`.
 
-### Links of the application in the header
+### Links of the application on the landing page
 
-An application can serve its own pages beside the console. The configuration can add a link to each such page. The header then shows the links after Runs.
+An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header shows no link of the application.
 
 ```
- Zelkova | Home  Inbox  Workflows  Runs  Services  Handbook |  Bob  [Sign out]
-         '--------- console routes ---------'  '- links of the application -'
+ /  Pages
+    +----------------+  +----------------+  +--------------------+
+    | km-console     |  | Services       |  | Handbook  [->]     |
+    | -> /home       |  | -> /services/  |  | -> https://...     |
+    +----------------+  +----------------+  +--------------------+
+      the console         links of the application, in their order
 ```
+
+- The first entry has the name of the console and opens Home at `/home`.
+- An entry with an `https` URL has a mark and a hidden text for a different site.
+- With no link, the route of `/` redirects to `/home` before the page shows. So Home has one address.
+- The name of the console in the header links to `/`.
 
 - The console reads the links from the answer of `GET /v1/me`, so it needs no request of its own.
 - Each link of the application is a plain link, not a console route. So the browser loads its page in full.
@@ -245,7 +255,7 @@ sequenceDiagram
 ```
 
 - A later `401` of `/v1` does the same, from any page.
-- The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives Home.
+- The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives `/`. A sign-in without a return path also opens `/`: the landing page, or Home through the redirect.
 - After sign-in, sign-out or an accepted invitation, the console clears its query cache.
 
 ### The consent page for an MCP client
