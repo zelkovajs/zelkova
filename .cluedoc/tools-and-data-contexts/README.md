@@ -121,7 +121,7 @@ flowchart LR
 
 `check` does steps 2 and 3 of a tool call. It returns a problem to the model as a result, so the model can correct the call. A tool outside the set is an unknown tool. The tool call entry of a refused check is the one entry of that call.
 
-For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
+For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The question ends with `Do you approve this call?`, which the answer buttons of a chat answer. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
 
 `run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws, so the sub-step retries it. The tool call entry has `meta.model` as true, and the approver when the provider gives one.
 

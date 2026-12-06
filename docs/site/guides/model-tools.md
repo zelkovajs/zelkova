@@ -40,7 +40,7 @@ tool calls of the last turn do not run, because no turn reads their results.
 A call to a read tool runs at once. A call to an action tool waits for the approval of
 a person. The run then has the status `waiting`, and the wait has the name
 `<call>/tool-<turn>-<index>/approval`. The question names the tool, quotes its
-description and shows the input.
+description and shows the input. It ends with `Do you approve this call?`.
 
 By default, the starter of the run approves. The `approval` field names a different
 permission. `excludeStarter: true` also stops the starter from an answer.
