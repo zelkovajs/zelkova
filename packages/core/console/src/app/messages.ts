@@ -53,6 +53,7 @@ export const en = {
   'signIn.codeSubmit': 'Continue',
   'signIn.codeFailed': 'The code is not correct, or the sign-in expired. Try again, or start again.',
   'signIn.restart': 'Start again',
+  'signIn.passkeyRequired': 'Your account signs in with a passkey. Use your passkey.',
 
   'consent.title': 'Connect a client',
   'consent.intro': '{name} asks for access to {app} as you. Choose the permissions that it gets.',
@@ -190,6 +191,13 @@ export const en = {
   'invite.invalid': 'This invitation does not exist, was used, or expired. Ask an administrator for a new invitation.',
   'invite.passkey': 'Use a passkey',
   'invite.passkeyFailed': 'The passkey was not saved. Try again, or choose a password.',
+
+  'enroll.title': 'Add a second sign-in method',
+  'enroll.intro': 'An administrator signs in with a passkey or with a code from an authenticator app. Add one of them to finish the sign-in.',
+  'enroll.passkey': 'Add a passkey',
+  'enroll.passkeyFailed': 'The passkey was not saved. Try again, or use an authenticator app.',
+  'enroll.totpIntro': 'To use an authenticator app, type your password.',
+  'enroll.totpStart': 'Use an authenticator app',
 
   'landing.title': 'Pages',
   'landing.otherSite': '(a different site)',

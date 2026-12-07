@@ -4,12 +4,13 @@ This example shows a console that an application builds itself. The web server
 serves it in place of the built-in console. SPECS.md, section "Console", part 2,
 states the contract that a custom console follows.
 
-The console is small. It has four pages, and it uses no framework.
+The console is small. It has five pages, and it uses no framework.
 
 | Page | What it does |
 | --- | --- |
-| `/sign-in` | Signs the person in with `POST /auth/sign-in/email`. Then it opens the `return` path if the path is safe, else `/` |
+| `/sign-in` | Signs the person in with `POST /auth/sign-in/email`, and asks for the code of the authenticator app if the account has two-factor sign-in. Then it opens the `return` path if the path is safe, else `/` |
 | `/invite/<token>` | Shows the invitation, and sets the password with `POST /auth/invite/<token>` |
+| `/enroll` | An owner or an administrator with no second factor adds an authenticator app with `POST /auth/enroll/totp` and `POST /auth/enroll/totp/verify`. The page shows the key as text |
 | `/` | Shows the signed-in person and each workflow that the person can start. A form starts a run with `POST /v1/workflows/<name>/runs` |
 | `/runs/<id>` | Waits on `GET /v1/runs/<id>?wait=30&status=<status>` until the run finishes. Then it shows the result as text |
 
@@ -50,9 +51,11 @@ owner. The owner needs the role `greeter` to start the `greeting` workflow. So k
       --role greeter
 
 1. Open the new invitation URL in a browser. The example console shows the page.
-2. Choose a password. The console then shows the workflows.
-3. In the input field of `greeting`, give `{ "name": "Ada" }`.
-4. Click `Start greeting`. The run page shows `{ "message": "Hello, Ada." }`.
+2. Choose a password. An owner needs a second factor, so the console opens `/enroll`.
+3. Type the password again. Add the key to your authenticator app, and type the code
+   from the app. The console then shows the workflows.
+4. In the input field of `greeting`, give `{ "name": "Ada" }`.
+5. Click `Start greeting`. The run page shows `{ "message": "Hello, Ada." }`.
 
 ## Develop with the Vite dev server
 

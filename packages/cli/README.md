@@ -25,6 +25,7 @@ the project of the application:
 | `zelkova migrate [--status]` | Applies the migrations, or lists them |
 | `zelkova keys rewrap` | Wraps each data key with a new master key. No encrypted row changes. `zelkova keys rewrap --help` states how to give the old key and the new key |
 | `zelkova accounts create-owner --email <e> --name <n> [--role <name>]...` | Creates the first owner, or a recovery owner, with application roles from the roles file |
+| `zelkova accounts reset-factors --email <e>` | Issues a new invitation for an active person. Its acceptance deletes the passkeys and the TOTP of the account |
 
 `zelkova --help` prints the full list.
 

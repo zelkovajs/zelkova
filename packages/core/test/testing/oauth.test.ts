@@ -26,7 +26,9 @@ afterEach(async () => {
 async function start(options: Parameters<typeof startTestInstance>[1] = {}): Promise<TestInstance> {
   const dir = await mkdtemp(join(tmpdir(), 'zelkova-test-oauth-'));
   dirs.push(dir);
-  const instance = await startTestInstance(EmptyModule, { cwd: dir, consoleRoot: null, ...options });
+  // The owner Ada signs in with a password only, so the rule of a second factor is off.
+  const env = { ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false', ...options.env };
+  const instance = await startTestInstance(EmptyModule, { cwd: dir, consoleRoot: null, ...options, env });
   instances.push(instance);
   return instance;
 }

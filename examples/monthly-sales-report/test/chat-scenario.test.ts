@@ -68,7 +68,9 @@ beforeAll(async () => {
   })
   class ScenarioModule {}
 
-  instance = await startTestInstance(ScenarioModule, { cwd: dir, consoleRoot: null });
+  // The owner signs in with a password only, so the test turns off the rule that asks
+  // an owner for a second factor.
+  instance = await startTestInstance(ScenarioModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false' } });
 
   // The owner invites Alice and Bob with their roles, as on the People page.
   const invited = await instance.app.modules()!.identity.createOwner({ email: 'owner@example.com', displayName: 'Owner' });

@@ -1,10 +1,7 @@
 import { ZelkovaError, isSecretName, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/**
- * The identity settings that the code reads. The sign-in providers and
- * `identity.requireMfaForAdmins` arrive in later milestones.
- */
+/** The identity settings that the code reads. The sign-in providers arrive in a later milestone. */
 export interface IdentitySettingsInput {
   /** `server.publicUrl`, shared with the entry points. */
   publicUrl: string;
@@ -19,6 +16,8 @@ export interface IdentitySettingsInput {
   oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
   /** `identity.linkProviders`: the chat services that a person can link from My account. */
   linkProviders?: readonly LinkProviderInput[];
+  /** `identity.requireMfaForAdmins`: an owner or an administrator needs a passkey or TOTP for a session. */
+  requireMfaForAdmins?: boolean;
 }
 
 /** The chat services of `identity.linkProviders`. Discord and a generic OpenID Connect provider arrive later. */
@@ -62,6 +61,8 @@ export interface IdentitySettings {
   oauthRefreshTokenTtlMs: number;
   /** `identity.linkProviders`, in the order of the setting. */
   linkProviders: LinkProviderSetting[];
+  /** `identity.requireMfaForAdmins`. */
+  requireMfaForAdmins: boolean;
 }
 
 export const IDENTITY_SETTING_DEFAULTS = {
@@ -71,6 +72,7 @@ export const IDENTITY_SETTING_DEFAULTS = {
   invitationTtl: '7d',
   linkChallengeTtl: '15m',
   oauth: { accessTokenTtl: '1h', refreshTokenTtl: '30d' },
+  requireMfaForAdmins: true,
 } as const;
 
 /** Better Auth refuses a password longer than this. */
@@ -127,6 +129,7 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
       input.oauth?.refreshTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.refreshTokenTtl,
     ),
     linkProviders: linkProviders(input.linkProviders ?? []),
+    requireMfaForAdmins: input.requireMfaForAdmins ?? IDENTITY_SETTING_DEFAULTS.requireMfaForAdmins,
   };
 }
 

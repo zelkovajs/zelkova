@@ -128,6 +128,10 @@ export const CONFIG_SCHEMA = z.strictObject({
       })
       .optional(),
     password: z.strictObject({ minLength: optional(count, 'The fewest characters in a password.') }).optional(),
+    requireMfaForAdmins: optional(
+      z.boolean(),
+      'If true, an owner or an administrator gets a session only with a passkey or a TOTP code. A person with neither enrolls one at `/enroll`.',
+    ),
     signIn: z
       .strictObject({
         maxFailures: optional(
@@ -353,6 +357,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.session.lifetime', 'string'],
   ['identity.session.extendAfter', 'string'],
   ['identity.password.minLength', 'number'],
+  ['identity.requireMfaForAdmins', 'boolean'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
   ['identity.linkChallengeTtl', 'string'],

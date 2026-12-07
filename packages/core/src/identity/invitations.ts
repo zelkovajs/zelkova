@@ -102,8 +102,9 @@ export async function findOpenInvitation(deps: IdentityDeps, token: string): Pro
 /**
  * Step 3 of the invitation flow, after Better Auth has the user row and the password:
  * in one transaction, marks the invitation used, sets the account `active`, and writes
- * the admin entry. For a password reset of an active account, the transaction
- * deletes the sessions of the account instead. The caller then starts a new session.
+ * the admin entry. The invitation of an active account is the reset of each credential.
+ * So the transaction also deletes the sessions, the passkeys and the TOTP row of the
+ * account, and the admin entry records the reset. The caller then starts a new session.
  *
  * @throws {ZelkovaError} `not_found` if a second request used the invitation first.
  */
@@ -127,9 +128,15 @@ export async function completeInvitation(deps: IdentityDeps, invitation: OpenInv
     if (used === undefined || activated === undefined) {
       throw new ZelkovaError('not_found', 'The invitation does not exist or has expired. Ask for a new invitation.');
     }
-    // A password reset ends each existing session.
+    // A reset ends each existing session and deletes each factor. The person then
+    // enrolls again. Until this point, the old factors stay in force.
+    let reset: { passkeysDeleted: number; totpDeleted: boolean } | undefined;
     if (invitation.status === 'active') {
       await tx.deleteFrom('auth_sessions').where('user_id', '=', invitation.accountId).execute();
+      const passkeys = await tx.deleteFrom('auth_passkeys').where('user_id', '=', invitation.accountId).executeTakeFirst();
+      const totp = await tx.deleteFrom('auth_two_factors').where('user_id', '=', invitation.accountId).executeTakeFirst();
+      await tx.updateTable('auth_users').set({ two_factor_enabled: false }).where('id', '=', invitation.accountId).execute();
+      reset = { passkeysDeleted: Number(passkeys.numDeletedRows), totpDeleted: totp.numDeletedRows > 0n };
     }
     await deps.logger.writeInTx(tx, {
       kind: 'admin',
@@ -141,6 +148,7 @@ export async function completeInvitation(deps: IdentityDeps, invitation: OpenInv
         invitation: invitation.id,
         before: invitation.status,
         after: 'active',
+        ...reset,
       },
     });
   });

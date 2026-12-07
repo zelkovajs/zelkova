@@ -15,6 +15,7 @@ describe('resolveIdentitySettings', () => {
       oauthAccessTokenTtlMs: 3_600_000,
       oauthRefreshTokenTtlMs: 30 * 86_400_000,
       linkProviders: [],
+      requireMfaForAdmins: true,
     });
   });
 

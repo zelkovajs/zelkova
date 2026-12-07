@@ -53,6 +53,7 @@ export async function withIdentity<T>(
   fn: (tools: {
     hasActiveOwner(): Promise<boolean>;
     createOwner(input: CreateOwnerInput): Promise<{ account: Account; inviteUrl: string }>;
+    resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
   }) => Promise<T>,
 ): Promise<T> {
   const out = context.out ?? silent;
@@ -90,6 +91,7 @@ export async function withIdentity<T>(
         return row !== undefined;
       },
       createOwner: (input) => identity.createOwner(input),
+      resetFactors: (email) => identity.resetFactors(email),
     });
   } finally {
     await logger.close();

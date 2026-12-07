@@ -188,7 +188,7 @@ function Passkeys() {
  * The QR code of the TOTP URI as an SVG element. The Content-Security-Policy of the
  * console refuses a `data:` image, and it allows an SVG element (decision 0005).
  */
-function QrCode({ text }: { text: string }) {
+export function QrCode({ text }: { text: string }) {
   const { data, size } = encode(text);
   let path = '';
   data.forEach((row, y) =>
@@ -211,7 +211,7 @@ function QrCode({ text }: { text: string }) {
 }
 
 /** Shows the backup codes one time. */
-function BackupCodes({ codes }: { codes: readonly string[] }) {
+export function BackupCodes({ codes }: { codes: readonly string[] }) {
   return (
     <section aria-labelledby="backup-codes" className="grid gap-2">
       <h3 id="backup-codes" className="text-sm font-semibold">

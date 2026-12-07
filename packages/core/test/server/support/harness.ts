@@ -134,7 +134,13 @@ export async function newServerHarness(): Promise<ServerHarness> {
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   // The in-process transport serves the client of the OAuth tests: `CLIENT_ID` of the identity tests.
-  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL }, clientMetadataFetch: testTransport });
+  // The owners sign in with a password only, so the rule of a second factor is off.
+  const identity = await createIdentity({
+    store,
+    logger,
+    settings: { publicUrl: PUBLIC_URL, requireMfaForAdmins: false },
+    clientMetadataFetch: testTransport,
+  });
 
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, CrmExport, Payroll, CrmReport], { out: () => {} });
   const access = await createAccess({

@@ -375,6 +375,13 @@ export interface IdentityModule {
    * owner exists.
    */
   createOwner(input: CreateOwnerInput): Promise<{ account: Account; inviteUrl: string }>;
+  /**
+   * `zelkova accounts reset-factors`: a new invitation for an active person account,
+   * valid for 24 hours. Its acceptance deletes the passkeys and the TOTP row of the
+   * account. The spec does not name this method, so it is an addition.
+   * @throws {ZelkovaError} `not_found` for an unknown email or an account that is not active.
+   */
+  resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/*. */
   httpHandler(request: Request): Promise<Response>;
   store: StoreContribution;

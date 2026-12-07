@@ -56,7 +56,7 @@ export async function request<T>(path: string, options: { method?: 'GET' | 'POST
 
 // #region return-path
 /** The paths that the web server keeps, and the pages before sign-in. A `return` path cannot point at them. */
-const NOT_RETURN = ['/v1', '/auth', '/oauth2', '/jwks', '/.well-known', '/mcp', '/healthz', '/readyz', '/sign-in', '/invite'];
+const NOT_RETURN = ['/v1', '/auth', '/oauth2', '/jwks', '/.well-known', '/mcp', '/healthz', '/readyz', '/sign-in', '/invite', '/enroll'];
 
 /**
  * Returns the `return` value if it is a console path, and `/` otherwise. This rule

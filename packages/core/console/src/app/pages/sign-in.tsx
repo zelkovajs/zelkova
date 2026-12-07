@@ -30,7 +30,8 @@ function asksForCode(response: unknown): boolean {
  * authorization of an MCP client sends a person here with a signed query. The last
  * request of each path then holds that query as `oauth_query`, and the page opens the
  * URL of the response: `/consent` or the client. Each other sign-in opens `return` if it
- * is a safe path.
+ * is a safe path. An owner or an administrator with no factor goes to `/enroll`, and one
+ * with a passkey and no TOTP gets a message that asks for the passkey.
  */
 export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
   const navigate = useNavigate();
@@ -81,9 +82,29 @@ export function SignInPage({ returnPath }: { returnPath: string | undefined }) {
     }
   };
 
+  /**
+   * Opens `/enroll` with the same query. The signed query needs a full page load, because
+   * `/enroll` reads the query of its first page load.
+   */
+  const enroll = async (): Promise<void> => {
+    if (oauthQuery !== undefined) {
+      window.location.assign(`/enroll?${oauthQuery}`);
+      return;
+    }
+    await navigate({ to: '/enroll', search: returnPath === undefined ? {} : { return: returnPath }, replace: true });
+  };
+
   const submitPassword = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    void run('password', () => send('/auth/sign-in/email', { email, password }));
+    void run('password', async () => {
+      try {
+        await send('/auth/sign-in/email', { email, password });
+      } catch (caught) {
+        // An owner or an administrator with no factor got the enrollment cookie.
+        if (!(caught instanceof ApiError && caught.code === 'enrollment_required')) throw caught;
+        await enroll();
+      }
+    });
   };
 
   const submitCode = (event: FormEvent<HTMLFormElement>): void => {
@@ -183,6 +204,8 @@ function SignInError({ source, caught }: { source: Source; caught: unknown }) {
   const message =
     caught instanceof ApiError && caught.code === INVALID_SIGNATURE
       ? t('signIn.oauthExpired')
+      : caught instanceof ApiError && caught.code === 'passkey_required'
+        ? t('signIn.passkeyRequired')
       : caught instanceof NoRedirectError
         ? t('signIn.oauthNoRedirect')
         : caught instanceof ApiError && (caught.status === 0 || caught.status >= 429)

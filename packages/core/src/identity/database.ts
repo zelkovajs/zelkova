@@ -57,6 +57,20 @@ export interface AuthUsersTable {
   id: string;
   name: string;
   email: string;
+  /** True after the first TOTP code of an enrollment. The `twoFactor` plugin writes it. */
+  two_factor_enabled: boolean | null;
+}
+
+/** The passkeys of the passkey plugin. */
+export interface AuthPasskeysTable {
+  id: string;
+  user_id: string;
+}
+
+/** The TOTP rows of the `twoFactor` plugin. */
+export interface AuthTwoFactorsTable {
+  id: string;
+  user_id: string;
 }
 
 export interface AuthSessionsTable {
@@ -240,5 +254,7 @@ declare module '../store/index.js' {
     auth_users: AuthUsersTable;
     auth_sessions: AuthSessionsTable;
     auth_credentials: AuthCredentialsTable;
+    auth_passkeys: AuthPasskeysTable;
+    auth_two_factors: AuthTwoFactorsTable;
   }
 }

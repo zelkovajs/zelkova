@@ -27,7 +27,8 @@ function invitationPath(token: string): string {
 
 /**
  * `/invite/<token>`: the invited person chooses a password or registers a passkey, and
- * identity starts a session. The passkey is the first credential of the account.
+ * identity starts a session. The passkey is the first credential of the account. An
+ * owner or an administrator who chooses a password goes to `/enroll` first.
  */
 export function InvitePage({ token }: { token: string }) {
   const navigate = useNavigate();
@@ -55,9 +56,10 @@ export function InvitePage({ token }: { token: string }) {
     setPending(true);
     setError(null);
     try {
-      await api.request(invitationPath(token), { method: 'POST', body: { password } });
+      const accepted = await api.request<{ enroll?: boolean }>(invitationPath(token), { method: 'POST', body: { password } });
       queryClient.clear();
-      await navigate({ to: '/', replace: true });
+      // An owner or an administrator gets no session, and adds a passkey or TOTP at `/enroll`.
+      await navigate({ to: accepted.enroll === true ? '/enroll' : '/', replace: true });
     } catch (caught) {
       setError(caught);
       setPending(false);

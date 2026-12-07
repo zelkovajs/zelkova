@@ -89,10 +89,14 @@ invitation URL. The URL of step 2 no longer works.
 ## 4. Sign in as the owner
 
 1. Open the invitation URL of step 3 in a browser.
-2. Set the password of the owner.
-3. Sign in at `http://localhost:8080/sign-in` with the email `owner@example.com`.
+2. Set the password of the owner. An owner needs a second factor, so the console
+   opens the page `/enroll`.
+3. Type the password again, and click **Use an authenticator app**.
+4. Scan the QR code with your authenticator app, and keep the backup codes.
+5. Type the code from the app, and click **Confirm**.
 
-The console shows its home page.
+The console shows its home page. The commands of step 5 need the code of the app. A
+passkey also works in the console, but `curl` cannot use a passkey.
 
 ## 5. Store the two secrets
 
@@ -111,6 +115,11 @@ curl -s -c cookies.txt -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
   -d '{"email":"owner@example.com","password":"<owner password>"}' \
   http://localhost:8080/auth/sign-in/email
+
+curl -s -b cookies.txt -c cookies.txt -H 'Origin: http://localhost:8080' \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"<code from the app>"}' \
+  http://localhost:8080/auth/two-factor/verify-totp
 
 curl -s -b cookies.txt -X PUT -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
