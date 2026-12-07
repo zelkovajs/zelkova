@@ -27,6 +27,51 @@ with a session younger than 10 minutes, so an old session that someone stole can
 add one. The admin log records each added or removed passkey and TOTP, and each new
 set of backup codes. No entry holds a secret or a code.
 
+### A second factor for administrators
+
+An owner or an administrator needs a passkey or TOTP. A password alone gives such a
+person no session. The setting `identity.requireMfaForAdmins` turns this rule on, and
+its default is `true`. [Configuration](../reference/configuration.md#identity) lists
+the setting.
+
+- If the person has no passkey and no TOTP, a sign-in with the password gets `403`
+  with the code `enrollment_required`. The console then opens `/enroll`. There, the
+  person adds a passkey or an authenticator app, and the sign-in ends.
+- If the person has a passkey and no TOTP, a sign-in with the password gets `403`
+  with the code `passkey_required`. The person signs in with the passkey.
+- An invited owner or administrator who chooses a password also goes to `/enroll`.
+- A change of the system role to `admin` or `owner` ends each session of the person.
+  So the next sign-in asks for a factor.
+- On **My account**, an owner or an administrator cannot remove the last passkey or
+  turn off the last TOTP. The answer is `409 conflict`. Add a different factor first.
+
+`/enroll` works for 10 minutes after the sign-in. After that time, sign in again. Only
+a person with no factor can use `/enroll`, so a password alone cannot add a factor to
+an account that has one.
+
+### Recover a lost factor
+
+A person who lost each passkey and the authenticator app gets a new invitation. An
+owner clicks **New invitation** on the People page. The acceptance of the invitation
+deletes each passkey and the TOTP of the account. The person then chooses a password,
+and an owner or an administrator adds a factor at `/enroll`. Until the acceptance, the
+old factors stay in force. The `invitation.accept` entry of the admin log records the
+reset.
+
+A new invitation resets each account in the same way, a member too. A member then
+gets a session with the password only.
+
+If the only owner lost each factor, no owner can issue the invitation. Run this
+command with access to the database:
+
+```sh
+zelkova accounts reset-factors --email <email>
+```
+
+The command prints a new invitation URL for the active account. The URL stays valid
+for 24 hours. The command writes the `account.reset-factors` entry to the admin log.
+[The zelkova command](../reference/cli.md) lists its options and its exit codes.
+
 ## Permissions
 
 A permission is a string in the form `<namespace>:<action>`, for example `crm:read`.
@@ -172,7 +217,9 @@ The dialog shows the invitation URL only once. After you close the dialog, you c
 see the URL again. The person opens the URL, chooses a password and signs in.
 
 If the URL is lost, click **New invitation** in the row of the person. The old URL then
-stops. A person who forgets the password gets a new invitation in the same way.
+stops. A person who forgets the password gets a new invitation in the same way. The
+acceptance of the new invitation also deletes the passkeys and the TOTP of the person.
+[Recover a lost factor](#recover-a-lost-factor) states the rule.
 
 To assign an application role, do these steps:
 

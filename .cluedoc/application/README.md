@@ -142,6 +142,7 @@ The collector can ask for an auth header. The exporter reads the headers from `O
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
 | keys rewrap | Wraps each data key with a new master key; no encrypted row changes |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
+| accounts reset-factors | Issues a new invitation for an active person; its acceptance deletes the passkeys and the TOTP of the account |
 
 One table in the CLI holds each command, its options, its environment variables and the meaning of its exit codes. The usage text of the command line comes from that table. The build of the documentation website reads that table and the configuration schema, which holds the description of each setting. Then it generates the two reference pages. So a new command or a new setting appears on the site with no change to a page. A test fails if a setting has no description.
 

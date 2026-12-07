@@ -3,7 +3,7 @@ import type { AccountId, Caller, Clock, IdGenerator } from '../contracts/index.j
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
-import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
+import { createAccountReader, createOwner, createRoleReader, resetFactors } from './accounts.js';
 import { createAdapterAdmin, createAdapterAuth } from './adapters.js';
 import { createIdentityAdmin } from './admin.js';
 import { createBearer } from './bearer.js';
@@ -128,6 +128,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
       access = next;
     },
     createOwner: (input) => createOwner(deps, input),
+    resetFactors: (email) => resetFactors(deps, email),
     httpHandler: (request) => engine.handler(request),
     store: identityContributionFor(deps.settings.linkProviders),
   };

@@ -171,7 +171,13 @@ export async function newChatHarness(config: Record<string, unknown> = {}): Prom
   script.requests.length = 0;
   const db = await newDatabase();
   const project: Project = await newProject({
-    'zelkova.config.ts': configFile({ server: { publicUrl: PUBLIC_URL, port: 0 }, logs: { stdout: false }, ...config }),
+    // The owner Alice signs in with a password only.
+    'zelkova.config.ts': configFile({
+      server: { publicUrl: PUBLIC_URL, port: 0 },
+      logs: { stdout: false },
+      identity: { requireMfaForAdmins: false },
+      ...config,
+    }),
   });
   await migrated(db, project.dir);
   const clock = stepClock();

@@ -183,6 +183,73 @@ describe('zelkova accounts create-owner', () => {
   });
 });
 
+describe('zelkova accounts reset-factors', () => {
+  /** Accepts an invitation with a password through identity, and returns the response body. */
+  async function accept(inviteUrl: string, masterKeyProvider: MasterKeyProvider): Promise<unknown> {
+    const store = await openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider,
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+    const logger = createLogger({ store, out: () => {} });
+    store.attachLogger(logger);
+    try {
+      const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+      const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: 'correct horse battery' } });
+      expect(accepted.status).toBe(200);
+      return await accepted.json();
+    } finally {
+      await logger.close();
+      await store.close();
+    }
+  }
+
+  async function count(query: string): Promise<number> {
+    return ((await pg.query<{ n: number }>(query)).rows[0]?.n ?? -1);
+  }
+
+  it('acceptance 28: issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
+    const key = withKey();
+    expect(await main(['migrate'], context(key))).toBe(0);
+    printed = [];
+    expect(await main(['accounts', 'create-owner', '--email', 'alice@example.com', '--name', 'Alice'], context(key))).toBe(0);
+    // An invited owner is not active yet.
+    expect(await main(['accounts', 'reset-factors', '--email', 'alice@example.com'], context(key))).toBe(2);
+    expect(await accept(printed[1] ?? '', key.masterKeyProvider!)).toEqual({ enroll: true });
+    await pg.query(`insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up)
+      select 'pk1', 'key', id, 'cred', 0, 'singleDevice', false from accounts where email = 'alice@example.com'`);
+
+    const invitations = await count('select count(*)::int as n from invitations');
+    errors = [];
+    expect(await main(['accounts', 'reset-factors', '--email', 'nobody@example.com'], context(key))).toBe(2);
+    expect(errors.join('\n')).toContain('No active account has the email nobody@example.com');
+    expect(await count('select count(*)::int as n from invitations')).toBe(invitations);
+    expect(await count(`select count(*)::int as n from logs where meta->>'action' = 'account.reset-factors'`)).toBe(0);
+
+    printed = [];
+    expect(await main(['accounts', 'reset-factors', '--email', 'Alice@Example.com'], context(key))).toBe(0);
+    expect(printed[0]).toBe('Issued a new invitation for alice@example.com. The invitation URL is valid for 24 hours:');
+    expect(printed[1]).toMatch(/^http:\/\/localhost:8080\/invite\/.+/);
+    expect(await count('select count(*)::int as n from invitations')).toBe(invitations + 1);
+    const entries = await pg.query<{ account_id: string; meta: Record<string, string> }>(
+      `select account_id, meta from logs where meta->>'action' = 'account.reset-factors'`,
+    );
+    expect(entries.rows).toHaveLength(1);
+    expect(entries.rows[0]?.account_id).toBe(MIGRATE_ACTOR);
+
+    // The acceptance deletes the passkey, and the owner enrolls again.
+    expect(await accept(printed[1] ?? '', key.masterKeyProvider!)).toEqual({ enroll: true });
+    expect(await count('select count(*)::int as n from auth_passkeys')).toBe(0);
+  });
+
+  it('exits with the code 2 without --email', async () => {
+    expect(await main(['accounts', 'reset-factors'], context(withKey()))).toBe(2);
+    expect(errors.join('\n')).toContain('zelkova accounts reset-factors needs --email.');
+  });
+});
+
 // A built entry file, as `zelkova start` imports it. The application must not start
 // while create-owner reads it, so `start` writes a marker that the test checks.
 const ENTRY = `import { writeFileSync } from 'node:fs';
@@ -222,7 +289,8 @@ async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: 
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   try {
-    const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+    // The owner signs in with a password only, so the factor rule is off.
+    const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL, requireMfaForAdmins: false } });
     const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: 'correct horse battery' } });
     expect(accepted.status).toBe(200);
     const caller = await identity.authenticate.session(new Headers({ cookie: cookiesOf(accepted) }));

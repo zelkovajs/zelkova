@@ -19,7 +19,8 @@ import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
 import { createAccessTokenCheck } from './access-token.js';
-import { factorPlugins } from './factors.js';
+import { checkFactor, factorPlugins, factorRuleApplies, needsFactor, startEnrollment } from './factors.js';
+import type { TwoFactorApi } from './factors.js';
 import { OAUTH_DISABLED_PATHS, apiResource, oauthPlugins } from './oauth.js';
 import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
@@ -52,6 +53,8 @@ const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
   { pattern: /^\/passkey\/(generate-register-options|generate-authenticate-options|list-user-passkeys)$/, methods: ['GET'] },
   { pattern: /^\/passkey\/(verify-registration|verify-authentication|delete-passkey)$/, methods: ['POST'] },
   { pattern: /^\/two-factor\/(enable|disable|verify-totp|verify-backup-code|generate-backup-codes)$/, methods: ['POST'] },
+  // The TOTP enrollment of an owner or an administrator with no factor.
+  { pattern: /^\/enroll\/totp(\/verify)?$/, methods: ['POST'] },
 ];
 
 /**
@@ -76,6 +79,8 @@ export interface BetterAuthEngineOptions {
   onKeyCreated?: (() => void) | undefined;
   /** Resolves true if the account may create an OAuth client: an administrator with `zelkova:accounts`. */
   clientPrivileges?: ((accountId: string) => Promise<boolean>) | undefined;
+  /** The endpoints of the `twoFactor` plugin, for the enrollment endpoints. `createBetterAuthEngine` gives them. */
+  twoFactorApi?: (() => TwoFactorApi) | undefined;
 }
 
 /** The server-only endpoint of `@better-auth/oauth-provider` that creates a client. The plugin list has no static type. */
@@ -106,7 +111,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
         onKeyCreated: options.onKeyCreated,
         clientPrivileges: options.clientPrivileges,
       }),
-      ...factorPlugins({ deps, sessionOf: (ctx) => clockSession(ctx, deps), toApiError }),
+      ...factorPlugins({
+        deps,
+        sessionOf: (ctx) => clockSession(ctx, deps),
+        toApiError,
+        twoFactorApi: () => {
+          if (options.twoFactorApi === undefined) throw new ZelkovaError('internal', 'The engine has no twoFactor endpoints.');
+          return options.twoFactorApi();
+        },
+      }),
       zelkovaPlugin(options),
     ],
     disabledPaths: [...OAUTH_DISABLED_PATHS],
@@ -169,13 +182,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
           // Better Auth reads the system time for a new session. This hook moves the
           // three times to the Clock and keeps the lifetime that Better Auth chose.
           // A suspended account gets no new session, so a sign-in after the suspension fails.
-          before: async (session) => {
+          // An owner or an administrator gets a session only on a path that proves a factor.
+          before: async (session, ctx) => {
             const account = await deps.store.db
               .selectFrom('accounts')
-              .select('status')
+              .select(['status', 'system_role'])
               .where('id', '=', session.userId)
               .executeTakeFirst();
             if (account?.status === 'suspended') throw toApiError(suspendedError());
+            if (factorRuleApplies(deps, account?.system_role)) await checkFactor(deps, ctx, session.userId);
             return { data: { ...session, ...clockTimes(session, deps.clock.now()) } };
           },
         },
@@ -201,7 +216,9 @@ export async function createBetterAuthEngine(options: BetterAuthEngineOptions): 
     accessTokens.keysChanged();
     options.onKeyCreated?.();
   };
-  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated }));
+  // The enrollment endpoints call two endpoints of the `twoFactor` plugin of this instance.
+  const twoFactorApi = (): TwoFactorApi => auth.api as unknown as TwoFactorApi;
+  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated, twoFactorApi }));
   await auth.$context;
   return {
     async handler(request) {
@@ -321,7 +338,8 @@ export function suspendedError(): ZelkovaError {
  * the client grant of each consent.
  *
  * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
- * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a session.
+ * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a
+ *   session, or answers `{ enroll: true }` for an owner or an administrator.
  */
 function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
   const { deps, signInLimit, consent } = options;
@@ -377,7 +395,13 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           }
           await completeInvitation(deps, invitation);
 
-          // Step 4: a session starts.
+          // Step 4: a session starts. Under `identity.requireMfaForAdmins`, an owner or an
+          // administrator gets the enrollment cookie and no session. The acceptance of an
+          // active account deleted each factor, so the account has none.
+          if (await needsFactor(deps, user.id)) {
+            await startEnrollment(deps, ctx, user.id);
+            return ctx.json({ enroll: true });
+          }
           const session = await adapter.createSession(user.id, false);
           await setSessionCookie(ctx, { session, user });
           return ctx.json({ accountId: invitation.accountId });

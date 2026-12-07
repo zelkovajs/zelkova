@@ -74,7 +74,7 @@ let token: string;
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'zelkova-test-mcp-'));
-  instance = await startTestInstance(McpModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__MCP__QUICK_RUN_WAIT: '1s' } });
+  instance = await startTestInstance(McpModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__MCP__QUICK_RUN_WAIT: '1s', ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false' } });
   const { inviteUrl } = await instance.app.modules()!.identity.createOwner({ email: 'ada@example.com', displayName: 'Ada' });
   await acceptInvite(instance.url, inviteUrl);
   token = (await instance.accessToken({ email: 'ada@example.com', password: PASSWORD, resource: 'mcp' })).accessToken;

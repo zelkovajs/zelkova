@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PASSWORD, buildConsole, freePort, projectDir, startInstance } from './support/instance.js';
+import { PASSWORD, buildConsole, enrollTotp, freePort, projectDir, startInstance } from './support/instance.js';
 import type { Instance } from './support/instance.js';
 
 // The test runs the Vite dev server with `console/vite.config.ts`. The proxy of that
@@ -56,6 +56,7 @@ describe('the example console on the Vite dev server', () => {
     await page.goto(`/invite/${instance!.inviteToken}`);
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
+    await enrollTotp(page);
     await page.getByRole('heading', { name: 'Workflows', level: 1 }).waitFor();
 
     const form = page.getByRole('form', { name: 'greeting' });

@@ -1,8 +1,8 @@
 import { ApiError, FINISHED, request, safeReturnPath } from './api.js';
 import type { Invitation, Me, RunView, StartableWorkflow, StartableWorkflowList } from './api.js';
 
-// The example console has four pages: `/sign-in`, `/invite/<token>`, `/` and
-// `/runs/<id>`. The web server sends `index.html` for each path that it does not
+// The example console has five pages: `/sign-in`, `/invite/<token>`, `/enroll`, `/`
+// and `/runs/<id>`. The web server sends `index.html` for each path that it does not
 // reserve, so this file routes the pages in the browser.
 //
 // The console never writes HTML from the API. Each value from the API goes into the
@@ -63,6 +63,11 @@ async function guarded(page: () => Promise<void>): Promise<void> {
 }
 // #endregion guarded
 
+/** The page after sign-in: the `return` path of the page if it is safe, else `/`. */
+function afterSignIn(): string {
+  return safeReturnPath(new URLSearchParams(location.search).get('return'));
+}
+
 function signInPage(): void {
   const email = input('email');
   const password = input('password');
@@ -73,16 +78,86 @@ function signInPage(): void {
     void (async () => {
       // #region sign-in
       try {
-        await request('/auth/sign-in/email', { method: 'POST', body: { email: email.value, password: password.value } });
-        go(safeReturnPath(new URLSearchParams(location.search).get('return')));
+        const answer = await request<{ twoFactorRedirect?: boolean }>('/auth/sign-in/email', {
+          method: 'POST',
+          body: { email: email.value, password: password.value },
+        });
+        // An account with two-factor sign-in has no session yet. It needs the code of the app.
+        if (answer.twoFactorRedirect === true) codeStep();
+        else go(afterSignIn());
       } catch (error) {
-        const text = error instanceof ApiError && error.status === 401 ? 'The email or the password is not correct.' : String(error);
-        message.replaceChildren(alertBox(text));
+        // An owner or an administrator with no second factor adds one at `/enroll`.
+        if (error instanceof ApiError && error.code === 'enrollment_required') go(`/enroll${location.search}`);
+        else message.replaceChildren(alertBox(signInError(error)));
       }
       // #endregion sign-in
     })();
   });
   show(h('h1', {}, 'Sign in'), form);
+}
+
+function signInError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 401) return 'The email or the password is not correct.';
+  if (error instanceof ApiError && error.code === 'passkey_required') return 'This account signs in with a passkey. The example console has no passkey sign-in.';
+  return String(error);
+}
+
+/** The second step of a sign-in with two-factor sign-in: the code of the authenticator app. */
+function codeStep(): void {
+  const code = input('text');
+  const message = h('div');
+  const form = h('form', {}, field('Code', code), h('button', { type: 'submit' }, 'Continue'), message);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void request('/auth/two-factor/verify-totp', { method: 'POST', body: { code: code.value.trim() } })
+      .then(() => go(afterSignIn()))
+      .catch(() => message.replaceChildren(alertBox('The code is not correct, or the sign-in expired.')));
+  });
+  show(h('h1', {}, 'Sign in'), h('p', {}, 'Type the code from your authenticator app.'), form);
+}
+
+/**
+ * `/enroll`: an owner or an administrator with no second factor adds an authenticator
+ * app (TOTP). The enrollment cookie of the sign-in or of the invitation allows it. The
+ * example shows the key as text. A console can also show it as a QR code.
+ */
+function enrollPage(): void {
+  const password = input('password');
+  const message = h('div');
+  const form = h('form', {}, field('Password', password), h('button', { type: 'submit' }, 'Add an authenticator app'), message);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void request<{ totpURI: string; backupCodes: string[] }>('/auth/enroll/totp', { method: 'POST', body: { password: password.value } })
+      .then(({ totpURI, backupCodes }) => enrollCodeStep(totpURI, backupCodes))
+      .catch((error: unknown) => enrollError(error, message));
+  });
+  show(h('h1', {}, 'Add a second factor'), h('p', {}, 'An owner or an administrator needs an authenticator app. Type your password.'), form);
+}
+
+function enrollCodeStep(totpURI: string, backupCodes: readonly string[]): void {
+  const code = input('text');
+  const message = h('div');
+  const form = h('form', {}, field('Code', code), h('button', { type: 'submit' }, 'Confirm'), message);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    // The first right code adds the factor and starts the session.
+    void request('/auth/enroll/totp/verify', { method: 'POST', body: { code: code.value.trim() } })
+      .then(() => go(afterSignIn()))
+      .catch((error: unknown) => enrollError(error, message));
+  });
+  show(
+    h('h1', {}, 'Add a second factor'),
+    h('p', {}, 'Add this key to your authenticator app. Then type the code from the app.'),
+    h('p', { 'data-totp-key': '' }, new URL(totpURI).searchParams.get('secret') ?? ''),
+    h('p', {}, `Keep these backup codes in a safe place: ${backupCodes.join(' ')}`),
+    form,
+  );
+}
+
+/** A missing or expired enrollment opens `/sign-in`. Each other error shows as text. */
+function enrollError(error: unknown, message: HTMLElement): void {
+  if (error instanceof ApiError && error.code === 'enrollment_expired') go('/sign-in');
+  else message.replaceChildren(alertBox(error instanceof Error ? error.message : String(error)));
 }
 
 async function invitePage(token: string): Promise<void> {
@@ -99,8 +174,9 @@ async function invitePage(token: string): Promise<void> {
   const form = h('form', {}, field('New password', password), h('button', { type: 'submit' }, 'Accept and sign in'), message);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    void request(path, { method: 'POST', body: { password: password.value } })
-      .then(() => go('/'))
+    // An owner or an administrator gets no session, and adds a second factor at `/enroll`.
+    void request<{ enroll?: boolean }>(path, { method: 'POST', body: { password: password.value } })
+      .then((answer) => go(answer.enroll === true ? '/enroll' : '/'))
       .catch((error: unknown) => message.replaceChildren(alertBox(String(error))));
   });
   show(h('h1', {}, 'Invitation'), h('p', {}, `${invitation.displayName} (${invitation.email})`), form);
@@ -181,6 +257,7 @@ async function route(): Promise<void> {
   const path = location.pathname;
   if (path === '/sign-in') return signInPage();
   if (path.startsWith('/invite/')) return invitePage(decodeURIComponent(path.slice('/invite/'.length)));
+  if (path === '/enroll') return enrollPage();
   if (path.startsWith('/runs/')) return guarded(() => runPage(decodeURIComponent(path.slice('/runs/'.length))));
   if (path === '/') return guarded(homePage);
   show(h('h1', {}, 'Not found'), h('p', {}, h('a', { href: '/' }, 'Back to the workflows')));

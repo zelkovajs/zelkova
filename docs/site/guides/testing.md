@@ -211,7 +211,10 @@ document of a test client. Its client ID is in `TEST_CLIENT_ID` and in the prope
 ### Make an account that can sign in
 
 The flow signs in with an email and a password. So the account must exist and have
-a password. This function invites an owner, and accepts the invitation:
+a password. An owner or an administrator also needs a second factor, and the flow
+gives none. So the test starts the instance with the variable
+`ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS=false` in `env`. A member needs no change.
+This function invites an owner, and accepts the invitation:
 
 <<< ../../../packages/core/test/testing/oauth.test.ts#active-owner
 

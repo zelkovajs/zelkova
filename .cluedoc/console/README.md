@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Adapters, Models, Logs"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Adapters, Models, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -65,6 +65,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/sign-in` | email and password, then a TOTP code or a backup code if the account has two-factor sign-in; or a passkey. With a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email`, `POST /auth/two-factor/verify-totp`, `POST /auth/two-factor/verify-backup-code`, `GET /auth/passkey/generate-authenticate-options`, `POST /auth/passkey/verify-authentication` |
 | `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
 | `/invite/<token>` | accept an invitation, choose a password or register a passkey | `GET` and `POST /auth/invite/<token>`, `GET /auth/passkey/generate-register-options?context=invite:<token>`, `POST /auth/passkey/verify-registration` |
+| `/enroll` | an owner or an administrator with no second factor adds a passkey or TOTP. The last request starts the session, and with a signed OAuth query it continues the authorization | `GET /auth/passkey/generate-register-options?context=enroll`, `POST /auth/passkey/verify-registration`, `POST /auth/enroll/totp`, `POST /auth/enroll/totp/verify` |
 | `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
@@ -332,6 +333,7 @@ stateDiagram-v2
 - The page uses `startAuthentication` and `startRegistration` of `@simplewebauthn/browser`. The console bundles the package, so the CSP needs no change.
 - A failed passkey ceremony, a wrong code and a wrong password each have their own message. A network error, a `429` or a `5xx` shows the general error message.
 - The invitation page offers **Use a passkey**. It asks for options with `context=invite:<token>` and sends `createSession: true`, so the person gets a session at once.
+- Issue #485: a password sign-in of an owner or an administrator with no factor gets `enrollment_required`. The sign-in page then opens `/enroll` with the same query. An accepted invitation with `{ enroll: true }` also opens `/enroll`. `pages/enroll.tsx` adds a passkey with `context=enroll` or TOTP with a QR code. An expired enrollment opens `/sign-in` again. A password sign-in of an account with only a passkey shows `passkey_required`.
 
 ### The consent page for an MCP client
 

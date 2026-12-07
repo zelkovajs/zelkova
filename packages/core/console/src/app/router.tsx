@@ -10,6 +10,7 @@ import { AccountPage } from './pages/account.js';
 import { AdaptersPage } from './pages/adapters.js';
 import { ChatServicesPage } from './pages/chat-services.js';
 import { ConsentPage } from './pages/consent.js';
+import { EnrollPage } from './pages/enroll.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
 import { InvitePage } from './pages/invite.js';
@@ -50,6 +51,18 @@ const signInRoute = createRoute({
   component: function SignIn() {
     const search = signInRoute.useSearch();
     return <SignInPage returnPath={search.return} />;
+  },
+});
+
+/** The enrollment of an owner or an administrator with no factor. It keeps the query of `/sign-in`. */
+const enrollRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/enroll',
+  validateSearch: (search: Record<string, unknown>): { return?: string } =>
+    typeof search['return'] === 'string' ? { return: search['return'] } : {},
+  component: function Enroll() {
+    const search = enrollRoute.useSearch();
+    return <EnrollPage returnPath={search.return} />;
   },
 });
 
@@ -180,13 +193,14 @@ const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/lo
 
 const routeTree = rootRoute.addChildren([
   signInRoute,
+  enrollRoute,
   inviteRoute,
   consentRoute,
   appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, schedulesRoute, chatServicesRoute, adaptersRoute, modelsRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */
-const PUBLIC_PATHS = ['/sign-in', '/invite/'];
+const PUBLIC_PATHS = ['/sign-in', '/enroll', '/invite/'];
 
 export function createConsoleRouter(queryClient: QueryClient) {
   const router = createRouter({ routeTree, context: { queryClient }, defaultPreload: false });

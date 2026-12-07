@@ -225,8 +225,10 @@ async function freePort(): Promise<number> {
  * the logger, identity, access management, the runtime with a test executor, and the
  * web server with the console files in `consoleRoot`. The test executor runs nothing
  * by itself. A test moves each run with `start` and `succeed`.
+ *
+ * `identity.requireMfaForAdmins` is off unless `options` turns it on.
  */
-export async function startInstance(consoleRoot: string): Promise<Instance> {
+export async function startInstance(consoleRoot: string, options: { requireMfaForAdmins?: boolean } = {}): Promise<Instance> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
 
@@ -254,6 +256,8 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     logger,
     settings: {
       publicUrl: url,
+      // Most tests sign the owner in with a password. The tests of the factor rule turn it on.
+      requireMfaForAdmins: options.requireMfaForAdmins ?? false,
       linkProviders: [{ provider: 'slack', issuer: oidc.issuer, clientId: FAKE_CLIENT_ID, clientSecret: 'identity.link.slack' }],
     },
     clientMetadataFetch: testClientMetadataTransport(OAUTH_DOCUMENTS),

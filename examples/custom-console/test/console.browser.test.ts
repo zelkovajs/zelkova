@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PASSWORD, buildConsole, startInstance } from './support/instance.js';
+import { PASSWORD, buildConsole, enrollTotp, startInstance, totpCode } from './support/instance.js';
 import type { Instance } from './support/instance.js';
 
 // The test builds the example console with Vite, and the application serves it through
@@ -18,6 +18,8 @@ const BROWSER_TIMEOUT_MS = 120_000;
 let consoleDir: string | undefined;
 let instance: Instance | undefined;
 let browser: Browser | undefined;
+/** The TOTP key of the owner. The first test adds it at `/enroll`. */
+let totpKey = '';
 
 beforeAll(async () => {
   consoleDir = await buildConsole();
@@ -56,6 +58,7 @@ describe('the example console in the browser', () => {
     await page.getByText(`Ada (${instance!.email})`).waitFor();
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
+    totpKey = await enrollTotp(page);
     await page.getByRole('heading', { name: 'Workflows', level: 1 }).waitFor();
 
     // Sign out. A page of the console then opens /sign-in, with the page as `return`.
@@ -71,6 +74,8 @@ describe('the example console in the browser', () => {
     await page.getByText('The email or the password is not correct.').waitFor();
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByLabel('Code').fill(totpCode(totpKey));
+    await page.getByRole('button', { name: 'Continue' }).click();
 
     // Home lists the workflows that the person can start.
     await page.getByRole('heading', { name: 'Workflows', level: 1 }).waitFor();
@@ -94,6 +99,8 @@ describe('the example console in the browser', () => {
     await page.getByLabel('Email').fill(instance!.email);
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByLabel('Code').fill(totpCode(totpKey));
+    await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('heading', { name: 'Workflows', level: 1 }).waitFor();
     expect(new URL(page.url()).origin).toBe(instance!.url);
     expect(new URL(page.url()).pathname).toBe('/');

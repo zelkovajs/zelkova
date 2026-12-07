@@ -10,6 +10,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | --- | --- | --- |
 | Sign in | `/sign-in` | The form for the email and the password, the code of two-factor sign-in, and the passkey button. The section [Sign in](#sign-in) states the page |
 | Accept an invitation | `/invite/<token>` | The form for the password of a new account, and the passkey button |
+| Add a factor | `/enroll` | The passkey button and the form for an authenticator app, for an owner or an administrator with no factor. The section [Sign in](#sign-in) states the page |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
 | Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
@@ -62,6 +63,18 @@ The page `/sign-in` offers two ways to sign in:
 An invitation page offers the same two ways. Choose a password, or click **Use a
 passkey**. A passkey can be the only credential of your account. The section
 [My account](#my-account) states how to add a passkey or two-factor sign-in later.
+
+An owner or an administrator needs a passkey or an authenticator app. If you have
+neither, the sign-in with a password opens `/enroll`. An invitation with a password
+opens it too. On `/enroll`, do one of these steps:
+
+- Click **Add a passkey**. Your browser then asks you to create the passkey.
+- Type your password, and click **Use an authenticator app**. Scan the QR code, keep
+  the backup codes, and type the code from the app. Then click **Confirm**.
+
+The sign-in then ends. `/enroll` works for 10 minutes. After that time, the page opens
+`/sign-in` again. [Identity and roles](./identity-and-roles.md#a-second-factor-for-administrators)
+states the rule.
 
 ## Connect an MCP client
 

@@ -63,7 +63,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes. Issue #485 adds the rule that an owner or an administrator needs a second factor, and the reset of the factors.
 
 ## Related Work
 
@@ -205,7 +205,26 @@ flowchart TB
 - **Closed paths.** Identity serves only the paths that the console uses. The paths of email and SMS codes, `get-totp-uri` and `update-passkey` give "not found".
 - **Admin entries.** An after hook writes `factor.add`, `factor.remove` or `factor.renew-backup-codes` with the factor, in its own transaction. No entry holds a secret, a code or a public key.
 
-The rule that an administrator needs a second factor, and the reset of the factors, belong to issue #485.
+### The factor rule for administrators
+
+The setting `identity.requireMfaForAdmins` is true by default. Then an owner or an administrator gets a session only with a passkey or a TOTP code. The `session.create.before` hook of the library checks the rule for each new session. `checkFactor` in `engine/factors.ts` holds the rule.
+
+```mermaid
+flowchart TB
+    new["a new session of an owner or an administrator"] --> path{"path of the session"}
+    path -->|"passkey, verify-totp, verify-backup-code, /enroll"| ok["session"]
+    path -->|"/sign-in/email, account with TOTP"| ok2["second step, as before"]
+    path -->|"other: no factor"| enroll["403 enrollment_required, enrollment cookie, 10 minutes"]
+    path -->|"other: a passkey only"| refuse["403 passkey_required"]
+    enroll -->|"verify-registration?context=enroll, or /auth/enroll/totp and /verify"| ok
+```
+
+- **The enrollment cookie.** Identity issues it only to an owner or an administrator with no factor. It names a verification row that expires after 10 minutes on the Clock. Each use checks the row, the role and that the account still has no factor. Otherwise identity answers 401 `enrollment_expired`.
+- **The enrollment.** `POST /auth/enroll/totp` checks the password and starts TOTP. `POST /auth/enroll/totp/verify` checks the first code, deletes the enrollment and starts the session. A passkey uses the registration context `enroll`. Both last requests accept `oauth_query`, so an MCP sign-in continues to the consent page.
+- **An invitation.** If the new account needs a factor, the acceptance with a password answers `{ enroll: true }` with the enrollment cookie, and no session.
+- **A promotion.** The change of a system role ends the sessions of the account. The next sign-in then follows the rule.
+- **The last factor.** An owner or an administrator cannot remove the last factor. Identity answers 409 `conflict`.
+- **A reset.** The acceptance of a reissued invitation deletes the sessions, the passkeys and the TOTP of the account, for a member too. The entry `invitation.accept` counts the deleted factors. `resetFactors(email)` issues such an invitation for a sole owner. The command `zelkova accounts reset-factors --email <email>` calls it, and it writes the entry `account.reset-factors`.
 
 ### The OAuth authorization server
 

@@ -64,7 +64,8 @@ async function newHarness(): Promise<Harness> {
   const store = await openSystemStore(storeOptions);
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
-  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+  // The owner signs in with a password only, so the rule of a second factor is off.
+  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL, requireMfaForAdmins: false } });
 
   const { account, inviteUrl } = await identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
   const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, {

@@ -1,9 +1,10 @@
 import { getMigrations } from 'better-auth/db/migration';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AccountId } from '../../src/contracts/index.js';
+import { MIGRATE_ACTOR } from '../../src/contracts/index.js';
+import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { betterAuthOptions } from '../../src/identity/engine/better-auth.js';
-import { FRESH_SESSION_MS } from '../../src/identity/engine/factors.js';
+import { ENROLLMENT_MS, FRESH_SESSION_MS } from '../../src/identity/engine/factors.js';
 import { resolveIdentitySettings } from '../../src/identity/settings.js';
 import { createSignInLimit } from '../../src/identity/sign-in-limit.js';
 import { AUTH_SECRET } from '../../src/identity/index.js';
@@ -13,7 +14,8 @@ import type { IdentityHarness, StepClock } from './support/harness.js';
 import { CLIENT_ID, MCP, REDIRECT_URI, attachAccess, authorizePath, clientRequest, consent, locationOf, pkce, testTransport } from './support/oauth.js';
 
 // SPECS.md, section Identity: passkeys and two-factor sign-in of milestone 5 (#484),
-// acceptance tests 19, 20, 23, 24, 27 and 29. Decision 0005 states the trial.
+// acceptance tests 19, 20, 23, 24, 27 and 29, and the factor rule for administrators
+// (#485) below. Decision 0005 states the trial.
 
 const PASSWORD = 'correct horse battery';
 
@@ -469,5 +471,359 @@ describe('passkeys and two-factor', () => {
     );
     expect(toBeCreated).toEqual([]);
     expect(toBeAdded).toEqual([]);
+  });
+});
+
+// SPECS.md, section Identity: the factor rule for administrators of milestone 5 (#485),
+// acceptance tests 4, 21, 22, 25, 26 and 28. Each test turns `identity.requireMfaForAdmins` on.
+
+const ENROLL_COOKIE = '__Secure-better-auth.enroll';
+
+/** The harness with `identity.requireMfaForAdmins` on, and the owner Alice as a session caller. */
+async function openWithRule(options: Parameters<typeof newIdentityHarness>[0] = {}): Promise<{ h: IdentityHarness; alice: Caller }> {
+  const h = await open({ ...options, settings: { requireMfaForAdmins: true, ...options.settings } });
+  const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+  const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+  expect(await accepted.json()).toEqual({ enroll: true });
+  await attachAccess(h);
+  return { h, alice: { accountId: account.id, accountKind: 'person', via: { kind: 'session' } } };
+}
+
+/** Invites a member, accepts the invitation with a password, and returns the session cookie. */
+async function activeMember(h: IdentityHarness, alice: Caller, name: string): Promise<{ accountId: AccountId; email: string; cookie: string }> {
+  const email = `${name}@example.com`;
+  const { account, inviteUrl } = await h.identity.admin.invite(alice, { email, displayName: name });
+  const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toEqual({ accountId: account.id });
+  return { accountId: account.id, email, cookie: cookiesOf(accepted) };
+}
+
+/** The value of the enrollment cookie of a response, or undefined. */
+function enrollCookie(response: Response): string | undefined {
+  return response.headers.getSetCookie().find((c) => c.startsWith(`${ENROLL_COOKIE}=`) && !c.includes('Max-Age=0'))?.split(';')[0];
+}
+
+async function sessionCount(h: IdentityHarness, accountId: string): Promise<number> {
+  return (await rows(h, `select count(*)::int as n from auth_sessions where user_id = '${accountId}'`))[0].n;
+}
+
+/** An authorization request of the MCP client, and the signed query of `/sign-in`. */
+async function signedQuery(h: IdentityHarness): Promise<string> {
+  const authorized = await clientRequest(
+    h,
+    'GET',
+    authorizePath({
+      response_type: 'code', client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'zelkova offline_access',
+      state: 'state-1', code_challenge: pkce().challenge, code_challenge_method: 'S256', resource: MCP,
+    }),
+  );
+  return locationOf(authorized).search.slice(1);
+}
+
+describe('the factor rule for administrators: acceptance tests', () => {
+  it('acceptance 4: a promoted member signs in with a password, gets 403 enrollment_required with the enrollment cookie, and no session', async () => {
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    expect(await sessionOf(h, dana.cookie)).toBe(dana.accountId);
+
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    // The promotion ended the sessions.
+    expect(await sessionOf(h, dana.cookie)).toBeNull();
+
+    const refused = await signIn(h, dana.email);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: 'enrollment_required' });
+    expect(enrollCookie(refused)).toBeDefined();
+    expect(await sessionOf(h, cookiesOf(refused))).toBeNull();
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+
+    // With oauth_query, the authorization does not continue.
+    const oauth = await signIn(h, dana.email, { oauth_query: await signedQuery(h) });
+    expect(oauth.status).toBe(403);
+    expect(await oauth.json()).toMatchObject({ code: 'enrollment_required' });
+    expect(oauth.headers.get('location')).toBeNull();
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+  });
+
+  it('acceptance 21: an administrator with a passkey and no TOTP gets 403 passkey_required after a password, with no session and no enrollment cookie', async () => {
+    const { h, alice } = await openWithRule();
+    const erin = await activeMember(h, alice, 'erin');
+    const key = new SoftPasskey();
+    expect((await registerPasskey(h, key, { cookie: erin.cookie })).status).toBe(200);
+    await h.identity.admin.setSystemRole(alice, erin.accountId, 'admin');
+
+    const refused = await signIn(h, erin.email);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: 'passkey_required' });
+    expect(enrollCookie(refused)).toBeUndefined();
+    expect(await sessionCount(h, erin.accountId)).toBe(0);
+
+    const signedIn = await passkeySignIn(h, key);
+    expect(signedIn.status).toBe(200);
+    expect(await sessionOf(h, cookiesOf(signedIn))).toBe(erin.accountId);
+  });
+
+  it('acceptance 22: an administrator enrolls TOTP at /enroll with the enrollment cookie, and the same cookie then answers 401 enrollment_expired', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const cookie = enrollCookie(await signIn(h, dana.email)) ?? '';
+
+    const enabled = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: PASSWORD } });
+    expect(enabled.status, await enabled.clone().text()).toBe(200);
+    const { totpURI, backupCodes } = (await enabled.json()) as { totpURI: string; backupCodes: string[] };
+    expect(totpURI).toMatch(/^otpauth:\/\/totp\/Zelkova:dana%40example\.com\?secret=/);
+    expect(backupCodes).toHaveLength(10);
+    // The secret is not yet a factor, and the process session of the call is gone.
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+
+    const wrongCode = totpCode(totpURI) === '000000' ? '111111' : '000000';
+    const wrong = await send(h.identity, 'POST', '/auth/enroll/totp/verify', { cookie, body: { code: wrongCode } });
+    expect(wrong.status).toBe(401);
+    expect(await wrong.json()).toMatchObject({ code: 'INVALID_CODE' });
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+
+    const verified = await send(h.identity, 'POST', '/auth/enroll/totp/verify', { cookie, body: { code: totpCode(totpURI) } });
+    expect(verified.status, await verified.clone().text()).toBe(200);
+    expect(await verified.clone().json()).toEqual({ accountId: dana.accountId });
+    expect(await sessionOf(h, cookiesOf(verified))).toBe(dana.accountId);
+    expect(await sessionCount(h, dana.accountId)).toBe(1);
+    expect(verified.headers.getSetCookie().some((c) => c.startsWith(`${ENROLL_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
+
+    for (const path of ['/auth/enroll/totp', '/auth/enroll/totp/verify']) {
+      const again = await send(h.identity, 'POST', path, { cookie, body: { password: PASSWORD, code: totpCode(totpURI) } });
+      expect(again.status, path).toBe(401);
+      expect(await again.json()).toMatchObject({ code: 'enrollment_expired' });
+    }
+    expect(await sessionCount(h, dana.accountId)).toBe(1);
+
+    // The next password sign-in asks for the code.
+    expect(await (await signIn(h, dana.email)).json()).toEqual({ twoFactorRedirect: true, twoFactorMethods: ['totp'] });
+    const actions = (await entries(h, dana.accountId)).map((e) => [e['action'], e['factor']]);
+    expect(actions.at(-1)).toEqual(['factor.add', 'totp']);
+  });
+
+  it('acceptance 25: an owner reissues the invitation of an administrator, and the acceptance deletes her factors and sends her to enrollment', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const erin = await activeMember(h, alice, 'erin');
+    const { cookie } = await enrollTotp(h, erin.cookie);
+    expect((await registerPasskey(h, new SoftPasskey(), { cookie })).status).toBe(200);
+    await h.identity.admin.setSystemRole(alice, erin.accountId, 'admin');
+
+    const { inviteUrl } = await h.identity.admin.reissueInvite(alice, erin.accountId);
+    // Until the acceptance, the old factors stay, and the password alone gives no session.
+    const before = await signIn(h, erin.email);
+    expect(await before.json()).toEqual({ twoFactorRedirect: true, twoFactorMethods: ['totp'] });
+    expect(await rows(h, `select id from auth_passkeys where user_id = '${erin.accountId}'`)).toHaveLength(1);
+
+    const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ enroll: true });
+    expect(enrollCookie(accepted)).toBeDefined();
+    expect(await rows(h, `select id from auth_passkeys where user_id = '${erin.accountId}'`)).toEqual([]);
+    expect(await rows(h, `select id from auth_two_factors where user_id = '${erin.accountId}'`)).toEqual([]);
+    expect((await rows(h, `select two_factor_enabled from auth_users where id = '${erin.accountId}'`))[0].two_factor_enabled).toBe(false);
+    expect(await sessionCount(h, erin.accountId)).toBe(0);
+
+    const accept = (await entries(h, erin.accountId)).filter((e) => e['action'] === 'invitation.accept').at(-1);
+    expect(accept).toMatchObject({ before: 'active', after: 'active', passkeysDeleted: 1, totpDeleted: true });
+
+    const next = await signIn(h, erin.email);
+    expect(next.status).toBe(403);
+    expect(await next.json()).toMatchObject({ code: 'enrollment_required' });
+  });
+
+  it('acceptance 26: an administrator with one passkey and no TOTP cannot remove it, and one with TOTP and no passkey cannot turn TOTP off', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const erin = await activeMember(h, alice, 'erin');
+    const key = new SoftPasskey();
+    expect((await registerPasskey(h, key, { cookie: erin.cookie })).status).toBe(200);
+    await h.identity.admin.setSystemRole(alice, erin.accountId, 'admin');
+    const session = cookiesOf(await passkeySignIn(h, key));
+    const [{ id }] = await rows(h, `select id from auth_passkeys where user_id = '${erin.accountId}'`);
+
+    const refused = await send(h.identity, 'POST', '/auth/passkey/delete-passkey', { cookie: session, body: { id } });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'conflict' });
+    expect(await rows(h, `select id from auth_passkeys where user_id = '${erin.accountId}'`)).toEqual([{ id }]);
+
+    // With TOTP as a second factor, the passkey can go. TOTP is then the last factor.
+    const { cookie } = await enrollTotp(h, session);
+    const removed = await send(h.identity, 'POST', '/auth/passkey/delete-passkey', { cookie, body: { id } });
+    expect(removed.status, await removed.clone().text()).toBe(200);
+    const disabled = await send(h.identity, 'POST', '/auth/two-factor/disable', { cookie, body: { password: PASSWORD } });
+    expect(disabled.status).toBe(409);
+    expect(await disabled.json()).toMatchObject({ code: 'conflict' });
+    expect((await rows(h, `select two_factor_enabled from auth_users where id = '${erin.accountId}'`))[0].two_factor_enabled).toBe(true);
+  });
+
+  it('acceptance 28: resetFactors issues an invitation for a sole owner with one entry, and the acceptance deletes her factors', async () => {
+    const { h, alice } = await openWithRule();
+    const key = new SoftPasskey();
+    const enroll = enrollCookie(await signIn(h, 'alice@example.com')) ?? '';
+    expect((await registerPasskey(h, key, { cookie: enroll, context: 'enroll' })).status).toBe(200);
+
+    const unknown = await h.identity.resetFactors('nobody@example.com').catch((error: unknown) => error);
+    expect(unknown).toMatchObject({ code: 'not_found' });
+    const invitations = await rows(h, 'select id, expires_at from invitations order by id');
+
+    const { account, inviteUrl } = await h.identity.resetFactors(' Alice@Example.com ');
+    expect(account.id).toBe(alice.accountId);
+    expect(inviteUrl.startsWith(`${PUBLIC_URL}/invite/`)).toBe(true);
+    // One new invitation, valid for 24 hours. The unknown email changed nothing.
+    const after = await rows(h, 'select id, expires_at, created_by from invitations order by id');
+    expect(after).toHaveLength(invitations.length + 1);
+    const created = after.at(-1);
+    expect(created.created_by).toBeNull();
+    const ttl = new Date(created.expires_at).getTime() - Date.now();
+    expect(ttl).toBeGreaterThan(23 * 60 * 60 * 1_000);
+    expect(ttl).toBeLessThanOrEqual(24 * 60 * 60 * 1_000);
+    const resets = await rows(h, `select account_id, meta from logs where kind = 'admin' and meta->>'action' = 'account.reset-factors'`);
+    expect(resets).toEqual([{ account_id: MIGRATE_ACTOR, meta: { action: 'account.reset-factors', target: alice.accountId, invitation: created.id } }]);
+
+    const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+    expect(await accepted.json()).toEqual({ enroll: true });
+    expect(await rows(h, 'select id from auth_passkeys')).toEqual([]);
+    expect((await passkeySignIn(h, key)).status).toBe(401);
+    expect(await (await signIn(h, 'alice@example.com')).json()).toMatchObject({ code: 'enrollment_required' });
+  });
+});
+
+
+describe('the factor rule for administrators', () => {
+  it('an invited administrator who sets a password gets the enrollment cookie and no session, and enrolls a passkey at /enroll', async () => {
+    const { h, alice } = await openWithRule();
+    const { account, inviteUrl } = await h.identity.admin.invite(alice, { email: 'pia@example.com', displayName: 'Pia', systemRole: 'admin' });
+    const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ enroll: true });
+    expect(await sessionOf(h, cookiesOf(accepted))).toBeNull();
+    expect(await sessionCount(h, account.id)).toBe(0);
+    expect((await h.identity.accounts.get(account.id)).status).toBe('active');
+    const cookie = enrollCookie(accepted) ?? '';
+
+    const key = new SoftPasskey();
+    const registered = await registerPasskey(h, key, { cookie, context: 'enroll' });
+    expect(registered.status, await registered.clone().text()).toBe(200);
+    expect(await sessionOf(h, cookiesOf(registered))).toBe(account.id);
+    expect(registered.headers.getSetCookie().some((c) => c.startsWith(`${ENROLL_COOKIE}=`) && c.includes('Max-Age=0'))).toBe(true);
+    expect(await rows(h, `select id from auth_passkeys where user_id = '${account.id}'`)).toHaveLength(1);
+    expect((await entries(h, account.id)).map((e) => e['action'])).toContain('factor.add');
+
+    // The old cookie stops at the first factor.
+    expect((await registerOptions(h, { cookie, context: 'enroll' })).status).toBe(401);
+    const again = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: PASSWORD } });
+    expect(again.status).toBe(401);
+    expect(await again.json()).toMatchObject({ code: 'enrollment_expired' });
+  });
+
+  it('the enrollment endpoints refuse a request without the cookie, and a cookie after 10 minutes', async () => {
+    const clock = stepClock();
+    const { h, alice } = await openWithRule({ clock });
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const none = await send(h.identity, 'POST', '/auth/enroll/totp', { body: { password: PASSWORD } });
+    expect(none.status).toBe(401);
+    expect(await none.json()).toMatchObject({ code: 'enrollment_expired' });
+
+    const cookie = enrollCookie(await signIn(h, dana.email)) ?? '';
+    clock.advance(ENROLLMENT_MS);
+    const late = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: PASSWORD } });
+    expect(late.status).toBe(401);
+    expect(await late.json()).toMatchObject({ code: 'enrollment_expired' });
+    expect(await rows(h, `select id from auth_two_factors where user_id = '${dana.accountId}'`)).toEqual([]);
+  });
+
+  it('a wrong password at /enroll/totp answers 400 and adds no TOTP row', async () => {
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const cookie = enrollCookie(await signIn(h, dana.email)) ?? '';
+    const wrong = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: 'not the password' } });
+    expect(wrong.status).toBe(400);
+    expect(await wrong.json()).toMatchObject({ code: 'INVALID_PASSWORD' });
+    expect(await rows(h, `select id from auth_two_factors where user_id = '${dana.accountId}'`)).toEqual([]);
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+  });
+
+  it('/enroll/totp/verify with oauth_query goes on to /consent', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const oauthQuery = await signedQuery(h);
+    const refused = await signIn(h, dana.email, { oauth_query: oauthQuery });
+    const cookie = enrollCookie(refused) ?? '';
+    const enabled = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: PASSWORD } });
+    const { totpURI } = (await enabled.json()) as { totpURI: string };
+
+    const verified = await send(h.identity, 'POST', '/auth/enroll/totp/verify', { cookie, body: { code: totpCode(totpURI), oauth_query: oauthQuery } });
+    expect(verified.status, await verified.clone().text()).toBe(200);
+    const next = (await verified.clone().json()) as { redirect: boolean; url: string };
+    expect(next.redirect).toBe(true);
+    expect(new URL(next.url, PUBLIC_URL).pathname).toBe('/consent');
+    expect(await sessionOf(h, cookiesOf(verified))).toBe(dana.accountId);
+    expect(await sessionCount(h, dana.accountId)).toBe(1);
+  });
+
+  it('a passkey at /enroll with oauth_query goes on to /consent', async () => {
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const oauthQuery = await signedQuery(h);
+    const cookie = enrollCookie(await signIn(h, dana.email, { oauth_query: oauthQuery })) ?? '';
+    const generated = await registerOptions(h, { cookie, context: 'enroll' });
+    expect(generated.status).toBe(200);
+    const response = new SoftPasskey().register((await generated.json()) as Parameters<SoftPasskey['register']>[0], PUBLIC_URL);
+    const verified = await send(h.identity, 'POST', '/auth/passkey/verify-registration', {
+      cookie: join(cookie, cookiesOf(generated)),
+      body: { response, createSession: true, oauth_query: oauthQuery },
+    });
+    expect(verified.status, await verified.clone().text()).toBe(200);
+    const next = (await verified.clone().json()) as { redirect: boolean; url: string };
+    expect(next.redirect).toBe(true);
+    expect(new URL(next.url, PUBLIC_URL).pathname).toBe('/consent');
+    expect(await sessionOf(h, cookiesOf(verified))).toBe(dana.accountId);
+  });
+
+  it('a promoted member with TOTP signs in with the password and the code', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    const { totpURI } = await enrollTotp(h, dana.cookie);
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const password = await signIn(h, dana.email);
+    expect(await password.clone().json()).toEqual({ twoFactorRedirect: true, twoFactorMethods: ['totp'] });
+    expect(enrollCookie(password)).toBeUndefined();
+    const step = await send(h.identity, 'POST', '/auth/two-factor/verify-totp', { cookie: cookiesOf(password), body: { code: totpCode(totpURI) } });
+    expect(step.status).toBe(200);
+    expect(await sessionOf(h, cookiesOf(step))).toBe(dana.accountId);
+  });
+
+  it('the acceptance of a reissued invitation of a member also deletes her factors, and she gets a session', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const dana = await activeMember(h, alice, 'dana');
+    await enrollTotp(h, dana.cookie);
+    const { inviteUrl } = await h.identity.admin.reissueInvite(alice, dana.accountId);
+    const accepted = await send(h.identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: PASSWORD } });
+    expect(await accepted.json()).toEqual({ accountId: dana.accountId });
+    expect(await sessionOf(h, cookiesOf(accepted))).toBe(dana.accountId);
+    expect(await rows(h, `select id from auth_two_factors where user_id = '${dana.accountId}'`)).toEqual([]);
+    const accept = (await entries(h, dana.accountId)).filter((e) => e['action'] === 'invitation.accept').at(-1);
+    expect(accept).toMatchObject({ passkeysDeleted: 0, totpDeleted: true });
+  });
+
+  it('with identity.requireMfaForAdmins off, an administrator gets a session with a password only', async () => {
+    const h = await open();
+    const bea = await activePerson(h, 'bea', 'admin');
+    expect(await sessionOf(h, bea.cookie)).toBe(bea.accountId);
+    const signedIn = await signIn(h, bea.email);
+    expect(await sessionOf(h, cookiesOf(signedIn))).toBe(bea.accountId);
+    expect(enrollCookie(signedIn)).toBeUndefined();
   });
 });

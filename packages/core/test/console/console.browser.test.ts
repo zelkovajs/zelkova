@@ -16,7 +16,7 @@ import {
   startInstance,
 } from './support/instance.js';
 import type { TestWait } from './support/instance.js';
-import type { AdapterRegistrationId, WaitId } from '../../src/contracts/index.js';
+import type { AdapterRegistrationId, Caller, WaitId } from '../../src/contracts/index.js';
 import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
@@ -2260,6 +2260,112 @@ describe('console in the browser: passkeys and two-factor', () => {
     await page.getByRole('button', { name: 'Use a backup code' }).click();
     await page.getByLabel('Backup code').fill(backupCodes[0] ?? '');
     await page.getByRole('button', { name: 'Continue' }).click();
+    await landingHeading(page).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+describe('console in the browser: the factor rule for administrators', () => {
+  let ruled: Instance;
+  let owner: Caller;
+
+  beforeAll(async () => {
+    ruled = await startInstance(consoleRoot, { requireMfaForAdmins: true });
+    owner = { accountId: ruled.alice.id, accountKind: 'person', via: { kind: 'session' } };
+  }, BROWSER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ruled?.close();
+  }, BROWSER_TIMEOUT_MS);
+
+  /** A new browser context on the instance with the rule, and one page with a CSP violation list. */
+  async function ruledTab(): Promise<Tab> {
+    const context = await browser.newContext({ baseURL: ruled.url });
+    contexts.push(context);
+    const page = await context.newPage();
+    const tab: Tab = { page, problems: [], dialogs: [] };
+    page.on('console', (message) => {
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) tab.problems.push(message.text());
+    });
+    page.on('pageerror', (error) => tab.problems.push(error.message));
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    return tab;
+  }
+
+  /** Invites a member as the owner, and accepts the invitation through the API. */
+  async function activeMember(email: string, displayName: string): Promise<Person> {
+    const { account, inviteUrl } = await ruled.identity.admin.invite(owner, { email, displayName });
+    const person = { id: account.id, email, displayName, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+    await ruled.activate(person);
+    return person;
+  }
+
+  it('acceptance 11: an owner makes a member an administrator, and the next sign-in asks for a factor, and the pages change', async () => {
+    const mona = await activeMember('mona@example.com', 'Mona');
+    const { page, problems } = await ruledTab();
+    await virtualAuthenticator(page);
+    await page.goto('/sign-in');
+    await signIn(page, mona);
+    await landingHeading(page).waitFor();
+    await page.goto('/home');
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(await navLinks(page).getByText('People').count()).toBe(0);
+
+    await ruled.identity.admin.setSystemRole(owner, mona.id, 'admin');
+    // The promotion ended the session, so the next page goes to sign-in.
+    await navLinks(page).getByText('Runs').click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, mona);
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    expect(new URL(page.url()).searchParams.get('return')).toBe('/runs');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect((await ruled.pg.query('select id from auth_passkeys where user_id = $1', [mona.id])).rows).toHaveLength(1);
+    await navLinks(page).getByText('People').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 14: an administrator with no factor signs in with a password and enrolls TOTP on /enroll with an SVG QR code', async () => {
+    const nora = await activeMember('nora@example.com', 'Nora');
+    await ruled.identity.admin.setSystemRole(owner, nora.id, 'admin');
+    const { page, problems } = await ruledTab();
+    await page.goto('/sign-in');
+    await signIn(page, nora);
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Use an authenticator app' }).click();
+
+    // The QR code is an SVG element, not a data: image.
+    await page.locator('svg[data-qr-code]').waitFor();
+    expect(await page.locator('img').count()).toBe(0);
+    const key = (await page.locator('[data-totp-key]').textContent()) ?? '';
+    expect(await page.getByRole('list', { name: 'Backup codes' }).getByRole('listitem').count()).toBe(10);
+    await page.getByLabel('Code from the app').fill(totpCode(`otpauth://totp/Zelkova:nora?secret=${key}`));
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await landingHeading(page).waitFor();
+    await navLinks(page).getByText('People').waitFor();
+    expect(await page.evaluate('window.violations')).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('an invited administrator who chooses a password goes to /enroll, and a sign-in with a passkey and no TOTP asks for the passkey', async () => {
+    const { account, inviteUrl } = await ruled.identity.admin.invite(owner, { email: 'olga@example.com', displayName: 'Olga', systemRole: 'admin' });
+    const { page, problems } = await ruledTab();
+    await virtualAuthenticator(page);
+    await page.goto(new URL(inviteUrl).pathname);
+    await page.getByLabel('New password').fill(PASSWORD);
+    await page.getByLabel('Type the password again').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Accept and sign in' }).click();
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await landingHeading(page).waitFor();
+
+    await signOut(page);
+    await signIn(page, { id: account.id, email: 'olga@example.com', displayName: 'Olga', inviteToken: '' });
+    await page.getByText('Your account signs in with a passkey. Use your passkey.').waitFor();
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
     await landingHeading(page).waitFor();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);

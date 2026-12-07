@@ -160,6 +160,15 @@ export const COMMANDS: readonly CommandInfo[] = [
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
     exitCodes: { 2: 'The command line or the configuration is not valid, or the roles file does not declare a role of `--role`.' },
   },
+  {
+    name: 'accounts reset-factors',
+    usage: ['Reset the passkeys and the TOTP factor of an account', '(the recovery of a sole owner who lost each factor)'],
+    description:
+      'Issues a new invitation for an active account, and prints its URL. The URL is valid for 24 hours. The acceptance deletes the passkeys and the TOTP factor of the account, and the person then enrolls again. The command does not read the application module.',
+    options: [{ name: '--email', value: '<e>', required: true, description: 'The email of the account.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, or no active account has the email. The command then changes nothing.' },
+  },
 ];
 
 /** The synopsis of an option, such as `[--entry <file>]`. */

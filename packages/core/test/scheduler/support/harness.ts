@@ -88,6 +88,8 @@ export async function newSchedulerHarness(start: string, config: Record<string, 
     'zelkova.config.ts': configFile({
       server: { publicUrl: PUBLIC_URL, port: 0 },
       logs: { stdout: false, batchSize: 1 },
+      // The owner Alice signs in with a password only.
+      identity: { requireMfaForAdmins: false },
       // The tests run each tick themselves.
       scheduler: { tick: '1h' },
       ...config,

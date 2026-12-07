@@ -27,6 +27,9 @@ A custom console follows the same contract as the built-in console:
   JSON bodies.
 - It serves the page `/sign-in`. The console opens it after a `401` from `/v1`.
 - It serves the page `/invite/<token>`. Each invitation URL points at it.
+- It serves the page `/enroll`, where an owner or an administrator with no factor adds
+  one. The section [Enrollment of an administrator](#enrollment-of-an-administrator)
+  states the calls.
 - It serves the page `/consent`. The OAuth server sends a person there to approve an
   MCP client. The next section states the calls.
 - It puts no file and no page under a path that the server keeps, for example `/v1`
@@ -95,6 +98,30 @@ passkey ceremony only from the origin of `server.publicUrl`. `server.allowedOrig
 does not change this rule. A browser also refuses the RP ID `localhost` on
 `http://127.0.0.1`.
 
+### Enrollment of an administrator
+
+With `identity.requireMfaForAdmins` on, an owner or an administrator needs a passkey or
+TOTP. These answers then give no session cookie:
+
+- `POST /auth/sign-in/email` answers `403` with the code `enrollment_required` for a
+  person with no factor. Open `/enroll` with the same query.
+- `POST /auth/invite/<token>` answers `200` with `{ "enroll": true }`. Open `/enroll`.
+- `POST /auth/sign-in/email` answers `403` with the code `passkey_required` for a
+  person with a passkey and no TOTP. Ask for the passkey.
+
+The first two answers set the enrollment cookie. It is valid for 10 minutes. On
+`/enroll`, the person adds one factor:
+
+| Factor | Calls |
+| --- | --- |
+| A passkey | `GET /auth/passkey/generate-register-options?context=enroll`. Give the options to `startRegistration`. Send `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }` |
+| TOTP | `POST /auth/enroll/totp` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. Show the QR code, the key as text and the backup codes. Then send `POST /auth/enroll/totp/verify` with `{ "code" }` |
+
+A `200` of the last call sets the session cookie. A `401` with the code
+`enrollment_expired` means a missing, expired or used enrollment cookie. Then open
+`/sign-in`. A `401` with the code `INVALID_CODE` means a wrong code. On **My account**,
+the removal of the last factor answers `409 conflict`.
+
 ### Two-factor sign-in on My account
 
 Each call below needs the session cookie:
@@ -114,10 +141,11 @@ Draw the QR code as an SVG element or a canvas. The Content-Security-Policy refu
 The OAuth server sends a person with no session to `/sign-in` with a signed query. The
 query holds `sig`. In that case, send the query of the page without the leading `?`
 as `oauth_query` in the body of `POST /auth/sign-in/email`. Also send it in the
-body of the last request of each other sign-in path: the code of two-factor sign-in,
-the backup code, and `POST /auth/passkey/verify-authentication`. Without it on the
-last request, the session starts, but the authorization does not continue. The
-response of the last request is `{ "redirect": true, "url" }`. Open that `url` with a full page load. It is `/consent`
+body of the last request of each other sign-in path. These are the code of two-factor
+sign-in, the backup code, `POST /auth/passkey/verify-authentication` and the last
+call of `/enroll`. Without it on the last request, the session starts, but the
+authorization does not continue. The response of the last request is
+`{ "redirect": true, "url" }`. Open that `url` with a full page load. It is `/consent`
 or the client.
 
 The page `/consent` gets the same kind of signed query. Do not change the query. Read

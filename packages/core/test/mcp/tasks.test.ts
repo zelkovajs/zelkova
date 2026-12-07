@@ -62,7 +62,7 @@ let bobToken: string;
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'zelkova-test-mcp-tasks-'));
-  instance = await startTestInstance(TasksModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__MCP__QUICK_RUN_WAIT: '1s' } });
+  instance = await startTestInstance(TasksModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__MCP__QUICK_RUN_WAIT: '1s', ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false' } });
   // `createOwner` works only while no owner is active. So both invitations come first.
   const identity = instance.app.modules()!.identity;
   const ada = await identity.createOwner({ email: 'ada@example.com', displayName: 'Ada' });
