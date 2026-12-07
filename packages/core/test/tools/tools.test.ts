@@ -392,7 +392,9 @@ describe('describe()', () => {
         ],
       },
     ]);
-    expect(description.tools[0]).toEqual({
+    // The tools are in name order.
+    expect(description.tools.map((t) => t.name)).toEqual([...description.tools.map((t) => t.name)].sort());
+    expect(description.tools.find((t) => t.name === 'lookup_customer')).toEqual({
       name: 'lookup_customer',
       description: 'Find a customer by email address',
       effect: 'read',

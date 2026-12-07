@@ -221,6 +221,16 @@ export interface ConnectionList {
   models: ModelConnectionView[];
 }
 
+/**
+ * The body of `GET /v1/admin/contexts`: what `tools.describe()` returns. Each data
+ * context and each tool, in name order. The tools module owns it.
+ */
+export interface ToolsDescription {
+  contexts: Array<{ name: string; restrictedModels: readonly string[] | null; adapters: readonly string[];
+                    operations: Array<{ name: string; permissions: readonly Permission[]; effect: 'read' | 'write'; onSourceFailure: 'fail' | 'partial' }> }>;
+  tools: Array<{ name: string; description: string; effect: 'read' | 'action'; permissions: readonly Permission[]; repeatSafe: boolean }>;
+}
+
 /** The permissions of a caller and where they come from. Access management owns it. */
 export interface Explanation {
   permissions: Permission[];

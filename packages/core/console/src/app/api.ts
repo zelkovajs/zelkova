@@ -32,6 +32,9 @@ export type {
   ModelList,
   ModelView,
   RegisteredAdapter,
+  RoleHolder,
+  RoleList,
+  RoleView,
   RotatedAdapterCredential,
   RunPage,
   RunStatus,
@@ -39,6 +42,7 @@ export type {
   StartableWorkflow,
   StepList,
   StepView,
+  ToolsDescription,
   UsageReport,
   UsageRow,
 } from '../../../src/contracts/views.js';
@@ -54,10 +58,12 @@ export {
   LOG_KINDS,
   MODELS_PERMISSION,
   REQUEST_ID_HEADER,
+  ROLES_PERMISSION,
   RUN_STATUSES,
   SCHEDULES_PERMISSION,
   SYSTEM_ROLES,
   USAGE_GROUPS,
+  isAdministrator,
 } from '../../../src/contracts/values.js';
 
 /** The open wait of a run, with its question and the JSON Schema of the answer. */

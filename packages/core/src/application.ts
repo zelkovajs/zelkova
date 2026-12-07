@@ -724,6 +724,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           store,
           llm,
+          tools,
           chat,
           schedules: scheduler.admin,
           settings: values.server,

@@ -21,9 +21,11 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
+| Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Adapters | `/admin/adapters` | The data and storage connections and the models of the application. Only for the permission `zelkova:adapters` |
+| Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
@@ -31,23 +33,25 @@ The header starts with the name of the console. The name links to `/`. The heade
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
-Inbox, Workflows and Runs. The group **Administration** holds People, Schedules,
-Chat services, Adapters, Models and Logs. The sidebar marks the page that is open.
+Inbox, Workflows and Runs. The group **Administration** holds People, Roles,
+Schedules, Chat services, Adapters, Data contexts, Models and Logs. The sidebar marks the page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
-only to a person with the permission `zelkova:accounts`. It shows Schedules only to a
-person with `zelkova:schedules`. It shows Chat services and Adapters only to a person
+only to a person with the permission `zelkova:accounts`. It shows Roles only to a
+person with `zelkova:roles`. It shows Schedules only to a person with
+`zelkova:schedules`. It shows Chat services and Adapters only to a person
 with `zelkova:adapters`. It shows Models only to a person with `zelkova:models`, and
-Logs only to a person with `zelkova:logs`. A person
-without these permissions sees no Administration group.
+Logs only to a person with `zelkova:logs`. It shows Data contexts to each person with
+a `zelkova:` permission. A person without these permissions sees no Administration
+group.
 
 On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
 the left of the header to open the sidebar. A click on a link, the close button or the
 Escape key closes it.
 
-The Workflows page shows only the workflows that the person may start. The console has
-no page for the roles file or for secrets. The `zelkova` command and the API do these
-tasks.
+The Workflows page shows only the workflows that the person may start. The console
+cannot change the roles file, and it has no page for secrets. The `zelkova` command and
+the API do these tasks.
 
 ## Sign in
 
@@ -398,6 +402,22 @@ The page reads `GET /v1/admin/accounts` and `GET /v1/admin/accounts/<id>/credent
 It sends `POST /v1/admin/service-accounts`, `POST /v1/admin/accounts/<id>/credentials`
 and `DELETE /v1/admin/credentials/<id>`.
 
+## Roles
+
+The Roles page shows each role of the roles file, in name order. A row holds the role
+name, its description, its permissions and the accounts that hold the role. The page
+marks an account that is not active, and shows **Service account** for an account
+without an email. An owner and an administrator have the permission `zelkova:roles`,
+so they see the page. If a person without the permission opens `/admin/roles`, the page
+names the missing permission.
+
+The page only shows the roles. The roles file of the application defines them, so a
+change to a role needs a new deploy. To assign a role to an account, use the People
+page. [Identity and roles](identity-and-roles.md) states the roles file.
+
+The page reads `GET /v1/admin/roles`. That route needs a session, `zelkova:roles` and
+`zelkova:accounts`.
+
 ## Schedules
 
 The Schedules page shows each schedule of the instance. A schedule starts a workflow
@@ -538,6 +558,27 @@ To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
 
 The page reads `GET /v1/admin/connections`. That route needs a session and
 `zelkova:adapters`. The Models page allows a model. [Allow a model](#allow-a-model) states the steps.
+
+## Data contexts
+
+The Data contexts page shows each data context and each tool of the application, in
+name order. The page only shows them. The application code defines them, so a change
+needs a new deploy. Each administrator sees the page: a person with at least one
+`zelkova:` permission. If a different person opens `/admin/contexts`, the page shows
+that the person does not have the permission.
+
+The section **Data contexts** shows each context with its models and its adapters.
+**Not restricted** means that each allowed model can read the results of the context.
+For a restricted context, the page names the models that can read its results.
+[Restricted contexts](restricted-contexts.md) states the rule. A table then shows
+each operation of the context. A row holds the operation name, its permissions, its
+effect and the result when a source fails: **Fail** or **Partial result**.
+
+The section **Tools** shows each tool. A row holds the tool name, its description, its
+effect, its permissions and whether the tool is safe to repeat.
+
+The page reads `GET /v1/admin/contexts`. That route needs a session and a `zelkova:`
+permission. The answer is the same for each administrator.
 
 ## Models
 

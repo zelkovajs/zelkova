@@ -336,9 +336,9 @@ describe('describe()', () => {
     const described = tools.describe().contexts;
     expect(described.map((context) => [context.name, context.restrictedModels])).toEqual([
       ['crm', ['private']],
-      ['wide', ['eu', 'private']],
-      ['narrow', ['eu']],
       ['hr', ['hr-model']],
+      ['narrow', ['eu']],
+      ['wide', ['eu', 'private']],
     ]);
   });
 });

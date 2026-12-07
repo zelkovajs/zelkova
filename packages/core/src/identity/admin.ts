@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
 import { SYSTEM_ROLES } from '../access/roles.js';
-import { ACCOUNTS_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ROLES_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
 import type { AccountId, Caller, Permission } from '../contracts/index.js';
 import { advisoryLockKey } from '../store/index.js';
 import type { Transaction } from '../store/index.js';
@@ -15,10 +15,8 @@ import type { IdentityDeps } from './deps.js';
 import { issueInvitation } from './invitations.js';
 import type { Account, AccountStatus, AdminAccess, IdentityAdmin, SystemRole } from './types.js';
 
-// The core contracts own the permission, because the console reads it.
-export { ACCOUNTS_PERMISSION };
-/** The permission to assign and remove application roles. */
-export const ROLES_PERMISSION: Permission = 'zelkova:roles';
+// The core contracts own the permissions, because the console reads them.
+export { ACCOUNTS_PERMISSION, ROLES_PERMISSION };
 /** The permission to act on an `admin` or `owner` account. Only owners hold it. */
 export const ADMINS_PERMISSION: Permission = 'zelkova:admins';
 

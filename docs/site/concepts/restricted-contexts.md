@@ -78,3 +78,6 @@ A chat call has no run, so this rule does not apply to it.
   the first read of that context. The value is `null` before the first restricted read.
 - In a test, `TestRun.restrictedModels` and `TestRun.restrictedContexts` show the same
   values.
+- The console page **Data contexts** at `/admin/contexts` shows the models of each
+  restricted context. `GET /v1/admin/contexts` gives the same list as
+  `restrictedModels`. Each administrator can read it.
