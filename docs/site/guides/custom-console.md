@@ -133,6 +133,11 @@ Each call below needs the session cookie:
 | Make new backup codes | `POST /auth/two-factor/generate-backup-codes` with `{ "password" }` returns `{ "backupCodes" }` |
 | Turn it off | `POST /auth/two-factor/disable` with `{ "password" }` |
 
+A wrong password answers `400` with the code `INVALID_PASSWORD`. Each one counts in the
+limit of failed sign-ins for the email of the session. While the limit holds, the three
+calls with a password answer `429` with the code `rate_limited`, also with the right
+password. `POST /auth/enroll/totp` follows the same rule.
+
 Draw the QR code as an SVG element or a canvas. The Content-Security-Policy refuses a
 `data:` image. Show the backup codes only one time, and keep them only in memory.
 

@@ -6,7 +6,7 @@ import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { betterAuthOptions } from '../../src/identity/engine/better-auth.js';
 import { ENROLLMENT_MS, FRESH_SESSION_MS } from '../../src/identity/engine/factors.js';
 import { resolveIdentitySettings } from '../../src/identity/settings.js';
-import { createSignInLimit } from '../../src/identity/sign-in-limit.js';
+import { SIGN_IN_LOCK_MS, createSignInLimit } from '../../src/identity/sign-in-limit.js';
 import { AUTH_SECRET } from '../../src/identity/index.js';
 import { SoftPasskey, totpCode } from './support/factors.js';
 import { PUBLIC_URL, cookiesOf, newIdentityHarness, noConsent, send, stepClock, tokenOf } from './support/harness.js';
@@ -446,6 +446,62 @@ describe('passkeys and two-factor', () => {
     }
   });
 
+  it('10 wrong passwords at /two-factor/enable give 429 rate_limited for 15 minutes, also with the right password and at sign-in', async () => {
+    const clock = stepClock();
+    const h = await open({ clock });
+    const alice = await activeAlice(h);
+    for (let i = 0; i < 10; i++) {
+      const wrong = await send(h.identity, 'POST', '/auth/two-factor/enable', { cookie: alice.cookie, body: { password: `wrong password ${i}` } });
+      expect(wrong.status).toBe(400);
+      expect(await wrong.json()).toMatchObject({ code: 'INVALID_PASSWORD' });
+      clock.advance(60_000);
+    }
+    const refused = await send(h.identity, 'POST', '/auth/two-factor/enable', { cookie: alice.cookie, body: { password: PASSWORD } });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ code: 'rate_limited' });
+    expect(await rows(h, 'select id from auth_two_factors')).toEqual([]);
+    // The paths share the limit of failed sign-ins for the email.
+    expect((await signIn(h, 'alice@example.com')).status).toBe(429);
+
+    // The last failure was 1 minute before the refusal.
+    clock.advance(SIGN_IN_LOCK_MS - 60_000);
+    const enabled = await send(h.identity, 'POST', '/auth/two-factor/enable', { cookie: alice.cookie, body: { password: PASSWORD } });
+    expect(enabled.status).toBe(200);
+  });
+
+  it('wrong passwords at /two-factor/disable and /two-factor/generate-backup-codes count in the limit, and the limit refuses each path', async () => {
+    fixTime();
+    const h = await open({ settings: { signIn: { maxFailures: 2 } } });
+    const alice = await activeAlice(h);
+    const { cookie } = await enrollTotp(h, alice.cookie);
+    const call = (path: string, password: string): Promise<Response> => send(h.identity, 'POST', `/auth/two-factor/${path}`, { cookie, body: { password } });
+
+    const wrongCodes = await call('generate-backup-codes', 'wrong password 1');
+    expect(wrongCodes.status).toBe(400);
+    expect(await wrongCodes.json()).toMatchObject({ code: 'INVALID_PASSWORD' });
+    expect((await call('generate-backup-codes', PASSWORD)).status).toBe(200);
+    expect((await call('disable', 'wrong password 2')).status).toBe(400);
+
+    for (const path of ['disable', 'generate-backup-codes', 'enable']) {
+      const refused = await call(path, PASSWORD);
+      expect(refused.status, path).toBe(429);
+      expect(await refused.json()).toMatchObject({ code: 'rate_limited' });
+    }
+    expect((await rows(h, 'select two_factor_enabled from auth_users'))[0].two_factor_enabled).toBe(true);
+    expect((await signIn(h, 'alice@example.com')).status).toBe(429);
+  });
+
+  it('failed sign-ins for the email of the session refuse /two-factor/enable', async () => {
+    const h = await open({ settings: { signIn: { maxFailures: 2 } } });
+    const alice = await activeAlice(h);
+    for (const password of ['wrong password 1', 'wrong password 2']) {
+      expect((await send(h.identity, 'POST', '/auth/sign-in/email', { body: { email: 'alice@example.com', password } })).status).toBe(401);
+    }
+    const refused = await send(h.identity, 'POST', '/auth/two-factor/enable', { cookie: alice.cookie, body: { password: PASSWORD } });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ code: 'rate_limited' });
+  });
+
   it('serves no email code, no TOTP URI and no passkey rename', async () => {
     const h = await open();
     const alice = await activeAlice(h);
@@ -770,6 +826,21 @@ describe('the factor rule for administrators', () => {
     const wrong = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: 'not the password' } });
     expect(wrong.status).toBe(400);
     expect(await wrong.json()).toMatchObject({ code: 'INVALID_PASSWORD' });
+    expect(await rows(h, `select id from auth_two_factors where user_id = '${dana.accountId}'`)).toEqual([]);
+    expect(await sessionCount(h, dana.accountId)).toBe(0);
+  });
+
+  it('wrong passwords at /enroll/totp count in the limit, and the limit refuses /enroll/totp with 429 rate_limited', async () => {
+    const { h, alice } = await openWithRule({ settings: { signIn: { maxFailures: 2 } } });
+    const dana = await activeMember(h, alice, 'dana');
+    await h.identity.admin.setSystemRole(alice, dana.accountId, 'admin');
+    const cookie = enrollCookie(await signIn(h, dana.email)) ?? '';
+    for (const password of ['wrong password 1', 'wrong password 2']) {
+      expect((await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password } })).status).toBe(400);
+    }
+    const refused = await send(h.identity, 'POST', '/auth/enroll/totp', { cookie, body: { password: PASSWORD } });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ code: 'rate_limited' });
     expect(await rows(h, `select id from auth_two_factors where user_id = '${dana.accountId}'`)).toEqual([]);
     expect(await sessionCount(h, dana.accountId)).toBe(0);
   });

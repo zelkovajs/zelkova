@@ -19,7 +19,8 @@ A person signs in to the console with an email and a password, or with a passkey
 person can also turn on two-factor sign-in. A sign-in with the password then also
 asks for a code from an authenticator app (TOTP), or for a backup code. A session
 lasts 7 days by default. After 10 failed sign-ins in 15 minutes, identity refuses each
-sign-in for that email for 15 minutes.
+sign-in for that email for 15 minutes. A wrong password on **My account**, for example
+to turn on two-factor sign-in, counts as a failed sign-in.
 
 Each person adds passkeys and turns on two-factor sign-in on **My account**.
 [The console](./console.md#passkeys) states the steps. A person adds a passkey only
