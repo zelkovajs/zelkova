@@ -139,6 +139,8 @@ sequenceDiagram
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
+| GET /v1/admin/budgets; GET, PUT, DELETE /v1/admin/budgets/{scope}/{target} | after a check of the session and `zelkova:models`: the LLM provider's `admin.budgets` and `admin.setBudget`. The server decodes the path, so `%2A` becomes the target `*`. PUT takes `{ limitUsd }`. PUT and DELETE answer 204. An application without models gives an empty list |
+| GET /v1/admin/usage | after a check of the session and `zelkova:models`: the LLM provider's `admin.usage`. The default month is the current month, and the default group is `account` |
 | GET /v1/admin/adapters | identity's `admin.listAdapters`: the chat service adapter registrations, the newest first, with the revoked ones |
 | POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |

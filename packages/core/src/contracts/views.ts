@@ -329,3 +329,29 @@ export interface ModelView {
 export interface ModelList {
   items: ModelView[];
 }
+
+/** What a budget limits: an account for a month, a workflow for a month, or one run of a workflow. */
+export type BudgetScope = 'account' | 'workflow' | 'run';
+
+/** One model budget. `target` is an account ID, a workflow name, or `*` for the default of the scope. */
+export interface Budget { scope: BudgetScope; target: string; limitUsd: number; updatedBy: AccountId; updatedAt: Timestamp }
+
+/** The body of `GET /v1/admin/budgets`: each budget, ordered by scope and target. */
+export interface BudgetList {
+  items: Budget[];
+}
+
+/** One group of the usage report. */
+export interface UsageRow {
+  key: string | null;                 // the account ID, the workflow name or the model name; null for chat calls by workflow
+  costUsd: number; inputTokens: number; outputTokens: number; cachedInputTokens: number;
+  calls: number;                      // each recorded adapter call, failed calls too
+  failedCalls: number;                // the calls with an error_code; they add no tokens and no cost
+}
+
+/** The body of `GET /v1/admin/usage`: the usage of one month, the highest cost first. */
+export interface UsageReport {
+  month: string;
+  groupBy: 'account' | 'workflow' | 'model';
+  items: UsageRow[];
+}

@@ -57,7 +57,8 @@ caller with an OAuth token gets `403` with `details.reason = 'session_required'`
 | `PUT /v1/admin/models/<name>` | Allows or disallows the model. The body is `{"allowed": true}` or `{"allowed": false}`. The answer is `204`. | `zelkova:models` |
 
 Each change writes an `admin` log entry. [Allow the models](../guides/deploy.md#allow-the-models)
-in the deploy guide shows the request.
+in the deploy guide shows the request. The same permission `zelkova:models` sets the
+budgets and reads the usage. [Model budgets and usage](./model-budgets.md) explains them.
 
 ## System roles
 

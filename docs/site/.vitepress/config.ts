@@ -41,6 +41,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Data security', link: '/concepts/data-security' },
       { text: 'File contexts', link: '/concepts/file-contexts' },
       { text: 'Restricted contexts', link: '/concepts/restricted-contexts' },
+      { text: 'Model budgets and usage', link: '/concepts/model-budgets' },
       { text: 'The console', link: '/concepts/console' },
       { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
       { text: 'Chat', link: '/concepts/chat' },

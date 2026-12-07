@@ -170,6 +170,19 @@ describe('the conversation flow', () => {
     expect(line).toMatchObject({ level: 'warn', accountId: bob.accountId, errorCode: 'permission_denied' });
   }, TIMEOUT_MS);
 
+  it('acceptance 13: Alice gets a message that points to the console when her chat model budget is spent, and no model call', async () => {
+    const h = await open();
+    // Alice is the owner, so she holds zelkova:models. A limit of 0 is spent before the first call.
+    await h.modules.access.scope(() => h.modules.llm!.admin.setBudget(h.alice, { scope: 'account', target: h.alice.accountId, limitUsd: 0 }));
+    const { caller, thread } = await slackAlice(h);
+    const reply = await h.send(caller, thread, { kind: 'text', text: 'November sales for Korea' });
+    expect(reply.kind).toBe('message');
+    expect(reply.text).toContain('console');
+    expect(script.requests).toEqual([]);
+    const line = h.lines.map((text) => JSON.parse(text) as Record<string, unknown>).find((entry) => entry['module'] === 'chat');
+    expect(line).toMatchObject({ level: 'warn', accountId: h.alice.accountId, errorCode: 'budget_exceeded' });
+  }, TIMEOUT_MS);
+
   it('replies that the person goes too fast after chat.messageRate messages in a minute, with no model call', async () => {
     const h = await open({ chat: { messageRate: 2 } });
     const { caller, thread } = await slackAlice(h);
