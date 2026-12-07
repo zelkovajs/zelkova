@@ -686,7 +686,7 @@ To change the system role of a person, follow these steps:
 1. Choose the new role in the row of the person.
 2. Click **Change**.
 3. Read the confirmation. It names the person and the roles before and after.
-4. Click **Make <name> <role>**.
+4. Click the button with the name and the new role, for example **Make Vera admin**.
 
 The page states these rules:
 
