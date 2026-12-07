@@ -84,6 +84,8 @@ export interface TestRun {
   readonly wait: RunView['wait'];
   /** `runs.restricted_models`: the models that the run may use after it read a restricted context, or `null` before such a read. Always current. */
   readonly restrictedModels: readonly string[] | null;
+  /** `runs.restricted_contexts`: the restricted contexts that the run read, in order, each with the models after its read, or `null` before such a read. Always current. */
+  readonly restrictedContexts: RunView['restrictedContexts'];
   /**
    * Answers the open wait of the run with `runs.answer`, then drives the runs. The
    * default caller is the starter of the run.
@@ -370,6 +372,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
       if (row === undefined) continue;
       state.status = row.status;
       state.restrictedModels = row.restricted_models;
+      state.restrictedContexts = row.restricted_contexts;
       state.wait =
         row.status === 'waiting'
           ? (await modules.access.scope(async () => modules.runtime.runs.get(await starterOf(state, row.caller_account_id as AccountId), state.id))).wait
@@ -619,6 +622,7 @@ class TestRunState implements TestRun {
   error: RunView['error'] = undefined;
   wait: RunView['wait'] = undefined;
   restrictedModels: readonly string[] | null = null;
+  restrictedContexts: RunView['restrictedContexts'] = null;
   /** The caller that started the run, when `start` started it. */
   starter: Caller | undefined = undefined;
 

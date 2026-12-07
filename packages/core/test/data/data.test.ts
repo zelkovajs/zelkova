@@ -315,7 +315,7 @@ describe('the operation proxy', () => {
       }
     }
 
-    async function restricted(restrictModels?: (models: readonly string[]) => Promise<void>) {
+    async function restricted(restrictModels?: (context: string, models: readonly string[]) => Promise<void>) {
       const adapters = defineAdapters({ 'crm-db': memory('crm-db') });
       const contexts = defineContexts([Hr], { adapters, models: ['private'] });
       const roles = new FakeRoles();
@@ -327,16 +327,16 @@ describe('the operation proxy', () => {
 
     it('commits the restriction before the operation returns', async () => {
       const events: string[] = [];
-      const call = await restricted(async (models) => {
-        events.push(`restrict ${models.join(',')}`);
+      const call = await restricted(async (context, models) => {
+        events.push(`restrict ${context} ${models.join(',')}`);
       });
       await call('hr.find', { id: 'c1' }).then(() => events.push('returned'));
-      expect(events).toEqual(['restrict private', 'returned']);
+      expect(events).toEqual(['restrict hr private', 'returned']);
     });
 
     it('commits the restriction also when the operation fails after it read data', async () => {
       const restrictions: Array<readonly string[]> = [];
-      const call = await restricted(async (models) => {
+      const call = await restricted(async (_context, models) => {
         restrictions.push(models);
       });
       expect((await rejection(call('hr.fail', {}))).code).toBe('not_found');

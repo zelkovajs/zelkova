@@ -33,7 +33,7 @@ flowchart LR
     usage[("Usage records: model_calls, model_spend")]
     ret["Retention job: after 13 months"]
     access["Access management: model:&lt;name&gt;"]
-    restricted[("runs.restricted_models")]
+    restricted[("runs.restricted_models, runs.restricted_contexts")]
     budgets[("model_budgets: limits")]
     admin["PUT /v1/admin/models/{name}"]
     budgetApi["/v1/admin/budgets and /v1/admin/usage"]
@@ -129,7 +129,7 @@ A workflow calls `generate` directly from the workflow code, with a name for the
 1. The loop checks that the call is not inside a step, and that no earlier step or model call of the run used the name. It also checks that the model is in the list.
 2. If the request offers tools, the loop gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
 3. Before each turn, the provider reads the allowed setting of the model again. If an administrator has not allowed the model, the call fails with "model not allowed". Then the provider asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
-4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number. Before the adapter call, the sub-step reads the restricted models of the run. If the run read a restricted data context that does not approve the model, the call fails with "model not allowed" and the reason "restricted". Then the sub-step checks the budgets. If a budget is spent, the call fails with "budget exceeded".
+4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number. Before the adapter call, the sub-step reads the restricted models of the run. If the run read a restricted data context that does not approve the model, the call fails with "model not allowed" and the reason "restricted". The details of the error hold the models that remain and the names of the restricted contexts that the run read. The message names them too. If no model remains, the message names the context that removed the last model. Then the sub-step checks the budgets. If a budget is spent, the call fails with "budget exceeded".
 5. If the reply asks for tools, the loop handles the tool calls below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 

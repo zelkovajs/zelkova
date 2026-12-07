@@ -26,7 +26,7 @@ export type ModelTurns = Pick<LlmProvider, 'defaults' | 'modelOf' | 'turn'>;
 export interface ModelClientOptions {
   llm: ModelTurns;
   /** The turns and the tool calls are sub-steps of the run, and an approval is a wait of the run. */
-  hooks: Pick<RunHooks, 'current' | 'reserveStep' | 'subStep' | 'approval' | 'restrictedModels'>;
+  hooks: Pick<RunHooks, 'current' | 'reserveStep' | 'subStep' | 'approval' | 'restriction'>;
   /** The tools that a model call offers. Without it, a model call that offers tools fails with `internal`. */
   tools?: Pick<ToolsModule, 'forModel'>;
 }
@@ -89,7 +89,7 @@ export function modelClient(options: ModelClientOptions): LlmClient {
         run: {
           ...run,
           save: (send) => hooks.subStep(turn.step, () => send(hooks.current().signal)),
-          restrictedModels: () => hooks.restrictedModels(),
+          restriction: () => hooks.restriction(),
         },
       }),
     );

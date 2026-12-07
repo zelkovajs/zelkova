@@ -41,6 +41,28 @@ the run. If the model is not in the list, the call fails with `model_not_allowed
 loop. So if the first tool call of a model reads the `crm` context, the next turn on
 the model `default` fails.
 
+The error tells you why the run cannot use the model:
+
+- `details.allowedModels` holds the models that the run can still use. The list can be
+  empty.
+- `details.contexts` holds the names of the restricted contexts that the run read, in
+  the order of the first read of each.
+- The message names the contexts and the allowed models.
+
+For example, a run reads `crm`, which approves `private`, and then asks for `default`.
+The message is:
+
+```text
+The run read the restricted data contexts "crm". They approve only these models: "private". They do not approve the model "default".
+```
+
+If the run then also reads `hr`, which approves only `hr-model`, the list becomes empty.
+The message then names the context that emptied the list:
+
+```text
+The run read the restricted data contexts "crm", "hr". No model is approved for all of them, so the run can use no model. The context "hr" removed the last approved model.
+```
+
 A turn that the run saved before the read does not change. When the run starts again,
 it replays that turn and does not ask the model again.
 
@@ -51,4 +73,8 @@ A chat call has no run, so this rule does not apply to it.
 - `GET /v1/runs/{id}` shows the list as `restrictedModels`. The value is `null` before
   the first restricted read. The list holds model names only, so each caller who can
   see the run sees it.
-- In a test, `TestRun.restrictedModels` shows the same value.
+- `GET /v1/runs/{id}` shows the restricted contexts that the run read as
+  `restrictedContexts`. Each entry holds `name` and `models`, the list of models after
+  the first read of that context. The value is `null` before the first restricted read.
+- In a test, `TestRun.restrictedModels` and `TestRun.restrictedContexts` show the same
+  values.

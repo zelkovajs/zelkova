@@ -11,7 +11,7 @@ import { withLogScope } from '../logger/index.js';
 import type { EncContext } from '../store/index.js';
 
 import type { ExecutorHost } from './executor.js';
-import type { RunHooks, ToolCaller } from './hooks.js';
+import type { Restriction, RunHooks, ToolCaller } from './hooks.js';
 import type { InstanceLimiter } from './limiter.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { WorkflowDefinition } from './registry.js';
@@ -111,10 +111,10 @@ interface RunFrame {
   wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer>;
   /** Records a `repeatSafe: false` tool of the current step in `run_unsafe_calls`. */
   markUnsafe(tool: string): Promise<void>;
-  /** Narrows `runs.restricted_models` of this run, and commits at once. */
-  restrictModels(models: readonly string[]): Promise<void>;
-  /** Reads `runs.restricted_models` of this run from the database. */
-  restrictedModels(): Promise<readonly string[] | null>;
+  /** Narrows `runs.restricted_models` of this run, adds the context to `runs.restricted_contexts`, and commits at once. */
+  restrictModels(context: string, models: readonly string[]): Promise<void>;
+  /** Reads `runs.restricted_models` and `runs.restricted_contexts` of this run from the database. */
+  restriction(): Promise<Restriction | null>;
   /** Set inside a step. `unsafe` becomes true when the attempt starts a `repeatSafe: false` tool. */
   current?: { name: string; signal: AbortSignal; unsafe: boolean };
 }
@@ -186,8 +186,8 @@ export const runHooks: RunHooks = {
     if (answeredBy === null) throw new ZelkovaError('internal', `The approval "${name}" has no account that answered it.`, { wait: name });
     return { ...(value as z.infer<typeof APPROVAL_SCHEMA>), approver: answeredBy };
   },
-  restrictModels: (models) => currentFrame('RunHooks.restrictModels').restrictModels(models),
-  restrictedModels: () => currentFrame('RunHooks.restrictedModels').restrictedModels(),
+  restrictModels: (context, models) => currentFrame('RunHooks.restrictModels').restrictModels(context, models),
+  restriction: () => currentFrame('RunHooks.restriction').restriction(),
 };
 
 const noTools: ToolCaller = {
@@ -704,24 +704,36 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
      * SPECS.md, section "Tools, data contexts, and adapters", part "4. Behavior" (The
      * commit of a restriction). The update commits at once, outside each step, so the
      * restriction stays when the step fails later. The first restriction sets the models.
-     * Each later one keeps only the models in both lists, in their order. A second call
-     * with the same models changes nothing.
+     * Each later one keeps only the models in both lists, in their order. One `UPDATE`
+     * also adds the context, with the models after the read, at its first read. So the
+     * two columns always agree. A second call with the same context changes nothing.
      */
-    const restrictModels = async (models: readonly string[]): Promise<void> => {
+    const restrictModels = async (context: string, models: readonly string[]): Promise<void> => {
       const list = sql`${[...models]}::text[]`;
+      // Each SET expression reads the old row, so both columns use this expression.
+      const narrowed = sql<string[]>`(case when restricted_models is null then ${list}
+        else array(select m from unnest(restricted_models) with ordinality as r(m, i) where m = any(${list}) order by i) end)`;
       await store.db
         .updateTable('runs')
         .set({
-          restricted_models: sql<string[]>`case when restricted_models is null then ${list}
-            else array(select m from unnest(restricted_models) with ordinality as r(m, i) where m = any(${list}) order by i) end`,
+          restricted_models: narrowed,
+          restricted_contexts: sql`case when restricted_contexts @> jsonb_build_array(jsonb_build_object('name', ${context}::text))
+            then restricted_contexts
+            else coalesce(restricted_contexts, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('name', ${context}::text, 'models', to_jsonb(${narrowed}))) end`,
         })
         .where('id', '=', runId)
         .execute();
     };
 
-    const restrictedModels = async (): Promise<readonly string[] | null> => {
-      const row = await store.db.selectFrom('runs').select('restricted_models').where('id', '=', runId).executeTakeFirst();
-      return row?.restricted_models ?? null;
+    const restriction = async (): Promise<Restriction | null> => {
+      const row = await store.db
+        .selectFrom('runs')
+        .select(['restricted_models', 'restricted_contexts'])
+        .where('id', '=', runId)
+        .executeTakeFirst();
+      if (row?.restricted_models == null) return null;
+      // A run that read a restricted context before `runs.restricted_contexts` existed has no contexts.
+      return { models: row.restricted_models, contexts: row.restricted_contexts ?? [] };
     };
 
     const frame: RunFrame = {
@@ -735,7 +747,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       wait,
       markUnsafe,
       restrictModels,
-      restrictedModels,
+      restriction,
     };
 
     let finish: { result: unknown } | { error: { code: ErrorCode; step: string | null; message: string } };
