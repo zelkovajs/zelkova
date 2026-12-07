@@ -294,6 +294,43 @@ describe('passkeys and two-factor: acceptance tests', () => {
 });
 
 describe('passkeys and two-factor', () => {
+  it('a backup code and a passkey sign-in with oauth_query each go on to /consent', async () => {
+    fixTime();
+    const h = await open();
+    const bea = await activePerson(h, 'bea', 'admin');
+    const { backupCodes, cookie } = await enrollTotp(h, bea.cookie);
+    const key = new SoftPasskey();
+    expect((await registerPasskey(h, key, { cookie })).status).toBe(200);
+    const oauthQuery = async (): Promise<string> => {
+      const authorized = await clientRequest(
+        h,
+        'GET',
+        authorizePath({
+          response_type: 'code', client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'zelkova offline_access',
+          state: 'state-1', code_challenge: pkce().challenge, code_challenge_method: 'S256', resource: MCP,
+        }),
+      );
+      return locationOf(authorized).search.slice(1);
+    };
+    const expectConsent = async (response: Response): Promise<void> => {
+      expect(response.status, await response.clone().text()).toBe(200);
+      const next = (await response.clone().json()) as { redirect: boolean; url: string };
+      expect(next.redirect).toBe(true);
+      expect(new URL(next.url, PUBLIC_URL).pathname).toBe('/consent');
+      expect(await sessionOf(h, cookiesOf(response))).toBe(bea.accountId);
+    };
+
+    const backupQuery = await oauthQuery();
+    const password = await signIn(h, bea.email, { oauth_query: backupQuery });
+    await expectConsent(
+      await send(h.identity, 'POST', '/auth/two-factor/verify-backup-code', {
+        cookie: cookiesOf(password),
+        body: { code: backupCodes[0] ?? '', oauth_query: backupQuery },
+      }),
+    );
+    await expectConsent(await passkeySignIn(h, key, { oauth_query: await oauthQuery() }));
+  });
+
   it('a session of 9 minutes can add a passkey, and the limit is 10 minutes', async () => {
     const clock = stepClock();
     const h = await open({ clock });
