@@ -49,7 +49,8 @@ export function ModelsPage() {
     refetchInterval: LIST_REFRESH_MS,
   });
   if (models.isPending) return <Loading />;
-  if (models.isError) {
+  // A failed refresh keeps the last list, so the budget form and the usage choices stay.
+  if (models.data === undefined) {
     return (
       <>
         <PageTitle>{t('models.title')}</PageTitle>
@@ -60,6 +61,7 @@ export function ModelsPage() {
   return (
     <>
       <PageTitle>{t('models.title')}</PageTitle>
+      {models.isError && <ErrorMessage error={models.error} />}
       <ModelsSection models={models.data} />
       <BudgetsSection />
       <UsageSection />
