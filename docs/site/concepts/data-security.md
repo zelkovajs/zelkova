@@ -93,13 +93,12 @@ each data key again, and no encrypted row changes.
 
 ## What a key service adds
 
-This version has one master key provider, `env`. It reads the master key from an
-environment variable. The master key is then in the memory and in the environment of
-each instance.
+The master key provider `env` reads the master key from an environment variable. The
+master key is then in the memory and in the environment of each instance.
 
-A key service keeps the master key itself. Google Cloud KMS is the planned key
-service. Other key services will come when somebody asks for them. A key service adds
-these protections:
+A key service keeps the master key itself. This version supports Google Cloud KMS, with
+the provider `gcp-kms`. Other key services will come when somebody asks for them. A
+key service adds these protections:
 
 - The master key never leaves the service. The instance sends a wrapped data key, and
   the service sends back the data key.

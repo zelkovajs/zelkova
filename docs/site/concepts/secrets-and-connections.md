@@ -66,14 +66,15 @@ needs the secret is unavailable, and the instance prints a line for each.
 ## Encryption
 
 The instance encrypts each secret with a data key. A master key encrypts each data
-key. The instance reads the master key from `ZELKOVA_MASTER_KEY`.
+key. The master key provider gives the master key to the instance.
 
 `zelkova dev` creates a development master key in `.zelkova/dev.key`. The
 `.gitignore` of a new project lists `.zelkova/`. Do not use this key in production.
 
-In this version, the only master key provider is `env`. It reads the key from the
-environment, and it is for development and tests only. If `NODE_ENV` is
-`production`, the instance refuses this provider.
+The `env` provider reads the master key from `ZELKOVA_MASTER_KEY`. It is for
+development and tests only. If `NODE_ENV` is `production`, the instance refuses this
+provider. In production, the `gcp-kms` provider keeps the master key in Google Cloud
+KMS. [The master key](../guides/master-key.md) explains both providers.
 
 [Data security](./data-security.md) states which data the instance encrypts, and
 what a stolen copy of the database shows.

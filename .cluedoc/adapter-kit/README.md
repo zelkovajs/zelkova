@@ -37,7 +37,7 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter. Its main entry point is the library of a user adapter. A user adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
+`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter, and of a key provider. Its main entry point is the library of a user adapter. A user adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
 
 ## Introduction
 
@@ -54,6 +54,7 @@ Issue #472 moved the adapter contracts from the core into the kit. So an adapter
 - [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a storage adapter.
 - [LLM provider](../llm-provider/README.md) — the core side of a model adapter.
+- [System store](../system-store/README.md) — the core side of a key provider.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
 - [Slack adapter](./slack-adapter/README.md) — the child paper: the first user adapter on the kit.
 
@@ -72,13 +73,16 @@ flowchart LR
         dur["Duration, parseDuration"]
         deco["@DatabaseAdapter, @StorageAdapter, @ModelAdapterKind"]
         types["DataAdapter, FileAdapter, ModelAdapter, helpers"]
+        keys["KeyProvider, KeyProviderModule"]
     end
-    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic"] -->|"imports"| kitc
+    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic, key-gcp-kms"] -->|"imports"| kitc
     core["@zelkovajs/core"] -->|"imports"| kitc
     adapters -.->|"tests only: conformance suites"| core
 ```
 
-`src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports four files: `errors.ts`, `duration.ts`, `adapters.ts` and `model.ts`. A user adapter does not load this entry point.
+`src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports five files: `errors.ts`, `duration.ts`, `adapters.ts`, `model.ts` and `key-provider.ts`. A user adapter does not load this entry point.
+
+A key provider wraps and unwraps each data key of the [system store](../system-store/README.md). A key provider package exports a module with its kind and a function that creates the provider. The function gets the key reference and the name of its variable, and it connects to nothing. The core finds the package from the environment, not from the application module.
 
 Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
 
@@ -136,6 +140,8 @@ The loop posts the items one at a time, so a failed item holds back each later i
 ### fakeZelkova
 
 `@zelkovajs/adapter-kit/testing` exports `fakeZelkova()`, an HTTP server on a free local port. It returns scripted replies and outbox items, and it records the messages and the acks. It answers `401` to each other credential. It returns a promise, because the server must listen before the fake knows its URL.
+
+The same entry point exports `fakeKeyProvider()`. It wraps each data key with AES-256-GCM in the process, and it makes no network call. When a test sets `reachable` to false, each call fails with `source_unavailable`, and the probe gives `unavailable`. The fake counts each call.
 
 ## Conclusion
 

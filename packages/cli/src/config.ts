@@ -43,12 +43,13 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
   },
   {
     variable: 'ZELKOVA_MASTER_KEY_PROVIDER',
-    description: 'The provider of the master key. The default is `env`, the one provider of this version. The `env` provider does not start when `NODE_ENV` is `production`.',
+    description:
+      'The provider of the master key: `env` or `gcp-kms`. The default is `env`. The `env` provider does not start when `NODE_ENV` is `production`. The `gcp-kms` provider needs the package `@zelkovajs/key-gcp-kms` in the project.',
   },
   { variable: 'ZELKOVA_MASTER_KEY', secret: 'always', description: 'The master key for the `env` provider: 32 bytes in Base64.' },
   {
     variable: 'ZELKOVA_MASTER_KEY_REF',
-    description: 'The key ID, ARN or path of the master key for a different provider. This version does not read it.',
+    description: 'The master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
   },
   // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
   {

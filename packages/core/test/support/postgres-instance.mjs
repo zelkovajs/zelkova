@@ -63,7 +63,7 @@ if (process.argv[2] === 'migrate') {
   const loaded = await loadConfig({ cwd: process.cwd(), env, values: config });
   await migrateApplication({
     config: loaded,
-    access: storeAccess(loaded, env),
+    access: await storeAccess(loaded, env),
     contributions: moduleContributions({ databaseUrl: env.ZELKOVA_DATABASE_URL }),
     env,
     out: silent,

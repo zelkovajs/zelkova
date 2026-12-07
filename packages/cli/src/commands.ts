@@ -31,7 +31,7 @@ export interface CommandInfo {
 /** The variables of `loadConfig`. Each command reads them. */
 const CONFIG_VARIABLES = ['ZELKOVA_CONFIG', 'ZELKOVA__*'];
 /** The variables of `storeAccess`. A command that opens the store reads them. */
-const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'];
+const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'NODE_ENV'];
 /** The variables that the application reads at startup. */
 const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
 
@@ -41,7 +41,8 @@ export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
   NODE_ENV: 'If it is `production`, the `env` master key provider does not start, and `zelkova dev` does not run.',
   ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'The provider of the new master key. The default is `env`.',
   ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
-  ZELKOVA_NEW_MASTER_KEY_REF: 'The key ID, ARN or path of the new master key for a different provider. This version does not read it.',
+  ZELKOVA_NEW_MASTER_KEY_REF:
+    'The new master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
 };
 
 export const COMMANDS: readonly CommandInfo[] = [
@@ -91,7 +92,7 @@ export const COMMANDS: readonly CommandInfo[] = [
         description: 'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`.',
       },
     ],
-    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'],
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', ...STORE_VARIABLES],
     exitCodes: { 0: 'The checks found no problem.' },
   },
   {

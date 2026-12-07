@@ -180,7 +180,7 @@ export const Zelkova = {
       ...(options.config !== undefined ? { values: options.config } : {}),
       ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
     });
-    const access = storeAccess(config, env, options);
+    const access = await storeAccess(config, env, options, cwd);
     const instanceId = instanceIdOf(cwd, env);
 
     // Steps 2 and 3.
@@ -222,7 +222,7 @@ export async function checkApplication(moduleOptions: ZelkovaModuleOptions, opti
   const env = options.env ?? process.env;
   // Step 1.
   const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
-  const bootstrapProblems = checkStoreEnvironment(env);
+  const bootstrapProblems = await checkStoreEnvironment(env, cwd);
   if (bootstrapProblems.length > 0) throw new StartupError(1, bootstrapProblems);
   instanceIdOf(cwd, env);
   // Steps 2 and 3.

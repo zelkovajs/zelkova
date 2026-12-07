@@ -19,7 +19,7 @@ In the diagram, a dashed box or arrow is a planned part. It is not in this versi
 | Data sources | Databases and HTTP APIs of the organization | Data adapters, such as `PostgresAdapter` and `HttpApiAdapter` |
 | Storage | File systems and cloud drives | Storage adapters, such as `FileSystemAdapter` and `GoogleDriveAdapter` |
 | Model providers | The vendors of AI models | Model adapters, such as `AnthropicModel` |
-| Key store | The place that holds the master key | The master key provider. This version has only the `env` provider |
+| Key store | The place that holds the master key | The master key provider: `env`, or `gcp-kms` for Google Cloud KMS |
 
 Users start requests, and the requests come in to the core. The other four entities
 only answer the requests of the core.

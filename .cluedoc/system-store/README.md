@@ -2,6 +2,7 @@
 title: System store
 sources:
   - packages/core/src/store/
+  - packages/key-gcp-kms/  # the gcp-kms key provider
   - SPECS.md  # section "System store"
 ---
 
@@ -49,6 +50,7 @@ Each part of the core owns its own tables. The store does not know these tables.
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
+- [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret in the secret store.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys in the secret store.
@@ -106,7 +108,31 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
 
 Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error.
 
-Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. Google Cloud KMS is the planned key service. Other key services come when somebody asks for them. Data key rotation arrives in a later milestone.
+### Key providers
+
+The key provider wraps and unwraps each data key with the master key. The environment selects the provider, not the application module. So the commands that open the store without the application module use the same provider as an instance.
+
+```mermaid
+flowchart LR
+    env["ZELKOVA_MASTER_KEY_PROVIDER"] --> choice{"provider"}
+    choice -->|"env (default)"| builtin["env provider in the core"]
+    choice -->|"gcp-kms"| resolve["resolve the package from the project root"]
+    choice -->|"other value"| unknown["stop: not known"]
+    resolve -->|"package found"| create["create the provider, no connection"]
+    resolve -->|"no package"| missing["stop: install the package"]
+    create --> kms["Google Cloud KMS, at the first unwrap"]
+```
+
+- The `env` provider reads the master key from an environment value. It is for development, tests and trials only.
+- The `gcp-kms` provider is in its own package. The core does not depend on that package, so the core resolves it from the project root.
+- The package gets the key reference and the name of its variable. It checks the reference, and it connects to nothing.
+- The new key of the master key change uses the same loader, with the variables of the new key.
+- A test gives a fake provider directly. Then the core loads no package.
+- The [adapter kit](../adapter-kit/README.md) holds the contract of a key provider and the fake provider.
+
+The `gcp-kms` provider calls the REST API of Cloud KMS. It gets a token from the Application Default Credentials of Google Cloud. Each call tries up to 4 times, and all the attempts of one call end within 30 seconds. A network failure, a timeout, a checksum mismatch and a busy service are retryable. A refused permission stops the call at once, and the message names the role that the credentials need.
+
+A new key version in KMS does not change the key reference, so the instance still starts. A data key stays on its key version until the next master key change. Data key rotation and the health probe of the key service arrive in a later issue.
 
 The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules. So the check passes only if step 1 accepts the variables in the environment. The database address must hold a user name, a host name and a database name, as DBOS requires. So the check also refuses an address that DBOS would refuse later at startup.
 

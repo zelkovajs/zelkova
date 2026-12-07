@@ -1,6 +1,7 @@
 import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
+import { loadKeyProvider } from './key-provider.js';
 import { envMasterKeyProvider } from './master-key.js';
 import type { MasterKeyProvider } from './types.js';
 
@@ -92,8 +93,6 @@ export interface StoreEnvironment {
   masterKeyProvider: MasterKeyProvider;
 }
 
-const PROVIDERS_OF_LATER_MILESTONES = new Set(['aws-kms', 'gcp-kms', 'vault-transit']);
-
 /**
  * Refuses the `env` master key provider when `NODE_ENV` is `production`. `setting`
  * names the variable of the provider in the message.
@@ -117,12 +116,14 @@ export function assertMasterKeyProviderAllowed(
 type Env = Readonly<Record<string, string | undefined>>;
 
 /**
- * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment.
- * The function connects to nothing.
+ * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment. For
+ * a provider other than `env`, it imports the package of the provider from the project
+ * in `cwd`. The function connects to nothing.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readStoreEnvironment(env: Env = process.env): StoreEnvironment {
-  return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
+export async function readStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<StoreEnvironment> {
+  const databaseUrl = readDatabaseUrl(env);
+  return { databaseUrl, masterKeyProvider: await readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY', cwd) };
 }
 
 const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
@@ -135,18 +136,18 @@ const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDE
  * settings as startup reads them. A missing variable then gives a problem.
  * @returns each problem, or an empty list.
  */
-export function checkStoreEnvironment(env: Env = process.env): string[] {
+export async function checkStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<string[]> {
   if (!BOOTSTRAP_VARIABLES.some((name) => isSet(env, name))) return [];
   const problems: string[] = [];
-  const attempt = (read: (env: Env) => unknown): void => {
+  const attempt = async (read: (env: Env) => unknown): Promise<void> => {
     try {
-      read(env);
+      await read(env);
     } catch (error) {
       problems.push((error as Error).message);
     }
   };
-  attempt(readDatabaseUrl);
-  attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
+  await attempt(readDatabaseUrl);
+  await attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY', cwd));
   return problems;
 }
 
@@ -165,7 +166,7 @@ const SOCKET_URL_FORM = 'postgresql://<user>@localhost/<database>?host=/var/run/
  * gives this URL to DBOS, and DBOS refuses a URL that breaks them. A Unix socket goes in
  * the `host` parameter: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`.
  */
-function readDatabaseUrl(env: Env): string {
+export function readDatabaseUrl(env: Env): string {
   const databaseUrl = env['ZELKOVA_DATABASE_URL'];
   if (databaseUrl === undefined || databaseUrl === '') {
     throw missing('ZELKOVA_DATABASE_URL');
@@ -207,34 +208,24 @@ function readDatabaseUrl(env: Env): string {
 /**
  * Reads the new master key of `zelkova keys rewrap` from `ZELKOVA_NEW_MASTER_KEY_PROVIDER`,
  * `ZELKOVA_NEW_MASTER_KEY` and `ZELKOVA_NEW_MASTER_KEY_REF`. These variables have the
- * rules of the master key settings.
+ * rules of the master key settings, and the same loader.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readNewMasterKeyProvider(env: Env = process.env): MasterKeyProvider {
-  return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY');
+export async function readNewMasterKeyProvider(env: Env = process.env, cwd = process.cwd()): Promise<MasterKeyProvider> {
+  return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY', cwd);
 }
 
 /**
- * Reads `<prefix>_PROVIDER` and `<prefix>`. The providers of later milestones will read
- * `<prefix>_REF` as well.
+ * Reads `<prefix>_PROVIDER`. The `env` provider reads `<prefix>`. Each other provider
+ * comes from its package in the project in `cwd`, and reads `<prefix>_REF`.
  */
-function readMasterKeyProvider(env: Env, prefix: string): MasterKeyProvider {
+async function readMasterKeyProvider(env: Env, prefix: string, cwd: string): Promise<MasterKeyProvider> {
   const providerSetting = `${prefix}_PROVIDER`;
   const providerId = env[providerSetting] || 'env';
   assertMasterKeyProviderAllowed(providerId, env['NODE_ENV'], providerSetting);
-  if (PROVIDERS_OF_LATER_MILESTONES.has(providerId)) {
-    throw new ZelkovaError(
-      'invalid_input',
-      `${providerSetting} "${providerId}" is not available in this version of Zelkova.`,
-      { setting: providerSetting },
-    );
-  }
   if (providerId !== 'env') {
-    throw new ZelkovaError(
-      'invalid_input',
-      `${providerSetting} "${providerId}" is not known. Use env, aws-kms, gcp-kms or vault-transit.`,
-      { setting: providerSetting },
-    );
+    const refSetting = `${prefix}_REF`;
+    return loadKeyProvider({ id: providerId, setting: providerSetting, refSetting, keyRef: env[refSetting], cwd });
   }
   const encoded = env[prefix];
   if (encoded === undefined || encoded === '') {

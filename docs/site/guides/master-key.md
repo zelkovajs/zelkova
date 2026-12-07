@@ -25,8 +25,9 @@ are then lost. Keep a copy of the master key in a safe place outside the databas
 
 ## The `env` provider
 
-The master key provider gives the master key to the instance. This version has one
-provider, `env`. It reads the master key from the environment:
+The master key provider gives the master key to the instance. This version has two
+providers: `env` and `gcp-kms`. The `env` provider reads the master key from the
+environment:
 
 | Variable | Value |
 | --- | --- |
@@ -57,16 +58,49 @@ when `NODE_ENV` is `production`. The instance, `zelkova check`, `zelkova migrate
 ZELKOVA_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production". The env provider keeps the master key beside the database. Use a key service in production.
 ```
 
-A production deployment needs a key service. The planned key service is Google Cloud
-KMS, with the provider `gcp-kms`. Other key services will come when somebody asks for
-them. The provider `gcp-kms` is not available in this version:
+A production deployment needs a key service. This version supports Google Cloud KMS,
+with the provider `gcp-kms`. Other key services will come when somebody asks for them.
 
-```text
-ZELKOVA_MASTER_KEY_PROVIDER "gcp-kms" is not available in this version of Zelkova.
+## The `gcp-kms` provider
+
+The `gcp-kms` provider keeps the master key in a Cloud KMS key. The key never leaves
+KMS. KMS wraps and unwraps each data key.
+
+| Variable | Value |
+| --- | --- |
+| `ZELKOVA_MASTER_KEY_PROVIDER` | `gcp-kms` |
+| `ZELKOVA_MASTER_KEY_REF` | the resource name of the CryptoKey, without a key version |
+
+The provider is in the package `@zelkovajs/key-gcp-kms`. Install it in the project:
+
+```sh
+npm install @zelkovajs/key-gcp-kms
 ```
 
-The provider will read the key from `ZELKOVA_MASTER_KEY_REF`. This version does
-not read that variable. So this version supports a trial deployment only.
+Without the package, the instance does not start:
+
+```text
+ZELKOVA_MASTER_KEY_PROVIDER is "gcp-kms", but the project has no package @zelkovajs/key-gcp-kms. Install it: pnpm add @zelkovajs/key-gcp-kms
+```
+
+[Deploy an instance](./deploy.md#set-up-google-cloud-kms) shows how to create the key
+and give access to it.
+
+The key reference has the form
+`projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>`. Do not add
+`/cryptoKeyVersions/...`. KMS encrypts with the primary version of the key. So a new
+key version in KMS does not change the key reference, and the instance still starts.
+
+::: warning
+Keep each old key version enabled while a data key uses it. A data key stays on its
+key version until `zelkova keys rewrap` moves it. If you disable that version, no
+instance can start. If you destroy that version, you lose the data keys on it and
+the data that they encrypt.
+:::
+
+Each KMS call has a limit of 10 seconds for each attempt, and up to 4 attempts. All
+the attempts of one call end within 30 seconds. If KMS is not reachable at startup,
+the instance stops after these attempts.
 
 ## Check the master key settings
 
@@ -94,7 +128,26 @@ command does not depend on the size of the data.
 The command does all the changes in one transaction. If a step fails, each data key
 stays as it was.
 
-### The steps
+### Move from `env` to `gcp-kms`
+
+Give the old key in the `env` variables, and the new key in the `NEW_` variables:
+
+```sh
+export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
+export ZELKOVA_MASTER_KEY=<the old master key>
+export ZELKOVA_NEW_MASTER_KEY_PROVIDER=gcp-kms
+export ZELKOVA_NEW_MASTER_KEY_REF=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>
+npx zelkova keys rewrap
+```
+
+Then set `ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms` and `ZELKOVA_MASTER_KEY_REF` on each
+instance, and restart each instance.
+
+To move from one KMS key to a different one, set `ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms`.
+Put the old key in `ZELKOVA_MASTER_KEY_REF`. The credentials need the role
+`roles/cloudkms.cryptoKeyEncrypterDecrypter` on both keys.
+
+### The steps for a new `env` key
 
 1. Make the new master key:
 
