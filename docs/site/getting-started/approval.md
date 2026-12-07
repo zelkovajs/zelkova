@@ -78,7 +78,7 @@ files in memory, and the test reads the file back:
 
 Start the instance, and sign in as the owner. Then do these steps on the People page:
 
-1. Open **People** in the header.
+1. Open **People** in the sidebar.
 2. Invite Alice with the system role `member`. Copy her invitation URL.
 3. Invite Bob with the system role `member`. Copy his invitation URL.
 4. In the row of Alice, select `sales-analyst`, and click **Assign**.

@@ -268,6 +268,45 @@ function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
 
+/** True when the page is not wider than the window. The test code has no DOM types, so the check is a string. */
+async function fitsWindow(page: Page): Promise<boolean> {
+  return (await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')) as boolean;
+}
+
+/**
+ * Each problem of the header layout as text: a page wider than the window, a missing
+ * item, or a visible item of the header that is outside the header or over a different
+ * item. `expected` holds the name of each visible item, in order.
+ */
+async function headerProblems(page: Page, expected: string[]): Promise<string[]> {
+  const problems: string[] = [];
+  if (!(await fitsWindow(page))) problems.push('the page is wider than the window');
+  const header = page.getByRole('banner');
+  const box = await header.boundingBox();
+  if (box === null) return [...problems, 'no header'];
+  const items: { name: string; rect: { x: number; y: number; width: number; height: number } }[] = [];
+  // Playwright counts an element with an empty box as not visible, so an item squeezed to nothing is missing.
+  for (const element of await header.locator('a, button, [role="group"]').all()) {
+    if (!(await element.isVisible())) continue;
+    const rect = await element.boundingBox();
+    if (rect === null) continue;
+    items.push({ name: (await element.getAttribute('aria-label')) ?? (await element.textContent()) ?? '', rect });
+  }
+  const names = items.map((item) => item.name);
+  if (JSON.stringify(names) !== JSON.stringify(expected)) problems.push(`the header shows ${JSON.stringify(names)}`);
+  for (const item of items) {
+    if (item.rect.x < box.x || item.rect.x + item.rect.width > box.x + box.width) problems.push(`${item.name} is outside the header`);
+  }
+  for (const [index, a] of items.entries()) {
+    for (const b of items.slice(index + 1)) {
+      const overlap =
+        a.rect.x < b.rect.x + b.rect.width && b.rect.x < a.rect.x + a.rect.width && a.rect.y < b.rect.y + b.rect.height && b.rect.y < a.rect.y + a.rect.height;
+      if (overlap) problems.push(`${a.name} is over ${b.name}`);
+    }
+  }
+  return problems;
+}
+
 describe('console in the browser', () => {
   it('invitation: Erin chooses a password on /invite/<token> and sees the landing page', async () => {
     const response = await aliceRequest('POST', '/v1/admin/accounts', { email: 'erin@example.com', displayName: 'Erin' });
@@ -390,6 +429,54 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 375, height: 700 });
     await expect.poll(() => account.getByText(instance.bob.email, { exact: true }).isVisible()).toBe(false);
     expect(await account.getByText(instance.bob.displayName, { exact: true }).isVisible()).toBe(true);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('sidebar: an owner sees each item at 1920 px and at 375 px, with no overlap and no overflow, and the current page is marked', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.goto('/runs');
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Adapters', 'Logs'];
+    const banner = page.getByRole('banner');
+    const menuButton = banner.getByRole('button', { name: 'Open the menu' });
+
+    // On a wide screen the sidebar shows both groups, and the header has no menu button.
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    expect(await navLinks(page).allTextContents()).toEqual(all);
+    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(4));
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
+    expect(await menuButton.isVisible()).toBe(false);
+    const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];
+    expect(await headerProblems(page, headerItems)).toEqual([]);
+
+    // On a narrow screen the sidebar hides, and the menu button opens it with the keyboard.
+    await page.setViewportSize({ width: 375, height: 700 });
+    await expect.poll(() => nav.count()).toBe(0);
+    expect(await headerProblems(page, ['Open the menu', ...headerItems])).toEqual([]);
+    await menuButton.focus();
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('dialog', { name: 'Menu' });
+    await menu.waitFor();
+    const menuNav = menu.getByRole('navigation', { name: 'Main' });
+    expect(await menuNav.getByRole('link').allTextContents()).toEqual(all);
+    expect(await menuNav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
+    expect(await fitsWindow(page)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => menu.count()).toBe(0);
+
+    // A link in the menu opens its page and closes the menu.
+    await menuButton.click();
+    await menuNav.getByRole('link', { name: 'Logs' }).click();
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    await expect.poll(() => menu.count()).toBe(0);
+    await menuButton.click();
+    expect(await menuNav.locator('[aria-current="page"]').allTextContents()).toEqual(['Logs']);
+
+    // A wider window shows the sidebar, and the menu closes, so that the page is not inert.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(() => menu.count()).toBe(0);
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Logs']);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -601,7 +688,7 @@ describe('console in the browser', () => {
     const check = async (route: string): Promise<void> => {
       visited.push(route);
       // Each page shows at least one shadcn/ui component, and the stylesheet applies.
-      await page.locator('[data-slot]').first().waitFor();
+      await page.locator('[data-slot]:visible').first().waitFor();
       expect(await violations(), route).toEqual([]);
       expect(policyErrors(), route).toEqual([]);
     };

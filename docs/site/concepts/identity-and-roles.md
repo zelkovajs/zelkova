@@ -152,7 +152,7 @@ You need the permission `zelkova:accounts`. To assign a role, you also need
 
 To invite a person, do these steps:
 
-1. Open **People** in the header of the console.
+1. Open **People** in the sidebar of the console.
 2. Under **Invite a person**, type the email and the name of the person.
 3. Select the system role. Keep `member` for a person who only runs workflows.
 4. Click **Invite**.

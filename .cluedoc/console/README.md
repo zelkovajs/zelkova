@@ -79,16 +79,38 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
-Each page after sign-in first reads `GET /v1/me`. The header starts with the name of the console, which links to `/`. Then it shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
+
+### The header and the sidebar
+
+`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the name of the console, which links to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
+
+```
+ [=] Zelkova                         Alice  My account  [Sign out]
++----------------+-----------------------------------------------+
+| Home           |                                               |
+| Inbox          |   the page                                    |
+| Workflows      |                                               |
+| [Runs]         |   [Runs]: the open page, aria-current="page"  |
+| Administration |   [=]: shows only on a narrow screen          |
+|   People       |                                               |
+|   Schedules    |                                               |
+|   Adapters     |                                               |
+|   Logs         |                                               |
++----------------+-----------------------------------------------+
+```
+
+- `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
+- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
+- The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
+- The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
+- Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
+- On a narrow screen, the name of the console gives its room first and truncates, so that the account area stays.
+- The browser test "sidebar" checks the header of an owner at 1920 px and at 375 px: no overflow, no overlap, and each item shows. It also opens the menu with the keyboard.
 
 ### The Logs page
 
-The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
-
-```
- Zelkova | Home  Inbox  Workflows  Runs  Logs |  Alice  [Sign out]
-                                         '-- only with zelkova:logs
-```
+The sidebar shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
@@ -96,7 +118,7 @@ The console takes the log view, the log kinds and `zelkova:logs` from the core c
 
 ### The People page
 
-The header shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes before Logs. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
+The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes first in the admin group. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
 
 ```
  People
@@ -139,7 +161,7 @@ The console imports the account and role types from the core contracts with `imp
 
 ### The Schedules page
 
-The header shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Adapters. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
+The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Adapters. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
 
 ```
  Schedules
@@ -171,7 +193,7 @@ The console imports `Schedule`, `ScheduleInput`, `Firing` and the list types fro
 
 ### The Adapters page
 
-The header shows Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Adapters comes after Schedules and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
+The sidebar shows Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Adapters comes after Schedules and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
 
 ```
  Adapters
@@ -215,7 +237,7 @@ flowchart LR
 
 ### Links of the application on the landing page
 
-An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header shows no link of the application.
+An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header and the sidebar show no link of the application.
 
 ```
  /  Pages
@@ -300,7 +322,7 @@ sequenceDiagram
      Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
 ```
 
-- The link My account is in the header next to Sign out, not in the main navigation. Each person has the page.
+- The link My account is in the header next to Sign out, not in the sidebar. Each person has the page.
 - `permissionGroups` in `oauth.ts` groups the permissions by namespace. The consent checklist uses the same function, without `zelkova:`. My account shows each namespace, `zelkova:` too.
 - The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
 - Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
