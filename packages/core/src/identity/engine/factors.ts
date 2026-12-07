@@ -7,6 +7,7 @@ import { expireCookie, setSessionCookie } from 'better-auth/cookies';
 import { twoFactor } from 'better-auth/plugins';
 import type { Session, User } from 'better-auth/types';
 
+import { MIGRATE_ACTOR } from '../../contracts/index.js';
 import type { AccountId, SystemRole } from '../../contracts/index.js';
 
 import type { IdentityDeps } from '../deps.js';
@@ -110,6 +111,61 @@ async function factorsOf(deps: IdentityDeps, accountId: string): Promise<{ passk
     .executeTakeFirst();
   const user = await deps.store.db.selectFrom('auth_users').select('two_factor_enabled').where('id', '=', accountId).executeTakeFirst();
   return { passkeys: Number(passkeys?.count ?? 0), totp: user?.two_factor_enabled === true };
+}
+
+/**
+ * The startup step of the factor rule (SPECS.md, Identity, "The factor rule for
+ * administrators"). With `identity.requireMfaForAdmins` on, it ends each session of an
+ * owner or an administrator with no factor. Such a session started before the rule
+ * applied. The person signs in again and enrolls at `/enroll`.
+ *
+ * One transaction deletes the rows and writes one `account.end-sessions` admin entry for
+ * each account. Two instances can run the step at the same time: PostgreSQL deletes
+ * each row in one transaction only, so no session is in two entries. The step never
+ * ends a session that the rule allows. Such a session starts only after the first factor
+ * commits, and the statement then does not select the account.
+ *
+ * @returns the count of ended sessions.
+ */
+export async function endSessionsWithoutFactor(deps: IdentityDeps): Promise<number> {
+  if (!deps.settings.requireMfaForAdmins) return 0;
+  return deps.store.transaction(async (tx) => {
+    const ended = await tx
+      .deleteFrom('auth_sessions')
+      .where('user_id', 'in', (eb) =>
+        eb
+          .selectFrom('accounts')
+          .select('accounts.id')
+          .where('accounts.system_role', 'in', ['owner', 'admin'])
+          .where(({ exists, not, selectFrom }) =>
+            not(exists(selectFrom('auth_passkeys').select('auth_passkeys.id').whereRef('auth_passkeys.user_id', '=', 'accounts.id'))),
+          )
+          .where(({ exists, not, selectFrom }) =>
+            not(
+              exists(
+                selectFrom('auth_users')
+                  .select('auth_users.id')
+                  .whereRef('auth_users.id', '=', 'accounts.id')
+                  .where('auth_users.two_factor_enabled', '=', true),
+              ),
+            ),
+          ),
+      )
+      .returning('user_id')
+      .execute();
+    const counts = new Map<string, number>();
+    for (const { user_id } of ended) counts.set(user_id, (counts.get(user_id) ?? 0) + 1);
+    for (const [accountId, sessions] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
+      // No account acts, as for `keys.rotate`, so the actor is `MIGRATE_ACTOR`.
+      await deps.logger.writeInTx(tx, {
+        kind: 'admin',
+        accountId: MIGRATE_ACTOR,
+        outcome: 'ok',
+        meta: { action: 'account.end-sessions', target: accountId, reason: 'factor_required', sessions },
+      });
+    }
+    return ended.length;
+  });
 }
 
 /**

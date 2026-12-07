@@ -223,6 +223,7 @@ flowchart TB
 - **The enrollment.** `POST /auth/enroll/totp` checks the password and starts TOTP. `POST /auth/enroll/totp/verify` checks the first code, deletes the enrollment and starts the session. A passkey uses the registration context `enroll`. Both last requests accept `oauth_query`, so an MCP sign-in continues to the consent page.
 - **An invitation.** If the new account needs a factor, the acceptance with a password answers `{ enroll: true }` with the enrollment cookie, and no session.
 - **A promotion.** The change of a system role ends the sessions of the account. The next sign-in then follows the rule.
+- **An old session.** The hook checks only a new session, so a session from before the rule stays. At step 5 of each start, `endSessionsWithoutFactor` in `engine/factors.ts` deletes each session of an owner or an administrator with no factor. One transaction also writes an `account.end-sessions` entry for each account, with the actor `MIGRATE_ACTOR`.
 - **The last factor.** An owner or an administrator cannot remove the last factor. Identity answers 409 `conflict`.
 - **A reset.** The acceptance of a reissued invitation deletes the sessions, the passkeys and the TOTP of the account, for a member too. The entry `invitation.accept` counts the deleted factors. `resetFactors(email)` issues such an invitation for a sole owner. The command `zelkova accounts reset-factors --email <email>` calls it, and it writes the entry `account.reset-factors`.
 

@@ -382,6 +382,13 @@ export interface IdentityModule {
    * @throws {ZelkovaError} `not_found` for an unknown email or an account that is not active.
    */
   resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
+  /**
+   * Step 5 of the startup: with `identity.requireMfaForAdmins` on, ends each session of
+   * an owner or an administrator with no factor. The spec does not name this method, so
+   * it is an addition.
+   * @returns the count of ended sessions.
+   */
+  endSessionsWithoutFactor(): Promise<number>;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/*. */
   httpHandler(request: Request): Promise<Response>;
   store: StoreContribution;

@@ -5,7 +5,7 @@ import { fakeKeyProvider } from '@zelkovajs/adapter-kit/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createIdGenerator, systemClock } from '../src/contracts/index.js';
+import { MIGRATE_ACTOR, createIdGenerator, systemClock } from '../src/contracts/index.js';
 import type { RequestId } from '../src/contracts/index.js';
 
 import { LlmClient, StartupError, Workflow, Zelkova, ZelkovaModule } from '../src/index.js';
@@ -356,6 +356,75 @@ describe('the application', () => {
     const owner = { accountId: carol, accountKind: 'person' as const, via: { kind: 'session' as const } };
     await modules.access.scope(() => modules.identity.admin.suspend(owner, alice, 'left the team'));
     expect(cancelled).toEqual([alice]);
+  });
+
+  /** Accounts with a password and one old session each: they existed before the factor rule applied. */
+  async function oldSessions(): Promise<Record<'olga' | 'pia' | 'quinn' | 'mia', string>> {
+    const people = { olga: ['owner', 'none'], pia: ['admin', 'passkey'], quinn: ['admin', 'totp'], mia: ['member', 'none'] } as const;
+    const found = {} as Record<keyof typeof people, string>;
+    for (const [name, [role, factor]] of Object.entries(people) as [keyof typeof people, (typeof people)[keyof typeof people]][]) {
+      const id = ids('acc');
+      found[name] = id;
+      await db.pg.query(
+        `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', $2, $3, 'active', $4)`,
+        [id, name, `${name}@example.com`, role],
+      );
+      await db.pg.query(`insert into auth_users (id, name, email, email_verified, two_factor_enabled) values ($1, $2, $3, true, $4)`, [
+        id,
+        name,
+        `${name}@example.com`,
+        factor === 'totp',
+      ]);
+      if (factor === 'passkey') {
+        await db.pg.query(
+          `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ($1, 'key', $2, $1, 0, 'singleDevice', false)`,
+          [`pk-${name}`, id],
+        );
+      }
+      await db.pg.query(
+        `insert into auth_sessions (id, expires_at, token, updated_at, user_id) values ($1, now() + interval '7 days', $1, now(), $2)`,
+        [`ses-${name}`, id],
+      );
+    }
+    return found;
+  }
+
+  async function sessionHolders(): Promise<string[]> {
+    return (await db.pg.query<{ id: string }>('select id from auth_sessions order by id')).rows.map((row) => row.id);
+  }
+
+  async function endEntries(): Promise<unknown[]> {
+    const found = await db.pg.query<{ account_id: string; meta: unknown }>(
+      `select account_id, meta from logs where kind = 'admin' and meta->>'action' = 'account.end-sessions'`,
+    );
+    return found.rows;
+  }
+
+  it('the factor rule: a start ends the old session of an owner with no factor, and keeps the others', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    await migrated(db, dir);
+    const people = await oldSessions();
+    const app = await Zelkova.create(AppModule, testOptions(db, dir));
+    apps.push(app);
+    await app.start();
+
+    // An administrator with a passkey or TOTP keeps the session, and so does a member.
+    expect(await sessionHolders()).toEqual(['ses-mia', 'ses-pia', 'ses-quinn']);
+    expect(await endEntries()).toEqual([
+      { account_id: MIGRATE_ACTOR, meta: { action: 'account.end-sessions', target: people.olga, reason: 'factor_required', sessions: 1 } },
+    ]);
+  });
+
+  it('the factor rule: with identity.requireMfaForAdmins off, a start ends no session', async () => {
+    const { dir } = await project({ ...BASE_CONFIG, identity: { requireMfaForAdmins: false } });
+    await migrated(db, dir);
+    await oldSessions();
+    const app = await Zelkova.create(AppModule, testOptions(db, dir));
+    apps.push(app);
+    await app.start();
+
+    expect(await sessionHolders()).toEqual(['ses-mia', 'ses-olga', 'ses-pia', 'ses-quinn']);
+    expect(await endEntries()).toEqual([]);
   });
 
   it('stops each module in reverse order, and a second stop does nothing', async () => {

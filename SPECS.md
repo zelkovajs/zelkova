@@ -1206,7 +1206,7 @@ The factor rule for an external sign-in provider of an owner or an administrator
 **Sign-in.**
 
 - People sign in with email and password, or with a passkey. Accounts with two-factor enrolled are asked for a TOTP code after the password.
-- With `identity.requireMfaForAdmins` on (the default), an owner or administrator must use a passkey or a second factor. One who has neither is sent to enrollment at sign-in and gets no session until they enroll. Giving someone the `admin` or `owner` role ends their sessions, so the rule applies from their next sign-in.
+- With `identity.requireMfaForAdmins` on (the default), an owner or administrator must use a passkey or a second factor. At sign-in, identity sends one who has neither to enrollment. That person gets no session until they enroll. Giving someone the `admin` or `owner` role ends their sessions, so the rule applies from their next sign-in. A start of an instance also ends each session of such a person who has no factor.
   "Second factors" below states the rules.
 - Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. They last 7 days and are extended when used more than a day after the last extension. Signing out deletes the session row.
 - Optional external sign-in providers (Google, Microsoft, or any OpenID Connect provider) only sign in an existing invited or active account whose email matches the provider's verified email. They never create accounts. A first external sign-in by an invited account accepts the invitation.
@@ -1232,6 +1232,14 @@ The factor rule for an external sign-in provider of an owner or an administrator
 - `/sign-in/email` when `two_factor_enabled` is true. The `twoFactor` plugin deletes that session in the same request and asks for the code.
 
 The hook also lets through each `/enroll/` path and each session that the process creates outside an endpoint. The enrollment endpoints check the enrollment cookie themselves, and they need the session that only the process sees. On each other path, the hook refuses with `403`. No session row and no session cookie exist, so an OAuth authorization does not continue. An account with no factor gets the code `enrollment_required` and the enrollment cookie. An account with a passkey and no TOTP gets the code `passkey_required` after a password, and no enrollment cookie. The page then asks for the passkey. A member gets a session with a password only.
+
+**Sessions from before the rule** (#533). The hook checks only a new session. A session can exist before the rule applies. Two events give such a session: an upgrade to a version with the rule, and a change of the setting from `false` to `true`. So at step 5 of the startup, an instance with the rule on ends each session of an administrator with no factor. Here an administrator includes an owner. The person signs in again and enrolls at `/enroll`. The user chose this behaviour on 2026-12-07.
+
+- One transaction deletes the `auth_sessions` rows and writes one `account.end-sessions` admin entry for each account. The entry holds `meta.target`, `meta.reason = 'factor_required'` and `meta.sessions`, a count. No account acts, so the actor is `MIGRATE_ACTOR`, as for `keys.rotate`. A start that ends no session writes no entry.
+- Two instances can run the step at the same time. PostgreSQL deletes each row in one transaction only, so no session is in two entries.
+- The step never ends a session that the rule allows. Such a session starts only after the first factor commits, and the step then does not select the account.
+- The step runs at each start, before the entry points open. In a rolling restart, an instance of the old version can still start such a session. The next start of an instance ends it.
+- The step does not revoke an OAuth token, as a promotion does not. An OAuth token never reaches an administration endpoint, because each one needs a session.
 
 **Enrollment.** The enrollment cookie is a signed cookie of Better Auth. It names an `auth_verifications` row that holds the account ID for 10 minutes. Warning: identity gives the cookie only to an account with no factor. With the cookie, a person who knows only the password could otherwise enroll a new TOTP and get a session. Each enrollment endpoint reads the account again and refuses a cookie for an account that has a factor. So an old cookie stops at the first factor. A missing, expired or refused cookie answers `401` with the code `enrollment_expired`.
 
@@ -3523,7 +3531,7 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 2. Read the application module and build the registries: adapters, models, contexts, tools, workflows, and roles. Each owning module runs its own checks, and all problems are collected.
 3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
 4. Open the system store: connect, refuse pending migrations, unwrap data keys. Then take the lock of the instance ID.
-5. Start the logger, then identity.
+5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.
 8. Start the entry points. `/readyz` answers `200` only now.
