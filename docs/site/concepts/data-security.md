@@ -39,12 +39,13 @@ queued runs and to delete expired rows. Some examples:
 | `schedules` | `name`, `workflow`, `cron`, `run_as` |
 | `model_calls` | `model`, `account_id`, `workflow`, `input_tokens`, `output_tokens`, `cost_usd` |
 
-So the plain columns show who did what and when. They do not show the content of the
-work.
+So the plain columns show who did what and when. They show little of the content of
+the work.
 
 ::: warning
-Do not put sensitive data in a name. The instance does not encrypt the name of a
-workflow, a secret or a schedule.
+Do not put sensitive data in a name or in the reason of a cancel. The instance does
+not encrypt the name of a workflow, a secret or a schedule. It keeps the reason of a
+cancel plain in `runs.cancel_reason`.
 :::
 
 ## The chain of keys
@@ -123,6 +124,8 @@ the data is plain:
 - In a call to a model. The LLM provider sends the prompt to the model provider, and
   the prompt can hold data from a run.
 - In a call to a data source. A tool sends and gets plain data through its adapter.
+- In a message to a chat app. The instance decrypts each message in `chat_outbox`, and
+  the adapter sends it to the chat app.
 
 Each log line on standard output holds the log entry without its data. The instance
 writes the data only to the encrypted `data_enc` column.
