@@ -62,6 +62,15 @@ export const USAGE_GROUPS = ['account', 'workflow', 'model'] as const;
  */
 export const SYSTEM_ROLES: readonly SystemRole[] = ['member', 'admin', 'owner'];
 
+/**
+ * True if the permissions hold at least one `zelkova:` permission. Such a caller is an
+ * administrator, for example for `GET /v1/admin/contexts`. Only system roles grant these permissions.
+ */
+export function isAdministrator(permissions: Iterable<string>): boolean {
+  for (const permission of permissions) if (permission.startsWith('zelkova:')) return true;
+  return false;
+}
+
 /** The response header that carries the request ID. The web server owns it. */
 export const REQUEST_ID_HEADER = 'Zelkova-Request-Id';
 

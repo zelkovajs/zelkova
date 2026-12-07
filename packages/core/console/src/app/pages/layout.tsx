@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { MenuIcon, XIcon } from 'lucide-react';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, isAdministrator } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -154,7 +154,7 @@ export function Layout() {
 function SidebarNav({ permissions, onNavigate }: { permissions: readonly string[]; onNavigate?: () => void }) {
   const adminLabel = useId();
   // The API checks each permission. The sidebar only hides the pages that the person cannot use.
-  const administrator = permissions.some((permission) => permission.startsWith('zelkova:'));
+  const administrator = isAdministrator(permissions);
   const adminPages = ADMIN_PAGES.filter((page) => (page.permission === null ? administrator : permissions.includes(page.permission)));
   const item = (page: (typeof MAIN_PAGES)[number] | (typeof ADMIN_PAGES)[number]) => (
     <li key={page.to}>

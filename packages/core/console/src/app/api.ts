@@ -63,6 +63,7 @@ export {
   SCHEDULES_PERMISSION,
   SYSTEM_ROLES,
   USAGE_GROUPS,
+  isAdministrator,
 } from '../../../src/contracts/values.js';
 
 /** The open wait of a run, with its question and the JSON Schema of the answer. */

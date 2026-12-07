@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ERROR_CODES } from '../contracts/index.js';
+import { ERROR_CODES, isAdministrator } from '../contracts/index.js';
 import type { Caller, Permission, StartableWorkflow } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
@@ -596,7 +596,7 @@ export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<P
     const doc = ROUTE_DOCS[route];
     if (doc.session === true && via !== 'session') return false;
     if (doc.via !== undefined && !doc.via.includes(via)) return false;
-    if (doc.administrator === true && ![...permissions].some((permission) => permission.startsWith('zelkova:'))) return false;
+    if (doc.administrator === true && !isAdministrator(permissions)) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }
