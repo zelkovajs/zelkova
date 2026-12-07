@@ -213,8 +213,9 @@ command.
 ### Allow the models
 
 A deployed instance does not use a new model until an administrator allows it. Until
-then, each model call fails with `model_not_allowed`. Sign in as an owner or an
-administrator, and send one request for each model:
+then, each model call fails with `model_not_allowed`. Sign in to the console as an owner
+or an administrator. Then click **Allow** for each model on the Models page at
+`/admin/models`. A script can send one request for each model instead:
 
 ```sh
 curl -s -b cookies.txt -X PUT -H 'Origin: <public URL>' \

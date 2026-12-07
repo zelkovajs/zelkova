@@ -15,6 +15,9 @@ export type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList } from '
 export type {
   AdapterRegistration,
   AdapterRegistrationList,
+  Budget,
+  BudgetList,
+  BudgetScope,
   ClientGrant,
   ClientGrantList,
   ConnectionList,
@@ -26,6 +29,8 @@ export type {
   LinkedIdentityList,
   LinkStart,
   Me,
+  ModelList,
+  ModelView,
   RegisteredAdapter,
   RotatedAdapterCredential,
   RunPage,
@@ -34,19 +39,25 @@ export type {
   StartableWorkflow,
   StepList,
   StepView,
+  UsageReport,
+  UsageRow,
 } from '../../../src/contracts/views.js';
 export type { CancelReason } from '../../../src/contracts/values.js';
 export {
   ACCOUNTS_PERMISSION,
   ADAPTERS_PERMISSION,
+  BUDGET_LIMIT_MAX,
+  BUDGET_SCOPES,
   CANCEL_REASONS,
   FINISHED_STATUSES,
   LOGS_PERMISSION,
   LOG_KINDS,
+  MODELS_PERMISSION,
   REQUEST_ID_HEADER,
   RUN_STATUSES,
   SCHEDULES_PERMISSION,
   SYSTEM_ROLES,
+  USAGE_GROUPS,
 } from '../../../src/contracts/values.js';
 
 /** The open wait of a run, with its question and the JSON Schema of the answer. */
