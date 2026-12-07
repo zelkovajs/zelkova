@@ -73,7 +73,8 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
-| `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
+| `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
+| `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
@@ -322,6 +323,8 @@ sequenceDiagram
    Permissions        <-- GET /v1/me: access.permissions, grouped by namespace
    Chat accounts      <-- GET /v1/me/links
      Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
+     Connect Slack for chat --> POST /v1/me/links --> Slack sign-in
+       --> /account/link-callback --> POST /v1/me/links/callback --> /account
    Connected clients  <-- GET /v1/me/grants, only the grants with revokedAt null
      Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
 ```
@@ -333,6 +336,8 @@ sequenceDiagram
 - The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
 - The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
 - Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
+- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Slack for chat". Without a chat service, the section shows no button.
+- The callback page sends the state and the code one time. After a success, it opens `/account`, which shows the new link. A wrong, used or expired state shows a message and a link back to My account.
 - The page has no password change. No milestone builds it yet.
 
 ### The link page

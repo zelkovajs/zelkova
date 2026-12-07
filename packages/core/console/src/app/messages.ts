@@ -107,6 +107,13 @@ export const en = {
   'account.removeLinkPending': 'Removing…',
   'account.removeLinkKeep': 'Keep the link',
   'account.linkRemoved': 'You removed the link of {name}.',
+  'account.connect': 'Connect {name} for chat',
+  'account.provider.slack': 'Slack',
+
+  'linkCallback.title': 'Link a chat account',
+  'linkCallback.cancelled': 'The sign-in to the chat service did not finish, so Zelkova made no link.',
+  'linkCallback.gone': 'This sign-in does not exist, was used, or expired. Go to My account and start the link again.',
+  'linkCallback.back': 'Back to My account',
 
   'link.title': 'Link a chat account',
   'link.intro': 'The chat account {name} on {provider} asks for a link to your Zelkova account.',

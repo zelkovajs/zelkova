@@ -439,6 +439,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
     ...(customExecutor !== undefined ? { customExecutor } : {}),
     bindings: registries.adapters.bindings(),
     models: registries.models,
+    linkProviders: values.identity.linkProviders ?? [],
   });
 
   /** Stops each started module in reverse order. A failure of one module does not stop the others. */

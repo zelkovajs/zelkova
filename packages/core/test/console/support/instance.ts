@@ -36,6 +36,8 @@ import type { TestExecutor } from '../../runtime/support/harness.js';
 import { Payroll, WeeklyDigest } from '../../server/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeOidcProvider } from '../../identity/support/oidc.js';
+import type { FakeOidcProvider } from '../../identity/support/oidc.js';
 import { testClientMetadataTransport } from '../../../src/testing/oauth.js';
 import type { ClientMetadataDocument } from '../../../src/testing/oauth.js';
 import { APPROVE_PERMISSION, MonthlySalesReport, TeamDigest } from './workflows.js';
@@ -118,6 +120,8 @@ export interface Instance {
   pg: PGlite;
   identity: IdentityModule;
   server: RunningServer;
+  /** The fake Slack sign-in of `identity.linkProviders`. */
+  oidc: FakeOidcProvider;
   executor: TestExecutor;
   /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
   scheduler: RunningScheduler;
@@ -209,10 +213,14 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const store: OpenSystemStore = await openSystemStore(storeOptions);
   const logger: RunningLogger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
+  const oidc = await startFakeOidcProvider();
   const identity = await createIdentity({
     store,
     logger,
-    settings: { publicUrl: url },
+    settings: {
+      publicUrl: url,
+      linkProviders: [{ provider: 'slack', issuer: oidc.issuer, clientId: FAKE_CLIENT_ID, clientSecret: 'identity.link.slack' }],
+    },
     clientMetadataFetch: testClientMetadataTransport(OAUTH_DOCUMENTS),
   });
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
@@ -316,6 +324,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
+  await store.secrets.put('identity.link.slack', 'adapter', FAKE_CLIENT_SECRET, alice.id);
 
   const queued = (id: RunId | string): QueuedRun => {
     const run = executor.enqueued.find((item) => item.runId === id);
@@ -331,6 +340,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     pg,
     identity,
     server,
+    oidc,
     executor,
     scheduler,
     alice,
@@ -372,6 +382,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
       await logger.close();
       await store.close();
       await pg.close();
+      await oidc.close();
     },
   };
 }

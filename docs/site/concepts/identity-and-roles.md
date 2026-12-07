@@ -315,6 +315,20 @@ A code from a different platform user does not link. After five wrong codes, the
 stops, and the person must ask the bot for a new URL. Identity stores only a hash of
 the token and of the code.
 
+A person can also link a chat account from the console. The section **Chat accounts**
+of **My account** shows a button for each chat service of the setting
+`identity.linkProviders`, such as **Connect Slack for chat**. Without the setting, the
+section shows no button. Only Slack is available now.
+
+1. Select the button. The console opens the sign-in page of the chat service.
+2. Sign in to the chat service.
+3. The chat service returns to `<publicUrl>/account/link-callback`. The console then
+   opens My account, which shows the new link.
+
+This link has `verifiedVia: 'oauth'`. The sign-in stays valid for 10 minutes, and the
+console can use it only one time. Only the same Zelkova account can end it.
+[Connect Slack](../guides/slack.md#connect-slack-from-my-account) states the setup.
+
 A registration with `autoLinkByEmail` links a platform user without these steps. The
 adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
 header. If one active person account has that email, identity links the platform user
@@ -329,6 +343,8 @@ A person reads and removes their own links through the HTTP API:
 | Route | What it does |
 | --- | --- |
 | `GET /v1/me/links` | Lists the links of the caller, the newest first |
+| `POST /v1/me/links` | Starts a link from the console. The body is `{ "provider": "slack" }`. The answer holds the `url` of the sign-in page. It needs a session. |
+| `POST /v1/me/links/callback` | Ends the link with the `state` and the `code` of the sign-in, and returns the link. A wrong, used or expired `state` gives `404`. It needs a session. |
 | `DELETE /v1/me/links/<id>` | Removes the link, and answers `204`. A link of a different person gives `404`. |
 | `GET /v1/me/link-challenges/<token>` | Reads the chat account of a link URL. It needs a session. |
 | `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
@@ -339,8 +355,8 @@ email for that chat account. So on a registration with `autoLinkByEmail`, a requ
 with a verified email that matches does not make a new link. The chat account gets
 the reply for a chat account without a link.
 
-The link with the six-digit code still works, because the person starts it. That link
-removes the block. An administrator can also remove the block, with
+The link with the six-digit code and the link from My account still work, because the
+person starts them. Each one removes the block. An administrator can also remove the block, with
 `DELETE /v1/admin/link-blocks` or on the People page of the console. Application code
 can call `app.modules().identity.links.unblock`. Identity writes an `admin` log entry
 for each link, for each removal and for each removal of a block.

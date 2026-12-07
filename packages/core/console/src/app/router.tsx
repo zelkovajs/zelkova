@@ -16,6 +16,7 @@ import { InvitePage } from './pages/invite.js';
 import { LandingPage } from './pages/landing.js';
 import { Layout } from './pages/layout.js';
 import { LinkPage } from './pages/link.js';
+import { LinkCallbackPage } from './pages/link-callback.js';
 import { LogsPage } from './pages/logs.js';
 import { PeoplePage } from './pages/people.js';
 import { RunPage } from './pages/run.js';
@@ -141,6 +142,20 @@ const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: '/inbox',
 
 const accountRoute = createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage });
 
+/** The redirect URL of the sign-in of a chat service: `identity.linkProviders`. */
+const linkCallbackRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/account/link-callback',
+  validateSearch: (search: Record<string, unknown>): { state?: string; code?: string } => ({
+    ...(typeof search['state'] === 'string' ? { state: search['state'] } : {}),
+    ...(typeof search['code'] === 'string' ? { code: search['code'] } : {}),
+  }),
+  component: function LinkCallback() {
+    const { state, code } = linkCallbackRoute.useSearch();
+    return <LinkCallbackPage state={state} code={code} />;
+  },
+});
+
 const linkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/link/$token',
@@ -164,7 +179,7 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, chatServicesRoute, adaptersRoute, logsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, schedulesRoute, chatServicesRoute, adaptersRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

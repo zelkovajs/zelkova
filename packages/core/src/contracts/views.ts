@@ -154,6 +154,15 @@ export interface LinkedIdentityList {
   items: LinkedIdentity[];
 }
 
+/**
+ * The body of `POST /v1/me/links`: the URL of the sign-in page of the chat service. The
+ * console opens it. The sign-in returns to `<publicUrl>/account/link-callback`.
+ */
+export interface LinkStart {
+  url: string;
+  expiresAt: Timestamp;
+}
+
 /** The body of `GET /v1/me/link-challenges/{token}`: the chat account that the link page names. */
 export interface LinkChallenge {
   provider: string;
@@ -224,7 +233,11 @@ export interface Me {
   account: Account;
   via: Caller['via']['kind'];
   access: Explanation;
-  console: { links: readonly ConsoleLink[] };
+  /**
+   * The settings of the console. `linkProviders` holds the chat services of
+   * `identity.linkProviders`. My account shows a button to link each one.
+   */
+  console: { links: readonly ConsoleLink[]; linkProviders: readonly string[] };
 }
 
 /**

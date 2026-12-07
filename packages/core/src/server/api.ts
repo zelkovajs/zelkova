@@ -23,6 +23,8 @@ import type {
   LinkChallenge,
   LinkCode,
   LinkId,
+  LinkStart,
+  LinkedIdentity,
   LinkedIdentityList,
   LogKind,
   LogPage,
@@ -68,6 +70,7 @@ import {
   adapterParams,
   answerBody,
   cancelBody,
+  completeLinkBody,
   createScheduleBody,
   createServiceAccountBody,
   credentialParams,
@@ -92,6 +95,7 @@ import {
   secretBody,
   secretParams,
   startBody,
+  startLinkBody,
   suspendBody,
   systemRoleBody,
   threadParams,
@@ -148,6 +152,8 @@ export interface ApiResponses {
   'GET /me/link-challenges/:token': LinkChallenge;
   'POST /me/link-challenges/:token/confirm': LinkCode;
   'GET /me/links': LinkedIdentityList;
+  'POST /me/links': LinkStart;
+  'POST /me/links/callback': LinkedIdentity;
   'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
   'GET /admin/secrets': { items: SecretInfo[] };
@@ -382,7 +388,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
       access: await access.explain(caller),
-      console: { links: options.consoleLinks },
+      console: { links: options.consoleLinks, linkProviders: identity.links.providers() },
     };
   });
 
@@ -412,6 +418,17 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   });
 
   route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
+
+  // Flow 1 of "Linking a channel account". Identity refuses a caller without a session.
+  route('POST /me/links', async ({ request, caller }) => {
+    const { provider } = parse(startLinkBody, request.body, 'body');
+    return identity.links.startFromWeb(caller, provider);
+  });
+
+  route('POST /me/links/callback', async ({ request, caller }) => {
+    const { state, code } = parse(completeLinkBody, request.body, 'body');
+    return identity.links.completeFromWeb(caller, state, code);
+  });
 
   route('DELETE /me/links/:id', async ({ request, reply, caller }) => {
     const { id } = parse(linkParams, request.params, 'path');

@@ -1808,6 +1808,52 @@ describe('console in the browser', () => {
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('my account: Bob connects Slack for chat, and the sign-in returns to My account, which shows the new link', async () => {
+    instance.oidc.user = { sub: 'U-connect', team: 'T-connect', name: 'bob.connect' };
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    await links.getByRole('button', { name: 'Connect Slack for chat' }).click();
+    // The fake sign-in sends the browser back to /account/link-callback, and the page opens My account.
+    const row = links.locator('tr', { hasText: 'U-connect' });
+    await row.waitFor();
+    expect(new URL(page.url()).pathname).toBe('/account');
+    expect(await row.locator('[data-verified-via]').textContent()).toBe('Sign-in with the provider');
+    expect(await row.textContent()).toContain('bob.connect');
+    const { rows } = await instance.pg.query(
+      `select account_id, tenant, verified_via from linked_identities where provider = 'slack' and external_id = 'U-connect'`,
+    );
+    expect(rows).toEqual([{ account_id: instance.bob.id, tenant: 'T-connect', verified_via: 'oauth' }]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: the Chat accounts section shows no connect button when identity.linkProviders is empty', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { console: { linkProviders: string[] } };
+      await route.fulfill({ response, json: { ...me, console: { ...me.console, linkProviders: [] } } });
+    });
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    await links.getByText('These chat accounts act as you', { exact: false }).waitFor();
+    await page.getByRole('region', { name: 'Profile' }).waitFor();
+    expect(await links.getByRole('button', { name: /^Connect / }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('link callback: a wrong state and a cancelled sign-in show a message, and make no link', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/account/link-callback?state=wrong&code=wrong');
+    await page.getByText('This sign-in does not exist, was used, or expired.', { exact: false }).waitFor();
+    await page.goto('/account/link-callback?error=access_denied&state=wrong');
+    await page.getByText('The sign-in to the chat service did not finish, so Zelkova made no link.').waitFor();
+    await page.getByRole('link', { name: 'Back to My account' }).click();
+    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: an owner creates a schedule for 0 2 * * * in Asia/Seoul as a service account, and the list shows the next due time', async () => {
     const id = await serviceAccount('nightly-sales', 'Nightly sales', ['reporter']);
     const { page, problems } = await signedIn(instance.alice);

@@ -23,7 +23,7 @@ flowchart TB
     bearer["Access token check: signature, resource, grant, account"]
     adapters["Adapter registrations: zka_ credential, hash only"]
     adaptercheck["Adapter check: registration, link, account"]
-    links["Links: URL from the bot, six-digit code, or verified email"]
+    links["Links: URL from the bot, six-digit code, verified email, or Slack sign-in"]
     services["Service accounts: up to two client credentials each"]
 
     owner --> invite --> accept --> session
@@ -60,7 +60,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform arrives in a later issue. The fifth milestone adds the change of a system role.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role.
 
 ## Related Work
 
@@ -69,7 +69,8 @@ The fourth milestone adds the chat service adapter registrations: a chat adapter
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links` and `/v1/me/link-challenges` routes onto the methods of identity.
+- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links`, `/v1/me/links/callback` and `/v1/me/link-challenges` routes onto the methods of identity.
+- [Console](../console/README.md) — shows the button "Connect Slack for chat" on My account, and serves the callback page of the Slack sign-in.
 
 ## Description
 
@@ -344,20 +345,47 @@ sequenceDiagram
     I-->>B: linked, verified via channel-code
 ```
 
+The person can also start the link in the console, with the sign-in of the chat service. The setting of the link providers lists each chat service. Only Slack is available now.
+
+```mermaid
+sequenceDiagram
+    participant P as Person in the browser
+    participant C as Console
+    participant I as Identity
+    participant S as Slack sign-in
+    P->>C: Connect Slack for chat
+    C->>I: start the link from the web
+    I->>I: store the hash of a new state, 10 minutes
+    I-->>C: URL of the Slack sign-in
+    C->>S: open the URL
+    S-->>C: callback page with state and code
+    C->>I: end the link with state and code
+    I->>I: delete the state of this account
+    I->>S: exchange the code with the client secret
+    S-->>I: ID token: user ID, team ID, nonce
+    I-->>C: linked, verified via oauth
+    C-->>P: My account shows the new link
+```
+
+- **The state.** The state works one time, for 10 minutes, and only for the account that started it. A wrong, used or expired state gives "not found" and makes no link.
+- **The ID token.** Identity gets the ID token straight from the token endpoint over TLS, so it does not check the signature. It checks the issuer, the audience, the expiry and the nonce. The nonce comes from the state.
+- **The chat account.** The Slack user ID is the external ID, and the team ID is the tenant. So the link matches the registration of the Slack adapter.
+- **The client secret.** Identity reads it from the secret store at each callback. The store refuses to delete a secret that a link provider names.
+
 - **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.
 - **The code.** Only a code from the same platform user matches. The fifth wrong code deletes the challenge. A code from a different platform user gives `no-match` and does not count.
 - **The page.** `challenge` and `confirmOnWeb` need a session. A challenge that a different account confirmed gives "not found". The same account can confirm again and gets a new code.
 - **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`. A block of the chat account stops this link.
 - **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
 - **List and remove.** A person lists and removes their own links. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
-- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`, through `DELETE /v1/admin/link-blocks` or the People page of the console.
+- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code or with the sign-in deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`, through `DELETE /v1/admin/link-blocks` or the People page of the console.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Linked: link by email or by code
+    [*] --> Linked: link by email, by code or by sign-in
     Linked --> Blocked: remove
     Blocked --> Blocked: message with the verified email, not_linked
-    Blocked --> Linked: link by code
+    Blocked --> Linked: link by code or by sign-in
     Blocked --> Open: unblock by an administrator
     Open --> Linked: message with the verified email
 ```
@@ -374,7 +402,7 @@ The library signs its cookies with a secret. On the first migrate, the upgrade h
 
 ### Retention
 
-Identity gives seven retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+Identity gives eight retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
 
 | Table | Purge time | Deleted |
 | --- | --- | --- |
@@ -385,6 +413,7 @@ Identity gives seven retention targets to the retention job of the [system store
 | Service credentials | One year after the revoke, only for a revoked credential | A revoked credential, one year after the revoke |
 | Adapter registrations | One year after the revoke, only for a revoked registration | A revoked registration, one year after the revoke |
 | Link challenges | One day after the expiry | A link challenge, one day after it expires |
+| Link states | One day after the expiry | A state of a sign-in from My account, one day after it expires |
 
 ```mermaid
 flowchart LR

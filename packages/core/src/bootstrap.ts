@@ -4,7 +4,7 @@ import type { Clock, OutputLine } from './contracts/index.js';
 import { accessContribution } from './access/index.js';
 import { chatContribution } from './chat/index.js';
 import type { ConnectionBinding } from './access/index.js';
-import { identityContribution } from './identity/index.js';
+import { identityContributionFor } from './identity/index.js';
 import { llmContribution } from './llm/index.js';
 import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import { createLogger, loggerContribution } from './logger/index.js';
@@ -101,6 +101,8 @@ export interface ContributionOptions {
   bindings?: readonly ConnectionBinding[];
   /** The models, for the secret references of the LLM provider. */
   models?: Readonly<Record<string, ConfiguredModel>>;
+  /** `identity.linkProviders`, for the secret references of identity. */
+  linkProviders?: readonly { provider: string; clientSecret: string }[];
   /**
    * The workflows of the new code, for `zelkova migrate`. With it, the upgrade hook of
    * the runtime cancels each unfinished run of a workflow version that the new code does
@@ -130,7 +132,7 @@ export interface CustomExecutorRetention {
 export function moduleContributions(options: ContributionOptions): StoreContribution[] {
   return [
     loggerContribution,
-    identityContribution,
+    identityContributionFor(options.linkProviders ?? []),
     accessContribution(options.bindings ?? []),
     runtimeContributionOf(options),
     llmContribution(options.models ?? {}),

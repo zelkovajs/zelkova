@@ -665,7 +665,7 @@ describe('GET /v1/me', () => {
     ];
     const server = h.serverWith({ console: { links } });
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie, server });
-    expect(response.json<{ console: unknown }>().console).toEqual({ links });
+    expect(response.json<{ console: unknown }>().console).toEqual({ links, linkProviders: [] });
   });
 
   it('returns no field that the Account of the spec does not list', async () => {
@@ -2207,6 +2207,22 @@ describe('chat service adapters on /v1', () => {
     const after = await adapter(h, '/v1/me', credential, 'U-link');
     expect(after.statusCode).toBe(401);
     expect(after.json()).toMatchObject({ error: { details: { reason: 'not_linked' } } });
+  });
+
+  it('passes the link from Zelkova to identity, and refuses it without a session', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-start');
+    await link(h, h.bob.id, 'slack-start', 'U-start');
+    // The harness sets no identity.linkProviders, so identity refuses each provider.
+    const start = await send(h, '/v1/me/links', { method: 'POST', cookie: h.bob.cookie, body: { provider: 'slack' } });
+    expect(start.statusCode).toBe(400);
+    expect(start.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'provider' } } });
+    const callback = await send(h, '/v1/me/links/callback', { method: 'POST', cookie: h.bob.cookie, body: { state: 'unknown', code: 'c' } });
+    expect(callback.statusCode).toBe(404);
+    const byAdapter = await adapter(h, '/v1/me/links', credential, 'U-start', { method: 'POST', body: { provider: 'slack' } });
+    expect(byAdapter.statusCode).toBe(403);
+    const noBody = await send(h, '/v1/me/links/callback', { method: 'POST', cookie: h.bob.cookie, body: { state: 'unknown' } });
+    expect(noBody.statusCode).toBe(400);
   });
 
   /** The blocks of the automatic link by email for the tenant. */

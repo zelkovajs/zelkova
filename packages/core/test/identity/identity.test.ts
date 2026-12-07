@@ -735,6 +735,7 @@ describe('retention', () => {
       { module: 'identity', table: 'service_credentials', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'adapter_registrations', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'link_challenges', batches: 0, deleted: 0, end: 'done' },
+      { module: 'identity', table: 'link_states', batches: 0, deleted: 0, end: 'done' },
     ]);
     expect((await rows(h, 'select id from auth_sessions')).map((r) => r.id)).toEqual([live.id]);
     expect((await rows(h, 'select id from auth_verifications')).map((r) => r.id)).toEqual(['ver_new']);
