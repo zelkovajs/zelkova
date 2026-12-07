@@ -441,6 +441,8 @@ Identity stores only the SHA-256 of the token and of the code. Each new link, ea
 
 If an email has 10 failed sign-ins within 15 minutes, identity refuses each sign-in for that email for 15 minutes. A refused sign-in does not check the password, so it does not count as a failure.
 
+Three paths of a signed-in person also check the password: `/two-factor/enable`, `/two-factor/disable` and `/two-factor/generate-backup-codes`. Each wrong password on them counts in the same limit, with the email of the session. While the limit holds, identity refuses them with `429 rate_limited`. `/enroll/totp` calls `/two-factor/enable`, so the rule applies to it too. So a person with a stolen session cannot guess the password without a limit.
+
 ### The sign-in secret
 
 The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.

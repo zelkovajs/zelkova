@@ -58,6 +58,14 @@ const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
 ];
 
 /**
+ * The paths of the `twoFactor` plugin that check the password of a signed-in person.
+ * Each wrong password counts in the limit of failed sign-ins for the email of the
+ * session, and the limit refuses these paths too. `/enroll/totp` calls
+ * `/two-factor/enable`, so the rule applies to it as well.
+ */
+const PASSWORD_PATHS: ReadonlySet<string> = new Set(['/two-factor/enable', '/two-factor/disable', '/two-factor/generate-backup-codes']);
+
+/**
  * The metadata documents of the OAuth server, outside `/auth`. The authorization
  * server metadata is at the RFC 8414 path for the issuer `<publicUrl>/auth`.
  */
@@ -334,8 +342,8 @@ export function suspendedError(): ZelkovaError {
 }
 
 /**
- * The plugin of identity: the invitation endpoints, the limit of failed sign-ins and
- * the client grant of each consent.
+ * The plugin of identity: the invitation endpoints, the limit of failed sign-ins (also
+ * for the password checks of `PASSWORD_PATHS`) and the client grant of each consent.
  *
  * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
  * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a
@@ -439,6 +447,21 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           }),
         },
         {
+          // A person with a stolen session must not guess the password without a limit.
+          // Without a session, the endpoint of Better Auth refuses the request.
+          matcher: (ctx) => PASSWORD_PATHS.has(ctx.path ?? ''),
+          handler: createAuthMiddleware(async (ctx) => {
+            const found = await clockSession(ctx, deps);
+            if (found === null) return;
+            if ((await signInLimit.lockedUntil(normalizeEmail(found.user.email))) !== null) {
+              throw new APIError('TOO_MANY_REQUESTS', {
+                code: 'rate_limited',
+                message: 'Too many wrong passwords for this account. Try again later.',
+              });
+            }
+          }),
+        },
+        {
           // An accepted consent must carry the ticked permissions, and each one must be a
           // permission that the account can give. Better Auth then stores no consent for
           // a wrong list. Without a session, the endpoint of Better Auth refuses the request.
@@ -464,6 +487,15 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
             if (!isAPIError(returned) || returned.statusCode !== 401) return;
             const email = emailOf(ctx.body);
             if (email !== null) await signInLimit.recordFailure(email);
+          }),
+        },
+        {
+          matcher: (ctx) => PASSWORD_PATHS.has(ctx.path ?? ''),
+          handler: createAuthMiddleware(async (ctx) => {
+            const returned: unknown = ctx.context.returned;
+            const email = ctx.context.session?.user.email;
+            if (!isAPIError(returned) || returned.body?.code !== 'INVALID_PASSWORD' || email === undefined) return;
+            await signInLimit.recordFailure(normalizeEmail(email));
           }),
         },
         {
