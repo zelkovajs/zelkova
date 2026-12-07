@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 9 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 10 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -28,7 +28,7 @@ shows each such dependency.
 | `@zelkovajs/adapter-kit` | No other Zelkova package |
 | `@zelkovajs/core` | `@zelkovajs/adapter-kit` |
 | `@zelkovajs/cli` | `@zelkovajs/core` |
-| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `model-anthropic` | `@zelkovajs/adapter-kit`, as a peer dependency |
+| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `model-anthropic`, `key-gcp-kms` | `@zelkovajs/adapter-kit`, as a peer dependency |
 | `@zelkovajs/adapter-slack` | `@zelkovajs/adapter-kit` |
 | `create-zelkova` | No other Zelkova package. It writes the versions into a new project. |
 
@@ -169,6 +169,11 @@ agent cannot do them.
 9. Before the tag push of the next release, add the trusted publisher of the new
    package. Step 1 of "Set up the trusted publishers" states how. Do it for that
    package only.
+
+`@zelkovajs/key-gcp-kms` (issue #486) is also such a package. It is new after `v0.8.0`.
+The core of `0.8.0` does not know the provider `gcp-kms`, and the adapter kit of `0.8.0`
+has no `KeyProvider`. So publish its first version with these steps at the next
+release. In step 7, publish `./tarballs/zelkovajs-key-gcp-kms-<version>.tgz`.
 
 Approve the core before step 7. The new package depends on the same version of the
 core. If you publish it first, `npm install` of the new package fails until npm has

@@ -237,19 +237,19 @@ describe('zelkova keys rewrap (store)', () => {
 });
 
 describe('readNewMasterKeyProvider', () => {
-  it('reads the ZELKOVA_NEW_MASTER_KEY variables, and names them in each error', () => {
+  it('reads the ZELKOVA_NEW_MASTER_KEY variables, and names them in each error', async () => {
     const key = randomBytes(32);
-    expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64') }).keyRef).toBe(
+    expect((await readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64') })).keyRef).toBe(
       envMasterKeyProvider(key).keyRef,
     );
-    expect(() => readNewMasterKeyProvider({})).toThrow('The environment variable ZELKOVA_NEW_MASTER_KEY is not set.');
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: 'c2hvcnQ=' })).toThrow(
+    await expect(readNewMasterKeyProvider({})).rejects.toThrow('The environment variable ZELKOVA_NEW_MASTER_KEY is not set.');
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: 'c2hvcnQ=' })).rejects.toThrow(
       'ZELKOVA_NEW_MASTER_KEY must be 32 bytes in Base64.',
     );
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'aws-kms' })).toThrow(
-      'ZELKOVA_NEW_MASTER_KEY_PROVIDER "aws-kms" is not available',
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'aws-kms' })).rejects.toThrow(
+      'ZELKOVA_NEW_MASTER_KEY_PROVIDER "aws-kms" is not known. Use env or gcp-kms.',
     );
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64'), NODE_ENV: 'production' })).toThrow(
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64'), NODE_ENV: 'production' })).rejects.toThrow(
       'ZELKOVA_NEW_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production".',
     );
   });

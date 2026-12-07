@@ -1,0 +1,47 @@
+{
+  "name": "@zelkovajs/key-gcp-kms",
+  "version": "0.8.0",
+  "description": "The Google Cloud KMS key provider of Zelkova: it keeps the master key of the system store in a Cloud KMS key.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/key-gcp-kms"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/key-gcp-kms#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "google-auth-library": "11.3.4"
+  },
+  "peerDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*",
+    "@zelkovajs/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

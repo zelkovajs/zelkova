@@ -3,6 +3,7 @@ export * from './database.js';
 export * from './connection.js';
 export * from './settings.js';
 export * from './master-key.js';
+export * from './key-provider.js';
 export * from './locks.js';
 export {
   BLOB_VERSION,

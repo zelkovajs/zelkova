@@ -15,7 +15,7 @@ const silent = (): void => {};
 /** Step 1 of startup for a command: the configuration and the bootstrap variables. */
 export async function bootstrap(context: CliContext): Promise<{ config: Configuration; access: StoreAccess }> {
   const config = await loadConfig({ cwd: context.cwd, env: context.env });
-  return { config, access: storeAccess(config, context.env, overrideOf(context)) };
+  return { config, access: await storeAccess(config, context.env, overrideOf(context), context.cwd) };
 }
 
 /**

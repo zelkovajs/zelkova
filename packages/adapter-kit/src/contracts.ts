@@ -1,8 +1,9 @@
 // `@zelkovajs/adapter-kit/contracts`: the contracts and helpers of a database adapter,
-// a storage adapter and a model adapter. A user adapter does not load this entry
-// point. `@zelkovajs/core` imports it, so the core and each adapter share one copy of
-// each decorator and of `ZelkovaError`.
+// a storage adapter, a model adapter and a key provider. A user adapter does not load
+// this entry point. `@zelkovajs/core` imports it, so the core and each adapter share
+// one copy of each decorator and of `ZelkovaError`.
 export * from './errors.js';
 export * from './duration.js';
 export * from './adapters.js';
 export * from './model.js';
+export * from './key-provider.js';

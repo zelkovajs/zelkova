@@ -381,6 +381,19 @@ importers:
         specifier: workspace:*
         version: link:../cli
 
+  packages/key-gcp-kms:
+    dependencies:
+      google-auth-library:
+        specifier: 11.3.4
+        version: 11.3.4
+    devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/model-anthropic:
     dependencies:
       '@anthropic-ai/sdk':

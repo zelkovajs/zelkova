@@ -15,6 +15,7 @@ import {
   findPendingMigrations,
   migrate,
   pgConnection,
+  readDatabaseUrl,
   readStoreEnvironment,
   resolveStoreSettings,
   rewrapMasterKey,
@@ -49,17 +50,28 @@ export interface StoreAccessOverride {
 
 /**
  * Reads the bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings
- * from the environment. The function connects to nothing. If the override gives both
- * the connection and the master key provider, it reads no variable.
- * @throws {StartupError} at step 1 if a variable is missing or not valid.
+ * from the environment. For a key provider other than `env`, it imports the package of
+ * the provider from the project in `cwd`. The function connects to nothing. If the
+ * override gives both the connection and the master key provider, it reads no variable.
+ * @throws {StartupError} at step 1 if a variable is missing or not valid, or if the
+ *   project lacks the package of the key provider.
  */
-export function storeAccess(config: Configuration, env: Environment, override: StoreAccessOverride = {}): StoreAccess {
+export async function storeAccess(
+  config: Configuration,
+  env: Environment,
+  override: StoreAccessOverride = {},
+  cwd: string = process.cwd(),
+): Promise<StoreAccess> {
   if (override.connection !== undefined && override.masterKeyProvider !== undefined) {
     return { connection: override.connection, masterKeyProvider: override.masterKeyProvider, databaseUrl: null };
   }
   let read;
   try {
-    read = readStoreEnvironment(env);
+    // With a master key provider in the override, the core loads no key provider package.
+    read =
+      override.masterKeyProvider !== undefined
+        ? { databaseUrl: readDatabaseUrl(env), masterKeyProvider: override.masterKeyProvider }
+        : await readStoreEnvironment(env, cwd);
   } catch (error) {
     throw new StartupError(1, [(error as Error).message], { cause: error });
   }
@@ -68,7 +80,7 @@ export function storeAccess(config: Configuration, env: Environment, override: S
     connection:
       override.connection ??
       pgConnection({ url: read.databaseUrl, poolMax: settings.poolMax, statementTimeoutMs: settings.statementTimeoutMs }),
-    masterKeyProvider: override.masterKeyProvider ?? read.masterKeyProvider,
+    masterKeyProvider: read.masterKeyProvider,
     databaseUrl: read.databaseUrl,
   };
 }

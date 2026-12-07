@@ -1,8 +1,66 @@
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage as HttpRequest, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import { ZelkovaError } from './errors.js';
+import type { KeyProvider } from './key-provider.js';
 import type { IncomingMessage, OutboxItem, Reply } from './wire.js';
+
+/** The fake key provider of `fakeKeyProvider`. */
+export interface FakeKeyProvider extends KeyProvider {
+  /** While it is false, each call fails with `source_unavailable`. */
+  reachable: boolean;
+  /** The number of calls to `wrap`, `unwrap` and `check`, also the failed calls. */
+  calls(): number;
+}
+
+/**
+ * A key provider in the process, for a test. It wraps with AES-256-GCM and a random
+ * key, and it makes no network call. With `reachable` false, each call fails with
+ * `source_unavailable`, and `check` gives `unavailable`.
+ */
+export function fakeKeyProvider(options: { id?: string; keyRef?: string } = {}): FakeKeyProvider {
+  const key = randomBytes(32);
+  let calls = 0;
+  const reach = (): void => {
+    calls += 1;
+    if (!fake.reachable) {
+      throw new ZelkovaError('source_unavailable', 'The fake key service is not reachable.', { source: 'key-service' });
+    }
+  };
+  const fake: FakeKeyProvider = {
+    id: options.id ?? 'fake',
+    keyRef: options.keyRef ?? 'fake-key',
+    reachable: true,
+    calls: () => calls,
+    async wrap(dataKey) {
+      reach();
+      const nonce = randomBytes(12);
+      const cipher = createCipheriv('aes-256-gcm', key, nonce);
+      return Buffer.concat([nonce, cipher.update(dataKey), cipher.final(), cipher.getAuthTag()]);
+    },
+    async unwrap(wrapped) {
+      reach();
+      const decipher = createDecipheriv('aes-256-gcm', key, wrapped.subarray(0, 12));
+      decipher.setAuthTag(wrapped.subarray(wrapped.length - 16));
+      try {
+        return Buffer.concat([decipher.update(wrapped.subarray(12, wrapped.length - 16)), decipher.final()]);
+      } catch (error) {
+        throw new ZelkovaError('internal', 'The fake key provider cannot unwrap the data key.', undefined, { cause: error });
+      }
+    },
+    async check() {
+      try {
+        reach();
+        return 'ok';
+      } catch {
+        return 'unavailable';
+      }
+    },
+  };
+  return fake;
+}
 
 export interface FakeZelkova {
   /** The URL of the fake. Give it to the adapter as `url`. */

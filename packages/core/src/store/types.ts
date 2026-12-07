@@ -1,3 +1,4 @@
+import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts';
 import type { Kysely, Transaction } from 'kysely';
 import type { AccountId } from '../contracts/index.js';
 
@@ -43,13 +44,11 @@ export interface SecretStore {
   delete(name: string, actor: AccountId): Promise<void>;
 }
 
-/** One implementation per key service: env, aws-kms, gcp-kms, vault-transit. */
-export interface MasterKeyProvider {
-  id: string;                      // e.g. 'aws-kms'
-  keyRef: string;                  // e.g. the KMS key ARN
-  wrap(dataKey: Buffer): Promise<Buffer>;
-  unwrap(wrapped: Buffer): Promise<Buffer>;
-}
+/**
+ * The key provider of `@zelkovajs/adapter-kit/contracts`. The core keeps the `env`
+ * provider, and a package gives each other provider, for example `gcp-kms`.
+ */
+export type MasterKeyProvider = KeyProvider;
 
 /** What each module contributes at startup. */
 export interface StoreContribution {

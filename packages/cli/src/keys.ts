@@ -13,7 +13,7 @@ The old master key is the master key that wraps the data keys now. Give it in th
 usual variables:
   ZELKOVA_MASTER_KEY_PROVIDER    The provider. The default is env.
   ZELKOVA_MASTER_KEY             The key, 32 bytes in Base64, for the env provider.
-  ZELKOVA_MASTER_KEY_REF         The key ID, ARN or path, for the other providers.
+  ZELKOVA_MASTER_KEY_REF         The resource name of the CryptoKey, for gcp-kms.
 
 Give the new master key in the same variables with NEW_ after ZELKOVA_:
   ZELKOVA_NEW_MASTER_KEY_PROVIDER
@@ -40,7 +40,7 @@ export async function keysCommand(args: readonly string[], context: CliContext):
   }
 
   const { access } = await bootstrap(context);
-  const newProvider = readNewKey(context);
+  const newProvider = await readNewKey(context);
   const result = await rewrapApplication({
     access,
     newMasterKeyProvider: newProvider,
@@ -62,9 +62,9 @@ export async function keysCommand(args: readonly string[], context: CliContext):
  * Reads the new master key from the `ZELKOVA_NEW_MASTER_KEY` variables.
  * @throws {StartupError} with the exit code 2 if a variable is missing or not valid.
  */
-function readNewKey(context: CliContext): MasterKeyProvider {
+async function readNewKey(context: CliContext): Promise<MasterKeyProvider> {
   try {
-    return readNewMasterKeyProvider(context.env);
+    return await readNewMasterKeyProvider(context.env, context.cwd);
   } catch (error) {
     throw new StartupError(1, [(error as Error).message], { cause: error });
   }

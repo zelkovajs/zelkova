@@ -5,17 +5,18 @@ project. Two or more instances can use the same database. Run each command in th
 directory of the project.
 
 ::: warning
-This version has one master key provider, `env`. That provider does not start when
-`NODE_ENV` is `production`. So this version supports a trial deployment, not a
-production deployment. [The master key](./master-key.md) explains the rule.
+The `env` master key provider does not start when `NODE_ENV` is `production`. A
+production deployment keeps the master key in Google Cloud KMS, with the provider
+`gcp-kms`. [The master key](./master-key.md) explains the rule.
 :::
 
 ## What you need
 
 - Node.js 24 or later.
 - A PostgreSQL 16 server or later, with a database for the instance.
-- A master key: 32 random bytes in Base64. [The master key](./master-key.md) shows
-  how to make one.
+- A key in Google Cloud KMS for production. [Set up Google Cloud KMS](#set-up-google-cloud-kms)
+  shows how to create one. For a trial deployment, a master key of 32 random bytes in
+  Base64 is sufficient. [The master key](./master-key.md) shows how to make one.
 
 Give the instance a direct connection to PostgreSQL. A transaction-mode pooler, such
 as the pooled endpoint of a hosted service, does not work. The instance needs the
@@ -53,9 +54,13 @@ Each instance needs these variables:
 
 ```sh
 export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
-export ZELKOVA_MASTER_KEY=<the master key>
+export ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms
+export ZELKOVA_MASTER_KEY_REF=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
+
+For a trial deployment without KMS, set `ZELKOVA_MASTER_KEY=<the master key>` in place
+of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`.
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
 The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
@@ -85,6 +90,44 @@ Each instance has an instance ID. The default ID is the host name and 8 hex
 characters from the project root. If two instances run on one host from one
 directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the
 exit code 2 when a different instance holds its ID.
+
+### Set up Google Cloud KMS
+
+The provider `gcp-kms` is in the package `@zelkovajs/key-gcp-kms`. Install it in the
+project:
+
+```sh
+npm install @zelkovajs/key-gcp-kms
+```
+
+Create the key with the Google Cloud CLI. Replace `<project>` with your project ID,
+and choose a location near the instances:
+
+```sh
+gcloud services enable cloudkms.googleapis.com --project <project>
+gcloud kms keyrings create zelkova --location europe-west3 --project <project>
+gcloud kms keys create master --keyring zelkova --location europe-west3 --purpose encryption --project <project>
+```
+
+`ZELKOVA_MASTER_KEY_REF` is then
+`projects/<project>/locations/europe-west3/keyRings/zelkova/cryptoKeys/master`.
+
+The instance gets an access token from Application Default Credentials. On Cloud Run,
+GKE and Compute Engine, the service account of the instance gives the token. Elsewhere,
+set `GOOGLE_APPLICATION_CREDENTIALS` to the key file of a service account. Give that
+service account the role `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key:
+
+```sh
+gcloud kms keys add-iam-policy-binding master --keyring zelkova --location europe-west3 \
+  --member serviceAccount:<email> --role roles/cloudkms.cryptoKeyEncrypterDecrypter --project <project>
+```
+
+Behind a proxy, also set `NODE_USE_ENV_PROXY=1`. Without it, Node.js sends the KMS calls
+past `HTTPS_PROXY`, and each call fails.
+
+Each instance calls KMS at startup, once for each data key. If KMS is not reachable,
+the instance stops within 30 seconds. [The master key](./master-key.md#the-gcp-kms-provider)
+states the rules for key versions.
 
 ### Recovery of the runs of an instance
 
