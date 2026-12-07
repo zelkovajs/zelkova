@@ -217,13 +217,18 @@ async function startEnrollment(ctx, userId) {
   await ctx.setSignedCookie(cookie.name, identifier, ctx.context.secret, cookie.attributes);
 }
 
-/** The user ID of the enrollment cookie, or null. */
+/** The user ID of the enrollment cookie, or null. The account must still have no factor. */
 async function enrollmentOf(ctx) {
   const cookie = ctx.context.createAuthCookie(ENROLL_COOKIE);
   const identifier = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
   if (typeof identifier !== 'string' || identifier === '') return null;
   const row = await ctx.context.internalAdapter.findVerificationValue(identifier);
   if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+  // A cookie from before the first factor stops at that factor. Otherwise a person with
+  // only the password could keep an old cookie and add a second factor later.
+  const user = await ctx.context.internalAdapter.findUserById(row.value);
+  const passkeys = await ctx.context.adapter.count({ model: 'passkey', where: [{ field: 'userId', value: row.value }] });
+  if (!user || user.twoFactorEnabled || passkeys > 0) return null;
   return { identifier, userId: row.value };
 }
 

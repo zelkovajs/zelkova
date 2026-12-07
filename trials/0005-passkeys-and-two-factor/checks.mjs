@@ -328,11 +328,16 @@ try {
   await c.page.fill('#invite-password', PASSWORD);
   await c.page.click('#invite-password-submit');
   await c.page.waitForURL(`${A}/enroll`);
+  // A second client gets its own enrollment cookie now, before Carol has a factor.
+  const stale = client(A);
+  await stale.request('POST', '/auth/sign-in/email', { email: 'carol@example.com', password: PASSWORD });
   await statusAfter(c.page, /Enroll/);
   await c.page.click('#enroll-passkey');
   const carolStatus = await statusAfter(c.page, /Signed in|failed/);
   check('check 5: an administrator goes to /enroll after the password, registers a passkey there, and then gets a session',
     carolStatus.includes('Signed in as carol@example.com'), carolStatus);
+  const staleUse = await stale.request('POST', '/auth/enroll/totp', { password: PASSWORD });
+  check('check 5: an enrollment cookie from before the first factor stops working after it', staleUse.status === 401, staleUse.status);
   const carolPassword = await client(A).request('POST', '/auth/sign-in/email', { email: 'carol@example.com', password: PASSWORD });
   check('check 5: an administrator with a passkey and no TOTP who signs in with a password gets 403 passkey_required and no enrollment cookie',
     carolPassword.status === 403 && carolPassword.data.code === 'passkey_required' && !carolPassword.setCookies.some((n) => n.endsWith('enroll')),

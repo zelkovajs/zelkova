@@ -62,7 +62,7 @@ command in that directory:
 
 ## Evidence
 
-`node checks.mjs` gave 38 `PASS` lines, 4 `INFO` lines and `RESULT: all checks passed`.
+`node checks.mjs` gave 39 `PASS` lines, 4 `INFO` lines and `RESULT: all checks passed`.
 These are the lines, shortened:
 
 ```text
@@ -99,6 +99,7 @@ PASS check 4: a backup code signs in once, and the same code then fails {"first"
 INFO check 4: six wrong TOTP codes in one challenge (rateLimit of Better Auth is off in Zelkova) [401,401,401,401,401,400]
 PASS check 5: a member gets a session with only a password
 PASS check 5: an administrator goes to /enroll after the password, registers a passkey there, and then gets a session "Signed in as carol@example.com."
+PASS check 5: an enrollment cookie from before the first factor stops working after it 401
 PASS check 5: an administrator with a passkey and no TOTP who signs in with a password gets 403 passkey_required and no enrollment cookie {"status":403,"code":"passkey_required","cookies":[]}
 PASS check 8: a QR code drawn on a canvas or as an SVG element passes the CSP; a data: image breaks img-src {"canvasAndSvg":0,"dataImage":["img-src data"]}
 PASS check 6: passkey sign-in with oauth_query continues the authorization to /consent {"signIn":"/sign-in","after":"/consent"}
@@ -254,6 +255,8 @@ sign-in gets `passkey_required` and no enrollment cookie.
 Warning: do not give the enrollment cookie to an account that has a factor. With the
 cookie, a person who knows only the password can enroll a new TOTP and get a session.
 The first review of this trial found that bypass, and the trial now has a check for it.
+The enrollment endpoints also check that the account still has no factor when they
+read the cookie. So an old cookie stops at the first factor.
 
 The enrollment cookie is a signed cookie of Better Auth. It names a verification row
 that holds the account ID for 10 minutes. With the cookie, the person enrolls one
@@ -386,6 +389,7 @@ supports the trial's choice.
 - #484 builds the passkey and TOTP parts of `/sign-in`, `/invite/<token>`, `/enroll`
   and **My account**. Each final sign-in request carries `oauth_query`.
 - #485 adds the factor rule to the `session.create.before` hook, the enrollment cookie
-  and the two enrollment endpoints. Only an account with no factor gets the cookie. It also adds the invitation with a password and no
+  and the two enrollment endpoints. Only an account with no factor gets the cookie, and
+  each use of the cookie checks that rule again. It also adds the invitation with a password and no
   session for an owner or an administrator.
 - #479 changes SPECS.md for each gap above.
