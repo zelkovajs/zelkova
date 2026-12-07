@@ -1432,6 +1432,58 @@ describe('the account administration endpoints', () => {
     expect(await listed(h, account.id)).toMatchObject({ appRoles: [] });
   });
 
+  /** Invites a person through the API and accepts the invitation. Returns the account ID and the session cookie. */
+  async function signedIn(h: ServerHarness, body: Record<string, unknown> = {}): Promise<{ id: string; cookie: string }> {
+    const { account, inviteUrl } = await invite(h, body);
+    const accepted = await send(h, `/auth/invite/${inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1)}`, {
+      method: 'POST',
+      body: { password: PASSWORD },
+    });
+    expect(accepted.statusCode).toBe(200);
+    return { id: account.id, cookie: cookiesOf(accepted.headers['set-cookie']) };
+  }
+
+  it('acceptance 22: an owner makes a member an administrator: 204, the session of the member ends, and one entry holds the change', async () => {
+    const h = await open();
+    const member = await signedIn(h);
+    expect((await send(h, '/v1/me', { cookie: member.cookie })).statusCode).toBe(200);
+    const response = await send(h, `/v1/admin/accounts/${member.id}/system-role`, {
+      method: 'PUT',
+      cookie: h.alice.cookie,
+      body: { role: 'admin' },
+    });
+    expect(response.statusCode).toBe(204);
+    expect((await send(h, '/v1/me', { cookie: member.cookie })).statusCode).toBe(401);
+    expect(await listed(h, member.id)).toMatchObject({ systemRole: 'admin' });
+    const { rows } = await h.pg.query<{ meta: Record<string, unknown> }>(
+      "select meta from logs where kind = 'admin' and meta->>'action' = 'account.set-system-role' and meta->>'target' = $1",
+      [member.id],
+    );
+    expect(rows.map((row) => row.meta)).toEqual([{ action: 'account.set-system-role', target: member.id, before: 'member', after: 'admin' }]);
+  });
+
+  it('PUT /v1/admin/accounts/{id}/system-role refuses a member, an administrator, a bad body, an unknown account and the last active owner', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/system-role`;
+    expectDenied(await send(h, url, { method: 'PUT', cookie: h.bob.cookie, body: { role: 'admin' } }), ['zelkova:admins']);
+    // An administrator holds zelkova:accounts but not zelkova:admins.
+    const admin = await signedIn(h, { systemRole: 'admin' });
+    expectDenied(await send(h, url, { method: 'PUT', cookie: admin.cookie, body: { role: 'admin' } }), ['zelkova:admins']);
+    expect(await listed(h, account.id)).toMatchObject({ systemRole: 'member' });
+
+    const bad = await send(h, url, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'boss' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    const missing = await send(h, `/v1/admin/accounts/${ids('acc')}/system-role`, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'admin' } });
+    expect(missing.statusCode).toBe(404);
+    // Alice is the only active owner of the shared harness.
+    const last = await send(h, `/v1/admin/accounts/${h.alice.id}/system-role`, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'member' } });
+    expect(last.statusCode).toBe(409);
+    expect(last.json()).toMatchObject({ error: { code: 'conflict', details: { reason: 'last_owner' } } });
+    expect(await listed(h, h.alice.id)).toMatchObject({ systemRole: 'owner' });
+  });
+
   it('GET /v1/admin/roles lists each role of the roles file with its accounts for an administrator and refuses a member', async () => {
     const h = await open();
     const { account } = await invite(h, { appRoles: ['payroll'] });
@@ -1471,6 +1523,7 @@ describe('the account administration endpoints', () => {
       ['POST', `/v1/admin/accounts/${id}/invitation`],
       ['PUT', `/v1/admin/accounts/${id}/roles/analyst`],
       ['DELETE', `/v1/admin/accounts/${id}/roles/reporter`],
+      ['PUT', `/v1/admin/accounts/${id}/system-role`, { role: 'admin' }],
       ['GET', '/v1/admin/roles'],
     ];
     for (const [method, url, body] of routes) {

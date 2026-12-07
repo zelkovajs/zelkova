@@ -132,6 +132,7 @@ sequenceDiagram
 | DELETE /v1/admin/credentials/{id} | identity's `admin.revokeServiceCredential`. It answers 204 |
 | PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
 | DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
+| PUT /v1/admin/accounts/{id}/system-role | identity's `admin.setSystemRole`, with the body `{ role }`. It answers 204. The last active owner gives 409 |
 | GET /v1/admin/accounts/{id}/links | identity's `links.list` for the account, after a check of `zelkova:accounts` |
 | DELETE /v1/admin/links/{id} | identity's `links.remove`, after a check of `zelkova:accounts`. It answers 204, and identity stores a block of the automatic link |
 | DELETE /v1/admin/link-blocks | identity's `links.unblock`, with the query `provider`, `tenant` and `externalId`. It answers 204, also for a chat account without a block |

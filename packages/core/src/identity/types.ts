@@ -198,7 +198,6 @@ export interface CreateOwnerInput {
 /**
  * Administration. Every method checks the actor's permissions through access
  * management and writes an `admin` log entry in the transaction of the change.
- * `setSystemRole` arrives in a later milestone.
  */
 export interface IdentityAdmin {
   /**
@@ -262,6 +261,17 @@ export interface IdentityAdmin {
    * same as for `suspend`.
    */
   reactivate(actor: Caller, accountId: AccountId): Promise<void>;
+  /**
+   * Gives the account the system role. Needs `zelkova:admins` in a session. A role
+   * equal to the current role does not change and writes no entry. An invited or a
+   * suspended account can get a new role too. A change to `admin` or `owner` ends each
+   * session of the account. The `account.set-system-role` entry holds the role before
+   * and after.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for an
+   *   unknown role, or for `admin` or `owner` on a service account. `conflict` if the
+   *   change ends the last active owner.
+   */
+  setSystemRole(actor: Caller, accountId: AccountId, role: SystemRole): Promise<void>;
   /**
    * Gives the account an application role. Needs `zelkova:roles`. A role that the
    * account holds already does not change.

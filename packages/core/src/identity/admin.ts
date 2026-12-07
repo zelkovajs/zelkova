@@ -91,7 +91,7 @@ function decodeCursor(cursor: unknown): string {
 }
 
 /**
- * `IdentityAdmin` of milestone 2. Each method checks the permissions first. Then one
+ * `IdentityAdmin` of milestones 2 and 5. Each method checks the permissions first. Then one
  * transaction makes the change and writes the `admin` entry. A failed change rolls
  * the entry back with it. `adapters.ts` builds the adapter methods, and
  * `service-accounts.ts` builds the service account methods.
@@ -272,6 +272,45 @@ export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, 
           accountId: actor.accountId,
           outcome: 'ok',
           meta: { action: 'account.reactivate', target: accountId, before: 'suspended', after },
+        });
+      });
+    },
+
+    async setSystemRole(actor, accountId, role) {
+      if (!SYSTEM_ROLES.includes(role)) invalid('role', 'The system role is not owner, admin or member.');
+      // Only a session holds a `zelkova:` permission, so the check also refuses a caller without a session.
+      await requireOf(context, actor, [ADMINS_PERMISSION], 'admin.setSystemRole');
+      await deps.store.transaction(async (tx) => {
+        // The lock of create-owner serializes each change that can end the last active owner.
+        await sql`select pg_advisory_xact_lock(${advisoryLockKey(OWNER_LOCK)}::bigint)`.execute(tx);
+        const row = await lockedAccount(tx, accountId);
+        if (row.kind === 'service' && elevated(role)) {
+          invalid('role', 'A service account always has the system role member.');
+        }
+        // A role equal to the current role is no change, so no entry.
+        if (row.system_role === role) return;
+        if (row.status === 'active' && row.system_role === 'owner') {
+          const other = await tx
+            .selectFrom('accounts')
+            .select('id')
+            .where('system_role', '=', 'owner')
+            .where('status', '=', 'active')
+            .where('id', '!=', accountId)
+            .executeTakeFirst();
+          if (other === undefined) {
+            throw new ZelkovaError('conflict', 'The account is the last active owner. Make a different owner first.', {
+              reason: 'last_owner',
+            });
+          }
+        }
+        await tx.updateTable('accounts').set({ system_role: role, updated_at: deps.clock.now() }).where('id', '=', accountId).execute();
+        // A change to member ends no session, because access management reads the role at the next request.
+        if (elevated(role)) await tx.deleteFrom('auth_sessions').where('user_id', '=', accountId).execute();
+        await deps.logger.writeInTx(tx, {
+          kind: 'admin',
+          accountId: actor.accountId,
+          outcome: 'ok',
+          meta: { action: 'account.set-system-role', target: accountId, before: row.system_role, after: role },
         });
       });
     },

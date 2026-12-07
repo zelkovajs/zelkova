@@ -69,6 +69,24 @@ in the deploy guide shows the request.
 
 An administrative permission applies only to a person who signed in with a session.
 
+An owner changes the system role of an account with
+`PUT /v1/admin/accounts/<id>/system-role`. [Administer accounts](#administer-accounts) lists the request.
+These rules apply to the change:
+
+- Only an owner can change a system role. An administrator gets `403` with
+  `details.missing = ['zelkova:admins']`.
+- The instance always keeps one active owner. A change of the last active owner
+  gets `409 conflict`. Make a different owner first.
+- An owner can change their own role when a second active owner exists.
+- A change to `admin` or `owner` ends each session of the account. The person must
+  sign in again. A change to `member` ends no session, and the new role applies at
+  the next request.
+- A service account always has the system role `member`. A different role gets
+  `400 invalid_input`.
+- An invited or a suspended account can get a new system role too.
+- Each change writes an `admin` log entry with the action `account.set-system-role`
+  and the role before and after. A role equal to the current role writes no entry.
+
 ## Application roles
 
 The roles file of the application defines the application roles. Each role grants a
@@ -102,6 +120,7 @@ A caller with an OAuth token gets `403` with `details.reason = 'session_required
 | `POST /v1/admin/accounts/<id>/invitation` | Ends the open invitations and issues a new one. The answer holds `inviteUrl`. | `zelkova:accounts` |
 | `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
 | `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
+| `PUT /v1/admin/accounts/<id>/system-role` | Gives the account a system role. The body is `{"role": "admin"}`, with `owner`, `admin` or `member`. The answer is `204`. | `zelkova:admins` |
 | `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
 | `GET /v1/admin/accounts/<id>/links` | Lists the chat accounts that are linked to the account, the newest first | `zelkova:accounts` |
 | `DELETE /v1/admin/links/<id>` | Removes the link of a chat account, and answers `204`. The removal also blocks the automatic link by email of that chat account. | `zelkova:accounts` |

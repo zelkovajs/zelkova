@@ -17,7 +17,7 @@ flowchart TB
     caller["Caller for each request"]
     roles["Role reader, for access management"]
     reader["Account reader, for GET /v1/me"]
-    admin["Administration: invite, roles, suspend"]
+    admin["Administration: invite, roles, system roles, suspend"]
     oauth["OAuth server: code and tokens for an MCP client"]
     grants["Client grants: the ticked permissions of each consent"]
     bearer["Access token check: signature, resource, grant, account"]
@@ -60,7 +60,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform and the system-role change arrive in later issues.
+The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform arrives in a later issue. The fifth milestone adds the change of a system role.
 
 ## Related Work
 
@@ -140,6 +140,7 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | `suspend` | `zelkova:accounts` | Status suspended; deletes the sessions; emits `account.suspended` after the commit. The runtime then cancels the unfinished runs of the account |
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
+| `setSystemRole` | `zelkova:admins` | The system role. A change to admin or owner deletes the sessions of the account |
 | `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
 | `createServiceAccount`, `issueServiceCredential`, `listServiceCredentials`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
 
@@ -147,7 +148,10 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 - An invitation with application roles also needs `zelkova:roles`.
 - `assignRole` and `invite` refuse a role that the roles file does not define. `removeRole` accepts it, so an administrator can remove a role that a deploy removed.
 - An email that a different account uses gives "conflict".
-- A suspension of the last active owner gives "conflict". The suspension holds the lock of create-owner, so two changes at once cannot end the last owner.
+- A suspension or a demotion of the last active owner gives "conflict". Both changes hold the lock of create-owner, so two changes at once cannot end the last owner.
+- Only an owner can change a system role, also for an invited or a suspended account. An owner can demote themself when a second active owner exists.
+- A change of the system role to admin or owner deletes each session of the account, so the person signs in again. A change to member keeps the sessions, because access management reads the role at the next request.
+- A service account keeps the system role member. A different role gives "invalid input".
 - A change that does not change the data, such as a second assignment of the same role, writes no entry.
 
 ```mermaid
@@ -392,4 +396,4 @@ The library writes its own tables, so neither identity nor the library sets the 
 
 ## Conclusion
 
-Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes roles and suspends accounts. Each change writes an admin entry. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

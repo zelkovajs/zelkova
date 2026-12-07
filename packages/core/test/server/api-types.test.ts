@@ -94,6 +94,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/link-blocks': true,
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
+  'PUT /admin/accounts/:id/system-role': true,
   'GET /admin/roles': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,

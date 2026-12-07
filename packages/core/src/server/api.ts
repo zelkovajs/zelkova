@@ -93,6 +93,7 @@ import {
   secretParams,
   startBody,
   suspendBody,
+  systemRoleBody,
   threadParams,
   updateScheduleBody,
   workflowParams,
@@ -166,6 +167,7 @@ export interface ApiResponses {
   'DELETE /admin/link-blocks': null;
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
+  'PUT /admin/accounts/:id/system-role': null;
   'GET /admin/roles': RoleList;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
@@ -598,6 +600,15 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const { id, role } = parse(accountRoleParams, request.params, 'path');
     await identity.admin.removeRole(caller, id as AccountId, role);
+    reply.code(204);
+    return null;
+  });
+
+  route('PUT /admin/accounts/:id/system-role', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    const { role } = parse(systemRoleBody, request.body, 'body');
+    await identity.admin.setSystemRole(caller, id as AccountId, role);
     reply.code(204);
     return null;
   });
