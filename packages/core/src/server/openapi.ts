@@ -284,6 +284,42 @@ const SCHEMAS: Json = {
       price: { type: ['object', 'null'] },
     },
   }),
+  Budget: {
+    type: 'object',
+    required: ['scope', 'target', 'limitUsd', 'updatedBy', 'updatedAt'],
+    properties: {
+      scope: { type: 'string', enum: ['account', 'workflow', 'run'] },
+      target: { type: 'string', description: 'An account ID for account, a workflow name for workflow and run, or * for the default of the scope.' },
+      limitUsd: { type: 'number' },
+      updatedBy: { type: 'string' },
+      updatedAt: timestamp,
+    },
+  },
+  BudgetList: list('Budget'),
+  UsageReport: {
+    type: 'object',
+    required: ['month', 'groupBy', 'items'],
+    properties: {
+      month: { type: 'string', description: 'A calendar month in UTC: YYYY-MM.' },
+      groupBy: { type: 'string', enum: ['account', 'workflow', 'model'] },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['key', 'costUsd', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'calls', 'failedCalls'],
+          properties: {
+            key: { type: ['string', 'null'], description: 'The account ID, the workflow name or the model name. null for the chat calls in a report by workflow.' },
+            costUsd: { type: 'number' },
+            inputTokens: { type: 'integer' },
+            outputTokens: { type: 'integer' },
+            cachedInputTokens: { type: 'integer' },
+            calls: { type: 'integer', description: 'Each recorded adapter call, also each failed call.' },
+            failedCalls: { type: 'integer', description: 'The failed calls. They add no tokens and no cost.' },
+          },
+        },
+      },
+    },
+  },
   AdapterRegistration: {
     type: 'object',
     required: ['id', 'name', 'provider', 'tenant', 'autoLinkByEmail', 'status', 'createdAt', 'lastUsedAt'],

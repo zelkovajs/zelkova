@@ -6,14 +6,14 @@ import { sql } from 'kysely';
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
 import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '../contracts/index.js';
-import type { AccountId, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
+import type { AccountId, BudgetScope, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
 import type { ContextClass } from '../data/index.js';
 import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { LLM_SETTING_DEFAULTS } from '../llm/index.js';
 import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
-import type { ConfiguredModel, ModelAdapter, ModelRequest } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfiguredModel, ModelAdapter, ModelConfig, ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import type {} from '../logger/index.js';
 import { memoryExecutor, runHooks, workflowOptionsOf } from '../runtime/index.js';
 import type { MemoryExecutor, RunStatus, RunView, WorkflowClass, WorkflowContext, WorkflowInstance } from '../runtime/index.js';
@@ -57,6 +57,8 @@ export interface TestingOptions {
   adapters?: Record<string, ConfiguredAdapter>;
   /** One adapter takes the name `llm.defaultModel` and each name of a `model:<name>` permission of a workflow. */
   llm?: ModelAdapter | Record<string, ModelAdapter>;
+  /** The price of each model name. A budget applies only to a model with a price. */
+  prices?: Record<string, ModelConfig['price']>;
   /** When given, the real startup checks of the roles run. */
   roles?: Record<string, RoleDefinition>;
   /** The default caller of `start`. The default has every permission that the application declares. */
@@ -136,6 +138,16 @@ export interface TestingModule {
      *   `invalid_input`, or `permission_denied` when `runAs` may not start the workflow.
      */
     create(input: TestScheduleInput): Promise<Schedule>;
+  };
+  readonly budgets: {
+    /**
+     * Sets a model budget with `LlmProvider.admin.setBudget`, as the administrator of the
+     * test that also creates each schedule. A `TestCaller` as `target` becomes its account
+     * ID. `limitUsd: null` removes the budget.
+     * @throws {ZelkovaError} the error of `setBudget`, for example `not_found` for a
+     *   workflow that the test does not register. `not_found` when the test has no model.
+     */
+    set(budget: { scope: BudgetScope; target: string | TestCaller; limitUsd: number | null }): Promise<void>;
   };
   /** Stops the application, which abandons each unfinished run, and closes the database. */
   close(): Promise<void>;
@@ -231,7 +243,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   const modelCalls: Array<{ runId: RunId | undefined; model: string; request: ModelRequest }> = [];
 
   const configuredModels: Record<string, ConfiguredModel> = {};
-  for (const [name, adapter] of Object.entries(models)) configuredModels[name] = recordingModel(name, adapter, modelCalls);
+  for (const [name, adapter] of Object.entries(models)) configuredModels[name] = recordingModel(name, adapter, modelCalls, options.prices?.[name]);
 
   const moduleOptions = {
     workflows,
@@ -492,8 +504,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   };
   const defaultCaller: TestCaller = options.caller ?? { permissions: declared, name: '$default' };
 
-  // The administrator that creates each schedule. A test caller cannot hold zelkova:
-  // permissions, so this account gets the system role admin.
+  // The administrator that creates each schedule and sets each budget. A test caller
+  // cannot hold zelkova: permissions, so this account gets the system role admin.
   // The promise is kept, so two calls at the same time insert the account once.
   let scheduleAdmin: Promise<Caller> | undefined;
   const scheduleAdminOf = (): Promise<Caller> =>
@@ -567,6 +579,16 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
         const account = await callerOf(runAs ?? defaultCaller);
         const actor = await scheduleAdminOf();
         return modules.access.scope(() => modules.scheduler.admin.create(actor, { ...input, runAs: account.accountId }));
+      },
+    },
+
+    budgets: {
+      async set({ target, ...budget }) {
+        const llm = modules.llm;
+        if (llm === null) throw new ZelkovaError('not_found', 'The test has no model, so it takes no budget. Give the option llm.');
+        const account = typeof target === 'string' ? target : (await callerOf(target)).accountId;
+        const actor = await scheduleAdminOf();
+        await llm.admin.setBudget(actor, { ...budget, target: account });
       },
     },
 
@@ -796,6 +818,7 @@ function recordingModel(
   name: string,
   adapter: ModelAdapter,
   calls: Array<{ runId: RunId | undefined; model: string; request: ModelRequest }>,
+  price: ModelConfig['price'],
 ): ConfiguredModel {
   const recording: ModelAdapter = {
     get capabilities() {
@@ -814,7 +837,7 @@ function recordingModel(
     }
   };
   ModelAdapterKind({ kind: 'test' })(Target);
-  return { target: Target as unknown as ConfiguredModel['target'], config: {} };
+  return { target: Target as unknown as ConfiguredModel['target'], config: price !== undefined ? { price } : {} };
 }
 
 /** The workflow instance, with a `ctx.step` that counts each call of a step function. */

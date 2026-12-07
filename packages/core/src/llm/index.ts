@@ -3,6 +3,8 @@ export type * from './types.js';
 export { LLM_SETTING_DEFAULTS, resolveLlmSettings } from './settings.js';
 export type { LlmSettings, LlmSettingsInput } from './settings.js';
 export {
+  BUDGET_LIMIT_MAX,
+  BUDGET_SCOPES,
   LLM_MODULE,
   MODELS_PERMISSION,
   RETRY_AFTER_MAX_MS,
@@ -15,8 +17,10 @@ export {
   modelPermission,
   modelSecretName,
   retryDelayMs,
+  USAGE_GROUPS,
+  usageMonth,
   usagePurgeAfter,
 } from './provider.js';
 export type { ChatClient, ChatRequest, LlmOptions, LlmProvider, RunningLlm, TurnInput } from './provider.js';
 export { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
-export type { ModelCallsTable, ModelSettingsTable, ModelSpendTable } from './migrations.js';
+export type { ModelBudgetsTable, ModelCallsTable, ModelSettingsTable, ModelSpendTable } from './migrations.js';

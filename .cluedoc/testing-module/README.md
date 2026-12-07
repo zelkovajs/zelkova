@@ -141,6 +141,8 @@ The scheduler takes the timer of its tick from the test clock. So `clock.advance
 
 `schedules.create` creates a schedule through the admin method of the scheduler, so the real checks apply. A test caller cannot hold a `zelkova:` permission. So the testing module creates one account with the system role admin, and that account creates each schedule. The field `runAs` is a test caller, and it becomes a real account as for `start`. The default is the default caller of the module.
 
+A test sets a model budget with `budgets.set`. The same admin account calls the admin method of the LLM provider, so the real checks and the admin log entry apply. A test caller as the target becomes its account. A budget applies only to a model with a price, and a scripted model reports zero tokens. So the option `prices` gives each model name its price, and a limit of 0 refuses the next call.
+
 After each drive, the testing module reads each run in the database, also a run that a schedule started. So `run(id)` gives a current state for such a run. The request log entry of the run holds its ID.
 
 ### Approvals of a model's tool calls

@@ -577,6 +577,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             secretChanges: store,
             store,
             access: accessModule,
+            workflows: new Set(registries.workflows.all().map((workflow) => workflow.name)),
             allowNewModels: options.allowNewModels ?? devMode(env),
             logger,
             metrics,

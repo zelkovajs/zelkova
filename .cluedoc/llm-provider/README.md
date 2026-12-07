@@ -34,7 +34,9 @@ flowchart LR
     ret["Retention job: after 13 months"]
     access["Access management: model:&lt;name&gt;"]
     restricted[("runs.restricted_models")]
+    budgets[("model_budgets: limits")]
     admin["PUT /v1/admin/models/{name}"]
+    budgetApi["/v1/admin/budgets and /v1/admin/usage"]
 
     wf -->|"generate"| loop
     chat -->|"chatClient: no run, no tools"| loop
@@ -51,7 +53,11 @@ flowchart LR
     checks -->|"check 3"| settings
     checks -->|"check 4"| access
     turn -->|"check 5, before an adapter call"| restricted
+    turn -->|"check 6, before an adapter call"| budgets
+    turn -->|"check 6 reads the totals"| usage
     admin -->|"setAllowed"| settings
+    budgetApi -->|"setBudget, budgets"| budgets
+    budgetApi -->|"usage report"| usage
 ```
 
 ## Abstract
@@ -62,7 +68,7 @@ The LLM provider is the only path from a workflow or a chat to a model. A workfl
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Before each adapter call of a run, it also checks the restricted models of the run. The provider also records the tokens and the cost of each call to the model vendor. Budgets come in a later issue.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Before each adapter call of a run, it also checks the restricted models of the run and the budgets. The provider also records the tokens and the cost of each call to the model vendor. An administrator reads these records in a usage report.
 
 ## Related Work
 
@@ -71,8 +77,9 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 - [System store](../system-store/README.md) — the secret store holds the key of each model, and the retention job deletes old usage records.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
 - [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
-- [Web server](../web-server/README.md) — the routes `/v1/admin/models` call the provider.
-- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call.
+- [Web server](../web-server/README.md) — the routes `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage` call the provider.
+- [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call. A test gives a model a price and sets a budget.
+- [Chat session manager](../chat-session-manager/README.md) — a spent account budget gives a chat reply that points to the console.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the tool loop and the model tool set. The loop sends each turn to the provider, and the tool set checks and runs each tool call of the model.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
@@ -121,7 +128,7 @@ A workflow calls `generate` directly from the workflow code, with a name for the
 1. The loop checks that the call is not inside a step, and that no earlier step or model call of the run used the name. It also checks that the model is in the list.
 2. If the request offers tools, the loop gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
 3. Before each turn, the provider reads the allowed setting of the model again. If an administrator has not allowed the model, the call fails with "model not allowed". Then the provider asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
-4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number. Before the adapter call, the sub-step reads the restricted models of the run. If the run read a restricted data context that does not approve the model, the call fails with "model not allowed" and the reason "restricted".
+4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number. Before the adapter call, the sub-step reads the restricted models of the run. If the run read a restricted data context that does not approve the model, the call fails with "model not allowed" and the reason "restricted". Then the sub-step checks the budgets. If a budget is spent, the call fails with "budget exceeded".
 5. If the reply asks for tools, the loop handles the tool calls below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
@@ -141,6 +148,7 @@ sequenceDiagram
     else no saved reply
         R->>P: run the turn
         P->>R: read the restricted models (check 5)
+        P->>P: compare the totals with the budgets (check 6)
         P->>A: complete(request)
         A-->>P: reply
         P-->>R: save the reply
@@ -151,7 +159,7 @@ sequenceDiagram
 
 The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
 
-The check of the restricted models runs only before an adapter call, not before a saved turn. A saved turn came before each later restriction, so its replay stays valid after a restart. A tool call of the loop commits its restriction before its sub-step ends. Assume that the first tool call of a model reads a restricted context. Then the second turn fails if the context does not approve its model. [Tools and data contexts](../tools-and-data-contexts/README.md) states how a restricted context narrows the models of a run.
+The checks of the restricted models and of the budgets run only before an adapter call, not before a saved turn. A saved turn came before each later restriction, so its replay stays valid after a restart. A tool call of the loop commits its restriction before its sub-step ends. Assume that the first tool call of a model reads a restricted context. Then the second turn fails if the context does not approve its model. [Tools and data contexts](../tools-and-data-contexts/README.md) states how a restricted context narrows the models of a run.
 
 ### The tool loop
 
@@ -186,12 +194,12 @@ The chat session manager asks the model about a chat message. That call is not p
 
 - The request has no tools and no approval. A request with tools fails with "invalid_input".
 - The request can carry `messages`, the conversation so far. The loop sends them before the input.
-- Before each turn, the provider runs checks 2, 3 and 4. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`.
+- Before each turn, the provider runs checks 2, 3 and 4. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`. Then it checks the account budget of the caller.
 - Structured output works as for a workflow call, with one corrective turn.
 - The provider saves no turn. If the call stops, the provider keeps nothing, and the chat session manager asks again.
 - The usage record has the purpose "chat", the account of the caller, and no run, step or workflow. The cost goes only to the account total.
 
-A chat call has no run, so the restricted models do not apply to it. The account budget of a chat call comes in milestone 5. The `model.call` log entry of a chat call holds the account, and no run.
+A chat call has no run, so the restricted models and the budgets of a workflow or a run do not apply to it. The `model.call` log entry of a chat call holds the account, and no run.
 
 ### Timeouts and retries in place
 
@@ -233,8 +241,41 @@ flowchart LR
 - A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.
 - If the instance stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.
 
-The retention job deletes a call row 13 months after the call. It deletes a totals row 13 months after its last change. The budget check of a later milestone reads the totals.
+The retention job deletes a call row 13 months after the call. It deletes a totals row 13 months after its last change. The budget check reads the totals.
+
+### Budgets
+
+A budget limits the money in USD that model calls can spend. Each budget has a scope and a target, and the table `model_budgets` holds them.
+
+| Scope | Limits | Totals row |
+| --- | --- | --- |
+| account | one account for one calendar month in UTC | the account, for this month |
+| workflow | all runs of one workflow for one month | the workflow, for this month |
+| run | each single run of one workflow | the run |
+
+The target names the account or the workflow. The target "*" is the default of the scope, and a specific target overrides it.
+
+```mermaid
+flowchart TD
+    call["Adapter call is next"] --> price{"Model has a price?"}
+    price -->|"no"| go["Call the adapter"]
+    price -->|"yes"| find["For each scope: the specific budget, else the budget of *"]
+    find --> cmp{"Total at or over the limit?"}
+    cmp -->|"no, for each scope"| go
+    cmp -->|"yes"| fail["budget exceeded: scope, target, limit, spent"]
+```
+
+- A workflow call checks the run, the workflow and the account. A chat call checks only the account.
+- The error "budget exceeded" is never retried, so the step and the run fail. The error details hold the scope, the target, the limit and the amount spent.
+- A model without a price costs 0, so no budget limits it.
+- The check reads the totals before the call, and the record adds to them after the call. So calls at the same time can go over a limit by their own cost. The next call then fails.
+
+An administrator changes a budget through the provider method `admin.setBudget`. It needs a session and `zelkova:models`, as `setAllowed` does. The limit is from 0 to 9,999,999,999.99, with at most two decimals. A new limit for an account that does not exist, or for a workflow that the application does not register, fails with "not found". A limit of null removes the budget. Each change writes an admin log entry, "budget.set" or "budget.remove", in the transaction of the change. A removal of a budget that does not exist writes nothing.
+
+### The usage report
+
+The usage report adds up the call rows of one calendar month. It groups them by account, by workflow or by model, and it puts the highest cost first. Each group holds the cost, the tokens, the number of calls and the number of failed calls. In a report by workflow, the chat calls form one group without a key. The report needs the same permission as the budgets, and it writes no log entry. A month after the current month fails with "invalid input".
 
 ## Conclusion
 
-The LLM provider gives a workflow one safe path to a model. Each turn and each part of a tool call is a saved sub-step, so a restart replays it and does not call the model or the tool again. A person approves each call of an action tool, unless the workflow lists the tool in `autoApprove`. Read the paper on workflow runs to learn how sub-steps and waits save and replay their values.
+The LLM provider gives a workflow one safe path to a model. It refuses a model call when a budget is spent, and it reports the usage of each month. Each turn and each part of a tool call is a saved sub-step. So a restart replays it and does not call the model or the tool again. If the workflow does not list an action tool in `autoApprove`, a person approves each call of the tool. Read the paper on workflow runs to learn how sub-steps and waits save and replay their values.

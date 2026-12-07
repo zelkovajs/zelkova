@@ -240,8 +240,9 @@ without a price costs 0, and the instance still records its tokens. Neither tabl
 holds the instructions, the input or the reply of a model.
 
 The retention job deletes a `model_calls` row 13 months after the call. It deletes a
-`model_spend` row 13 months after its last change. A later version adds budgets and
-usage reports that read these totals.
+`model_spend` row 13 months after its last change. The budget check reads the totals,
+and the usage report reads `model_calls`. [Model budgets and usage](../concepts/model-budgets.md)
+explains both.
 
 ## 5. The health endpoints
 

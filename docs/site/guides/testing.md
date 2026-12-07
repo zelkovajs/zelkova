@@ -141,6 +141,22 @@ Otherwise the scheduler skips each due time that is older than the grace.
 The testing module also sets `store.retention.interval` to `1d`. The retention job runs
 on the test clock, so a shorter interval makes a long `clock.advance` slow.
 
+## Test a model budget
+
+A budget applies only to a model with a price, and `scriptedLlm` reports zero tokens.
+So give the model a price with the option `prices`:
+
+<<< ../../../packages/core/test/llm/budgets.test.ts#budget-module
+
+`budgets.set` sets a budget through the admin budget API, as the administrator of the
+test. A `TestCaller` as `target` becomes its account ID. The budget check refuses a
+total at or over its limit, so a limit of 0 refuses the next call:
+
+<<< ../../../packages/core/test/llm/budgets.test.ts#budget-test
+
+`limitUsd: null` removes the budget. [Model budgets and usage](../concepts/model-budgets.md)
+states the scopes and the targets.
+
 ## Test a custom console in a browser
 
 `startTestInstance` takes the application module and starts it on a free local port.

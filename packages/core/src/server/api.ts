@@ -9,6 +9,8 @@ import type {
   AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
+  Budget,
+  BudgetList,
   Caller,
   ConnectionList,
   ClientGrantList,
@@ -48,11 +50,12 @@ import type {
   StartableWorkflowList,
   StepList,
   ThreadRef,
+  UsageReport,
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
-import { MODELS_PERMISSION } from '../llm/index.js';
+import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 import type { SecretInfo } from '../store/index.js';
 
 import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
@@ -83,6 +86,8 @@ import {
   listLogsQuery,
   listRunLogsQuery,
   listRunsQuery,
+  budgetBody,
+  budgetParams,
   modelBody,
   modelParams,
   outboxQuery,
@@ -95,6 +100,7 @@ import {
   suspendBody,
   systemRoleBody,
   threadParams,
+  usageQuery,
   updateScheduleBody,
   workflowParams,
 } from './routes.js';
@@ -171,6 +177,11 @@ export interface ApiResponses {
   'GET /admin/roles': RoleList;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
+  'GET /admin/budgets': BudgetList;
+  'GET /admin/budgets/:scope/:target': Budget;
+  'PUT /admin/budgets/:scope/:target': null;
+  'DELETE /admin/budgets/:scope/:target': null;
+  'GET /admin/usage': UsageReport;
   'GET /admin/adapters': AdapterRegistrationList;
   'POST /admin/adapters': RegisteredAdapter;
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
@@ -649,6 +660,56 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await llm.admin.setAllowed(caller, name, allowed);
     reply.code(204);
     return null;
+  });
+
+  // The budget and usage routes need a session and zelkova:models. The admin methods of the LLM provider check both again.
+  // An application without models has no LLM provider, so it has no budget and no usage.
+  const modelsAdmin = async (caller: Caller): Promise<void> => {
+    requireSession(caller);
+    await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+  };
+
+  route('GET /admin/budgets', async ({ caller }) => {
+    await modelsAdmin(caller);
+    return { items: llm != null ? await llm.admin.budgets(caller) : [] };
+  });
+
+  route('GET /admin/budgets/:scope/:target', async ({ request, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    const budget = llm != null ? (await llm.admin.budgets(caller)).find((item) => item.scope === scope && item.target === target) : undefined;
+    if (budget === undefined) throw new ZelkovaError('not_found', `No ${scope} budget exists for "${target}".`, { scope, target });
+    return budget;
+  });
+
+  route('PUT /admin/budgets/:scope/:target', async ({ request, reply, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    const { limitUsd } = parse(budgetBody, request.body, 'body');
+    if (llm == null) throw new ZelkovaError('not_found', 'The application has no models, so it takes no budget.', { scope, target });
+    await llm.admin.setBudget(caller, { scope, target, limitUsd });
+    reply.code(204);
+    return null;
+  });
+
+  route('DELETE /admin/budgets/:scope/:target', async ({ request, reply, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    if (llm != null) await llm.admin.setBudget(caller, { scope, target, limitUsd: null });
+    reply.code(204);
+    return null;
+  });
+
+  route('GET /admin/usage', async ({ request, caller }) => {
+    await modelsAdmin(caller);
+    const query = parse(usageQuery, request.query, 'query');
+    const month = query.month ?? clock.now().toISOString().slice(0, 7);
+    const groupBy = query.groupBy ?? 'account';
+    if (llm == null) {
+      usageMonth(month, clock.now());
+      return { month, groupBy, items: [] };
+    }
+    return { month, groupBy, items: await llm.admin.usage(caller, { month, groupBy }) };
   });
 
   // The adapter routes need a session. The admin methods of identity check zelkova:adapters.

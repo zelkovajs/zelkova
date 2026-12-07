@@ -1655,6 +1655,128 @@ describe('the model administration endpoints', () => {
   });
 });
 
+describe('the budget and usage endpoints', () => {
+  let provider: RunningLlm | undefined;
+  afterAll(async () => {
+    await provider?.close();
+  });
+
+  /** A server with an LLM provider of one model. The budget and usage tables start empty. */
+  const withBudgets = async (h: ServerHarness): Promise<RunningServer> => {
+    provider ??= await createLlm({
+      models: { default: StillModel.configure({ price: { inputPerMTok: 1, outputPerMTok: 2 } }) },
+      secrets: h.store.secrets,
+      store: h.store,
+      access: h.access,
+      workflows: new Set(['monthly-sales-report']),
+      logger: h.logger,
+      out: () => {},
+    });
+    await h.pg.query('delete from model_budgets');
+    await h.pg.query('delete from model_calls');
+    return h.serverWith({ llm: provider });
+  };
+
+  /** The `budget.*` admin entries of the account, in order. */
+  const budgetEntries = async (h: ServerHarness, accountId: string) => {
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ meta: Record<string, unknown> }>(
+      "select meta from logs where kind = 'admin' and account_id = $1 and meta->>'action' like 'budget.%' order by id",
+      [accountId],
+    );
+    return rows.map((row) => row.meta);
+  };
+
+  it('acceptance 16: an administrator puts a budget at /v1/admin/budgets/account/%2A, then lists, reads and removes it', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const before = (await budgetEntries(h, h.alice.id)).length;
+
+    const put = await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'PUT', body: { limitUsd: 10 } });
+    expect(put.statusCode).toBe(204);
+    const budget = { scope: 'account', target: '*', limitUsd: 10, updatedBy: h.alice.id, updatedAt: expect.any(String) };
+    expect((await send(h, '/v1/admin/budgets', { server, cookie })).json()).toEqual({ items: [budget] });
+    expect((await budgetEntries(h, h.alice.id)).slice(before)).toEqual([{ action: 'budget.set', scope: 'account', target: '*', after: 10 }]);
+
+    const one = await send(h, '/v1/admin/budgets/account/*', { server, cookie });
+    expect(one.statusCode).toBe(200);
+    expect(one.json()).toEqual(budget);
+
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'DELETE' })).statusCode).toBe(204);
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie })).statusCode).toBe(404);
+    // A removal of a budget that does not exist answers 204 and writes no entry.
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'DELETE' })).statusCode).toBe(204);
+    expect((await budgetEntries(h, h.alice.id)).slice(before).map((meta) => meta['action'])).toEqual(['budget.set', 'budget.remove']);
+  });
+
+  it('answers 400 for an unknown scope or a limit outside the rules, and 404 for an unknown workflow or account', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const put = (path: string, body: unknown) => send(h, `/v1/admin/budgets/${path}`, { server, cookie, method: 'PUT', body });
+
+    expect((await send(h, '/v1/admin/budgets/team/%2A', { server, cookie })).statusCode).toBe(400);
+    for (const body of [{ limitUsd: -1 }, { limitUsd: 1.234 }, { limitUsd: 10_000_000_000 }, { limitUsd: '10' }, {}, { limitUsd: 1, extra: true }]) {
+      expect((await put('account/%2A', body)).statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect((await put('workflow/payroll-v2', { limitUsd: 1 })).statusCode).toBe(404);
+    expect((await put('account/acc_unknown', { limitUsd: 1 })).statusCode).toBe(404);
+    expect((await put('run/monthly-sales-report', { limitUsd: 0 })).statusCode).toBe(204);
+    expect((await put(`account/${h.bob.id}`, { limitUsd: 9_999_999_999.99 })).statusCode).toBe(204);
+  });
+
+  it('acceptance 17: the usage of a month has one row for a model with two successful calls and one failed call', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const month = new Date().toISOString().slice(0, 7);
+    const call = async (cost: number, errorCode: string | null) =>
+      h.pg.query(
+        `insert into model_calls (id, account_id, purpose, model, input_tokens, output_tokens, cost_usd, duration_ms, error_code, created_at, purge_after)
+         values ($1, $2, 'chat', 'default', $3, $3, $4, 1, $5, now(), now() + interval '13 months')`,
+        [ids('mcall'), h.alice.id, errorCode === null ? 100 : 0, cost, errorCode],
+      );
+    await call(0.25, null);
+    await call(0.5, null);
+    await call(0, 'rate_limited');
+
+    const response = await send(h, `/v1/admin/usage?month=${month}&groupBy=model`, { server, cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      month,
+      groupBy: 'model',
+      items: [{ key: 'default', costUsd: 0.75, inputTokens: 200, outputTokens: 200, cachedInputTokens: 0, calls: 3, failedCalls: 1 }],
+    });
+    // The default month is the current month, and the default group is account.
+    expect((await send(h, '/v1/admin/usage', { server, cookie })).json()).toMatchObject({ month, groupBy: 'account', items: [{ key: h.alice.id, calls: 3 }] });
+    const now = new Date();
+    const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+    for (const query of [`month=${next}`, 'month=2026-13', 'groupBy=run']) {
+      expect((await send(h, `/v1/admin/usage?${query}`, { server, cookie })).statusCode, query).toBe(400);
+    }
+  });
+
+  it('refuses a member without zelkova:models, and answers an empty list without models', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    for (const [method, url, body] of [
+      ['GET', '/v1/admin/budgets', undefined],
+      ['GET', '/v1/admin/budgets/account/%2A', undefined],
+      ['PUT', '/v1/admin/budgets/account/%2A', { limitUsd: 1 }],
+      ['DELETE', '/v1/admin/budgets/account/%2A', undefined],
+      ['GET', '/v1/admin/usage', undefined],
+    ] as const) {
+      const response = await send(h, url, { server, cookie: h.bob.cookie, method, ...(body !== undefined ? { body } : {}) });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:models'] } } });
+    }
+    expect((await send(h, '/v1/admin/budgets', { cookie: h.alice.cookie })).json()).toEqual({ items: [] });
+    expect((await send(h, '/v1/admin/usage', { cookie: h.alice.cookie })).json()).toMatchObject({ items: [] });
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { cookie: h.alice.cookie, method: 'PUT', body: { limitUsd: 1 } })).statusCode).toBe(404);
+  });
+});
+
 describe('the /auth mount', () => {
   it('serves the OAuth metadata of identity under /.well-known, and answers not_found for another path there', async () => {
     const h = await open();
@@ -2309,7 +2431,7 @@ describe('GET /v1/admin/connections', () => {
         { ...view, name: 'default', kind: 'anthropic', available: true, lastErrorCode: null, lastErrorAt: null },
         { ...view, name: 'fast', kind: 'openai', available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
       ],
-      admin: { setAllowed: async () => {} },
+      admin: { setAllowed: async () => {}, setBudget: async () => {}, budgets: async () => [], usage: async () => [] },
     };
     const response = await send(h, '/v1/admin/connections', { server: withConnections(h, { llm }), cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);

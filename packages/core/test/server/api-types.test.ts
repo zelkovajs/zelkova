@@ -8,6 +8,8 @@ import type {
   AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
+  Budget,
+  BudgetList,
   ClientGrant,
   ClientGrantList,
   ConnectionList,
@@ -40,6 +42,8 @@ import type {
   StartableWorkflowList,
   StepList,
   StepView,
+  UsageReport,
+  UsageRow,
 } from '../../src/contracts/index.js';
 import type { ConnectionInfo, Explanation as AccessExplanation } from '../../src/access/index.js';
 import type {
@@ -48,6 +52,7 @@ import type {
   IdentityAdmin,
   LinkedIdentity as IdentityLinkedIdentity,
 } from '../../src/identity/index.js';
+import type { LlmProvider } from '../../src/llm/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { SchedulerAdmin } from '../../src/scheduler/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
@@ -98,6 +103,11 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /admin/roles': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
+  'GET /admin/budgets': true,
+  'GET /admin/budgets/:scope/:target': true,
+  'PUT /admin/budgets/:scope/:target': true,
+  'DELETE /admin/budgets/:scope/:target': true,
+  'GET /admin/usage': true,
   'GET /admin/adapters': true,
   'POST /admin/adapters': true,
   'POST /admin/adapters/:id/rotate': true,
@@ -136,6 +146,9 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
+    expectTypeOf<ApiResponses['GET /admin/budgets']>().toEqualTypeOf<BudgetList>();
+    expectTypeOf<ApiResponses['GET /admin/budgets/:scope/:target']>().toEqualTypeOf<Budget>();
+    expectTypeOf<ApiResponses['GET /admin/usage']>().toEqualTypeOf<UsageReport>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
     expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/links']>().toEqualTypeOf<LinkedIdentityList>();
@@ -174,6 +187,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
+    expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['budgets']>>>().toEqualTypeOf<Budget[]>();
+    expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['usage']>>>().toEqualTypeOf<UsageRow[]>();
   });
 
   it('cover each route that registerApi registers', () => {

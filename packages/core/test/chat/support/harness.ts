@@ -134,7 +134,8 @@ export const say = (action: Record<string, unknown>): string =>
     payroll: ['finance:run', 'model:default'],
     'no-model': ['reports:run'],
   }),
-  models: { default: { target: ScriptedChatModel, config: {} } },
+  // The price makes the budgets apply. The scripted model reports zero tokens, so each call costs 0.
+  models: { default: { target: ScriptedChatModel, config: { price: { inputPerMTok: 1, outputPerMTok: 2 } } } },
 })
 class ChatModule {}
 

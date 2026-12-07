@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
 import type { Caller, Permission } from '../contracts/index.js';
 import { ADMINS_PERMISSION, ROLES_PERMISSION } from '../identity/index.js';
-import { MODELS_PERMISSION } from '../llm/index.js';
+import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
@@ -123,6 +123,26 @@ export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.co
 export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
+/** The scope and the target of a budget. The server decodes the path, so `%2A` becomes `*`. */
+export const budgetParams = z.object({
+  scope: z.enum(BUDGET_SCOPES as readonly ['account', 'workflow', 'run']),
+  target: z.string().min(1).max(256),
+});
+// llm.admin.setBudget checks the limit again.
+export const budgetBody = z
+  .object({
+    limitUsd: z
+      .number()
+      .min(0)
+      .max(BUDGET_LIMIT_MAX)
+      .refine((value) => Math.round(value * 100) / 100 === value, 'Use at most two decimals.'),
+  })
+  .strict();
+/** The default month is the current month, and the default group is `account`. llm.admin.usage refuses a later month. */
+export const usageQuery = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.').optional(),
+  groupBy: z.enum(USAGE_GROUPS).optional(),
+});
 // The scheduler checks each value again: the workflow, the input, the cron expression, the time zone and the account.
 export const scheduleParams = z.object({ id: z.string().min(1).max(128) });
 const scheduleFields = {
@@ -163,6 +183,9 @@ export type ResponseSchema =
   | 'ServiceCredentialList'
   | 'RoleList'
   | 'ModelList'
+  | 'Budget'
+  | 'BudgetList'
+  | 'UsageReport'
   | 'AdapterRegistrationList'
   | 'RegisteredAdapter'
   | 'RotatedAdapterCredential'
@@ -396,6 +419,40 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     body: modelBody,
     status: 204,
     response: null,
+  },
+  'GET /admin/budgets': { summary: 'List the model budgets, ordered by scope and target.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'BudgetList' },
+  'GET /admin/budgets/:scope/:target': {
+    summary: 'Read one model budget. The target * is the default of the scope. Send it as * or as %2A.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    status: 200,
+    response: 'Budget',
+  },
+  'PUT /admin/budgets/:scope/:target': {
+    summary: 'Set a model budget in USD. The target is an account ID for account, a workflow name for workflow and run, or * for the default of the scope.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    body: budgetBody,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/budgets/:scope/:target': {
+    summary: 'Remove a model budget. A budget that does not exist changes nothing.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/usage': {
+    summary: 'Report the model usage of one calendar month in UTC, grouped by account, workflow or model, the highest cost first.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    query: usageQuery,
+    status: 200,
+    response: 'UsageReport',
   },
   'GET /admin/adapters': {
     summary: 'List the chat service adapter registrations, without their credentials.',

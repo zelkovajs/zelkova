@@ -28,6 +28,16 @@ export interface ModelSpendTable {
   key: ColumnType<string, never, never>;
 }
 
+/** A row of the `model_budgets` table: the limit of one scope and target. PostgreSQL returns a `numeric` value as a string. */
+export interface ModelBudgetsTable {
+  scope: 'account' | 'workflow' | 'run';
+  /** An account ID, a workflow name, or `*` for the default of the scope. */
+  target: string;
+  limit_usd: ColumnType<string, number, number>;
+  updated_by: string;
+  updated_at: ColumnType<Date, Date | undefined, Date>;
+}
+
 /** A row of the `model_calls` table: one adapter call. It never holds a prompt or a reply. */
 export interface ModelCallsTable {
   id: string;
@@ -51,6 +61,7 @@ export interface ModelCallsTable {
 declare module '../store/index.js' {
   interface Database {
     model_settings: ModelSettingsTable;
+    model_budgets: ModelBudgetsTable;
     model_spend: ModelSpendTable;
     model_calls: ModelCallsTable;
   }
@@ -114,6 +125,21 @@ export const llmMigrations: Migration[] = [
       )`,
       `create index model_calls_by_run on model_calls (run_id) where run_id is not null`,
       `create index model_calls_by_purge on model_calls (purge_after)`,
+    ],
+  },
+  {
+    // The budgets of issue #481. The migration only adds a table, so an older instance
+    // runs on the new schema during a rolling restart.
+    id: '202612070500_llm_model-budgets',
+    sql: [
+      `create table model_budgets (
+        scope       text not null check (scope in ('account','workflow','run')),
+        target      text not null,
+        limit_usd   numeric(12,2) not null check (limit_usd >= 0),
+        updated_by  text not null references accounts(id),
+        updated_at  timestamptz not null default now(),
+        primary key (scope, target)
+      )`,
     ],
   },
 ];
