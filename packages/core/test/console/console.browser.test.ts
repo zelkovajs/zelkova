@@ -188,7 +188,7 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
   return rows.map((row) => row.scope);
 }
 
-/** Registers a user adapter on the Adapters page, closes the dialog, and returns the credential. */
+/** Registers a chat service adapter on the Chat services page, closes the dialog, and returns the credential. */
 async function registerAdapter(page: Page, name: string): Promise<string> {
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Provider').fill('slack');
@@ -216,7 +216,7 @@ function adapterMe(credential: string, user: string): Promise<Response> {
   return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
 }
 
-/** Registers a user adapter through the API as Alice, and returns its ID. */
+/** Registers a chat service adapter through the API as Alice, and returns its ID. */
 async function adapterId(name: string): Promise<AdapterRegistrationId> {
   const cookie = await instance.sessionCookie(instance.alice);
   const response = await fetch(`${instance.url}/v1/admin/adapters`, {
@@ -437,7 +437,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Adapters', 'Logs'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Chat services', 'Logs'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -1025,7 +1025,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Adapters', 'Logs']);
+    expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Chat services', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1311,8 +1311,8 @@ describe('console in the browser', () => {
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
-    await navLinks(page).getByText('Adapters').click();
-    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+    await navLinks(page).getByText('Chat services').click();
+    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
 
     // The connections of access management show with their state.
     await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
@@ -1406,7 +1406,7 @@ describe('console in the browser', () => {
 
   it('adapters: a member who opens /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    expect(await navLinks(page).allTextContents()).not.toContain('Adapters');
+    expect(await navLinks(page).allTextContents()).not.toContain('Chat services');
     await page.goto('/admin/adapters');
     await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
     expect(await page.getByRole('form').count()).toBe(0);

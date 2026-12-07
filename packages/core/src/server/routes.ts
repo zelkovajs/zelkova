@@ -398,14 +398,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/adapters': {
-    summary: 'List the user adapter registrations, without their credentials.',
+    summary: 'List the chat service adapter registrations, without their credentials.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     status: 200,
     response: 'AdapterRegistrationList',
   },
   'POST /admin/adapters': {
-    summary: 'Register a user adapter. Only this response holds its credential.',
+    summary: 'Register a chat service adapter. Only this response holds its credential.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     body: registerAdapterBody,
@@ -413,7 +413,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'RegisteredAdapter',
   },
   'POST /admin/adapters/:id/rotate': {
-    summary: 'Replace the credential of a user adapter. The old credential fails at once.',
+    summary: 'Replace the credential of a chat service adapter. The old credential fails at once.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     params: adapterParams,
@@ -421,7 +421,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'RotatedAdapterCredential',
   },
   'DELETE /admin/adapters/:id': {
-    summary: 'Revoke a user adapter. The next request with its credential fails.',
+    summary: 'Revoke a chat service adapter. The next request with its credential fails.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     params: adapterParams,
@@ -496,7 +496,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'POST /threads/:thread/messages': {
     summary:
-      'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+      'Send a chat message to the chat session manager. A chat service adapter or a session caller can send it. The response is the reply of the manager.',
     via: ['adapter', 'session'],
     params: threadParams,
     body: incomingMessageBody,

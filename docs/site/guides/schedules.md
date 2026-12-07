@@ -9,7 +9,7 @@ not declare a schedule in its code.
 
 Send `POST /v1/admin/schedules` with a session of an administrator. The caller needs
 the permission `zelkova:schedules`. The roles `admin` and `owner` hold it. An OAuth
-token, a service credential or a user adapter gets `403` with the reason
+token, a service credential or a chat service adapter gets `403` with the reason
 `session_required`.
 
 The body holds these fields:

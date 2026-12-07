@@ -235,7 +235,7 @@ function Connections({ enabled }: { enabled: boolean }) {
 }
 
 /**
- * `/admin/adapters`: the user adapter registrations, with register, rotate and revoke,
+ * `/admin/adapters`: the chat service adapter registrations, with register, rotate and revoke,
  * and the state of each data and storage connection and each model. The navigation
  * shows the page only to a caller with `zelkova:adapters`. The API checks each permission, and a `403` names
  * the missing permission.

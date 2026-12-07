@@ -254,9 +254,9 @@ gets `403` with `details.reason = 'suspended'`. After a reactivation, the same t
 works again. A valid request sets the last use time of the grant, at most once a
 minute.
 
-## User adapters
+## Chat service adapters
 
-A user adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
+A chat service adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
 An administrator registers each adapter, and identity gives it a credential. The
 adapter then acts for each platform user that has a link to an account.
 

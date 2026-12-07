@@ -779,7 +779,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
 function threadKeyOf(caller: Caller, thread: ThreadRef): string {
   if (caller.via.kind === 'session' && thread.adapterId === null) return `web:${caller.accountId}:${thread.thread}`;
   if (caller.via.kind === 'adapter' && thread.adapterId === caller.via.adapterId) return `${thread.adapterId}:${thread.thread}`;
-  throw new ZelkovaError('permission_denied', 'Only a user adapter of the thread or a session caller can chat.', { reason: 'chat_caller' });
+  throw new ZelkovaError('permission_denied', 'Only a chat service adapter of the thread or a session caller can chat.', { reason: 'chat_caller' });
 }
 
 function toModelMessage(message: StoredMessage): Message {

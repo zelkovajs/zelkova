@@ -9,7 +9,7 @@ export interface Post extends OutgoingMessage {
 }
 
 /**
- * A user adapter for a chat platform in memory. The test types a message with `say` and
+ * A chat service adapter for a chat platform in memory. The test types a message with `say` and
  * presses a button with `press`. The adapter keeps each post in `posts`.
  */
 export class MemoryChat extends ConversationalAdapter {

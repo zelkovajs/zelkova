@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Adapters, Logs"]
+        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Adapters, Logs and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Chat services, Logs and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -76,7 +76,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
-| `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
+| `/admin/adapters` | the chat service adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
@@ -95,7 +95,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 | Administration |   [=]: shows only on a narrow screen          |
 |   People       |                                               |
 |   Schedules    |                                               |
-|   Adapters     |                                               |
+|   Chat services|                                               |
 |   Logs         |                                               |
 +----------------+-----------------------------------------------+
 ```
@@ -161,7 +161,7 @@ The console imports the account and role types from the core contracts with `imp
 
 ### The Schedules page
 
-The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Adapters. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
+The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
 
 ```
  Schedules
@@ -191,15 +191,15 @@ The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelk
 
 The console imports `Schedule`, `ScheduleInput`, `Firing` and the list types from `contracts/schedules.ts` with `import type`. `zelkova:schedules` moved to `contracts/values.ts`, and the scheduler exports it again.
 
-### The Adapters page
+### The Chat services page
 
-The sidebar shows Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Adapters comes after Schedules and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
+The sidebar shows Chat services only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Chat services comes after Schedules and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
 
 ```
- Adapters
- +-- Register a user adapter: Name  Provider  Tenant  [Register]
+ Chat services
+ +-- Add a chat service: Name  Provider  Tenant  [Register]
  |   [ ] Link by verified email automatically
- +-- User adapters
+ +-- Chat services
  |   Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
  |   slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
  +-- Data and storage connections

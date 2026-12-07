@@ -13,7 +13,7 @@ migration or a key rotation.
 | [Offer tools to a model](./model-tools.md) | The tool loop of `llm.generate`, `maxTurns`, the approval of action tools and `autoApprove` |
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
-| [Write a user adapter](./user-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
+| [Write a chat service adapter](./chat-service-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
 | [Connect Slack](./slack.md) | The Slack adapter: the Slack app, the registration in Zelkova, the service and the link of a Slack user |
 | [Connect an MCP client](./mcp-client.md) | The address `/mcp`, the Tasks extension, the tools, quick runs and tasks, and the `mcp` settings |
 | [Run a workflow on a schedule](./schedules.md) | `/v1/admin/schedules`, the account of a scheduled run, the time zones, and the policies for missed and overlapping runs |

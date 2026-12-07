@@ -66,7 +66,7 @@ a step, it fails with `internal`.
 | `schema` | The zod schema of the answer |
 | `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
 | `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
-| `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
+| `humanOnly` | If true, only a person in a session or through a chat service adapter can answer. An OAuth client cannot answer. |
 | `timeout` | The time limit of the wait, for example `'3d'`. The default is the setting `runtime.defaultWaitTimeout`, 7 days. |
 | `default` | The answer that the run gets at the timeout. Without it, the timeout fails the run. |
 

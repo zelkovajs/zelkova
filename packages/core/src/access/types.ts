@@ -68,7 +68,7 @@ export interface AccessManagement extends AccessCheck {
   /** For GET /v1/me and the console. */
   explain(caller: Caller): Promise<Explanation>;
   roles(): ReadonlyMap<string, RoleDefinition>;
-  /** For the console's Adapters page: each data and storage adapter and whether it is reachable. */
+  /** For the console's Chat services page: each data and storage adapter and whether it is reachable. */
   connections(): ConnectionInfo[];
   store: StoreContribution;
 }

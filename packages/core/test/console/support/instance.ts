@@ -222,7 +222,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     identity: identity.roles,
     logger,
     secrets: store.secrets,
-    // Two connections for the Adapters page. The secret of `files` does not exist, so it is unavailable.
+    // Two connections for the Chat services page. The secret of `files` does not exist, so it is unavailable.
     bindings: [
       { adapter: 'crm-db', kind: 'postgres', secret: null, open: async () => ({}), close: async () => {} },
       { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
@@ -261,7 +261,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     runs: runtime.runs,
     logger,
     store,
-    // Two models for the Adapters page. The key of `fast` did not read, so it is unavailable.
+    // Two models for the Chat services page. The key of `fast` did not read, so it is unavailable.
     llm: {
       models: async () => [
         { name: 'default', kind: 'anthropic', allowed: true, available: true, lastErrorCode: null, lastErrorAt: null, capabilities: null, price: null },

@@ -22,7 +22,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
-| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
+| Chat services | `/admin/adapters` | The chat services, the data and storage connections and the models. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header starts with the name of the console. The name links to `/`. The header
@@ -405,14 +405,14 @@ The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`
 `GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
 `DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
 
-## Adapters
+## Chat services
 
-The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
-shows the state of each data and storage connection of the application. An owner and an
-administrator have the permission `zelkova:adapters`, so they see the page. If a person
+The Chat services page shows the chat service adapters of the instance, such as a Slack bot.
+It also shows the state of each data and storage connection of the application. An owner
+and an administrator have the permission `zelkova:adapters`, so they see the page. If a person
 without the permission opens `/admin/adapters`, the page names the missing permission.
 
-A row of **User adapters** shows these values:
+A row of **Chat services** shows these values:
 
 | Value | What it is |
 | --- | --- |
@@ -423,7 +423,7 @@ A row of **User adapters** shows these values:
 | Status | **Active** or **Revoked** |
 | Last used | The last time that the adapter called the instance, or **Never** |
 
-### Register a user adapter
+### Add a chat service
 
 1. Type the name and the provider. If the platform has a tenant, type it too.
 2. To link a platform user by a verified email, tick the box **Link by verified email
@@ -441,7 +441,7 @@ Click **Rotate** in the row of the adapter. The dialog shows the new credential 
 the same way. The old credential fails at the next request of the adapter. So give the
 new credential to the adapter at once.
 
-### Revoke a user adapter
+### Revoke a chat service adapter
 
 1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
    provider.
@@ -467,7 +467,7 @@ To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
 
 The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
 `POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
-`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
+`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#chat-service-adapters)
 states the adapter routes. `GET /v1/admin/connections` needs a session and
 `zelkova:adapters`.
 

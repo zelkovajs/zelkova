@@ -107,7 +107,7 @@ export const MAX_WAIT_SECONDS = 30;
 export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
 /**
  * The route patterns of the outbox endpoints, with the `/v1` prefix. They take only the
- * credential of a user adapter without a platform user. No caller of the OpenAPI
+ * credential of a chat service adapter without a platform user. No caller of the OpenAPI
  * description has that credential, so `ApiResponses` and the description do not hold them.
  */
 export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
@@ -229,7 +229,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
-  /** The user adapter of an outbox request, by request. */
+  /** The chat service adapter of an outbox request, by request. */
   const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
 
   /**
@@ -246,7 +246,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       // A request without a valid credential gets 401, as on each other route.
       await authenticate(identity.authenticate, origins, request, reply);
     }
-    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a user adapter, without a platform user.', {
+    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a chat service adapter, without a platform user.', {
       reason: 'adapter_required',
     });
   };
@@ -754,7 +754,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return schedulerOf().firings(caller, id as ScheduleId, cursor);
   });
 
-  // The chat endpoint takes user adapters and session callers. A platform user without a
+  // The chat endpoint takes chat service adapters and session callers. A platform user without a
   // link goes to handleUnlinked. Each other caller gets permission_denied.
   api.route({
     method: 'POST',
@@ -771,7 +771,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       if (caller.via.kind === 'adapter') ref = { adapterId: caller.via.adapterId, thread };
       else if (caller.via.kind === 'session') ref = { adapterId: null, thread };
       else {
-        throw new ZelkovaError('permission_denied', 'Only a user adapter or a session caller can use the chat endpoint.', {
+        throw new ZelkovaError('permission_denied', 'Only a chat service adapter or a session caller can use the chat endpoint.', {
           reason: 'chat_caller',
         });
       }
@@ -785,7 +785,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return adapterId;
   };
 
-  // The outbox of a user adapter: one long poll for all its threads.
+  // The outbox of a chat service adapter: one long poll for all its threads.
   api.route({
     method: 'GET',
     url: '/adapter/outbox',

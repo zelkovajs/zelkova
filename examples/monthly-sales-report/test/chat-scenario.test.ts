@@ -19,7 +19,7 @@ import { ScriptedModel } from './support/scripted-model.js';
 
 // The milestone 4 scenario of WHITEPAPER.md, section Milestones: every night, and from
 // Slack. The test starts the application module of the example on a local port with
-// `startTestInstance`. A user adapter of the adapter kit connects a chat platform in
+// `startTestInstance`. A chat service adapter of the adapter kit connects a chat platform in
 // memory, not Slack. Only the model and the database server are replaced: the model by a
 // script, the servers by PGlite.
 // docs/milestones/4-every-night-and-from-slack.md runs the same scenario by hand with Slack.

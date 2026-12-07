@@ -293,7 +293,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     },
 
     async mayAnswer(caller, rule, starter) {
-      // An approval comes from a person: a session or a user adapter. A client grant
+      // An approval comes from a person: a session or a chat service adapter. A client grant
       // can be a model, so it cannot approve the call that it made.
       if (rule.humanOnly === true && !isHuman(caller)) return false;
       if ('starter' in rule) {
@@ -349,7 +349,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   };
 }
 
-/** Tells if a person sent the request: a person account through a session or a user adapter. */
+/** Tells if a person sent the request: a person account through a session or a chat service adapter. */
 function isHuman(caller: Caller): boolean {
   return caller.accountKind === 'person' && (caller.via.kind === 'session' || caller.via.kind === 'adapter');
 }

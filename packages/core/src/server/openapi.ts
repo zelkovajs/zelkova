@@ -393,7 +393,7 @@ const SECURITY_SCHEMES: Json = {
     type: 'http',
     scheme: 'bearer',
     description:
-      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A user adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
+      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A chat service adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
   },
 };
 

@@ -82,7 +82,7 @@ describe('mayAnswer', () => {
     expect(await f.mayAnswer(sessionCaller(DAVE), rule, CAROL)).toBe(false);
   });
 
-  it('with humanOnly, accepts a session or a user adapter, and refuses a grant, a service credential, a schedule and a service account', async () => {
+  it('with humanOnly, accepts a session or a chat service adapter, and refuses a grant, a service credential, a schedule and a service account', async () => {
     const f = await start();
     const rule: AnswerRule = { permission: 'reports:approve', humanOnly: true };
     expect(await f.mayAnswer(sessionCaller(DAVE), rule, CAROL)).toBe(true);

@@ -31,9 +31,9 @@ const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : 
 // Each integration brings its own third-party dependency. The core holds all the other code.
 // An integration builds on the adapter kit, not on the core. Issue #472 states the rule.
 const integrations = ['adapter-gdrive', 'adapter-http', 'adapter-postgres', 'key-gcp-kms', 'model-anthropic'];
-// A user adapter runs as a separate service. So the adapter kit does not depend on the core.
+// A chat service adapter runs as a separate service. So the adapter kit does not depend on the core.
 const standalone = ['adapter-kit', 'create-zelkova'];
-// A shipped user adapter depends only on the adapter kit, not on the core.
+// A shipped chat service adapter depends only on the adapter kit, not on the core.
 const userAdapters = ['adapter-slack'];
 const zelkovaNames = (deps: Record<string, string> | undefined): string[] =>
   Object.keys(deps ?? {}).filter((name) => name.startsWith('@zelkovajs/'));
@@ -46,7 +46,7 @@ describe('the published packages', () => {
 
   // A new internal module goes into packages/core, not into a new package. Issue #216
   // states the rule.
-  it('publishes the core, the two commands, the adapter kit, the user adapters and one package for each integration', () => {
+  it('publishes the core, the two commands, the adapter kit, the chat service adapters and one package for each integration', () => {
     expect(packages).toEqual(['adapter-kit', 'cli', 'core', 'create-zelkova', ...userAdapters, ...integrations].sort());
   });
 

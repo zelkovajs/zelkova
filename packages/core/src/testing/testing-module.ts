@@ -393,7 +393,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
             if (!(error instanceof ZelkovaError) || error.code !== 'permission_denied') throw error;
             throw new ZelkovaError(
               'permission_denied',
-              `The caller may not answer the approval "${wait.name}". Only a person who arrives through a session or a user adapter can approve, ` +
+              `The caller may not answer the approval "${wait.name}". Only a person who arrives through a session or a chat service adapter can approve, ` +
                 'and the approval rule must allow that person: by default the starter of the run, or a holder of the permission in approval.from.',
               { ...error.details, wait: wait.name },
               { cause: error },

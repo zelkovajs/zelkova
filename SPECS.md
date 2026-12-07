@@ -61,8 +61,8 @@ Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 | `@zelkovajs/model-openai` | The OpenAI-compatible model adapter |
 | `@zelkovajs/key-gcp-kms` | The Google Cloud KMS key provider |
-| `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a user adapter |
-| `@zelkovajs/adapter-slack` | The Slack user adapter |
+| `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a chat service adapter |
+| `@zelkovajs/adapter-slack` | The Slack chat service adapter |
 
 ### Compatibility of the public interfaces
 
@@ -860,7 +860,7 @@ Milestone 5 issues build these tests: #489 builds test 14.
 
 ### 1. Responsibility
 
-The identity module knows who is calling. It owns accounts, sign-in and sessions, linked channel identities, client grants for OAuth clients, service-account credentials, user adapter registrations, and which roles each account holds. It turns every credential an entry point receives into a `Caller`, and it is Zelkova's OAuth authorization server.
+The identity module knows who calls. It owns accounts, sign-in and sessions, linked channel identities, client grants for OAuth clients and service-account credentials. It also owns the chat service adapter registrations and the roles of each account. It turns every credential that an entry point receives into a `Caller`, and it is Zelkova's OAuth authorization server.
 
 It does not decide what a caller may do: access management expands roles into permissions and checks them. It does not define roles either; application roles come from `src/roles.ts`, and system roles are fixed.
 
@@ -899,9 +899,9 @@ export interface Authenticator {
   session(headers: Headers, responseHeaders?: Headers): Promise<Caller | null>;
   /** An OAuth access token: a client grant, or a service account's client credentials. */
   bearer(token: string, resource: 'api' | 'mcp'): Promise<Caller>;
-  /** A registered user adapter acting for one platform user. */
+  /** A registered chat service adapter that acts for one platform user. */
   adapter(credential: string, platformUserId: string, hints?: { verifiedEmail?: string }): Promise<Caller>;
-  /** A registered user adapter acting for itself, for the outbox endpoints. */
+  /** A registered chat service adapter that acts for itself, for the outbox endpoints. */
   adapterOnly(credential: string): Promise<AdapterRegistration>;
 }
 
@@ -1517,7 +1517,7 @@ Adapter instances exist only inside access management. What a data context recei
 - `{ permission, excludeStarter }`: the caller holds the permission, and is not the starter when `excludeStarter` is set.
 - `zelkova:runs-all` lets an administrator read and cancel any run but never answer one for someone else.
 
-**Approvals come from people.** When `humanOnly` is set, the caller must also have come through a session or a user adapter. An OAuth client grant, a service credential, or a schedule cannot answer, because an MCP client is often a model, and it could otherwise approve the action call it just made. The runtime sets `humanOnly` on every approval wait for an action tool; a workflow may set it on its own waits too. Through MCP, such a wait still appears to the client as `input_required`, with a message saying where a person can answer it.
+**Approvals come from people.** When `humanOnly` is true, the caller must also come through a session or a chat service adapter. An OAuth client grant, a service credential or a schedule cannot answer. An MCP client is often a model, and it could otherwise approve the action call that it just made. The runtime sets `humanOnly` on every approval wait for an action tool; a workflow may set it on its own waits too. Through MCP, the client still sees such a wait as `input_required`. Its message tells where a person can answer it.
 
 ### 5. Errors and edge cases
 
@@ -1946,7 +1946,7 @@ This module is the only road from a run to organization data. It has three layer
 - **Data contexts** turn adapters into domain operations such as `crm.customerByEmail`. The module wraps every operation so access management checks it, applies its failure policy, and records restricted reads on the run.
 - **Adapters** reach one system each. The module defines the database and storage adapter interfaces, builds adapter instances from the application module, and hands them to access management with their connection credentials.
 
-It does not decide permissions (access management), run steps or waits (runtime), or call models (LLM provider). Model adapters and user adapters are specified with the LLM provider and the entry points.
+It does not decide permissions (access management), run steps or waits (runtime), or call models (LLM provider). The specs of the LLM provider and the entry points specify the model adapters and the chat service adapters.
 
 ### 2. Public interface
 
@@ -2589,7 +2589,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 - Every response carries `Zelkova-Request-Id`, the `req_` ID also stored on the run and in logs, and `Cache-Control: no-store`.
 - Lists return `{ "items": [...], "next": "<cursor>" }`; `next` is absent on the last page. `limit` defaults to 50 and is at most 200.
 - Errors use the body from the core contracts, with the HTTP status from the error table. `rate_limited` adds a `Retry-After` header.
-- Credentials, in the order they are tried: `Authorization: Bearer zka_...` with `Zelkova-Platform-User` (a user adapter, optionally with `Zelkova-Verified-Email`; the outbox endpoints take the credential alone); any other `Authorization: Bearer` token (a client grant or service credential, for resource `api`); the session cookie. A request with none is `unauthenticated`.
+- Credentials, in the order that the server tries them. First, `Authorization: Bearer zka_...` with `Zelkova-Platform-User`: a chat service adapter, optionally with `Zelkova-Verified-Email`. The outbox endpoints take that credential alone. Second, any other `Authorization: Bearer` token: a client grant or a service credential, for the resource `api`. Third, the session cookie. A request with none is `unauthenticated`.
 - A cookie-authenticated request that is not `GET` or `HEAD` must carry an `Origin` header equal to `server.publicUrl` or listed in `server.allowedOrigins`; otherwise `permission_denied` with `details.reason = 'origin'`. This, with `SameSite=Lax` cookies, is the CSRF protection.
 
 **Endpoints.** "Session" means the endpoint refuses callers that are not signed in with a session, because it needs `zelkova:` permissions.
@@ -2603,8 +2603,8 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/runs/{id}/answer` | Any caller | `runs.answer`; body `{ "waitId", "value" }` |
 | `POST /v1/runs/{id}/cancel` | Any caller | `runs.cancel`; body `{ "reason"? }` |
 | `GET /v1/runs/{id}/logs` | Starter, or administrator in a session | The logger's query for one run |
-| `POST /v1/threads/{thread}/messages` | User adapters and sessions | The chat session manager; the body is an `IncomingMessage`, and the response is a `Reply` |
-| `GET /v1/adapter/outbox; POST /v1/adapter/outbox/ack` | User adapters, without a platform user | The chat session manager's outbox: questions and results to post |
+| `POST /v1/threads/{thread}/messages` | Chat service adapters and sessions | The chat session manager; the body is an `IncomingMessage`, and the response is a `Reply` |
+| `GET /v1/adapter/outbox; POST /v1/adapter/outbox/ack` | Chat service adapters, without a platform user | The chat session manager's outbox: questions and results to post |
 | `GET /v1/runs/{id}/steps` | Starter, or administrator in a session | `runs.steps` (see Console) |
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
@@ -2664,9 +2664,9 @@ The entry points have no tables and keep nothing between requests. Each request 
 **Starting a run.** `POST /v1/workflows/{name}/runs` builds the `InternalRequest` with `trigger: 'api'`, the caller, the workflow from the path, `input` from the body, and `idempotencyKey` from the `Idempotency-Key` header (1 to 255 printable ASCII characters; otherwise `invalid_input`). It answers `202 Accepted` with the run and `Location: /v1/runs/{id}`, or `200` with the existing run when the key matched one.
 
 **Following a run.** Clients poll `GET /v1/runs/{id}`. With `?wait=<seconds>`, the server first calls `runs.settle` for up to that long. So a client can poll every 30 seconds and see a wait or the end of a run within a moment. Without `status`, `settle` does not answer when a queued run starts. With `?status=<status>`, the client gives the status that it read last. The server answers as soon as the status of the run differs from it, for example `?wait=30&status=queued`. The client then sees each change of status, also the start of a run.
-User adapters relay questions and results through the chat outbox, not through this poll.
+Chat service adapters relay questions and results through the chat outbox, not through this poll.
 
-**Chat messages.** `POST /v1/threads/{thread}/messages` accepts user adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation, at most 256 characters after URL decoding, and is scoped to the adapter registration, so two adapters cannot collide. When identity reports the platform user as `not_linked`, the server does not fail the request: it passes the message to the chat session manager as an unlinked message, which answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
+**Chat messages.** `POST /v1/threads/{thread}/messages` accepts chat service adapters and, for a web app's chat box, session callers. The thread is the adapter's own key for the conversation. It holds at most 256 characters after the server decodes it from the URL. The adapter registration scopes the thread, so two adapters cannot collide. If identity reports the platform user as `not_linked`, the server does not fail the request. It passes the message to the chat session manager as an unlinked message. The manager answers with a link or, for a six-digit code, confirms one. The response body is whatever the chat session manager returns, as its spec defines.
 
 **Mapping errors.** A thrown `ZelkovaError` becomes its HTTP status and the contracts' error body. The message is included only when the caller may read the run it concerns, or when there is no run; `internal` errors always get a generic message, and the real one goes to the log with the request ID. A `401` on `/v1` carries `WWW-Authenticate: Bearer`, without resource metadata: only the MCP endpoint publishes protected-resource metadata, because only MCP clients discover the authorization server that way.
 
@@ -2834,7 +2834,7 @@ export interface OutboxItem {
 }
 ```
 
-**Changes to the entry points.** The chat endpoint, `POST /v1/threads/{thread}/messages`, accepts session callers as well as user adapters, so a web app can offer a chat box; session threads are scoped to the account. Two endpoints are added for adapters, authenticated by the adapter's credential without a platform user:
+**Changes to the entry points.** The chat endpoint, `POST /v1/threads/{thread}/messages`, accepts session callers as well as chat service adapters, so a web app can offer a chat box. The account scopes each session thread. Two new endpoints are for adapters. Each one takes the adapter's credential without a platform user:
 
 | Method and path | Calls |
 | --- | --- |
@@ -3765,11 +3765,11 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 ### 1. Responsibility
 
-`@zelkovajs/adapter-kit` is the library a user adapter is built with. A user adapter is a separate service that connects one messaging platform to Zelkova. Its author writes two things: how messages arrive from the platform and how to post one. The kit does the rest: it sends each message to the chat endpoint as the right platform user, posts the reply, long-polls the adapter's outbox for questions and results and acknowledges them, turns button presses into structured answers, and retries when Zelkova or the network is unavailable.
+`@zelkovajs/adapter-kit` is the library for a chat service adapter. A chat service adapter is a separate service that connects one messaging platform to Zelkova. Its author writes two things: how messages arrive from the platform and how to post one. The kit does the rest. It sends each message to the chat endpoint as the right platform user, and it posts the reply. It long-polls the adapter's outbox for questions and results, and it acknowledges them. It turns button presses into structured answers. It retries when Zelkova or the network is unavailable.
 
 The kit keeps no state on disk. Everything durable lives in Zelkova.
 
-The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A user adapter does not load that entry point.
+The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A chat service adapter does not load that entry point.
 
 The core imports the decorators, `modelAdapterKindOf` and `ZelkovaError` from the kit. So the core reads the kind that the decorator of an adapter records. An error that an adapter throws is a `ZelkovaError` in the core too. The kit does not depend on the core. The core keeps the conformance suites in `@zelkovajs/core/testing`, so only the tests of an adapter use the core.
 
@@ -3924,7 +3924,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
 | Google Cloud KMS (milestone 5) | `@zelkovajs/key-gcp-kms` | Key provider | None: Application Default Credentials of Google Cloud |
-| Slack | `@zelkovajs/adapter-slack` | User adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
+| Slack | `@zelkovajs/adapter-slack` | Chat service adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
 
 **PostgreSQL.** Config: `host`, `port`, `database`, `user`, `ssl`, `credentials`, `poolMax` (default 5), `statementTimeout` (default `30s`), and `operations`.
 

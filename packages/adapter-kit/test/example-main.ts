@@ -1,4 +1,4 @@
-// The entry point of the sample service in the guide "Write a user adapter".
+// The entry point of the sample service in the guide "Write a chat service adapter".
 // The typecheck checks this file. No test runs it, because it connects to a real platform.
 import type { ChatClient } from './example-adapter.js';
 import { ExampleAdapter } from './example-adapter.js';

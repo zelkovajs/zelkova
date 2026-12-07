@@ -149,7 +149,7 @@ export interface ChatHarness {
   alice: Caller;
   /** The session cookie of Alice. */
   aliceCookie: string;
-  /** A user adapter of Slack, and its credential. */
+  /** A chat service adapter of Slack, and its credential. */
   adapterId: AdapterRegistrationId;
   credential: string;
   /** Sends a message to the chat session manager. */
