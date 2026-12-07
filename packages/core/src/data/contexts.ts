@@ -6,14 +6,14 @@ import type { FileInfo, FileObject } from './adapters.js';
 
 // The types in this file are copied from SPECS.md, section "Tools, data contexts, and
 // adapters", part "2. Public interface", file `contexts.ts`. Milestone 1 builds the
-// contexts over database adapters. `DataContextOptions.restricted` arrives in
-// milestone 5. `FileInfo` and `FileObject` are in `adapters.ts`, and `fileContext` is
-// in `files.ts`. `ContextClass`, `contextOf`, `operationsOf` and `dataSourcesOf` are
-// additions.
+// contexts over database adapters. Milestone 5 adds `DataContextOptions.restricted`.
+// `FileInfo` and `FileObject` are in `adapters.ts`, and `fileContext` is in `files.ts`.
+// `ContextClass`, `contextOf`, `operationsOf` and `dataSourcesOf` are additions.
 
-/** The options of a data context. `restricted` arrives in milestone 5. */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the spec gives the interface one field, which a later milestone adds.
-export interface DataContextOptions {}
+export interface DataContextOptions {
+  /** Once a run calls any operation of this context, it may use only these models. */
+  restricted?: { models: readonly string[] };
+}
 
 export interface OperationOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny = z.ZodTypeAny> {
   input: I;

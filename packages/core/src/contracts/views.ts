@@ -22,6 +22,7 @@ export interface RunView {
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
+  restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
            timeoutAt: Timestamp | null; mayAnswer: boolean };
 }

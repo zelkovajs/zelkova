@@ -72,6 +72,8 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
     createdAt: row.created_at.toISOString(),
     startedAt: row.started_at?.toISOString() ?? null,
     finishedAt: row.finished_at?.toISOString() ?? null,
+    // Model names only, which are not organization data. So each caller who may read the run sees them.
+    restrictedModels: row.restricted_models,
   };
   if (full && row.result_enc !== null) view.result = await records.result(row);
   if (row.error_code !== null && isErrorCode(row.error_code) && full) {

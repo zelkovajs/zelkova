@@ -14,7 +14,7 @@ the context.
 | `routes` | Path prefix to the name of a storage adapter. The empty prefix `''` matches each path |
 | `writeTo` | The one adapter that takes `put` and `delete`. It must be the adapter of a route |
 | `permissions` | The `read` permission and the `write` permission of the context |
-| `restricted` | Not available yet. Restricted contexts arrive in a later milestone |
+| `restricted` | Optional. `{ models: [...] }` limits the models of a run after it calls the context. [Restricted contexts](./restricted-contexts.md) states the rules |
 
 This context reads old reports from a network drive, and it writes new reports to a
 cloud drive:

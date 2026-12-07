@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 
+import { sql } from 'kysely';
 import { z } from 'zod';
 
 import { ERROR_RULES, ZelkovaError, createIdGenerator, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '../contracts/index.js';
@@ -110,6 +111,10 @@ interface RunFrame {
   wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer>;
   /** Records a `repeatSafe: false` tool of the current step in `run_unsafe_calls`. */
   markUnsafe(tool: string): Promise<void>;
+  /** Narrows `runs.restricted_models` of this run, and commits at once. */
+  restrictModels(models: readonly string[]): Promise<void>;
+  /** Reads `runs.restricted_models` of this run from the database. */
+  restrictedModels(): Promise<readonly string[] | null>;
   /** Set inside a step. `unsafe` becomes true when the attempt starts a `repeatSafe: false` tool. */
   current?: { name: string; signal: AbortSignal; unsafe: boolean };
 }
@@ -153,15 +158,7 @@ function refuseEngineName(kind: 'step' | 'wait', name: string): void {
   }
 }
 
-function later(what: string): never {
-  throw new ZelkovaError('internal', `${what} arrives in a later milestone of Zelkova.`);
-}
-
-/**
- * The `RunHooks` of the runtime, for the tools module and its tool loop of a model. `current`,
- * `subStep`, `reserveStep`, `autoApproved`, `approval` and `markUnsafe` work in this
- * version. The other hooks arrive with later milestones.
- */
+/** The `RunHooks` of the runtime, for the tools module, the data module and the tool loop of a model. */
 export const runHooks: RunHooks = {
   current() {
     const frame = currentFrame('RunHooks.current');
@@ -189,8 +186,8 @@ export const runHooks: RunHooks = {
     if (answeredBy === null) throw new ZelkovaError('internal', `The approval "${name}" has no account that answered it.`, { wait: name });
     return { ...(value as z.infer<typeof APPROVAL_SCHEMA>), approver: answeredBy };
   },
-  restrictModels: () => later('RunHooks.restrictModels'),
-  restrictedModels: () => later('RunHooks.restrictedModels'),
+  restrictModels: (models) => currentFrame('RunHooks.restrictModels').restrictModels(models),
+  restrictedModels: () => currentFrame('RunHooks.restrictedModels').restrictedModels(),
 };
 
 const noTools: ToolCaller = {
@@ -703,6 +700,30 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       current.unsafe = true;
     };
 
+    /**
+     * SPECS.md, section "Tools, data contexts, and adapters", part "4. Behavior" (The
+     * commit of a restriction). The update commits at once, outside each step, so the
+     * restriction stays when the step fails later. The first restriction sets the models.
+     * Each later one keeps only the models in both lists, in their order. A second call
+     * with the same models changes nothing.
+     */
+    const restrictModels = async (models: readonly string[]): Promise<void> => {
+      const list = sql`${[...models]}::text[]`;
+      await store.db
+        .updateTable('runs')
+        .set({
+          restricted_models: sql<string[]>`case when restricted_models is null then ${list}
+            else array(select m from unnest(restricted_models) with ordinality as r(m, i) where m = any(${list}) order by i) end`,
+        })
+        .where('id', '=', runId)
+        .execute();
+    };
+
+    const restrictedModels = async (): Promise<readonly string[] | null> => {
+      const row = await store.db.selectFrom('runs').select('restricted_models').where('id', '=', runId).executeTakeFirst();
+      return row?.restricted_models ?? null;
+    };
+
     const frame: RunFrame = {
       runId,
       accountId: caller.accountId,
@@ -713,6 +734,8 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       reserve,
       wait,
       markUnsafe,
+      restrictModels,
+      restrictedModels,
     };
 
     let finish: { result: unknown } | { error: { code: ErrorCode; step: string | null; message: string } };

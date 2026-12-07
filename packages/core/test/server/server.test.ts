@@ -211,6 +211,18 @@ describe('entry points acceptance tests', () => {
     }
   });
 
+  it('Tools acceptance 19: GET /v1/runs/{id} shows runs.restricted_models as restrictedModels', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
+    expect(before.json()).toMatchObject({ id, restrictedModels: null });
+
+    await h.pg.query(`update runs set restricted_models = '{private}' where id = $1`, [id]);
+    const after = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
+    expect(after.statusCode).toBe(200);
+    expect(after.json()).toMatchObject({ id, restrictedModels: ['private'] });
+  });
+
   it('acceptance 19: GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
     const h = await open();
     const id = await startRun(h);

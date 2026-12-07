@@ -12,8 +12,10 @@ import {
   createData,
   defineAdapters,
   defineContexts,
+  fileContext,
   withCallScope,
 } from '../../src/data/index.js';
+import { MemoryStorageAdapter } from '../../src/testing/memory-storage.js';
 import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type { CallScope, DataAdapterClient } from '../../src/data/index.js';
 import type { AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
@@ -178,14 +180,35 @@ describe('defineContexts', () => {
     ]);
   });
 
-  it('refuses a class with no @DataContext and a restricted context', () => {
+  it('refuses a class with no @DataContext, a restriction to a model that is not registered and a restriction without models', () => {
     class Plain {}
-    @DataContext('hr', { restricted: { models: ['private'] } } as never)
+    @DataContext('hr', { restricted: { models: ['private', 'eu'] } })
     class Hr {}
-    expect(problemsOf(() => defineContexts([Plain, Hr], { adapters }))).toEqual([
+    @DataContext('legal', { restricted: {} } as never)
+    class Legal {}
+    expect(problemsOf(() => defineContexts([Plain, Hr, Legal], { adapters, models: ['default', 'eu'] }))).toEqual([
       'The class "Plain" has no @DataContext decorator.',
-      'The context "hr" sets "restricted". Restricted contexts arrive in milestone 5 of Zelkova.',
+      'The context "hr" approves the model "private", which the LLM provider does not register.',
+      'The context "legal" sets "restricted" without a list of model names in "models".',
     ]);
+  });
+
+  it('keeps the models of a restricted context sorted and without repeats, and null for a context that is not restricted', () => {
+    @DataContext('hr', { restricted: { models: ['private', 'eu', 'private'] } })
+    class Hr {}
+    const reports = fileContext('reports', {
+      routes: { '': 'files' },
+      writeTo: 'files',
+      permissions: { read: 'reports:read', write: 'reports:write' },
+      restricted: { models: ['eu'] },
+    });
+    const registry = defineContexts([Hr, Crm, reports], {
+      adapters: defineAdapters({ 'crm-db': memory('crm-db'), files: configureAdapter(MemoryStorageAdapter, {}) }),
+      models: ['private', 'eu'],
+    });
+    expect(registry.get('hr')!.restrictedModels).toEqual(['eu', 'private']);
+    expect(registry.get('reports')!.restrictedModels).toEqual(['eu']);
+    expect(registry.get('crm')!.restrictedModels).toBeNull();
   });
 
   it('applies the placement rule: @DataSource outside a @DataContext constructor fails startup', () => {
@@ -275,6 +298,57 @@ describe('the operation proxy', () => {
     holder.other = data.context('crm');
     const error = await rejection(access.scope(() => withCallScope(scope(), () => data.call('outer.reach', {}))));
     expect(error.code).toBe('internal');
+  });
+
+  describe('a restricted context', () => {
+    @DataContext('hr', { restricted: { models: ['private'] } })
+    class Hr {
+      constructor(@DataSource('crm-db') private readonly db: DataAdapterClient) {}
+      @Operation({ input: z.object({ id: z.string() }), permissions: ['crm:read'] })
+      find(input: { id: string }) {
+        return this.db.execute('find', input);
+      }
+      @Operation({ input: z.object({}), permissions: ['crm:read'] })
+      async fail() {
+        await this.db.execute('find', { id: 'c1' });
+        throw new ZelkovaError('not_found', 'No such person.');
+      }
+    }
+
+    async function restricted(restrictModels?: (models: readonly string[]) => Promise<void>) {
+      const adapters = defineAdapters({ 'crm-db': memory('crm-db') });
+      const contexts = defineContexts([Hr], { adapters, models: ['private'] });
+      const roles = new FakeRoles();
+      roles.set(ALICE, { appRoles: ['analyst'] });
+      const { access } = await startAccess({ roles: { analyst: ['crm:read'] }, declared: contexts.declared(), bindings: adapters.bindings() }, roles);
+      const data = createData({ contexts, access, ...(restrictModels !== undefined ? { restrictModels } : {}) });
+      return (ref: string, input: unknown) => access.scope(() => withCallScope(scope(), () => data.call(ref, input)));
+    }
+
+    it('commits the restriction before the operation returns', async () => {
+      const events: string[] = [];
+      const call = await restricted(async (models) => {
+        events.push(`restrict ${models.join(',')}`);
+      });
+      await call('hr.find', { id: 'c1' }).then(() => events.push('returned'));
+      expect(events).toEqual(['restrict private', 'returned']);
+    });
+
+    it('commits the restriction also when the operation fails after it read data', async () => {
+      const restrictions: Array<readonly string[]> = [];
+      const call = await restricted(async (models) => {
+        restrictions.push(models);
+      });
+      expect((await rejection(call('hr.fail', {}))).code).toBe('not_found');
+      expect(restrictions).toEqual([['private']]);
+    });
+
+    it('throws internal without the hook, and no adapter is touched', async () => {
+      const call = await restricted();
+      calls.length = 0;
+      expect((await rejection(call('hr.find', { id: 'c1' }))).code).toBe('internal');
+      expect(calls).toEqual([]);
+    });
   });
 
   it('access acceptance 15: a method that is not an operation cannot use its data client, and no adapter is touched', async () => {

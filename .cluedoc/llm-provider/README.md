@@ -33,6 +33,7 @@ flowchart LR
     usage[("Usage records: model_calls, model_spend")]
     ret["Retention job: after 13 months"]
     access["Access management: model:&lt;name&gt;"]
+    restricted[("runs.restricted_models")]
     admin["PUT /v1/admin/models/{name}"]
 
     wf -->|"generate"| loop
@@ -49,6 +50,7 @@ flowchart LR
     secrets -->|"at startup and at each key change"| adapter
     checks -->|"check 3"| settings
     checks -->|"check 4"| access
+    turn -->|"check 5, before an adapter call"| restricted
     admin -->|"setAllowed"| settings
 ```
 
@@ -60,7 +62,7 @@ The LLM provider is the only path from a workflow or a chat to a model. A workfl
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. The provider also records the tokens and the cost of each call to the model vendor. Restricted contexts and budgets come in later milestones.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Before each adapter call of a run, it also checks the restricted models of the run. The provider also records the tokens and the cost of each call to the model vendor. Budgets come in a later issue.
 
 ## Related Work
 
@@ -119,7 +121,7 @@ A workflow calls `generate` directly from the workflow code, with a name for the
 1. The loop checks that the call is not inside a step, and that no earlier step or model call of the run used the name. It also checks that the model is in the list.
 2. If the request offers tools, the loop gets the model tool set from the tools module. An unknown tool name stops the call with "invalid_input".
 3. Before each turn, the provider reads the allowed setting of the model again. If an administrator has not allowed the model, the call fails with "model not allowed". Then the provider asks access management whether the caller of the run holds `model:<name>`. If not, the call fails with "permission denied". If the request offers tools and the adapter has no tool support, the call fails with "invalid_input".
-4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number.
+4. The provider runs the turn as a sub-step of the run, with the name of the call and the turn number. Before the adapter call, the sub-step reads the restricted models of the run. If the run read a restricted data context that does not approve the model, the call fails with "model not allowed" and the reason "restricted".
 5. If the reply asks for tools, the loop handles the tool calls below, and the loop continues. The next turn carries the full reply back, with each vendor part in its place. Only the adapter reads a vendor part, for example a thinking block of Anthropic.
 6. If the reply is final, the call ends with the text of the reply and the sum of the token usage.
 
@@ -138,6 +140,7 @@ sequenceDiagram
         R-->>P: the saved reply
     else no saved reply
         R->>P: run the turn
+        P->>R: read the restricted models (check 5)
         P->>A: complete(request)
         A-->>P: reply
         P-->>R: save the reply
@@ -147,6 +150,8 @@ sequenceDiagram
 ```
 
 The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
+
+The check of the restricted models runs only before an adapter call, not before a saved turn. A saved turn came before each later restriction, so its replay stays valid after a restart. A tool call of the loop commits its restriction before its sub-step ends. Assume that the first tool call of a model reads a restricted context. Then the second turn fails if the context does not approve its model. [Tools and data contexts](../tools-and-data-contexts/README.md) states how a restricted context narrows the models of a run.
 
 ### The tool loop
 
@@ -186,7 +191,7 @@ The chat session manager asks the model about a chat message. That call is not p
 - The provider saves no turn. If the call stops, the provider keeps nothing, and the chat session manager asks again.
 - The usage record has the purpose "chat", the account of the caller, and no run, step or workflow. The cost goes only to the account total.
 
-The account budget and the restricted contexts of a chat call come in milestone 5. The `model.call` log entry of a chat call holds the account, and no run.
+A chat call has no run, so the restricted models do not apply to it. The account budget of a chat call comes in milestone 5. The `model.call` log entry of a chat call holds the account, and no run.
 
 ### Timeouts and retries in place
 
