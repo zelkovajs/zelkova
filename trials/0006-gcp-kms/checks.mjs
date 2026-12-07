@@ -114,7 +114,7 @@ try {
     writeFileSync(join(pkg, 'index.mjs'), `export * from ${JSON.stringify(pathToFileURL(join(here, 'key-gcp-kms.mjs')).href)};\n`);
 
     const own = await failureOf(() => import('@zelkovajs/key-gcp-kms'));
-    check('check 1: a plain import() from the core does not see a package of the project', own?.code === 'ERR_MODULE_NOT_FOUND', own?.code);
+    check('check 1: a plain import() from a module outside the project does not see a package of the project', own?.code === 'ERR_MODULE_NOT_FOUND', own?.code);
 
     const env = { ZELKOVA_MASTER_KEY_PROVIDER: 'gcp-kms', ZELKOVA_MASTER_KEY_REF: KEY_A };
     const builtIn = () => { throw new Error('builtIn must not run'); };

@@ -76,7 +76,7 @@ passed`. In these lines, `<key A>` is
 `<key B>` is the same name with `master-b`.
 
 ```text
-PASS check 1: a plain import() from the core does not see a package of the project "ERR_MODULE_NOT_FOUND"
+PASS check 1: a plain import() from a module outside the project does not see a package of the project "ERR_MODULE_NOT_FOUND"
 PASS check 1: the loader resolves @zelkovajs/key-gcp-kms from the project root, and creates the provider {"id":"gcp-kms","keyRef":"<key A>"}
 PASS check 1: create() connects to nothing 0
 PASS check 1: the same loader reads the ZELKOVA_NEW_MASTER_KEY variables of keys rewrap
@@ -152,8 +152,9 @@ environment.
 
 **The core finds the package from the project root.** The core holds a map from each
 provider ID to its package: `gcp-kms` to `@zelkovajs/key-gcp-kms`. The core does not
-depend on the package. pnpm then hides the package from a plain `import()` in the
-core (check 1, `ERR_MODULE_NOT_FOUND`). So the core resolves the package with
+depend on the package, so pnpm does not link the package into the dependencies of
+the core. A plain `import()` in the core then does not find it. Check 1 shows only
+that a module outside the project cannot import it. So the core resolves the package with
 `createRequire(join(cwd, 'package.json')).resolve(name)`, and imports the file.
 
 - The package must export a `default` condition. `createRequire` does not match an
@@ -189,6 +190,12 @@ Of the 11.0 MB of `google-auth-library`, 8.8 MB is `web-streams-polyfill`. `node
 pulls it in through `gaxios`. Node.js 24 does not need it, but pnpm installs it.
 
 Only `@zelkovajs/key-gcp-kms` depends on `google-auth-library`. The core does not.
+
+Without `NODE_USE_ENV_PROXY=1`, the built-in `fetch` of Node.js 24 ignores
+`HTTPS_PROXY`. `google-auth-library` sends the token request through `gaxios`, and `gaxios`
+reads `HTTPS_PROXY`. So behind a proxy, ADC can get a token, but each KMS call fails.
+The package must support a proxy. It can send the KMS call through `auth.request` of
+the library, or it can document `NODE_USE_ENV_PROXY`.
 
 ## Check 3: ADC and the value of `ZELKOVA_MASTER_KEY_REF`
 
@@ -339,10 +346,14 @@ After the run, add its result to this record, and change the status to
    one more data key every 30 days. `loadDataKeys` unwraps them one after the other.
    Part `8f` of the manual run measures the time.
 8. **Shipped adapters.** A part for `@zelkovajs/key-gcp-kms`: the client, ADC, the IAM
-   role, the timeouts and retries, the additional authenticated data and CRC32C.
-9. **Application, configuration, and command line.** The usage of `zelkova keys
-   rewrap` says "The key ID, ARN or path" for `ZELKOVA_MASTER_KEY_REF`. For
-   `gcp-kms`, it is the CryptoKey resource name.
+   role, the timeouts and retries, the additional authenticated data, CRC32C and the
+   proxy.
+9. **Application, configuration, and command line.** Three help texts say "The key
+   ID, ARN or path" for `ZELKOVA_MASTER_KEY_REF` or `ZELKOVA_NEW_MASTER_KEY_REF`:
+   `packages/cli/src/keys.ts`, `packages/cli/src/config.ts` and
+   `packages/cli/src/commands.ts`. The last two also say "This version does not read
+   it." For `gcp-kms`, the variable holds the CryptoKey resource name, and Zelkova
+   reads it.
 
 ## Consequences
 
