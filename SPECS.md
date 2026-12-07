@@ -1371,8 +1371,10 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | 25 | An administrator who lost her passkey | An owner reissues her invitation, and she accepts it with a password | Her passkeys and TOTP row are gone, she must enroll at `/enroll`, and the `invitation.accept` entry records the reset |
 | 26 | An administrator with one passkey and no TOTP | She removes the passkey on My account | `409 conflict`, and the passkey stays |
 | 27 | `server.publicUrl` is `http://localhost:<port>` and `server.allowedOrigins` holds a second origin | A passkey registration comes from the second origin | The plugin refuses it, and no `auth_passkeys` row exists |
+| 28 | A sole owner who lost each factor | An operator runs `zelkova accounts reset-factors --email` with her email, and she accepts the new invitation with a password | The command prints the invitation URL and writes one `account.reset-factors` entry in the transaction of the invitation; the acceptance deletes her passkeys and TOTP row, and she must enroll at `/enroll`. With an unknown email, the command exits with code 2 and changes nothing |
+| 29 | A member with a session that started 11 minutes ago | She asks for passkey registration options on My account | `403 fresh_session_required`, and no `auth_passkeys` row exists; after a new sign-in, the registration succeeds |
 
-Milestone 5 issues build these tests: #483 builds tests 13 and 14. #484 builds tests 19, 20, 23, 24 and 27. #485 builds tests 4, 21, 22, 25 and 26.
+Milestone 5 issues build these tests: #483 builds tests 13 and 14. #484 builds tests 19, 20, 23, 24, 27 and 29. #485 builds tests 4, 21, 22, 25, 26 and 28.
 
 Test 16 needs two connections at the same moment, so it is not automated in v0; see the Testing module.
 
@@ -3197,7 +3199,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
-| My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor |
+| My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor. Milestone 5: if `GET /auth/passkey/generate-register-options` answers `403` with the code `fresh_session_required`, the page asks the person to sign in again, then returns to `/account` |
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person and the removal of a block |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
