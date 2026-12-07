@@ -539,6 +539,13 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
           ...(options.clientMetadataFetch !== undefined ? { clientMetadataFetch: options.clientMetadataFetch } : {}),
         });
+        // The factor rule ends each old session of an administrator with no factor. Each
+        // start runs this step before the entry points open, so an instance of the old
+        // version in a rolling restart cannot keep such a session past the next start.
+        const ended = await identity.endSessionsWithoutFactor();
+        if (ended > 0) {
+          writeLine(out, 'identity', 'info', 'The factor rule ended the sessions of administrators with no factor.', { sessions: ended });
+        }
 
         // Step 6: access management opens the data adapters. Then the LLM provider opens the model adapters.
         step = 6;

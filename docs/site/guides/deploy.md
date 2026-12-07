@@ -337,6 +337,29 @@ instances can run on the new schema for a short time. Upgrade in this order:
 2. Run `npx zelkova migrate` once.
 3. Restart the instances one at a time with the new build.
 
+### Upgrade from version 0.8 or earlier
+
+Later versions require a passkey or an authenticator app (TOTP) for each owner and
+administrator. The setting `identity.requireMfaForAdmins` turns this rule on, and its
+default is `true`. [A second factor for administrators](../concepts/identity-and-roles.md#a-second-factor-for-administrators)
+states the rule.
+
+At each start, an instance with the rule on ends each session of an owner or an
+administrator with no factor. So after the upgrade, such a person signs in again and
+adds a factor at `/enroll`. The admin log records an `account.end-sessions` entry for
+each person.
+
+To keep these sessions, do these steps before the upgrade:
+
+1. Upgrade with `identity.requireMfaForAdmins` set to `false`.
+2. Tell each owner and administrator to add a passkey or an authenticator app on
+   **My account**.
+3. Set `identity.requireMfaForAdmins` to `true`, and restart the instances.
+
+In a rolling restart, an instance of the old version can still start a session with
+a password only. The next start of an instance ends that session. If an old instance
+ran after the last start, restart one instance again.
+
 ### Upgrade from version 0.6 or earlier
 
 Version 0.6 and earlier did not check two things before a model call: the allowed

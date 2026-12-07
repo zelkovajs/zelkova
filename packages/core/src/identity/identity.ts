@@ -9,6 +9,7 @@ import { createIdentityAdmin } from './admin.js';
 import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
+import { endSessionsWithoutFactor } from './engine/factors.js';
 import { createGrants } from './grants.js';
 import { createLinks } from './links.js';
 import { createServiceAdmin } from './service-accounts.js';
@@ -129,6 +130,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     createOwner: (input) => createOwner(deps, input),
     resetFactors: (email) => resetFactors(deps, email),
+    endSessionsWithoutFactor: () => endSessionsWithoutFactor(deps),
     httpHandler: (request) => engine.handler(request),
     store: identityContributionFor(deps.settings.linkProviders),
   };

@@ -42,6 +42,10 @@ the setting.
 - An invited owner or administrator who chooses a password also goes to `/enroll`.
 - A change of the system role to `admin` or `owner` ends each session of the person.
   So the next sign-in asks for a factor.
+- When an instance starts with the rule on, it ends each session of an owner or an
+  administrator with no factor. Such a session started before the rule applied, for
+  example before an upgrade. The person signs in again and goes to `/enroll`. The
+  admin log records an `account.end-sessions` entry for each person.
 - On **My account**, an owner or an administrator cannot remove the last passkey or
   turn off the last TOTP. The answer is `409 conflict`. Add a different factor first.
 

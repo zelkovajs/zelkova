@@ -18,7 +18,7 @@ flowchart TB
     end
     subgraph start["Start: steps 4 to 8, exit code 1 on a problem"]
         s4["4. Open the system store, lock the instance ID"]
-        s5["5. Logger, then identity"]
+        s5["5. Logger, then identity: end old sessions of administrators with no factor"]
         s6["6. Access management and data adapters, then the LLM provider"]
         s7["7. Data contexts, tools, runtime and executor, chat, scheduler"]
         s8["8. Web server: /readyz answers 200"]
