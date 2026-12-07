@@ -1178,11 +1178,11 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 2. The person opens `/invite/<token>` and sets a password (at least 12 characters) or registers a passkey. For a passkey, the page calls `GET /auth/passkey/generate-register-options?context=invite:<token>`. The `resolveUser` hook of the passkey plugin finds the open invitation and returns the account ID and the email. The plugin option `registration.requireSession` is `false`.
 3. The module creates the `auth_users` row with the account's ID, then, in one transaction, marks the invitation used and sets the account `active`. If the second step fails, opening the same URL again finds the existing user row and finishes the job, so the order is safe to retry.
    For a passkey, the `afterVerification` hook of the plugin does this step after `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. The plugin then writes the passkey.
-4. A session starts, with one exception. With `identity.requireMfaForAdmins` on, an owner or an administrator who sets a password gets no session. The answer is `{ "enroll": true }` with the enrollment cookie, and the person enrolls a factor at `/enroll`. A passkey is a factor, so a person who registers one gets a session.
+4. A session starts, with one exception. With `identity.requireMfaForAdmins` on, an owner or an administrator who sets a password gets no session. The answer is `200` with `{ "enroll": true }` and the enrollment cookie, and the person enrolls a factor at `/enroll`. A passkey is a factor, so a person who registers one gets a session.
 
 `reissueInvite` invalidates the account's open invitations and issues a new one. For an active account it is the v0 password reset: accepting it replaces the password and ends existing sessions.
 
-`reissueInvite` is also the recovery of a person who lost each factor (milestone 5). An owner reissues the invitation of an owner or an administrator, because the change needs `zelkova:admins`. The acceptance deletes the `auth_passkeys` rows and the `auth_two_factors` row of the account, and sets `two_factor_enabled` to false. It does this in the transaction that marks the invitation used. The person then enrolls again. The `invitation.accept` admin entry records the reset with `meta.passkeysDeleted`, a count, and `meta.totpDeleted`, a boolean. Until the acceptance, the old factors stay in force, so the old password alone gives no session.
+`reissueInvite` is also the recovery of a person who lost each factor (milestone 5). An owner reissues the invitation of an owner or an administrator, because the change needs `zelkova:admins`. The acceptance deletes the `auth_passkeys` rows and the `auth_two_factors` row of the account, and sets `two_factor_enabled` to false. It does this in the transaction that marks the invitation used. The person then enrolls again. The `invitation.accept` admin entry records the reset with `meta.passkeysDeleted`, a count, and `meta.totpDeleted`, a boolean. Until the acceptance, the old factors stay in force, so the old password alone gives no session. The user comment of 2026-12-07 says "the reissue deletes", and this spec moves the deletion to the acceptance for that reason. The user must confirm the move. The deletion applies to each active account, members too, because the reissue is the reset of each credential.
 
 Open questions (milestone 5): a deployment with one owner who loses each factor has no recovery here, because `zelkova accounts create-owner` needs no active owner. The factor rule for an external sign-in provider of an owner or an administrator is open too. Identity does not build these providers yet. The passkey plugin with `registration.requireSession: false` also does not check the age of the session of a person who adds a passkey on My account.
 
@@ -1300,7 +1300,8 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | A credential for a person account | `invalid_input` |
 | A service name that a different service account uses | `conflict` |
 | Demoting or suspending the last active owner | `conflict` |
-| An owner or an administrator with no factor signs in, or accepts an invitation with a password | `403` with the code `enrollment_required`, the enrollment cookie and no session; the invitation answers `{ "enroll": true }` |
+| An owner or an administrator with no factor signs in with a password | `403` with the code `enrollment_required`, the enrollment cookie and no session |
+| An owner or an administrator accepts an invitation with a password | `200` with `{ "enroll": true }`, the enrollment cookie and no session |
 | An owner or an administrator with a passkey and no TOTP signs in with a password | `403` with the code `passkey_required`, no enrollment cookie and no session |
 | An enrollment cookie for an account that has a factor, or an expired one | `401` with the code `enrollment_expired`, and no factor is added |
 | `trustDevice: true` on the TOTP step | `400 invalid_input` |
@@ -1329,7 +1330,7 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 
 `clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself.
 
-**The RP ID and the allowed origin of passkeys.** Identity sets the option `rpID` of the passkey plugin to the host name of `server.publicUrl`, and `origin` to its origin. Under `zelkova dev`, the RP ID is `localhost`.
+**The RP ID and the allowed origin of passkeys.** Identity sets the option `rpID` of the passkey plugin to the host name of `server.publicUrl`, and `origin` to its origin. With the `publicUrl` of the starter template, the RP ID is `localhost`.
 
 - A browser accepts the RP ID `localhost` on `http://localhost` with no TLS. It refuses that RP ID on `http://127.0.0.1`, so a person opens `zelkova dev` at `localhost`.
 - The plugin refuses each other origin. So `server.allowedOrigins` gives no passkey access to a console on a different origin.
@@ -2495,7 +2496,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 - `PUT /v1/admin/budgets/{scope}/{target}` takes the body `{ "limitUsd": number }` and answers `204`. The limit is from 0 to 9,999,999,999.99, with at most two decimals. Each other value is `400 invalid_input`.
 - `DELETE /v1/admin/budgets/{scope}/{target}` answers `204`. When no budget exists, it changes nothing and writes no entry.
 - `scope` is `account`, `workflow` or `run`. Each other value is `400 invalid_input`.
-- `target` is `*` for the default of the scope. Otherwise it is an account ID for `account`, and a workflow name for `workflow` and `run`. An unknown account or a workflow that the instance does not register is `404 not_found`.
+- `target` is `*` for the default of the scope. Otherwise it is an account ID for `account`, and a workflow name for `workflow` and `run`. For `PUT`, an unknown account or a workflow that the instance does not register is `404 not_found`. `GET` and `DELETE` accept each stored target, so an administrator can remove the budget of a workflow that a deploy removed.
 - A client sends `*` as it is or as `%2A`. The server decodes the path before it reads `target`.
 - `GET /v1/admin/usage` takes the query `month` (`YYYY-MM`) and `groupBy` (`account`, `workflow` or `model`). The default month is the current month, and the default `groupBy` is `account`. It answers `{ "month", "groupBy", "items": UsageRow[] }`, with the highest cost first.
 - A month is a calendar month in UTC, from the clock of the application. A month after the current month is `400 invalid_input`. The usage reads the `model_calls` rows whose `created_at` is in the month. The retention job deletes rows after 13 months, so an older month gives fewer rows or none.
@@ -4029,7 +4030,7 @@ Warning: keep each old key version enabled while a data key uses it. A disabled 
 
 `zelkova keys rewrap` refuses the same provider and key as the old and the new key, so it cannot move the data keys to the new version. An old version that stays enabled is safe. A rewrap from `env` to `gcp-kms` reads the old key from `ZELKOVA_MASTER_KEY`, and the new key from `ZELKOVA_NEW_MASTER_KEY_PROVIDER=gcp-kms` and `ZELKOVA_NEW_MASTER_KEY_REF`. A rewrap from key A to key B puts key A in `ZELKOVA_MASTER_KEY_REF` and key B in the `NEW` variables. The credentials need decrypt on the old key, and encrypt and decrypt on the new key.
 
-The tests of the package use a fake KMS over HTTP, so they need no network. The provider takes `endpoint`, `auth` and the limits as options for them. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0006 against a real key.
+The tests of the package use a fake KMS over HTTP, so they need no network. The provider takes `endpoint`, `auth` and the limits as options for them. #486 chooses the function that takes these options; `create` does not take them. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0006 against a real key.
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
