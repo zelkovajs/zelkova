@@ -70,7 +70,7 @@ in the deploy guide shows the request.
 An administrative permission applies only to a person who signed in with a session.
 
 An owner changes the system role of an account with
-`PUT /v1/admin/accounts/<id>/system-role`. The next section lists the request.
+`PUT /v1/admin/accounts/<id>/system-role`. [Administer accounts](#administer-accounts) lists the request.
 These rules apply to the change:
 
 - Only an owner can change a system role. An administrator gets `403` with
