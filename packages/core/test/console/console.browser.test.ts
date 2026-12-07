@@ -268,35 +268,43 @@ function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
 
+/** True when the page is not wider than the window. The test code has no DOM types, so the check is a string. */
+async function fitsWindow(page: Page): Promise<boolean> {
+  return (await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')) as boolean;
+}
+
 /**
  * Each problem of the header layout as text: a page wider than the window, a missing
- * item, or a visible item of the header that is empty, outside the header, or over a
- * different item. `expected` holds the name of each visible item, in order.
+ * item, or a visible item of the header that is outside the header or over a different
+ * item. `expected` holds the name of each visible item, in order.
  */
 async function headerProblems(page: Page, expected: string[]): Promise<string[]> {
-  return page.evaluate((expected) => {
-    const problems: string[] = [];
-    if (document.documentElement.scrollWidth > window.innerWidth) problems.push('the page is wider than the window');
-    const header = document.querySelector('header');
-    if (header === null) return ['no header'];
-    const box = header.getBoundingClientRect();
-    const items = [...header.querySelectorAll('a, button, [role="group"]')]
-      .filter((element) => element.checkVisibility())
-      .map((element) => ({ name: element.getAttribute('aria-label') ?? element.textContent ?? '', rect: element.getBoundingClientRect() }));
-    const names = items.map((item) => item.name);
-    if (JSON.stringify(names) !== JSON.stringify(expected)) problems.push(`the header shows ${JSON.stringify(names)}`);
-    for (const item of items) {
-      if (item.rect.width < 1 || item.rect.height < 1) problems.push(`${item.name} is empty`);
-      if (item.rect.left < box.left || item.rect.right > box.right) problems.push(`${item.name} is outside the header`);
+  const problems: string[] = [];
+  if (!(await fitsWindow(page))) problems.push('the page is wider than the window');
+  const header = page.getByRole('banner');
+  const box = await header.boundingBox();
+  if (box === null) return [...problems, 'no header'];
+  const items: { name: string; rect: { x: number; y: number; width: number; height: number } }[] = [];
+  // Playwright counts an element with an empty box as not visible, so an item squeezed to nothing is missing.
+  for (const element of await header.locator('a, button, [role="group"]').all()) {
+    if (!(await element.isVisible())) continue;
+    const rect = await element.boundingBox();
+    if (rect === null) continue;
+    items.push({ name: (await element.getAttribute('aria-label')) ?? (await element.textContent()) ?? '', rect });
+  }
+  const names = items.map((item) => item.name);
+  if (JSON.stringify(names) !== JSON.stringify(expected)) problems.push(`the header shows ${JSON.stringify(names)}`);
+  for (const item of items) {
+    if (item.rect.x < box.x || item.rect.x + item.rect.width > box.x + box.width) problems.push(`${item.name} is outside the header`);
+  }
+  for (const [index, a] of items.entries()) {
+    for (const b of items.slice(index + 1)) {
+      const overlap =
+        a.rect.x < b.rect.x + b.rect.width && b.rect.x < a.rect.x + a.rect.width && a.rect.y < b.rect.y + b.rect.height && b.rect.y < a.rect.y + a.rect.height;
+      if (overlap) problems.push(`${a.name} is over ${b.name}`);
     }
-    for (const [index, a] of items.entries()) {
-      for (const b of items.slice(index + 1)) {
-        const overlap = a.rect.left < b.rect.right && b.rect.left < a.rect.right && a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom;
-        if (overlap) problems.push(`${a.name} is over ${b.name}`);
-      }
-    }
-    return problems;
-  }, expected);
+  }
+  return problems;
 }
 
 describe('console in the browser', () => {
@@ -453,7 +461,7 @@ describe('console in the browser', () => {
     const menuNav = menu.getByRole('navigation', { name: 'Main' });
     expect(await menuNav.getByRole('link').allTextContents()).toEqual(all);
     expect(await menuNav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await fitsWindow(page)).toBe(true);
     await page.keyboard.press('Escape');
     await expect.poll(() => menu.count()).toBe(0);
 
