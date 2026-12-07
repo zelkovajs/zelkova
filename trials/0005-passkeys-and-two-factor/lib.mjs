@@ -191,7 +191,9 @@ async function checkSecondFactor(session, ctx, state) {
   if (ctx.path === '/sign-in/email' && user?.twoFactorEnabled) return;
   const passkeys = await ctx.context.adapter.count({ model: 'passkey', where: [{ field: 'userId', value: session.userId }] });
   state.log('session.refused', { path: ctx.path, role, passkeys });
-  await startEnrollment(ctx, session.userId);
+  // Only an account with no factor gets the enrollment cookie. With a passkey, the
+  // cookie would let a password alone enroll TOTP and get a session.
+  if (passkeys === 0) await startEnrollment(ctx, session.userId);
   throw new APIError('FORBIDDEN', {
     code: passkeys > 0 ? 'passkey_required' : 'enrollment_required',
     message: passkeys > 0

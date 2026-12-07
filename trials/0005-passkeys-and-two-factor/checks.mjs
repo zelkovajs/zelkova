@@ -334,8 +334,9 @@ try {
   check('check 5: an administrator goes to /enroll after the password, registers a passkey there, and then gets a session',
     carolStatus.includes('Signed in as carol@example.com'), carolStatus);
   const carolPassword = await client(A).request('POST', '/auth/sign-in/email', { email: 'carol@example.com', password: PASSWORD });
-  check('check 5: an administrator with a passkey and no TOTP who signs in with a password gets 403 passkey_required',
-    carolPassword.status === 403 && carolPassword.data.code === 'passkey_required', { status: carolPassword.status, code: carolPassword.data.code });
+  check('check 5: an administrator with a passkey and no TOTP who signs in with a password gets 403 passkey_required and no enrollment cookie',
+    carolPassword.status === 403 && carolPassword.data.code === 'passkey_required' && !carolPassword.setCookies.some((n) => n.endsWith('enroll')),
+    { status: carolPassword.status, code: carolPassword.data.code, cookies: carolPassword.setCookies });
 
   // The TOTP setup page under the CSP: a canvas passes, a data: image does not.
   await c.page.goto(`${A}/enroll`);
