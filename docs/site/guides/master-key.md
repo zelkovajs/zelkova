@@ -3,6 +3,9 @@
 The instance encrypts its secrets and its other encrypted data with data keys. The
 master key encrypts each data key. This guide explains the master key settings and the change to a new master key.
 
+[Data security](../concepts/data-security.md) states which data the keys protect, and
+what a stolen copy of the database shows.
+
 ## How the keys work
 
 - A data key is an AES-256 key. The store encrypts each secret and each other
@@ -54,14 +57,15 @@ when `NODE_ENV` is `production`. The instance, `zelkova check`, `zelkova migrate
 ZELKOVA_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production". The env provider keeps the master key beside the database. Use a key service in production.
 ```
 
-A production deployment needs a key service. The providers `aws-kms`, `gcp-kms` and
-`vault-transit` will use a key service. They are not available in this version:
+A production deployment needs a key service. The planned key service is Google Cloud
+KMS, with the provider `gcp-kms`. Other key services will come when somebody asks for
+them. The provider `gcp-kms` is not available in this version:
 
 ```text
-ZELKOVA_MASTER_KEY_PROVIDER "aws-kms" is not available in this version of Zelkova.
+ZELKOVA_MASTER_KEY_PROVIDER "gcp-kms" is not available in this version of Zelkova.
 ```
 
-These providers will read the key from `ZELKOVA_MASTER_KEY_REF`. This version does
+The provider will read the key from `ZELKOVA_MASTER_KEY_REF`. This version does
 not read that variable. So this version supports a trial deployment only.
 
 ## Check the master key settings

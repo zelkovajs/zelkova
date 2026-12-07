@@ -41,7 +41,7 @@ This version does not have these features. They come in later milestones.
 | --- | --- |
 | Restricted data contexts, which allow only approved models to see their data | 5 |
 | Budgets for model use, for each account, each workflow or each run | 5 |
-| Key services for the master key: AWS KMS, Google Cloud KMS and Vault | 5 |
+| A key service for the master key: Google Cloud KMS. Other key services come when somebody asks for them | 5 |
 | Passkeys and a second factor for administrators | 5 |
 | More adapters: a model adapter for OpenAI-compatible APIs, and S3 | 5 |
 | Deployments that an operator runs for an organization | 6 |
@@ -50,7 +50,7 @@ This version does not have these features. They come in later milestones.
 ## Production use
 
 This version supports a trial deployment only. A production deployment needs a key
-service for the master key, and the key services are not available yet. The `env`
+service for the master key, and no key service is available yet. The `env`
 provider keeps the master key beside the database, so an instance refuses it when
 `NODE_ENV` is `production`. [The master key](../guides/master-key.md#the-rules-for-production)
 states the rule.

@@ -54,6 +54,8 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys in the secret store.
 - [Access management](../access-management/README.md) — reads the connection credentials from the secret store.
 - [Web server](../web-server/README.md) — serves the secret endpoints and the readiness check.
+- [Scheduler](../scheduler/README.md) — encrypts the input of each schedule.
+- [Chat session manager](../chat-session-manager/README.md) — encrypts the messages of each chat conversation.
 
 ## Description
 
@@ -102,7 +104,36 @@ The store encrypts each value with AES-256-GCM and the current data key. The blo
              additional data: table | column | row ID
 ```
 
-Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error. Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. The cloud key services and data key rotation arrive in a later milestone. The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules, so the check passes only if step 1 accepts the variables that are set. The database address must hold a user name, a host name and a database name, as DBOS requires. So the check also refuses an address that DBOS would refuse later at startup.
+Each data key records the master key that wraps it. If an instance has a different master key, the store stops with a clear error.
+
+Now the code has one master key provider. It reads the master key from an environment value, and it is for development, tests and trials only. Google Cloud KMS is the planned key service. Other key services come when somebody asks for them. Data key rotation arrives in a later milestone.
+
+The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules. So the check passes only if step 1 accepts the variables in the environment. The database address must hold a user name, a host name and a database name, as DBOS requires. So the check also refuses an address that DBOS would refuse later at startup.
+
+### Encrypted and plain columns
+
+The store encrypts only the columns with a name that ends in `_enc`. Each part of the core calls the store encryption for these columns. The workflow engine also saves each step result and step error message as ciphertext.
+
+| Part | Encrypted columns | Examples of plain columns |
+| --- | --- | --- |
+| Secret store | `secrets.value_enc` | the name, the kind, the account of the last change |
+| Runtime | `runs.input_enc`, `runs.result_enc`, `runs.error_message_enc`, and the question and the answers of `run_waits` | `runs.workflow`, `runs.status`, `runs.caller_account_id`, the error code, the timestamps |
+| Logger | `logs.data_enc` | the kind, the name, the run, the account, the outcome, `meta`, `usage` |
+| Scheduler | `schedules.input_enc` | the name, the workflow, the cron rule, the account of the runs |
+| Chat session manager | `chat_sessions.input_enc`, `chat_sessions.messages_enc`, `chat_outbox.item_enc` | the thread, the account, the state |
+| Identity, LLM provider | none | the names and emails of the accounts, the model use and its cost |
+
+The other columns stay plain, because queries, access checks, the queue and the retention job read them. So a copy of the database shows who did what and when, but not the content.
+
+The encryption has these limits:
+
+- An instance holds the data keys in memory, and it decrypts each value that it uses.
+- An API response, a call to a model and a call to a data source carry plain data.
+- The `env` provider keeps the master key in the environment of each instance. A person with the database and that environment can read all the data.
+- A master key change does not encrypt the rows again. So an old backup and the old master key still give the data.
+- A key service checks the permission of each unwrap. But a running instance keeps its data keys, so a removal of the permission takes effect at the next start.
+
+### Master key change
 
 The command `zelkova keys rewrap` changes the master key. It unwraps each data key with the old master key, and it wraps the same data key with the new one. Each blob names its data key, and the data key does not change. So no encrypted row changes, and the command takes seconds for any size of data.
 

@@ -75,6 +75,9 @@ In this version, the only master key provider is `env`. It reads the key from th
 environment, and it is for development and tests only. If `NODE_ENV` is
 `production`, the instance refuses this provider.
 
+[Data security](./data-security.md) states which data the instance encrypts, and
+what a stolen copy of the database shows.
+
 ## Related pages
 
 - [Identity and roles](./identity-and-roles.md) explains the administrative
