@@ -70,6 +70,7 @@ export async function cancelOutdatedRuns(store: SystemStore, options: CancelOutd
         const id = row.id as RunId;
         const changed = await records.transition({
           id,
+          workflow: row.workflow,
           from: row.status,
           to: 'cancelled',
           cancelReason: UPGRADE_REASON,

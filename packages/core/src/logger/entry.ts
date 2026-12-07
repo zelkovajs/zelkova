@@ -1,9 +1,12 @@
-import { LOG_KINDS, ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
+import { LOG_KINDS, ZelkovaError, hasIdPrefix, isErrorCode, isValidName } from '../contracts/index.js';
 import type { IdGenerator, LogEntry, LogId } from '../contracts/index.js';
 
 import type { LogScope } from './scope.js';
 
-/** `id` and `at` come from the logger. `requestId`, `runId` and `accountId` default to the current scope. */
+/**
+ * `id` and `at` come from the logger. `requestId`, `runId` and `accountId` default to the current scope.
+ * `workflow` defaults to the workflow of the scope when the entry has the run of the scope.
+ */
 export type NewLogEntry = Omit<LogEntry, 'id' | 'at'>;
 
 // The core contracts own the list, because the console reads it.
@@ -59,6 +62,12 @@ export function prepareEntry(input: NewLogEntry, context: PrepareContext): Prepa
   if (runId !== undefined) {
     if (typeof runId !== 'string' || !hasIdPrefix(runId, 'run')) malformed('The field runId is not a run ID.');
     entry.runId = runId;
+  }
+  // An entry of a different run does not get the workflow of the scope.
+  const workflow = input.workflow ?? (runId !== undefined && runId === context.scope?.runId ? context.scope.workflow : undefined);
+  if (workflow !== undefined) {
+    if (typeof workflow !== 'string' || !isValidName(workflow)) malformed('The field workflow is not a workflow name.');
+    entry.workflow = workflow;
   }
   const accountId = input.accountId ?? context.scope?.accountId;
   if (accountId !== undefined) {

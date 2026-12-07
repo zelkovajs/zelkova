@@ -112,6 +112,9 @@ describe('GET /v1/openapi.json', () => {
       expect(owner, operation).toContain(operation);
       expect(member, operation).not.toContain(operation);
     }
+    // The description states each filter of the log query, the workflow filter too.
+    const logs = (await documentOf(h.server, h.alice.cookie)).paths['/v1/admin/logs']?.['get'];
+    expect(logs?.['parameters']).toContainEqual(expect.objectContaining({ name: 'workflow', in: 'query' }));
     // A member signed in with a session may still read and revoke the own client grants.
     expect(member).toContain('GET /v1/me/grants');
     expect(member).toContain('GET /v1/runs/{id}');

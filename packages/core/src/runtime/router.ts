@@ -224,13 +224,14 @@ export function createRouter(options: RouterOptions): Router {
       }
       const { workflow, row, created } = admitted;
       const runId = row.id as RunId;
-      logger.write({ kind: 'request', ...base, runId, outcome: 'ok' });
+      logger.write({ kind: 'request', ...base, runId, workflow: workflow.name, outcome: 'ok' });
       // A repeated key returns the run that holds the key. That run has its own state and its own place in the engine.
       if (!created) return { run: await viewOf(records, row, true), created: false };
       logger.write({
         kind: 'run.state',
         requestId: request.requestId,
         runId,
+        workflow: workflow.name,
         accountId: request.caller.accountId,
         name: workflow.name,
         outcome: 'ok',

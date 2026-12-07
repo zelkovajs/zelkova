@@ -50,6 +50,11 @@ export interface Transition {
    * `runs.purge_after`, and it gives the same time to `logger.expireRun`.
    */
   retentionMs?: number;
+  /**
+   * The workflow of the run, for the `conflict` entry of a caller outside the run scope.
+   * In the run scope, the logger fills it.
+   */
+  workflow?: string;
 }
 
 /**
@@ -180,6 +185,7 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
         logger.write({
           kind: 'conflict',
           runId: change.id,
+          ...(change.workflow !== undefined ? { workflow: change.workflow } : {}),
           outcome: 'error',
           errorCode: 'conflict',
           meta: { from: change.from, to: change.to },
@@ -189,6 +195,7 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
       logger.write({
         kind: 'run.state',
         runId: change.id,
+        workflow: updated.workflow,
         accountId: updated.caller_account_id as AccountId,
         name: updated.workflow,
         outcome: change.to === 'failed' ? 'error' : 'ok',

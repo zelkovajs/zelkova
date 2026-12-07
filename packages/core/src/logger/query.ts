@@ -1,6 +1,6 @@
 import type { Kysely, Selectable } from 'kysely';
 
-import { LOGS_PERMISSION, ZelkovaError, hasIdPrefix, isErrorCode } from '../contracts/index.js';
+import { LOGS_PERMISSION, ZelkovaError, hasIdPrefix, isErrorCode, isValidName } from '../contracts/index.js';
 import type { AccountId, Caller, LogId, LogKind, LogPage, LogView, Permission, RequestId, RunId, Timestamp } from '../contracts/index.js';
 import type { Crypto, Database, EncContext } from '../store/index.js';
 
@@ -19,6 +19,8 @@ export const LOG_QUERY_LIMIT_MAX = 200;
 /** The filter of `Logger.query`. SPECS.md, section "Logger", part "2. Public interface". */
 export interface LogFilter {
   runId?: RunId;
+  /** The entries of the runs of one workflow. An entry from before milestone 5 has no workflow. */
+  workflow?: string;
   accountId?: AccountId;
   kind?: readonly LogKind[];
   /** The entries at this time or later. */
@@ -91,6 +93,9 @@ function checkFilter(filter: LogFilter): { limit: number; since?: Date; until?: 
       if (!(LOG_KINDS as readonly string[]).includes(kind)) invalid('kind', 'The field kind holds a value that is not a log kind.');
     }
   }
+  if (filter.workflow !== undefined && (typeof filter.workflow !== 'string' || !isValidName(filter.workflow))) {
+    invalid('workflow', 'The field workflow is not a workflow name.');
+  }
   if (filter.accountId !== undefined && (typeof filter.accountId !== 'string' || !hasIdPrefix(filter.accountId, 'acc'))) {
     invalid('accountId', 'The field accountId is not an account ID.');
   }
@@ -110,6 +115,7 @@ function viewOf(row: Selectable<LogsTable>): LogView {
   const view: LogView = { id: row.id as LogId, at: row.at.toISOString(), kind: row.kind as LogKind, outcome: row.outcome };
   if (row.request_id !== null) view.requestId = row.request_id as RequestId;
   if (row.run_id !== null) view.runId = row.run_id as RunId;
+  if (row.workflow !== null) view.workflow = row.workflow;
   if (row.account_id !== null) view.accountId = row.account_id as AccountId;
   if (row.name !== null) view.name = row.name;
   if (row.error_code !== null && isErrorCode(row.error_code)) view.errorCode = row.error_code;
@@ -124,7 +130,7 @@ function viewOf(row: Selectable<LogsTable>): LogView {
  *
  * 1. A filter with `runId`: the starter of the run, or an administrator in a session
  *    with `zelkova:runs-all`. Each other caller gets `not_found`.
- * 2. Each other filter needs `zelkova:logs` in a session.
+ * 2. Each other filter needs `zelkova:logs` in a session. The `workflow` filter is one of them.
  * 3. `data` of a run entry goes to the starter and to administrators with
  *    `zelkova:runs-all`. `data` of an entry without a run goes to administrators only.
  * 4. The entries come newest first, with an opaque cursor.
@@ -155,6 +161,7 @@ export async function queryLogs(context: QueryContext, actor: Caller, filter: Lo
 
   let select = db.selectFrom('logs').selectAll();
   if (filter.runId !== undefined) select = select.where('run_id', '=', filter.runId);
+  if (filter.workflow !== undefined) select = select.where('workflow', '=', filter.workflow);
   if (filter.accountId !== undefined) select = select.where('account_id', '=', filter.accountId);
   if (filter.kind !== undefined) select = select.where('kind', 'in', [...filter.kind]);
   if (checked.since !== undefined) select = select.where('at', '>=', checked.since);

@@ -950,6 +950,7 @@ async function entryOf(row: Record<string, unknown>, modules: RunningModules): P
   const optional: Array<[string, string]> = [
     ['request_id', 'requestId'],
     ['run_id', 'runId'],
+    ['workflow', 'workflow'],
     ['account_id', 'accountId'],
     ['name', 'name'],
     ['error_code', 'errorCode'],

@@ -123,6 +123,7 @@ function toRow(prepared: PreparedEntry): Omit<Insertable<LogsTable>, 'data_enc'>
     kind: entry.kind,
     request_id: entry.requestId ?? null,
     run_id: entry.runId ?? null,
+    workflow: entry.workflow ?? null,
     account_id: entry.accountId ?? null,
     name: entry.name ?? null,
     outcome: entry.outcome,

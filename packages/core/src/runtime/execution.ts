@@ -287,7 +287,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     });
     const free = await limiter.acquire();
     try {
-      await withLogScope({ runId, accountId: row.caller_account_id as AccountId }, () =>
+      await withLogScope({ runId, workflow: row.workflow, accountId: row.caller_account_id as AccountId }, () =>
         access.scope(() => executeWith(runId, durable, workflow, row, cancel.signal)),
       );
     } catch (error) {

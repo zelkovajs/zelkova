@@ -58,7 +58,7 @@ An operator must see what happened in each request and each run. But a log write
 The logger prepares each entry before it keeps the entry.
 
 1. It gives the entry an ID and the current time.
-2. It fills the request ID, the run ID and the account ID from the current log scope.
+2. It fills the request ID, the run ID and the account ID from the current log scope. If the entry has the run of the scope, it also fills the workflow name of that run.
 3. It checks the shape of the entry. A malformed entry is a bug, and the logger refuses it.
 4. It cuts the data field at 64 KiB of JSON by default, and it marks the entry as truncated.
 5. It sets the purge time of the entry.
@@ -71,8 +71,8 @@ An entry point opens a request scope, and the runtime opens a run scope. Each en
 
 ```
  request scope { request ID, account ID }
-   └─ run scope { run ID }
-        └─ step entry → request ID + account ID + run ID
+   └─ run scope { run ID, workflow }
+        └─ step entry → request ID + account ID + run ID + workflow
 ```
 
 ### The buffer and the background loop
@@ -136,7 +136,9 @@ The run record of the runtime calls `expireRun` with the purge time of the run.
 
 ### The query
 
-`query(actor, filter)` reads the entries for a reader. The filter holds a run ID, an account ID, a list of kinds, a start time, an end time, a cursor and a page size. The start time includes its time, and the end time excludes it. The page size is 50 by default and 200 at most.
+`query(actor, filter)` reads the entries for a reader. The filter holds a run ID, a workflow name, an account ID and a list of kinds. It also holds a start time, an end time, a cursor and a page size. The start time includes its time, and the end time excludes it. The page size is 50 by default and 200 at most.
+
+The workflow filter finds the entries whose `workflow` column holds the name. The index `logs_by_workflow` serves it. The runtime and the router write the name into the entries of each run. An entry from before that column has no name, so the filter does not find it.
 
 The logger starts before access management and the runtime. So the application gives the query its reader after it starts them, with `attachReader`. The reader holds access management and a function that finds the starter of each run. The runtime owns that function, so the logger still never reads the runs table. Before `attachReader`, the query throws "internal".
 

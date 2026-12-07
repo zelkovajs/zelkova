@@ -311,19 +311,22 @@ describe('Logger', () => {
     const other = 'run_01JD3Q0000000000000000000E' as RunId;
 
     withLogScope({ requestId: request, accountId: alice }, () => {
-      withLogScope({ runId: run }, () => {
+      withLogScope({ runId: run, workflow: 'monthly-sales-report' }, () => {
         logger.write(step(1));
         logger.write(step(2, { runId: other }));
+        logger.write(step(4, { runId: other, workflow: 'invoice-reminder' }));
       });
     });
     logger.write(step(3));
     await logger.flush();
 
+    // The workflow of the scope goes only to an entry of the run of the scope.
     const rows = await readLogs(store);
-    expect(rows.map((row) => [row.request_id, row.run_id, row.account_id])).toEqual([
-      [request, run, alice],
-      [request, other, alice],
-      [null, null, null],
+    expect(rows.map((row) => [row.request_id, row.run_id, row.workflow, row.account_id])).toEqual([
+      [request, run, 'monthly-sales-report', alice],
+      [request, other, null, alice],
+      [request, other, 'invoice-reminder', alice],
+      [null, null, null, null],
     ]);
   });
 

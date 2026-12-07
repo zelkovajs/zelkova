@@ -6,6 +6,8 @@ import type { AccountId, RequestId, RunId } from '../contracts/index.js';
 export interface LogScope {
   requestId?: RequestId;
   runId?: RunId;
+  /** The workflow of the run. The runtime sets it with `runId`. */
+  workflow?: string;
   accountId?: AccountId;
 }
 
@@ -32,6 +34,7 @@ function definedOnly(scope: LogScope): LogScope {
   const result: LogScope = {};
   if (scope.requestId !== undefined) result.requestId = scope.requestId;
   if (scope.runId !== undefined) result.runId = scope.runId;
+  if (scope.workflow !== undefined) result.workflow = scope.workflow;
   if (scope.accountId !== undefined) result.accountId = scope.accountId;
   return result;
 }

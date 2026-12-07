@@ -51,6 +51,7 @@ export const listLogsQuery = z.object({
   kind: logKinds.optional(),
   account: z.string().min(1).max(128).optional(),
   run: z.string().min(1).max(128).optional(),
+  workflow: z.string().regex(NAME_PATTERN).optional(),
   since: isoTime.optional(),
   until: isoTime.optional(),
   cursor: z.string().min(1).max(512).optional(),

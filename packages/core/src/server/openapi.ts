@@ -132,6 +132,7 @@ const SCHEMAS: Json = {
       kind: { type: 'string', enum: [...LOG_KINDS] },
       requestId: { type: 'string' },
       runId: { type: 'string' },
+      workflow: { type: 'string' },
       accountId: { type: 'string' },
       name: { type: 'string' },
       outcome: { type: 'string', enum: ['ok', 'error'] },

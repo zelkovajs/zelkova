@@ -185,6 +185,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       if (FINISHED_STATUSES.includes(row.status)) return { row, cancelled: false };
       const changed = await records.transition({
         id: row.id as RunId,
+        workflow: row.workflow,
         from: row.status,
         to: 'cancelled',
         cancelReason: reason,
@@ -322,6 +323,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       options.logger?.write({
         kind: 'wait',
         runId: row.id as RunId,
+        workflow: row.workflow,
         accountId: row.caller_account_id as AccountId,
         name: wait.name,
         outcome: 'ok',

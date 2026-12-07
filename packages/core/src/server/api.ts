@@ -428,6 +428,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       ...(query.kind !== undefined ? { kind: query.kind as LogKind[] } : {}),
       ...(query.account !== undefined ? { accountId: query.account as AccountId } : {}),
       ...(query.run !== undefined ? { runId: query.run as RunId } : {}),
+      ...(query.workflow !== undefined ? { workflow: query.workflow } : {}),
       ...(query.since !== undefined ? { since: query.since } : {}),
       ...(query.until !== undefined ? { until: query.until } : {}),
       ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),

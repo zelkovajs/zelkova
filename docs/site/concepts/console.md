@@ -494,6 +494,7 @@ The page has these filters. Click **Apply** to use them, and **Clear** to remove
 | Kind | the entries of one kind, for example `admin` or `access.denied` |
 | Account ID | the entries of one account, for example `acc_01JD…` |
 | Run ID | the entries of one run |
+| Workflow | the entries of the runs of one workflow, for example `monthly-sales-report` |
 | From | the entries at this time or later |
 | Before | the entries before this time |
 
@@ -502,8 +503,12 @@ the entry when you may see it. The data of a run goes only to the person who sta
 the run and to an administrator with `zelkova:runs-all`.
 
 The page reads `GET /v1/admin/logs`. A script with the same session can send the same
-request with the query values `kind`, `account`, `run`, `since`, `until`, `cursor` and
-`limit`. `kind` takes one or more kinds, with commas between them.
+request with the query values `kind`, `account`, `run`, `workflow`, `since`, `until`,
+`cursor` and `limit`. `kind` takes one or more kinds, with commas between them.
+
+The Workflow filter finds only the entries that hold the name of a workflow. Zelkova
+writes that name into the entries of each run. An entry from a version of Zelkova
+without the Workflow filter has no name, so the filter does not find it.
 
 ### The logs of a run
 
