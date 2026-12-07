@@ -55,12 +55,69 @@ the session cookie. Then the page opens `/`.
 
 To sign out, send `POST /auth/sign-out` with the body `{}`.
 
+### Two-factor sign-in
+
+If the account has two-factor sign-in, `POST /auth/sign-in/email` answers `200` with
+`{ "twoFactorRedirect": true, "twoFactorMethods": ["totp"] }`. That answer sets no
+session cookie. It sets a cookie for the next step, valid for 10 minutes. Ask for the
+code, and send one of these requests:
+
+- `POST /auth/two-factor/verify-totp` with `{ "code" }`, for the code of the
+  authenticator app;
+- `POST /auth/two-factor/verify-backup-code` with `{ "code" }`, for a backup code.
+
+A `200` sets the session cookie. A `401` with the code `INVALID_CODE` or
+`INVALID_BACKUP_CODE` means a wrong code. One step accepts 5 wrong codes. After them,
+the person signs in again. Do not send `trustDevice: true`. The server refuses it with
+`400 invalid_input`.
+
+### Passkeys
+
+Use a WebAuthn library in the browser, for example `@simplewebauthn/browser`. The
+built-in console uses it. Each step below takes the JSON of the server and gives the
+JSON of the browser.
+
+| Task | Calls |
+| --- | --- |
+| Sign in with a passkey | `GET /auth/passkey/generate-authenticate-options`. Give the options to `startAuthentication`. Send `POST /auth/passkey/verify-authentication` with `{ "response" }`. A `200` sets the session cookie |
+| Accept an invitation with a passkey | `GET /auth/passkey/generate-register-options?context=invite:<token>`. Give the options to `startRegistration`. Send `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. A `200` sets the session cookie. A `404` means an unknown, used or expired invitation |
+| List the passkeys of the person | `GET /auth/passkey/list-user-passkeys` |
+| Add a passkey | `GET /auth/passkey/generate-register-options`, then `POST /auth/passkey/verify-registration` with `{ "response" }` |
+| Remove a passkey | `POST /auth/passkey/delete-passkey` with `{ "id" }` |
+
+A person adds a passkey only with a session younger than 10 minutes. Otherwise
+`generate-register-options` answers `403` with the code `fresh_session_required`. Then
+ask the person to sign in again. Send `POST /auth/sign-out`, and open `/sign-in` with
+the page as `return`.
+
+The RP ID of each passkey is the host name of `server.publicUrl`. The server accepts a
+passkey ceremony only from the origin of `server.publicUrl`. `server.allowedOrigins`
+does not change this rule. A browser also refuses the RP ID `localhost` on
+`http://127.0.0.1`.
+
+### Two-factor sign-in on My account
+
+Each call below needs the session cookie:
+
+| Task | Calls |
+| --- | --- |
+| Read the state | `GET /auth/get-session`. `user.twoFactorEnabled` is `true` when two-factor sign-in is on |
+| Turn it on | `POST /auth/two-factor/enable` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. Show the QR code of `totpURI`, the `secret` value of the URI as text, and the 10 backup codes. Then send the first code of the app to `POST /auth/two-factor/verify-totp` with `{ "code" }` |
+| Make new backup codes | `POST /auth/two-factor/generate-backup-codes` with `{ "password" }` returns `{ "backupCodes" }` |
+| Turn it off | `POST /auth/two-factor/disable` with `{ "password" }` |
+
+Draw the QR code as an SVG element or a canvas. The Content-Security-Policy refuses a
+`data:` image. Show the backup codes only one time, and keep them only in memory.
+
 ### Sign-in and consent for an MCP client
 
 The OAuth server sends a person with no session to `/sign-in` with a signed query. The
 query holds `sig`. In that case, send the query of the page without the leading `?`
-as `oauth_query` in the body of `POST /auth/sign-in/email`. The response is
-`{ "redirect": true, "url" }`. Open that `url` with a full page load. It is `/consent`
+as `oauth_query` in the body of `POST /auth/sign-in/email`. Also send it in the
+body of the last request of each other sign-in path: the code of two-factor sign-in,
+the backup code, and `POST /auth/passkey/verify-authentication`. Without it on the
+last request, the session starts, but the authorization does not continue. The
+response of the last request is `{ "redirect": true, "url" }`. Open that `url` with a full page load. It is `/consent`
 or the client.
 
 The page `/consent` gets the same kind of signed query. Do not change the query. Read
@@ -128,7 +185,9 @@ once first. Then start the dev server in a second terminal:
 pnpm dev:console
 ```
 
-Open the console at `http://localhost:5173`. An invitation URL holds the address of
+Open the console at `http://localhost:5173`. A passkey does not work on the dev
+server, because its origin is not the origin of `server.publicUrl`. Test passkeys on
+the console that the instance serves. An invitation URL holds the address of
 `server.publicUrl`. To open it on the dev server, change the port in the URL from
 `8080` to `5173`.
 

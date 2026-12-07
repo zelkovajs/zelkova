@@ -448,6 +448,7 @@ describe('the migration of the OAuth tables', () => {
         '202612050290_identity_service-credentials',
         '202612060300_identity_link-blocks',
         '202612070310_identity_link-states',
+        '202612070320_identity_passkeys-two-factor',
       ]);
       await db.destroy();
 

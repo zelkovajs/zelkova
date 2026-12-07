@@ -1,3 +1,5 @@
+import { startRegistration } from '@simplewebauthn/browser';
+import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -23,7 +25,10 @@ function invitationPath(token: string): string {
   return `/auth/invite/${encodeURIComponent(token)}`;
 }
 
-/** `/invite/<token>`: the invited person chooses a password, and identity starts a session. */
+/**
+ * `/invite/<token>`: the invited person chooses a password or registers a passkey, and
+ * identity starts a session. The passkey is the first credential of the account.
+ */
 export function InvitePage({ token }: { token: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -37,6 +42,7 @@ export function InvitePage({ token }: { token: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [mismatch, setMismatch] = useState(false);
+  const [passkeyError, setPasskeyError] = useState<unknown>(null);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -54,6 +60,26 @@ export function InvitePage({ token }: { token: string }) {
       await navigate({ to: '/', replace: true });
     } catch (caught) {
       setError(caught);
+      setPending(false);
+    }
+  };
+
+  const acceptWithPasskey = async (): Promise<void> => {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    setPasskeyError(null);
+    try {
+      const context = encodeURIComponent(`invite:${token}`);
+      const optionsJSON = await api.request<PublicKeyCredentialCreationOptionsJSON>(
+        `/auth/passkey/generate-register-options?context=${context}`,
+      );
+      const response = await startRegistration({ optionsJSON });
+      await api.request('/auth/passkey/verify-registration', { method: 'POST', body: { response, createSession: true } });
+      queryClient.clear();
+      await navigate({ to: '/', replace: true });
+    } catch (caught) {
+      setPasskeyError(caught);
       setPending(false);
     }
   };
@@ -112,12 +138,28 @@ export function InvitePage({ token }: { token: string }) {
           {pending ? t('invite.pending') : t('invite.submit')}
         </Button>
       </form>
+      <p className="my-3 text-center text-sm text-muted-foreground">{t('signIn.or')}</p>
+      <Button type="button" variant="outline" className="w-full" disabled={pending} onClick={() => void acceptWithPasskey()}>
+        {t('invite.passkey')}
+      </Button>
       {mismatch && (
         <ErrorAlert>
           <p>{t('invite.mismatch')}</p>
         </ErrorAlert>
       )}
       {error !== null && <ErrorMessage error={error} />}
+      {passkeyError !== null &&
+        (passkeyError instanceof ApiError && passkeyError.status === 404 ? (
+          <ErrorAlert>
+            <p>{t('invite.invalid')}</p>
+          </ErrorAlert>
+        ) : passkeyError instanceof ApiError && (passkeyError.status === 0 || passkeyError.status >= 429) ? (
+          <ErrorMessage error={passkeyError} />
+        ) : (
+          <ErrorAlert>
+            <p>{t('invite.passkeyFailed')}</p>
+          </ErrorAlert>
+        ))}
     </InviteFrame>
   );
 }

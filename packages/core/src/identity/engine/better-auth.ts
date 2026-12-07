@@ -19,6 +19,7 @@ import { PASSWORD_MAX_LENGTH } from '../settings.js';
 import type { SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
 import { createAccessTokenCheck } from './access-token.js';
+import { factorPlugins } from './factors.js';
 import { OAUTH_DISABLED_PATHS, apiResource, oauthPlugins } from './oauth.js';
 import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
@@ -46,6 +47,11 @@ const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
   // The error page of Better Auth. An authorization request with a bad client or
   // redirect URI goes there, and never to the client.
   { pattern: /^\/error$/, methods: ['GET'] },
+  // The passkeys and the two-factor sign-in of milestone 5. Zelkova sends no email, so
+  // the email codes of the `twoFactor` plugin are not served.
+  { pattern: /^\/passkey\/(generate-register-options|generate-authenticate-options|list-user-passkeys)$/, methods: ['GET'] },
+  { pattern: /^\/passkey\/(verify-registration|verify-authentication|delete-passkey)$/, methods: ['POST'] },
+  { pattern: /^\/two-factor\/(enable|disable|verify-totp|verify-backup-code|generate-backup-codes)$/, methods: ['POST'] },
 ];
 
 /**
@@ -100,6 +106,7 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
         onKeyCreated: options.onKeyCreated,
         clientPrivileges: options.clientPrivileges,
       }),
+      ...factorPlugins({ deps, sessionOf: (ctx) => clockSession(ctx, deps), toApiError }),
       zelkovaPlugin(options),
     ],
     disabledPaths: [...OAUTH_DISABLED_PATHS],
