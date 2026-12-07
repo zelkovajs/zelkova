@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes nine npm packages:
+Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`.
 
 | Package | Holds |
 | --- | --- |
@@ -59,6 +59,8 @@ Zelkova publishes nine npm packages:
 | `@zelkovajs/adapter-http` | The HTTP API database adapter |
 | `@zelkovajs/adapter-gdrive` | The Google Drive storage adapter |
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
+| `@zelkovajs/model-openai` | The OpenAI-compatible model adapter |
+| `@zelkovajs/key-gcp-kms` | The Google Cloud KMS key provider |
 | `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a user adapter |
 | `@zelkovajs/adapter-slack` | The Slack user adapter |
 
@@ -397,6 +399,7 @@ export interface LogEntry {
   kind: LogKind;
   requestId?: RequestId;
   runId?: RunId;
+  workflow?: string;              // the workflow of the run, for the workflow filter (milestone 5)
   accountId?: AccountId;          // the run's caller, or the administrator for 'admin'
   name?: string;                  // step, tool, model, or wait name
   outcome: 'ok' | 'error';
@@ -415,6 +418,7 @@ create table logs (
   kind         text not null,
   request_id   text,
   run_id       text,
+  workflow     text,                             -- milestone 5: the workflow of the run
   account_id   text,
   name         text,
   outcome      text not null check (outcome in ('ok','error')),
@@ -428,6 +432,7 @@ create table logs (
 create index logs_by_run     on logs (run_id, at) where run_id is not null;
 create index logs_by_account on logs (account_id, at);
 create index logs_by_kind    on logs (kind, at);
+create index logs_by_workflow on logs (workflow, at) where workflow is not null; -- milestone 5
 ```
 
 - Except for admin entries, which are written in the same transaction as the change they record, writing a log entry never fails the operation that caused it. If the write fails, the logger retries in the background and reports the failure on its own health check.
@@ -505,13 +510,8 @@ export interface SecretStore {
   delete(name: string, actor: AccountId): Promise<void>;
 }
 
-/** One implementation per key service: env, aws-kms, gcp-kms, vault-transit. */
-export interface MasterKeyProvider {
-  id: string;                      // e.g. 'aws-kms'
-  keyRef: string;                  // e.g. the KMS key ARN
-  wrap(dataKey: Buffer): Promise<Buffer>;
-  unwrap(wrapped: Buffer): Promise<Buffer>;
-}
+/** The key provider of section Adapter kit. The core keeps the `env` provider; a package gives each other one. */
+export type MasterKeyProvider = KeyProvider; // import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts'
 
 /** What each module contributes at startup. */
 export interface StoreContribution {
@@ -584,8 +584,22 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 
 1. Opens the connection pool. If PostgreSQL is unreachable after 30 seconds, it exits with an error.
 2. Compares the migrations in its code with `schema_migrations`. If any migration in its code is not applied, it exits and asks for `zelkova migrate`. Applied migrations that its code does not know, written by a newer version, are allowed.
-3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise connects to the master key provider and unwraps every data key into memory. If the provider fails, it exits. Once started, an instance needs the provider again only when a data key rotates, so a key service outage stops restarts and rotation, not running work.
+3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise it unwraps every data key into memory with the key provider. If the provider fails, it exits. After the start, the instance calls the key service only for a new data key and for the health check. So a key service outage stops restarts and rotation. Running work continues, as "Key rotation" states.
 4. Reports healthy only after these steps succeed.
+
+**The key provider.** `ZELKOVA_MASTER_KEY_PROVIDER` selects the key provider: `env` or `gcp-kms`. The environment selects it, not the application module. The store also opens in `zelkova migrate`, `zelkova migrate --status`, `zelkova keys rewrap` and `zelkova accounts create-owner`, and these commands do not read the application module.
+
+- Each instance gets the key provider before startup step 1. So a missing package stops startup before the store opens. In `Zelkova.create`, this happens before step 4 of section Application.
+- The core keeps the `env` provider for development and tests. For each other provider ID, the core holds the name of its package: `gcp-kms` is `@zelkovajs/key-gcp-kms`.
+- The core does not depend on the package. It resolves the package from the project root with `createRequire(join(cwd, 'package.json')).resolve(name)` and imports the file. So the package must export a `default` condition.
+- The package exports `keyProvider`, a `KeyProviderModule` (section Adapter kit). The core calls `create({ keyRef, setting })` with `ZELKOVA_MASTER_KEY_REF` and the provider ID. `create` connects to nothing. The first call to the key service is the first unwrap of step 3.
+- An unknown provider ID stops startup with `invalid_input`. The message names the ID and the known IDs: "Use env or gcp-kms."
+- A project without the package stops startup. The message names the package and the command `pnpm add @zelkovajs/key-gcp-kms`.
+- `zelkova keys rewrap` gets the new key provider with the same loader, from the `ZELKOVA_NEW_MASTER_KEY_` variables.
+- The loader imports a module, so the functions that read the bootstrap variables are `async`.
+- The option `masterKeyProvider` of `Zelkova.create` stays. A test gives a fake provider with it, and the core then loads no package.
+
+A key provider from a third party, in a package that the core does not name, is future work.
 
 **Migrations stay compatible for one version.** During a rolling restart, old instances run against the new schema. A migration may therefore only add tables, add nullable columns, or add indexes. Renaming or dropping something takes two releases: the first stops using it, and the second removes it.
 
@@ -602,10 +616,15 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 **Key rotation.**
 
 - *Data keys.* Every 30 days, the first instance to notice creates a new data key, wraps it with the master key, and retires the old one in the same transaction. Other instances load the new key when a write first needs it.
+  Each instance reads the ID of the active data key before an encryption, at most once a minute. An active key older than `store.dataKeyRotation` makes the instance rotate. The unique index `data_keys_one_active` lets one instance win. The other instance gets a conflict and loads the new key.
+  The rotation writes one `keys.rotate` admin entry in its transaction, with the actor `MIGRATE_ACTOR`. The entry holds the IDs of the old and the new data key and the provider and key reference. It never holds key material.
+  A new active key ID makes an instance unwrap that key, and the instance then encrypts with it. A blob whose data key is not in memory makes the instance load and unwrap that key.
+  While the key service is unreachable, an instance encrypts with the data key that it has. The rotation waits, and the instance tries it again at most once a minute. A read of a blob whose data key the instance cannot unwrap fails with `source_unavailable` and `details.source = 'key-service'`, so the step retries.
+  The store never deletes a data key, so startup unwraps one more data key for each rotation period. The store unwraps them one after the other. Part `8f` of the manual run of decision 0006 measures that time.
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
   The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
 
-**Secrets.**
+**Secrets.** Milestone 7 replaces this secret store with a secret store adapter outside Zelkova (#498). Milestone 5 does not change it.
 
 - `put` encrypts the value with `EncContext` `{ table: 'secrets', column: 'value_enc', rowId: name }`, writes the row, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name.
 - `put` refuses with `invalid_input` a name that does not match `SECRET_NAME_PATTERN`, the rule that the configuration check uses. A name has one or more parts with a dot between them, and each part matches `NAME_PATTERN`. `use`, `list` and `delete` do not apply the rule. So a row from before the rule stays readable, and an administrator can delete it.
@@ -613,6 +632,8 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 - `list` returns names, kinds, and who uses each secret, from the modules' `secretReferences`; it never decrypts.
 - `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`.
 - Every `put` and `delete` writes an `admin` log entry with the secret's name and the actor, never the value.
+
+**Health of the key service.** `health()` holds the check `masterKey`. The store calls `KeyProvider.check()` with one attempt and keeps the result for 60 seconds, because each probe is a billed call. A provider without `check`, such as `env`, is always `ok`. The value `unavailable` does not set `ok` to false. So `/readyz` still answers `200`, and a load balancer keeps each instance while the key service is down.
 
 **Retention.** Every 10 minutes, each instance tries the advisory lock `zelkova.retention`; only the instance that gets it runs the job. For each registered retention target, it deletes rows with `purge_after < now()` in batches of 1,000, committing after each batch, until none remain or 5 minutes pass. A target may carry a before-delete hook, which the job calls with each batch's IDs before it deletes the batch; if the hook fails, the batch is kept and tried again on the next run. Deleting a run removes its waits and unsafe-call records through `on delete cascade`.
 
@@ -627,7 +648,10 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 | A migration fails | Its transaction rolls back; earlier migrations stay applied; the command exits non-zero |
 | Master key provider unavailable at startup | The instance exits; it never starts without its data keys |
 | The `env` provider with `NODE_ENV=production` | The instance exits, naming the setting and asking for a key service |
-| The key service is unreachable while an instance runs | Running work continues on the data keys in memory; a due data key rotation waits and is retried, and the health check reports the key service as unavailable |
+| The key service is unreachable while an instance runs | Running work continues on the data keys in memory. A due data key rotation waits and is retried. The check `masterKey` is `unavailable`, and `ok` stays true. A read of a blob whose data key is not in memory fails with `source_unavailable` |
+| `ZELKOVA_MASTER_KEY_PROVIDER` names an unknown provider | Startup stops with `invalid_input` and names the known providers |
+| The project lacks the package of the provider | Startup stops, and the message names the package and its install command |
+| A data key uses a KMS key version that a person disabled or destroyed | Startup stops at step 3. Shipped adapters, part "Google Cloud KMS", states the rule |
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |
@@ -645,9 +669,9 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
 | `ZELKOVA_DATABASE_URL` | PostgreSQL URL | required | Environment |
-| `ZELKOVA_MASTER_KEY_PROVIDER` | `env`, `aws-kms`, `gcp-kms`, or `vault-transit` | `env` | Environment |
+| `ZELKOVA_MASTER_KEY_PROVIDER` | `env` or `gcp-kms` | `env` | Environment |
 | `ZELKOVA_MASTER_KEY` | Base64, 32 bytes | required when the provider is `env` | Environment |
-| `ZELKOVA_MASTER_KEY_REF` | Key ID, ARN, or path | required for other providers | Environment |
+| `ZELKOVA_MASTER_KEY_REF` | For `gcp-kms`, the resource name of the CryptoKey, without a key version | required for other providers | Environment |
 | `store.pool.max` | integer | 20 | Config file |
 | `store.statementTimeout` | duration | `30s` | Config file |
 | `store.dataKeyRotation` | duration | `30d` | Config file |
@@ -674,6 +698,13 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | 12 | Any secret value | It is stored, used, listed, and deleted | The value appears in no log entry, API response, or plain column |
 | 13 | `ZELKOVA_MASTER_KEY_PROVIDER=env` and `NODE_ENV=production` | The instance starts | It exits before opening the store, naming the setting |
 | 14 | A running instance | The key service becomes unreachable | Runs and secret reads continue; the health check reports the key service unavailable |
+| 15 | `ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms` and a project without `@zelkovajs/key-gcp-kms` | The instance starts | It exits before it opens the store, and the message names the package and `pnpm add @zelkovajs/key-gcp-kms` |
+| 16 | `ZELKOVA_MASTER_KEY_PROVIDER=aws-kms` | The instance starts | It exits, and the message says that `aws-kms` is not known and names `env` and `gcp-kms` |
+| 17 | A fake key provider whose key service is unreachable | The health check runs twice within 60 seconds | The provider gets one probe, `checks.masterKey` is `unavailable`, `ok` is true, and `/readyz` answers `200` |
+| 18 | An active data key older than `store.dataKeyRotation` | An instance encrypts a value | A new data key encrypts it, the old key is retired, and one `keys.rotate` admin entry exists |
+| 19 | A fake key provider whose key service is unreachable, and a data key that the instance did not load | A step reads a blob of that data key | The read fails with `source_unavailable`, and the step retries |
+
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16.
 
 Tests 3, 8, and 11 need several instances or connections at once, so they are not automated in v0; see the Testing module.
 
@@ -703,6 +734,7 @@ export type NewLogEntry = Omit<LogEntry, 'id' | 'at'>;
 
 export interface LogFilter {
   runId?: RunId;
+  workflow?: string;                    // milestone 5: the entries of the runs of one workflow
   accountId?: AccountId;
   kind?: readonly LogKind[];
   since?: Timestamp;
@@ -757,6 +789,7 @@ The logger owns the `logs` table defined in the core contracts.
 ### 4. Behavior
 
 **Filling in an entry.** Both write methods assign the ID and timestamp, and fill `requestId`, `runId`, and `accountId` from the current request or run scope when the entry leaves them out. They check the entry's shape and the `meta` limits; a malformed entry is a bug, so `writeInTx` throws `internal`, while `write` drops it and reports it on standard output.
+In a run scope, the write methods also fill `workflow` with the name of the workflow of the run (milestone 5).
 
 **Best-effort writes.** `write` encrypts `data`, then puts the entry in an in-memory buffer and returns. A background loop inserts the buffer in one multi-row statement every `logs.flushInterval`, or as soon as it holds `logs.batchSize` entries.
 
@@ -772,7 +805,7 @@ The logger owns the `logs` table defined in the core contracts.
 **Reading.** Every read is checked through access management; writes are not. A write is the system keeping its own record, and checking it against the caller's permissions would drop exactly the entries that matter, such as the `access.denied` entry for a caller who lacked a permission. Reads follow these rules:
 
 1. A filter with `runId`: the actor may read if the run's rules let them see its result, meaning they are its starter or an administrator in a session with `zelkova:runs-all`. Anyone else gets `not_found`.
-2. Any other filter needs `zelkova:logs` in a session.
+2. Any other filter needs `zelkova:logs` in a session. The `workflow` filter is one of them. It matches the entries whose `workflow` column holds the name. An entry from before milestone 5 has no workflow, so the filter does not find it.
 3. `data` is returned only to readers allowed to see it: for run entries, the starter and administrators; for entries without a run, administrators only. Others get the entry without it.
 4. Results are ordered by ID, newest first, with an opaque cursor. Best-effort entries not yet flushed are not visible.
 
@@ -819,6 +852,9 @@ The logger owns the `logs` table defined in the core contracts.
 | 11 | Any entry | It is printed to standard output | The line has no `data` |
 | 12 | Bob, who lacks `crm:read` | His run calls a CRM operation | The call is refused and an `access.denied` entry for Bob is stored |
 | 13 | A member without `zelkova:logs` | They query all logs | `permission_denied` from access management, itself recorded as an `access.denied` entry |
+| 14 | Runs of `monthly-sales-report` and of `invoice-reminder` with log entries | An administrator queries with `workflow: 'monthly-sales-report'` | Only the entries of the runs of `monthly-sales-report` come back |
+
+Milestone 5 issues build these tests: #489 builds test 14.
 
 ## Identity
 
@@ -830,7 +866,9 @@ It does not decide what a caller may do: access management expands roles into pe
 
 ### 2. Public interface
 
-Package `@zelkovajs/identity`. Sign-in protocols are delegated to Better Auth (1.7 or later, with its `jwt`, `passkey`, and `twoFactor` plugins) behind an internal `AuthEngine` port. The OAuth server comes from three more packages of the same version: `@better-auth/mcp` (`mcp()`), `@better-auth/oauth-provider`, which `mcp()` is built on, and `@better-auth/cimd` (`cimd()`). Nothing outside the module imports Better Auth. Decision record 0003 states the result of the trial with these packages.
+Package `@zelkovajs/identity`. Identity gives the sign-in protocols to Better Auth (1.7 or later, with its `jwt` and `twoFactor` plugins), behind an internal `AuthEngine` port.
+The passkey plugin is the separate package `@better-auth/passkey` of the same version, with `@simplewebauthn/server`. The console uses `@simplewebauthn/browser`. Decision record 0005 states the result of the trial with them.
+The OAuth server comes from three more packages of the same version: `@better-auth/mcp` (`mcp()`), `@better-auth/oauth-provider`, the base of `mcp()`, and `@better-auth/cimd` (`cimd()`). Nothing outside the module imports Better Auth. Decision record 0003 states the result of the trial with these packages.
 
 ```ts
 // @zelkovajs/identity/index.ts
@@ -966,12 +1004,13 @@ export interface IdentityModule {
 | Path | Served by | Method behind it |
 | --- | --- | --- |
 | `/auth/*` | Better Auth | Sign-in, sign-out, passkeys, two-factor, accepting an invitation |
+| `/auth/enroll/totp`, `/auth/enroll/totp/verify` (milestone 5) | The identity plugin of Better Auth | The TOTP enrollment of an owner or an administrator with no factor. Part 4, "Second factors", states them |
 | `/auth/oauth2/authorize`, `/auth/oauth2/consent`, `/auth/oauth2/token`, `/auth/oauth2/revoke`, `/auth/jwks` | Better Auth `mcp()` and `jwt()` | OAuth 2.1 for MCP clients, programs, and service accounts. The issuer is `<publicUrl>/auth` |
 | `/auth/oauth2/public-client`, `/auth/error` | Better Auth `mcp()` | The public fields of a client, for the consent page. The error page of a refused authorization request with a bad client or redirect URI |
 | `/.well-known/oauth-authorization-server/auth` | Better Auth | Authorization server metadata, at the RFC 8414 path for the issuer `<publicUrl>/auth` |
 | `/.well-known/oauth-protected-resource/mcp` | Better Auth `mcp()` | Protected resource metadata for the MCP server |
 | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants` | Web server | `accounts`, `links`, `grants` |
-| `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/adapters` | Web server | `admin` |
+| `/v1/admin/accounts`, `/v1/admin/accounts/{id}/roles`, `/v1/admin/accounts/{id}/system-role`, `/v1/admin/adapters` | Web server | `admin` |
 | `/v1/admin/service-accounts`, `/v1/admin/accounts/{id}/credentials`, `/v1/admin/credentials/{id}` | Web server | `admin` |
 
 ### 3. Data
@@ -1102,10 +1141,22 @@ create table service_credentials (
 | `session` | `auth_sessions` | Browser sessions |
 | `account` | `auth_credentials` | Password hashes and external sign-in links (Better Auth's "account" is not a Zelkova account) |
 | `verification` | `auth_verifications` | Short-lived tokens Better Auth uses internally |
-| `passkey`, `twoFactor` | `auth_passkeys`, `auth_two_factors` | Second factors |
+| `passkey`, `twoFactor` | `auth_passkeys`, `auth_two_factors` | Second factors. The `twoFactor` plugin also adds the column `auth_users.two_factor_enabled` |
 | `jwks` | `auth_jwks` | Token signing keys |
 | `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion` (the `mcp()` schema of `@better-auth/oauth-provider` 1.7.29) | `auth_oauth_*` | OAuth clients, protected resources, tokens, consents, and used client assertions |
 | `rateLimit` | `auth_rate_limits` | Sign-in rate limits |
+
+**The migration of milestone 5.** The `schema` option of each plugin maps each field to its snake_case column, as for the OAuth tables. The generator of Better Auth 1.7.29 gives this SQL, and identity commits it as a migration (decision 0005):
+
+```sql
+alter table "auth_users" add column "two_factor_enabled" boolean default false;
+create table "auth_passkeys" ("id" text not null primary key, "name" text, "public_key" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "credential_id" text not null, "counter" integer not null, "device_type" text not null, "backed_up" boolean not null, "transports" text, "created_at" timestamptz, "aaguid" text);
+create table "auth_two_factors" ("id" text not null primary key, "secret" text not null, "backup_codes" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "verified" boolean, "failed_verification_count" integer, "locked_until" timestamptz);
+create index "auth_passkeys_user_id_idx" on "auth_passkeys" ("user_id");
+create index "auth_passkeys_credential_id_idx" on "auth_passkeys" ("credential_id");
+create index "auth_two_factors_secret_idx" on "auth_two_factors" ("secret");
+create index "auth_two_factors_user_id_idx" on "auth_two_factors" ("user_id");
+```
 
 Better Auth protects its own sensitive columns: passwords are hashed, and two-factor secrets and signing keys are encrypted with the auth secret (see Behavior). The module's own tables hold no sensitive payloads, so none has an `_enc` column; credentials Zelkova issues are stored only as SHA-256 hashes, which is safe because each is 32 random bytes.
 
@@ -1124,19 +1175,56 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 **Invitations.** Zelkova sends no email in v0: an invitation is a URL that the administrator passes on.
 
 1. `invite` creates the account with status `invited` and an invitation whose token is 32 random bytes, base64url, valid for 7 days. Only the token's hash is stored. If the email belongs to another account, the call fails with `conflict`.
-2. The person opens `/invite/<token>` and sets a password (at least 12 characters) or registers a passkey.
+2. The person opens `/invite/<token>` and sets a password (at least 12 characters) or registers a passkey. For a passkey, the page calls `GET /auth/passkey/generate-register-options?context=invite:<token>`. The `resolveUser` hook of the passkey plugin finds the open invitation and returns the account ID and the email. The plugin option `registration.requireSession` is `false`.
 3. The module creates the `auth_users` row with the account's ID, then, in one transaction, marks the invitation used and sets the account `active`. If the second step fails, opening the same URL again finds the existing user row and finishes the job, so the order is safe to retry.
-4. A session starts.
+   For a passkey, the `afterVerification` hook of the plugin does this step after `POST /auth/passkey/verify-registration`. The plugin then writes the passkey.
+4. A session starts, with one exception. With `identity.requireMfaForAdmins` on, an owner or an administrator who sets a password gets no session. The answer is `{ "enroll": true }` with the enrollment cookie, and the person enrolls a factor at `/enroll`. A passkey is a factor, so a person who registers one gets a session.
 
 `reissueInvite` invalidates the account's open invitations and issues a new one. For an active account it is the v0 password reset: accepting it replaces the password and ends existing sessions.
+
+`reissueInvite` is also the recovery of a person who lost each factor (milestone 5). An owner reissues the invitation of an owner or an administrator, because the change needs `zelkova:admins`. The acceptance deletes the `auth_passkeys` rows and the `auth_two_factors` row of the account, and sets `two_factor_enabled` to false. It does this in the transaction that marks the invitation used. The person then enrolls again. The `invitation.accept` admin entry records the reset with `meta.passkeysDeleted`, a count, and `meta.totpDeleted`, a boolean. Until the acceptance, the old factors stay in force, so the old password alone gives no session.
 
 **Sign-in.**
 
 - People sign in with email and password, or with a passkey. Accounts with two-factor enrolled are asked for a TOTP code after the password.
 - With `identity.requireMfaForAdmins` on (the default), an owner or administrator must use a passkey or a second factor. One who has neither is sent to enrollment at sign-in and gets no session until they enroll. Giving someone the `admin` or `owner` role ends their sessions, so the rule applies from their next sign-in.
+  "Second factors" below states the rules.
 - Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. They last 7 days and are extended when used more than a day after the last extension. Signing out deletes the session row.
 - Optional external sign-in providers (Google, Microsoft, or any OpenID Connect provider) only sign in an existing invited or active account whose email matches the provider's verified email. They never create accounts. A first external sign-in by an invited account accepts the invitation.
 - After 10 failed sign-ins for one email within 15 minutes, further attempts for that email are refused for 15 minutes.
+
+**Second factors (milestone 5).** A factor is a passkey or a verified TOTP row. Decision record 0005 states the trial of each rule below.
+
+- *Passkey sign-in.* The page calls `GET /auth/passkey/generate-authenticate-options`, then `POST /auth/passkey/verify-authentication` with `{ response }`. A passkey is a discoverable credential, so the person gives no email. A passkey sign-in starts a session with no password and no TOTP.
+- *TOTP sign-in.* For an account with `two_factor_enabled`, `POST /auth/sign-in/email` starts no session. It answers `{ "twoFactorRedirect": true, "twoFactorMethods": ["totp"] }` and sets a signed two-factor cookie for 10 minutes. Then `POST /auth/two-factor/verify-totp` with `{ code }` starts the session. `POST /auth/two-factor/verify-backup-code` with `{ code }` does the same with a backup code.
+- *`oauth_query`.* The last request of each sign-in path carries `oauth_query`, so the authorization continues: the TOTP step, the backup code step, `verify-authentication` and `/auth/enroll/totp/verify`. The response is then `{ "redirect": true, "url" }`. Without `oauth_query` on the TOTP step, the session starts, but the authorization does not continue.
+- *TOTP codes.* A code has 6 digits and a step of 30 seconds. A code passes in its step and in the step on each side. Better Auth keeps no record of used codes, so a code passes again in its window. v0 accepts this limit.
+- *Wrong codes.* One two-factor challenge accepts 5 wrong codes, and the sixth request ends the challenge. After 10 wrong codes in a row, Better Auth locks the account for 15 minutes. These are the defaults of `accountLockout`. Identity turns off the rate limit of Better Auth, so `identity.signIn.maxFailures` counts only `POST /auth/sign-in/email`.
+- *`trustDevice`.* Identity refuses `trustDevice: true` on the TOTP step with `400 invalid_input`. Otherwise the browser skips TOTP for 30 days.
+- *Backup codes.* TOTP enrollment returns 10 backup codes once. Each code works once. `POST /auth/two-factor/generate-backup-codes` replaces them. Better Auth encrypts the TOTP secret and the backup codes with the auth secret (XChaCha20-Poly1305).
+- *No email.* Zelkova sends no email, so `/auth/two-factor/send-otp` and `/auth/two-factor/verify-otp` answer `404`.
+
+**The factor rule for administrators.** This rule applies with `identity.requireMfaForAdmins` on. The `session.create.before` database hook of identity then allows a session for an owner or an administrator only on these paths:
+
+- `/two-factor/verify-totp` and `/two-factor/verify-backup-code`;
+- `/passkey/verify-authentication` and `/passkey/verify-registration`;
+- `/enroll/totp/verify`;
+- `/sign-in/email` when `two_factor_enabled` is true. The `twoFactor` plugin deletes that session in the same request and asks for the code.
+
+On each other path, the hook refuses with `403`. No session row and no session cookie exist, so an OAuth authorization does not continue. An account with no factor gets the code `enrollment_required` and the enrollment cookie. An account with a passkey and no TOTP gets the code `passkey_required` after a password, and no enrollment cookie. The page then asks for the passkey. A member gets a session with a password only.
+
+**Enrollment.** The enrollment cookie is a signed cookie of Better Auth. It names an `auth_verifications` row that holds the account ID for 10 minutes. Warning: identity gives the cookie only to an account with no factor. With the cookie, a person who knows only the password could otherwise enroll a new TOTP and get a session. Each enrollment endpoint reads the account again and refuses a cookie for an account that has a factor. So an old cookie stops at the first factor.
+
+At `/enroll`, the person enrolls one factor:
+
+- A passkey: the registration of "Invitations" step 2, with `context=enroll`. The plugin starts the session.
+- TOTP: `POST /auth/enroll/totp` with `{ password }` answers `{ "totpURI", "backupCodes" }`. Then `POST /auth/enroll/totp/verify` with `{ code }`, and `oauth_query` when the page has it, ends the enrollment and starts the session. A wrong code answers `401` with the code `INVALID_CODE`.
+
+Both endpoints belong to the identity plugin. Each one calls `enableTwoFactor` or `verifyTOTP` of the engine with a session that only the process sees, as for `adminCreateOAuthClient`. The second endpoint deletes that session and then starts the real session.
+
+**My account.** A signed-in person lists, adds and removes passkeys with the passkey plugin: `GET /auth/passkey/list-user-passkeys`, the registration of step 2 without `context`, and `POST /auth/passkey/delete-passkey`. `POST /auth/two-factor/enable` with `{ password }` and the first code at `POST /auth/two-factor/verify-totp` enroll TOTP. `POST /auth/two-factor/disable` with `{ password }` removes it. With `identity.requireMfaForAdmins` on, identity refuses with `409 conflict` the removal of the last factor of an owner or an administrator.
+
+Each added or removed factor writes an `admin` log entry, in the transaction that follows the change of Better Auth. The entry is `factor.add` or `factor.remove`, and `meta.factor` holds `passkey` or `totp`. A new set of backup codes writes `factor.renew-backup-codes`. No entry holds a secret, a code or a public key.
 
 **Authenticating a request.** Each `Authenticator` method returns a `Caller` or throws.
 
@@ -1183,6 +1271,10 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 - Changing a system role, or suspending or reactivating an account whose system role is `admin` or `owner`, needs `zelkova:admins`, which only owners have.
 - There is always at least one active owner. Demoting or suspending the last one fails with `conflict`.
 - Each change writes an `admin` log entry with the actor, the target account, and the value before and after.
+- `setSystemRole` (milestone 5) needs `zelkova:admins` in a session. A role equal to the current role changes nothing and writes no entry. An invited or a suspended account can get a new system role too.
+- An owner can demote themself when a second active owner exists. The rule of the last active owner applies to that change too.
+- A change to `admin` or `owner` ends each session of the account, also the session of an owner who demotes themself to `admin`. A change to `member` ends no session, because access management reads the role at the next request.
+- The entry of a change has `meta.action = 'account.set-system-role'`, with `meta.from` and `meta.to`.
 
 **Suspension.** `suspend` sets the account `suspended`, deletes its sessions, and emits `account.suspended` after commit. Its grants, credentials, and links are kept but refused while it is suspended, so `reactivate` restores them; the person must sign in again. What happens to the account's runs is the router's decision.
 
@@ -1206,6 +1298,12 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | A credential for a person account | `invalid_input` |
 | A service name that a different service account uses | `conflict` |
 | Demoting or suspending the last active owner | `conflict` |
+| An owner or an administrator with no factor signs in, or accepts an invitation with a password | `403` with the code `enrollment_required`, the enrollment cookie and no session; the invitation answers `{ "enroll": true }` |
+| An owner or an administrator with a passkey and no TOTP signs in with a password | `403` with the code `passkey_required`, no enrollment cookie and no session |
+| An enrollment cookie for an account that has a factor, or an expired one | `401`, and no factor is added |
+| `trustDevice: true` on the TOTP step | `400 invalid_input` |
+| A wrong TOTP code or a used backup code | `401` with the code `INVALID_CODE` or `INVALID_BACKUP_CODE` |
+| The removal of the last factor of an owner or an administrator | `409 conflict` |
 | An administrator without `zelkova:admins` changing a system role | `permission_denied` with `details.missing = ['zelkova:admins']` |
 | An assigned role that a deploy removed from the roles file | Kept in `role_assignments`, ignored by access management, shown as unknown in the console so an administrator can remove it |
 | The system store is unavailable | `source_unavailable` from the store; authentication never falls back to a cached answer |
@@ -1229,6 +1327,12 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 
 `clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself.
 
+**The RP ID and the allowed origin of passkeys.** Identity sets the option `rpID` of the passkey plugin to the host name of `server.publicUrl`, and `origin` to its origin. Under `zelkova dev`, the RP ID is `localhost`.
+
+- A browser accepts the RP ID `localhost` on `http://localhost` with no TLS. It refuses that RP ID on `http://127.0.0.1`, so a person opens `zelkova dev` at `localhost`.
+- The plugin refuses each other origin. So `server.allowedOrigins` gives no passkey access to a console on a different origin.
+- A passkey belongs to its RP ID. If the host of `server.publicUrl` changes, each passkey stops working. The person then signs in with the password and TOTP, or gets a new invitation.
+
 ### 7. Acceptance tests
 
 | # | Given | When | Then |
@@ -1251,6 +1355,17 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | 16 | Two administrators | Both assign the same role to Bob at once | One assignment row exists and both calls succeed |
 | 17 | Any invitation token, link token, code, adapter credential, or client secret | The flows above run | The value appears in no table, log entry, or API response after it is first returned; only its hash is stored |
 | 18 | A link by email of Bob on a registration with `autoLinkByEmail` | Bob removes it, and the next request carries his verified email | `not_linked`; a link with the code then works and deletes the block, and after `links.unblock` the email links again |
+| 19 | An invitation for an owner | She accepts it with a passkey | Her account is `active` with one `auth_passkeys` row and no password, she has a session, and the URL then returns `not_found` |
+| 20 | An administrator with TOTP, and an OAuth authorization with `oauth_query` | She signs in with a password, then gives the TOTP code with `oauth_query` | The password step starts no session; the TOTP step starts it and answers `{ redirect: true, url }` to `/consent` |
+| 21 | An administrator with a passkey and no TOTP | She signs in with a password | `403 passkey_required`, no session and no enrollment cookie |
+| 22 | An administrator with no factor and an enrollment cookie | She enrolls TOTP at `/enroll`, then uses the same cookie again | The first code starts a session and gives 10 backup codes; the second use answers `401` |
+| 23 | A member with TOTP | She signs in with a backup code twice | The first sign-in succeeds; the second answers `401 INVALID_BACKUP_CODE` |
+| 24 | A member with TOTP | The TOTP step carries `trustDevice: true` | `400 invalid_input`, and no session starts |
+| 25 | An administrator who lost her passkey | An owner reissues her invitation, and she accepts it with a password | Her passkeys and TOTP row are gone, she must enroll at `/enroll`, and the `invitation.accept` entry records the reset |
+| 26 | An administrator with one passkey and no TOTP | She removes the passkey on My account | `409 conflict`, and the passkey stays |
+| 27 | `server.publicUrl` is `http://localhost:<port>` and `server.allowedOrigins` holds a second origin | A passkey registration comes from the second origin | The plugin refuses it, and no `auth_passkeys` row exists |
+
+Milestone 5 issues build these tests: #483 builds tests 13 and 14. #484 builds tests 19, 20, 23, 24 and 27. #485 builds tests 4, 21, 22, 25 and 26.
 
 Test 16 needs two connections at the same moment, so it is not automated in v0; see the Testing module.
 
@@ -1524,6 +1639,7 @@ export interface RunView {
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
+  restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
            timeoutAt: Timestamp | null; mayAnswer: boolean };
 }
@@ -2049,6 +2165,10 @@ Direct calls from workflow code need no approval, whatever the effect.
 3. Call `access.operation(caller, { context, operation, requires, adapters }, fn)`, where `adapters` are the context's `@DataSource` names.
 4. Inside `fn`, call the method with the input and an `OperationContext`. The context's `@DataSource` clients resolve through the `AdapterSet` of this call only.
 5. If the context is restricted, call `RunHooks.restrictModels(models)` and wait for it to commit before returning, so no restricted data leaves the operation unrecorded. This happens for every operation of the context, read or write, because a write's result can carry data too.
+
+**The commit of a restriction (milestone 5).** `restrictModels` updates `runs.restricted_models` in a transaction of its own. It does not wait for the step or the sub-step that holds the call. So the restriction stays when that step later fails, or when the instance stops before the step saves its result. A tool call of the tool loop runs in the sub-step `<name>/tool-<k>-<i>`. Check 5 of the LLM provider then sees the restriction at the next turn. A sub-step that replays its saved result does not call the operation again, and the committed restriction stays. A second intersection with the same models gives the same value, so a repeated call is harmless.
+
+`RunView.restrictedModels` shows the value of `runs.restricted_models` to each caller who may read the run. The value holds model names only, which are not organization data. `TestRun.restrictedModels` shows the same value in a test.
 6. Check the result against `output`, if declared.
 
 Operations of one context may call each other through `this`; those calls are part of the outer operation and are not checked again. A context may not call another context.
@@ -2126,6 +2246,9 @@ Adapters are configured in the application module, and their credentials are sto
 | 16 | The Postgres adapter | `execute` is called with an operation it does not list | `internal`, and no query is sent |
 | 17 | A step calling a `repeatSafe: false` tool | The tool is about to run | `the run_unsafe_calls row` is committed before the handler starts |
 | 18 | Every shipped adapter | Its kind's conformance suite runs | It passes |
+| 19 | A restricted `crm` context approving `private`, and a tool step that calls a `crm` operation and then fails | The step fails after the operation | `restricted_models` is `['private']`, and `GET /v1/runs/{id}` shows it as `restrictedModels` |
+
+Milestone 5 issues build these tests: #480 builds tests 12, 13 and 19.
 
 ## LLM provider
 
@@ -2200,7 +2323,7 @@ export interface ModelRequest {
 export interface ModelResponse {
   content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
+  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number }; // inputTokens excludes cachedInputTokens: the provider prices each one at its own price
 }
 
 export interface ModelAdapter extends AdapterLifecycle {
@@ -2229,10 +2352,21 @@ export interface LlmProvider {
   models(): Promise<Array<{ name: string; kind: string; allowed: boolean; available: boolean; lastErrorCode: ErrorCode | null; lastErrorAt: Timestamp | null; capabilities: ModelAdapter['capabilities'] | null; price: ModelConfig['price'] | null }>>;
   admin: {
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
-    setBudget(actor: Caller, budget: { scope: 'account' | 'workflow' | 'run'; target: string; limitUsd: number | null }): Promise<void>;
-    usage(actor: Caller, query: { month: string; groupBy: 'account' | 'workflow' | 'model' }): Promise<Array<{ key: string; costUsd: number; inputTokens: number; outputTokens: number }>>;
+    setBudget(actor: Caller, budget: { scope: BudgetScope; target: string; limitUsd: number | null }): Promise<void>; // null removes it
+    budgets(actor: Caller): Promise<Budget[]>;   // milestone 5: each budget, ordered by scope and target
+    usage(actor: Caller, query: { month: string; groupBy: 'account' | 'workflow' | 'model' }): Promise<UsageRow[]>;
   };
   store: StoreContribution;
+}
+
+// milestone 5
+export type BudgetScope = 'account' | 'workflow' | 'run';
+export interface Budget { scope: BudgetScope; target: string; limitUsd: number; updatedBy: AccountId; updatedAt: Timestamp }
+export interface UsageRow {
+  key: string | null;                 // the account ID, the workflow name or the model name; null for chat calls by workflow
+  costUsd: number; inputTokens: number; outputTokens: number; cachedInputTokens: number;
+  calls: number;                      // each recorded adapter call, failed calls too
+  failedCalls: number;                // the calls with an error_code; they add no tokens and no cost
 }
 
 export interface TurnInput {
@@ -2325,6 +2459,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 3. `model_settings.allowed` is true; otherwise `model_not_allowed` with `details.reason = 'not_allowed'`.
 4. `access.require(caller, ['model:<name>'])`.
 5. Workflow calls only: the run's current `restricted_models`, read through RunHooks.restrictedModels(), is null or contains the model; otherwise `model_not_allowed` with `details.reason = 'restricted'`.
+   A tool call commits its restriction before its sub-step ends, so the check of the next turn sees it (milestone 5).
 6. No budget that applies is spent: the run's, its workflow's for this month, and the account's for this month. A specific `target` overrides `'*'`. If any total is at or over its limit, `budget_exceeded` with the scope, limit, and amount spent in `details`.
 7. Tools are requested but the adapter lacks tool support: `invalid_input`.
 
@@ -2350,6 +2485,19 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 **Chat.** `chatClient` runs the same loop without tools. The provider runs the same checks, except the checks about runs: no step, no restricted models, and only the account budget. A chat call offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. If a chat call stops before its end, the provider keeps nothing, and the chat session manager asks again.
 
 **Administration.** `setAllowed`, `setBudget`, and `usage` need `zelkova:models` in a session, and every change writes an `admin` log entry in the transaction of the change. `setAllowed` with a name that is not registered is `not_found`. `PUT /v1/admin/models/{name}` takes the body `{ "allowed": boolean }` and answers 204. `setBudget` with `limitUsd: null` removes a budget. Disallowing a model applies to the next turn of every run, including runs in the middle of a tool loop.
+
+**Budgets and usage (milestone 5).** These rules state the routes of section Entry points.
+
+- `GET /v1/admin/budgets` answers `{ "items": Budget[] }`. `GET /v1/admin/budgets/{scope}/{target}` answers one `Budget`, or `404 not_found` when no budget exists.
+- `PUT /v1/admin/budgets/{scope}/{target}` takes the body `{ "limitUsd": number }` and answers `204`. The limit is from 0 to 9,999,999,999.99, with at most two decimals. Each other value is `400 invalid_input`.
+- `DELETE /v1/admin/budgets/{scope}/{target}` answers `204`. When no budget exists, it changes nothing and writes no entry.
+- `scope` is `account`, `workflow` or `run`. Each other value is `400 invalid_input`.
+- `target` is `*` for the default of the scope. Otherwise it is an account ID for `account`, and a workflow name for `workflow` and `run`. An unknown account or a workflow that the instance does not register is `404 not_found`.
+- A client sends `*` as it is or as `%2A`. The server decodes the path before it reads `target`.
+- `GET /v1/admin/usage` takes the query `month` (`YYYY-MM`) and `groupBy` (`account`, `workflow` or `model`). The default month is the current month, and the default `groupBy` is `account`. It answers `{ "month", "groupBy", "items": UsageRow[] }`, with the highest cost first.
+- A month is a calendar month in UTC, from the clock of the application. A month after the current month is `400 invalid_input`. The usage reads the `model_calls` rows whose `created_at` is in the month. The retention job deletes rows after 13 months, so an older month gives fewer rows or none.
+- The usage counts each failed adapter call in `calls` and in `failedCalls`. A failed call has no tokens and no cost, as "Recording usage" states.
+- Each budget change writes an `admin` log entry in its transaction. `budget.set` holds `meta.scope`, `meta.target`, `meta.from` (absent for a new budget) and `meta.to`. `budget.remove` holds `meta.scope`, `meta.target` and `meta.from`. A change of `setAllowed` writes `model.set-allowed`. A read of the usage writes no entry.
 
 ### 5. Errors and edge cases
 
@@ -2405,6 +2553,11 @@ The testing module's scripted model adapter returns fixed responses in order and
 | 13 | A model's key is replaced | Calls are running | Running calls finish with the old key; later ones use the new one |
 | 14 | A chat call | It runs | It needs the model permission, counts against the account budget, and records `purpose: 'chat'` with no run |
 | 15 | Any model call | It runs | No prompt or response text appears in `model_calls` or in any log entry |
+| 16 | An administrator in a session | She puts `{ "limitUsd": 10 }` at `/v1/admin/budgets/account/%2A`, then lists the budgets | `204`; the list holds the budget with the target `*`, and one `budget.set` entry exists |
+| 17 | A month with two successful calls and one failed call of one model | An administrator reads `/v1/admin/usage?month=<month>&groupBy=model` | One row with `calls: 3`, `failedCalls: 1`, and the cost of the two successful calls |
+| 18 | The testing module with a price for `default` | A test sets an account budget of 0 with `budgets.set` and starts a workflow that calls `default` | The model call fails with `budget_exceeded`, and the scripted model is not called |
+
+Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18.
 
 ## Entry points
 
@@ -2445,23 +2598,24 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/runs/{id}/steps` | Starter, or administrator in a session | `runs.steps` (see Console) |
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
-| `GET /v1/admin/roles, /connections, /contexts, /system` | Session | Read-only views for the console, as its spec lists |
+| `GET /v1/admin/roles, /connections, /system` | Session | Read-only views for the console, as its spec lists |
+| `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke`. The list is `{ items: ClientGrant[] }`; the revoke answers 204. A grant of a different account is `not_found` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
 | `POST /v1/admin/service-accounts` | Session | `admin.createServiceAccount` |
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
-| `PUT /v1/admin/accounts/{id}/system-role` | Session | `admin.setSystemRole` |
+| `PUT /v1/admin/accounts/{id}/system-role` | Session, `zelkova:admins` | `admin.setSystemRole`; body `{ "role": "owner" \| "admin" \| "member" }`; answers `204`. An unknown account is `404`, a service account with `admin` or `owner` is `400 invalid_input`, and the last active owner is `409 conflict` |
 | `PUT`, `DELETE /v1/admin/accounts/{id}/roles/{role}` | Session | `admin.assignRole`, `admin.removeRole` |
 | `GET /v1/admin/accounts/{id}/links`; `DELETE /v1/admin/links/{id}`; `DELETE /v1/admin/link-blocks` | Session, `zelkova:accounts` | `links.list`, `links.remove`, `links.unblock`. The list is `{ items: LinkedIdentity[] }`. The block route takes the query `provider`, `tenant` and `externalId`. Each removal answers 204. The routes need `zelkova:accounts` also for the links of the caller |
 | `GET`, `POST /v1/admin/accounts/{id}/credentials`; `DELETE /v1/admin/credentials/{id}` | Session | `admin.listServiceCredentials`, `admin.issueServiceCredential`, `admin.revokeServiceCredential`. The list is `{ items: ServiceCredential[] }`: the active credentials, the newest first, without a secret |
 | `GET`, `POST /v1/admin/adapters`; `POST /v1/admin/adapters/{id}/rotate`; `DELETE /v1/admin/adapters/{id}` | Session | `admin.registerAdapter` and the rest |
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
-| `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session | `llm.admin.setBudget` |
-| `GET /v1/admin/usage` | Session | `llm.admin.usage`; query `month`, `groupBy` |
+| `GET /v1/admin/budgets`; `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session, `zelkova:models` | `llm.admin.budgets`, `llm.admin.setBudget`. LLM provider, part 4, "Budgets and usage", states the bodies, the statuses and the encoding of `*` |
+| `GET /v1/admin/usage` | Session, `zelkova:models` | `llm.admin.usage`; query `month`, `groupBy`. The body is `{ "month", "groupBy", "items": UsageRow[] }`, as LLM provider, part 4, states |
 | `GET /v1/admin/secrets`; `PUT`, `DELETE /v1/admin/secrets/{name}` | Session | The system store's `SecretStore`: `list`, `put` with body `{ "kind", "value" }`, `delete`. Values are never returned |
-| `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `since`, `until` |
+| `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `workflow` (milestone 5), `since`, `until` |
 | `/v1/admin/schedules` | Session | Specified with scheduled tasks |
 | `GET /v1/openapi.json` | Any caller | The OpenAPI description, listing only the workflows the caller may start |
 | `/auth/*`, `/.well-known/*` | Public | `identity.httpHandler` |
@@ -2609,6 +2763,10 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 18 | Any request | It is handled | The access log line has the route pattern and IDs but no body, query value, or header value |
 | 19 | A queued run | A client calls `GET /v1/runs/{id}?wait=30&status=queued` and the run starts after 1 second | The response arrives after about 1 second with status `running` |
 | 20 | A queued run that starts after half a second | A client calls `GET /v1/runs/{id}?wait=3` without `status` | The response arrives after about 3 seconds with status `running` |
+| 21 | A restricted `crm` context approving `private` | An administrator calls `GET /v1/admin/contexts`, and then a member calls it | The administrator sees `crm` with `restrictedModels: ['private']`; the member gets `403` |
+| 22 | An owner and a member with a session | The owner puts `{ "role": "admin" }` at `/v1/admin/accounts/{id}/system-role` | `204`; the member's session ends, and one `account.set-system-role` entry holds `from: 'member'` and `to: 'admin'` |
+
+Milestone 5 issues build these tests: #492 builds test 21, and #483 builds test 22.
 
 ## Chat session manager
 
@@ -2819,6 +2977,8 @@ These use the scripted model adapter.
 | 13 | Alice's chat model budget is spent | She writes a message | A reply pointing to the console, and no model call |
 
 Test 8 needs several instances at once, so it is not automated in v0; see the Testing module.
+
+Milestone 5 issues build these tests: #481 builds test 13.
 
 ## Scheduled tasks
 
@@ -3034,10 +3194,10 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
 | Adapters | `/admin/adapters` | `zelkova:adapters` | `/v1/admin/adapters`, `GET /v1/admin/connections` |
-| Secrets | `/admin/secrets` | `zelkova:secrets` | `/v1/admin/secrets` |
+| Secrets (milestone 7, #490) | `/admin/secrets` | `zelkova:secrets` | `/v1/admin/secrets` |
 | Data contexts | `/admin/contexts` | Any administrator | `GET /v1/admin/contexts` |
 | Models | `/admin/models` | `zelkova:models` | `/v1/admin/models`, `/v1/admin/budgets`, `/v1/admin/usage` |
-| Logs | `/admin/logs` | `zelkova:logs` | `GET /v1/admin/logs` |
+| Logs | `/admin/logs` | `zelkova:logs` | `GET /v1/admin/logs`, with a workflow control for the `workflow` filter (milestone 5) |
 | System | `/admin/system` | Any administrator | `GET /v1/admin/system` |
 | Administrators | `/owner/admins` | `zelkova:admins` | `PUT /v1/admin/accounts/<id>/system-role` |
 
@@ -3086,8 +3246,9 @@ The server serves a custom console on the origin of `server.publicUrl`. So the c
 
 | Page | Who sends the person there | Values | Calls of the page | After a success |
 | --- | --- | --- | --- | --- |
-| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/auth/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in. From the OAuth authorization (milestone 3): the signed query that `/consent` also receives, with `sig` | `POST /auth/sign-in/email` with `{ "email", "password" }`. If the query holds `sig`, the body also holds `oauth_query`: the query of the page without the leading `?`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email | With `oauth_query`, opens the `url` of the response body `{ "redirect": true, "url" }`: `/consent` or the client. Else opens `return` if it is a safe console path, else `/` |
-| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length | Opens `/` |
+| `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/auth/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in. From the OAuth authorization (milestone 3): the signed query that `/consent` also receives, with `sig` | `POST /auth/sign-in/email` with `{ "email", "password" }`. If the query holds `sig`, the body also holds `oauth_query`: the query of the page without the leading `?`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email. Milestone 5: a `200` with `{ "twoFactorRedirect": true }` sets no session cookie. The page then asks for a TOTP code or a backup code, and sends `POST /auth/two-factor/verify-totp` or `POST /auth/two-factor/verify-backup-code` with `{ "code" }`. A `403` with `enrollment_required` opens `/enroll` with the same query. A `403` with `passkey_required` asks for the passkey. Passkey sign-in is `GET /auth/passkey/generate-authenticate-options`, then `POST /auth/passkey/verify-authentication` with `{ "response" }`. If the query holds `sig`, the last request of each path also holds `oauth_query` | With `oauth_query`, opens the `url` of the response body `{ "redirect": true, "url" }`: `/consent` or the client. Else opens `return` if it is a safe console path, else `/` |
+| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length. Milestone 5: for an owner or an administrator, the same call returns `{ "enroll": true }` with the enrollment cookie and no session cookie, and the page opens `/enroll`. The page also offers a passkey: `GET /auth/passkey/generate-register-options?context=invite:<token>`, then `POST /auth/passkey/verify-registration` with `{ "response" }`. That call sets the session cookie | Opens `/` |
+| `/enroll` (milestone 5) | `/sign-in` and `/invite/<token>`, after `enrollment_required` or `{ "enroll": true }` | The query of `/sign-in`, unchanged: `return`, or the signed OAuth query with `sig` | The page needs the enrollment cookie. A passkey: `GET /auth/passkey/generate-register-options?context=enroll`, then `POST /auth/passkey/verify-registration` with `{ "response" }`. TOTP: `POST /auth/enroll/totp` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. The page shows the QR code, the key as text and the backup codes once. Then `POST /auth/enroll/totp/verify` with `{ "code" }`. If the query holds `sig`, the last request also holds `oauth_query`. A `401` from an enrollment call opens `/sign-in` | As `/sign-in` |
 | `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
 | `/consent` (milestone 3) | Better Auth's `mcp()` at `/auth/oauth2/authorize`, for a signed-in person | The signed authorization query. The page reads `client_id` (the URL of the client's metadata document), `scope`, `resource` (one or more) and `redirect_uri`. It also gets `response_type`, `state`, `code_challenge`, `code_challenge_method`, `exp`, `ba_iat`, `ba_param` (one or more) and `sig`, and does not read them. The page must not change the query | The client's name from `GET /auth/oauth2/public-client?client_id=<client_id>`. The permission checklist from `GET /v1/me`. The decision: `POST /auth/oauth2/consent` with `{ "accept", "oauth_query", "zelkova_permissions" }`. `oauth_query` is the query of the page without the leading `?`. `zelkova_permissions` is the list of ticked permissions; identity, part 4, states its rule | Opens the `url` of the response body `{ "redirect": true, "url" }`. A changed or expired query fails with `invalid_signature` |
 
@@ -3099,6 +3260,13 @@ These rules apply to each page of a console:
 - An `/auth` error has the body `{ "code", "message" }`. A `/v1` error has the body of the core contracts, `{ "error": { "code", "message", "details", "requestId" } }`.
 
 In milestone 1, `/auth` serves only `POST /auth/sign-in/email`, `POST /auth/sign-out`, `GET /auth/get-session`, and `GET` and `POST /auth/invite/<token>`. Each other `/auth` path answers `404`. A later milestone adds the paths of passkeys, two-factor and `/enroll` when it builds them, and this table then states them.
+
+Milestone 5 adds these `/auth` paths for the pages above and for My account:
+
+- `GET /auth/passkey/generate-register-options`, `POST /auth/passkey/verify-registration`, `GET /auth/passkey/generate-authenticate-options` and `POST /auth/passkey/verify-authentication`;
+- `GET /auth/passkey/list-user-passkeys` and `POST /auth/passkey/delete-passkey`;
+- `POST /auth/two-factor/enable`, `POST /auth/two-factor/disable`, `POST /auth/two-factor/verify-totp`, `POST /auth/two-factor/verify-backup-code` and `POST /auth/two-factor/generate-backup-codes`;
+- `POST /auth/enroll/totp` and `POST /auth/enroll/totp/verify`.
 
 ### 3. Data
 
@@ -3115,6 +3283,7 @@ The console has no tables and stores nothing in the browser except what the brow
 - the status, timings, and cancel reason;
 - each step with its attempts and, for the starter and administrators, its saved result;
 - the result or error;
+- the restricted models of the run, when it has them (milestone 5);
 - an open wait as a form built from its answer schema, shown only when the wait's `mayAnswer` is true. For an approval, the form shows the tool, its description, and the input it will run with;
 - the run's logs.
 
@@ -3131,6 +3300,7 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 **Security.**
 
 - The web server serves the console with `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`. The built-in console loads no third-party scripts, fonts, or images.
+- Passkeys and TOTP need no change to this policy (decision 0005). The console bundles `@simplewebauthn/browser`. It draws the QR code of TOTP as a canvas or an SVG element, not as a `data:` image, because `img-src` falls back to `default-src 'self'`.
 - The setting `console.csp` adds sources to some directives of this policy, for a custom console that loads assets from a CDN. Part 6 states the rule. No setting changes `default-src`, `frame-ancestors` or `base-uri`. Without the setting, the header stays exactly as above.
 - It never renders HTML from the API: run results, step results, and log data are shown as text or formatted JSON, because they can hold text written by models or copied from organization data.
 - The question of a wait is the one exception: the console always renders it as Markdown (CommonMark with GFM tables), on the run page and in the inbox. A model can write part of the question, so the render follows these rules:
@@ -3205,6 +3375,11 @@ These run in a browser against an instance that the testing module starts on its
 | 10 | A session that expired | The person clicks Cancel run | They sign in, return to the run, and nothing was cancelled without them clicking again |
 | 11 | An owner | They make a member an administrator | The member's next sign-in needs a second factor, and their pages change |
 | 12 | A running run | The starter watches its page | Status changes appear within a second of happening, without reloading |
+| 13 | An administrator with a passkey, and a CDP virtual authenticator in Chromium | She signs in with the passkey on `/sign-in` | She gets a session with no password and no TOTP |
+| 14 | An administrator with no factor | She signs in with a password and enrolls TOTP on `/enroll` | The QR code is an SVG element or a canvas, the page causes no CSP violation, and she then has a session |
+| 15 | Log entries of two workflows | An administrator chooses one workflow on the Logs page | The page shows only the entries of that workflow |
+
+Milestone 5 issues build these tests: #485 and #493 build test 11, #484 builds tests 13 and 14, and #489 builds test 15. Tests 2 and 6 belong to the Secrets page of milestone 7 (#490).
 
 ## Application, configuration, and command line
 
@@ -3409,6 +3584,7 @@ export interface TestingOptions {
   contexts?: Record<string, FakeContext | Constructor | ContextDefinition>;
   adapters?: Record<string, ConfiguredAdapter>;      // for real contexts over fake or test adapters
   llm?: ModelAdapter | Record<string, ModelAdapter>; // one adapter is registered as every model name used
+  prices?: Record<string, ModelConfig['price']>;     // milestone 5: the price of each model name, so budgets apply
   roles?: Record<string, RoleDefinition>;            // when given, the real startup role checks run
   caller?: TestCaller;                               // the default caller for start()
   config?: object;                                   // settings, as in zelkova.config.ts
@@ -3426,6 +3602,10 @@ export interface TestingModule {
   run(id: RunId): TestRun;              // the test run of a run ID, for example ctx.runId inside a step
   readonly schedules: {
     create(input: TestScheduleInput): Promise<Schedule>; // SchedulerAdmin.create, as an administrator of the test
+  };
+  readonly budgets: {                   // milestone 5
+    /** LlmProvider.admin.setBudget, as the administrator of the test. A TestCaller target becomes its account ID. */
+    set(budget: { scope: BudgetScope; target: string | TestCaller; limitUsd: number | null }): Promise<void>;
   };
   close(): Promise<void>;
 }
@@ -3454,6 +3634,7 @@ export interface TestRun {
   readonly result: unknown;
   readonly error: RunView['error'];
   readonly wait: RunView['wait'];
+  readonly restrictedModels: readonly string[] | null; // milestone 5: runs.restricted_models, always current
   answer(value: unknown, options?: { as?: TestCaller }): Promise<void>;
   approve(options?: { as?: TestCaller }): Promise<void>;          // answers an approval wait
   decline(note?: string, options?: { as?: TestCaller }): Promise<void>;
@@ -3509,6 +3690,16 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 **A test through HTTP.** `startTestInstance` starts the application module of the project, not a module of test workflows. It reads `zelkova.config.ts` in `cwd`, and it sets `server.publicUrl` and `server.port` to a free local port. It uses a new embedded PostgreSQL with every migration, and the web server binds `127.0.0.1`. The runs execute in the background on the in-memory engine, with the system clock, as on a deployed instance. So a browser test of a custom console needs public imports only. The option `consoleRoot` serves the built console in place of the setting `console.root`. The testing module itself starts no web server, so it does not fit such a test: nothing runs in the background there, and its callers are not accounts that sign in.
 
 **OAuth clients.** A test never fetches a Client ID Metadata Document from the network. `startTestInstance` gives `cimd()` an in-process fetch transport. The transport answers a client ID on a host under `.test` (RFC 6761), such as `https://clients.zelkova.test/<name>.json`, from documents that the test registers. It refuses each other host. A client ID on `http://localhost` fails in each mode, because `cimd()` accepts only a public HTTPS client ID. With such a client ID, a test does the authorization code flow with PKCE through `/auth/oauth2/authorize`, `/auth/sign-in/email`, `/auth/oauth2/consent` and `/auth/oauth2/token`. The transport always serves the document of `TEST_CLIENT_ID`, `https://clients.zelkova.test/test-client.json`, and the option `clientMetadataDocuments` adds more. `instance.accessToken({ email, password, resource })` does that flow for an active account and returns the tokens for `<publicUrl>/mcp` or `<publicUrl>/v1`. Its consent ticks each permission of the account, so the grant has the scope `all`. `trials/0003-mcp-oauth/client.mjs` does the same flow. `zelkova dev` uses the real transport, so a real client such as Claude Code works there when the computer can reach its metadata document.
+
+**Budgets (milestone 5).** `budgets.set` calls `setBudget` with the account of the system role `admin` that `schedules.create` also uses. So the checks and the `budget.set` entry are the same as through the admin API. A `TestCaller` as `target` becomes its account, as for `start`. A budget applies only to a model with a price, so a budget test gives the model a price with the option `prices`. `scriptedLlm` reports zero tokens, so its calls cost 0. The budget check refuses a total at or over its limit, so a limit of 0 refuses the next call.
+
+**Passkeys and TOTP (milestone 5).** Better Auth reads `Date.now()`, not the clock of the testing module. It reads it for TOTP codes, the passkey challenge (5 minutes), the two-factor cookie (10 minutes) and `auth_passkeys.created_at`. So these rules apply to a test through `startTestInstance`:
+
+- A TOTP test sets the system time, for example with `vi.setSystemTime`, and computes each code with RFC 6238. It reads the secret from the `secret` parameter of `totpURI`. The parameter holds base32 of the secret, and Better Auth uses the UTF-8 bytes of the secret as the key.
+- A passkey test uses the CDP virtual authenticator of Chromium: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: 'ctap2'`, `transport: 'internal'`, `hasResidentKey`, `hasUserVerification`, `isUserVerified` and `automaticPresenceSimulation`.
+- A passkey test opens the instance at `localhost`, because a browser refuses the RP ID `localhost` on `127.0.0.1`.
+
+**Key providers (milestone 5).** A test of the system store gives `fakeKeyProvider()` of `@zelkovajs/adapter-kit/testing` with the option `masterKeyProvider` of `Zelkova.create`. The fake makes no network call. Section Adapter kit states it.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
@@ -3567,7 +3758,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 The kit keeps no state on disk. Everything durable lives in Zelkova.
 
-The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A user adapter does not load that entry point.
+The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A user adapter does not load that entry point.
 
 The core imports the decorators, `modelAdapterKindOf` and `ZelkovaError` from the kit. So the core reads the kind that the decorator of an adapter records. An error that an adapter throws is a `ZelkovaError` in the core too. The kit does not depend on the core. The core keeps the conformance suites in `@zelkovajs/core/testing`, so only the tests of an adapter use the core.
 
@@ -3624,7 +3815,23 @@ export function configureAdapter<C>(adapter: new (config: C) => DataAdapter | Fi
 export function adapterMetaOf(target: object): { kind: 'database' | 'storage'; system: string } | undefined;
 export function modelAdapterKindOf(target: object): string | undefined;
 
+// milestone 5: the key provider. The system store wraps each data key with it.
+export interface KeyProvider {
+  readonly id: string;              // the value of ZELKOVA_MASTER_KEY_PROVIDER, e.g. 'gcp-kms'
+  readonly keyRef: string;          // e.g. the resource name of the KMS key; stored as data_keys.master_key_ref
+  wrap(dataKey: Buffer): Promise<Buffer>;
+  unwrap(wrapped: Buffer): Promise<Buffer>;
+  check?(): Promise<'ok' | 'unavailable'>; // one probe of the key service, with one attempt
+}
+/** What a key provider package exports as `keyProvider`. */
+export interface KeyProviderModule {
+  readonly kind: string;            // e.g. 'gcp-kms'
+  create(settings: { keyRef: string | undefined; setting: string }): KeyProvider; // connects to nothing
+}
+
 // @zelkovajs/adapter-kit/testing
+/** milestone 5: wraps with AES-256-GCM in the process. With reachable false, each call fails with source_unavailable. */
+export function fakeKeyProvider(options?: { id?: string; keyRef?: string }): KeyProvider & { reachable: boolean; calls(): number };
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */
 export function fakeZelkova(): Promise<{ url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
                                  received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> }>;
@@ -3700,11 +3907,12 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | --- | --- | --- | --- |
 | PostgreSQL | `@zelkovajs/adapter-postgres` | Database | The database user's password |
 | HTTP API | `@zelkovajs/adapter-http` | Database | A bearer token, or JSON `{ header, value }`; with `oauth`, JSON `{ clientId, clientSecret, refreshToken }` |
-| S3 and compatible stores | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
+| S3 and compatible stores (future work: it comes when somebody asks for it) | `@zelkovajs/adapter-s3` | Storage | JSON `{ accessKeyId, secretAccessKey }`; none when the instance has a cloud role |
 | Google Drive | `@zelkovajs/adapter-gdrive` | Storage | A service account key, or the `authorized_user` JSON of a person |
 | File system, for NAS mounts | `@zelkovajs/core` (`FileSystemAdapter`; no own package, as it has no third-party dependency) | Storage | None |
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
+| Google Cloud KMS (milestone 5) | `@zelkovajs/key-gcp-kms` | Key provider | None: Application Default Credentials of Google Cloud |
 | Slack | `@zelkovajs/adapter-slack` | User adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
 
 **PostgreSQL.** Config: `host`, `port`, `database`, `user`, `ssl`, `credentials`, `poolMax` (default 5), `statementTimeout` (default `30s`), and `operations`.
@@ -3733,12 +3941,101 @@ export const crmQueries = {
 - An error holds the operation name and the status only: no URL, no query value, no header and no body.
 - OAuth access token (issue #351). With `oauth: { tokenUrl }`, the secret holds JSON `{ clientId, clientSecret, refreshToken }`. The token URL is in the code, not in the secret, so a changed secret cannot send the refresh token to a different host. The adapter gets an access token from the refresh token at the first call, and keeps it until shortly before `expires_in`. Concurrent calls share one refresh. If the token endpoint refuses the refresh token or the client (`400`, `401`, `403`), the call fails with `source_unavailable` and `credential_rejected`. If the API answers `401` to a cached token, the adapter refreshes once and sends the request once again. No error holds the access token, the client secret or the refresh token. The command `zelkova-http login` gives the first refresh token with the loopback flow of OAuth and PKCE, and `--manual` reads a pasted redirect address.
 
-**S3.** Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
+**S3.** Milestone 5 does not build this adapter. It comes when somebody asks for it (WHITEPAPER.md, "Limitations and future work"). Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 
 **Google Drive.** Config: exactly one of `sharedDrive` (its name or ID) and `myDrive: true`, then `rootFolder`, `credentials`. A path names folders and a file inside the shared drive or below the root of My Drive. The credential is a service account key (a shared drive only, as a service account has no storage in My Drive) or the `authorized_user` JSON of a person with the scope `drive.file`; the package's `login` command runs the OAuth loopback flow and prints that JSON. With `drive.file`, the adapter sees only the files and folders it created. A revoked refresh token is `source_unavailable` with `credential_rejected`; a full storage quota is `source_unavailable` with `storage_quota_exceeded`. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
+The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
+
+**OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial. The manual run against the three runtimes is still to do.
+
+```ts
+export interface OpenAIConfig extends ModelConfig {
+  model: string;                     // the model ID of the runtime
+  baseUrl?: string;                  // with the /v1 part; default https://api.openai.com/v1
+  tools?: boolean;                   // default true
+  structuredOutput?: boolean;        // default true
+  contextTokens?: number;            // default: max_model_len of GET /models, else 128,000
+  tokenField?: 'max_completion_tokens' | 'max_tokens'; // default max_completion_tokens
+}
+```
+
+- *The API.* The adapter uses Chat Completions: `POST <baseUrl>/chat/completions`. Each of the three runtimes serves it. The adapter does not use the Responses API.
+- *The client.* The adapter calls the API with `fetch`, not with the `openai` SDK. So its only run-time dependency is the peer dependency `@zelkovajs/adapter-kit`.
+- *`baseUrl` and `credentials`.* A final slash in `baseUrl` has no effect. `credentials` is optional. With a key, the adapter sends `Authorization: Bearer <key>`; without one, it sends no `Authorization` header. Without `baseUrl`, the adapter calls OpenAI, so `open(null)` fails with `source_unavailable` and `credential_missing`.
+- *`open`.* `open` calls `GET <baseUrl>/models`. If the list has no entry for `model` or for `<model>:latest`, `open` fails with `source_unavailable` and `model_not_found`. It reads `max_model_len` from the entry when the configuration has no `contextTokens`.
+- *Capabilities.* No runtime gives the support of tools and of structured output through the OpenAI API. So the configuration holds them. A runtime or a model without the support refuses the request with `400`, and the adapter maps it to `invalid_input`. The administrator then sets `tools: false` or `structuredOutput: false`, and check 7 of the LLM provider refuses a request with tools before the call.
+- *Tools.* The adapter sends each tool as `{ type: 'function', function: { name, description, parameters } }`, with no `tool_choice`. The assistant message of the next turn holds `tool_calls` with the arguments as a JSON string. Each tool result is one message with the role `tool` and its `tool_call_id`. Chat Completions has no error flag, so the content of the result holds the error object of the tool loop.
+- *Tool replies.* A message with a tool call gives the stop reason `tool_calls`, also with `finish_reason: "stop"`. Arguments that are not JSON stay a string as `input`. The tool check refuses them with `invalid_input`, and the next turn sends the original text back.
+- *Structured output.* The adapter sends `response_format: { type: 'json_schema', json_schema: { name: 'response', schema, strict } }`. `strict` is true only for a schema in which each object has `additionalProperties: false` and requires each of its properties. Otherwise `strict` is false, and the zod check of the tool loop applies as for each model.
+- *A schema with a different root.* OpenAI needs an object at the root of the schema. For each other root, such as an array or an enum, the adapter puts the schema into the property `value` of an object. It then takes the value out of the reply, so the tool loop sees the JSON of the original schema.
+- *Tokens and temperature.* The adapter sends `maxOutputTokens` as `max_completion_tokens`, or as `max_tokens` with `tokenField: 'max_tokens'`. It sends `temperature` only when the request has it.
+- *Usage.* `inputTokens` is `usage.prompt_tokens` minus `usage.prompt_tokens_details.cached_tokens`, and `cachedInputTokens` is `cached_tokens`. A missing `cached_tokens` counts as 0. A reply without `usage` gives zero tokens.
+- *Reasoning.* The fields `reasoning` and `reasoning_content` of a reply become a `vendor` part with the vendor `openai` and the data `{ field, text }`. `field` is the name that the reply used. The next turn sends the text back on the assistant message, in the same field.
+- *Idempotency.* The adapter sends `ctx.idempotencyKey` as the header `Idempotency-Key`. A runtime ignores a header that it does not know.
+
+The adapter reads an error body in three forms: `{ error: { message, type, param, code } }`, `{ object: 'error', message, type, code }` and `{ error: "<text>" }`.
+
+| Reply | Error |
+| --- | --- |
+| `401` | `source_unavailable`, `credential_rejected` |
+| `403` | `source_unavailable`, `permission_refused` |
+| `429` with `code: 'insufficient_quota'` | `source_unavailable`, `quota_exceeded`. A retry does not help |
+| Each other `429` | `rate_limited`, with `retryAfter` from `retry-after-ms` or `retry-after` |
+| `5xx` | `source_unavailable` |
+| `400` or `422` with `code: 'context_length_exceeded'` or a message about the context length, and `413` | `invalid_input`, `context_too_long` |
+| `404` | `not_found` |
+| `408` | `timeout` |
+| Each other `400` or `422` | `invalid_input` |
+| A refused connection | `source_unavailable`, `connection_failed` |
+| A message with `refusal` | `non_retryable`, `model_refused` |
+| `finish_reason: "content_filter"` | `non_retryable`, `content_filtered` |
+
+Ollama gives no error for a request that is longer than its context: it cuts the prompt. So for Ollama, the adapter cannot give `context_too_long`. The administrator sets the context of the Ollama model with `OLLAMA_CONTEXT_LENGTH` or with `PARAMETER num_ctx` in a Modelfile, and puts the same value in `contextTokens`.
+
+The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. After the manual run, #488 drops `tokenField` if each runtime obeys `max_completion_tokens`.
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| 1 | The fake API | `modelAdapterConformance` runs | It passes (#488) |
+| 2 | A schema with an optional field, and a schema with an array root | Each one goes as `responseSchema` | The first goes with `strict: false`; the second goes inside the property `value`, and the reply gives the array (#488) |
+| 3 | A reply with `prompt_tokens: 100` and `cached_tokens: 60` | The adapter maps it | `inputTokens` is 40 and `cachedInputTokens` is 60 (#488) |
+| 4 | `429` with `code: 'insufficient_quota'` | The adapter maps it | `source_unavailable` with `quota_exceeded`, not `rate_limited` (#488) |
+| 5 | A reply with `reasoning_content` before a tool call | The next turn goes out | The assistant message holds the same text in `reasoning_content` (#488) |
+| 6 | A configuration with a `baseUrl` and no `credentials` | The adapter calls the runtime | The request has no `Authorization` header (#488) |
+
+**Google Cloud KMS (milestone 5).** The package `@zelkovajs/key-gcp-kms` keeps the master key in a Cloud KMS key. Its provider ID is `gcp-kms`. It exports `keyProvider`, a `KeyProviderModule`, with a `default` export condition. Decision record 0006 states the trial. The manual run against a real key is still to do.
+
+- *The key reference.* `ZELKOVA_MASTER_KEY_REF` holds the resource name of the CryptoKey: `projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>`. `create` refuses a name with `/cryptoKeyVersions/` and each other form with `invalid_input`. KMS encrypts with the primary version of the key.
+- *The client.* The package gets tokens with `google-auth-library` and calls `POST https://cloudkms.googleapis.com/v1/<key>:encrypt` and `:decrypt` over HTTP. It does not use `@google-cloud/kms`. The core depends on neither library.
+- *Authentication.* The package uses Application Default Credentials with the scope `https://www.googleapis.com/auth/cloudkms`. The library reads a key file in `GOOGLE_APPLICATION_CREDENTIALS`, the file of `gcloud auth application-default login`, the metadata server and workload identity federation. It keeps each token until the token expires.
+- *The IAM role.* The credentials need `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key. For `PERMISSION_DENIED`, the message names that role.
+- *Additional authenticated data.* `wrap` sends `zelkova|data_keys|wrapped_key`, the same value as the `env` provider. KMS needs the same value at decrypt, so the value never changes.
+- *CRC32C.* The package sends the CRC32C of each input. It checks `verifiedPlaintextCrc32c`, `verifiedAdditionalAuthenticatedDataCrc32c` and the CRC32C of each output. A mismatch is retryable.
+- *Timeouts and retries.* Each attempt has 10 seconds, for the token request and for the KMS request. A call tries up to 4 times, with exponential backoff from 250 ms and jitter. All attempts of one call end within 30 seconds.
+- *Retryable failures.* A network failure, a timeout, a CRC32C mismatch and HTTP `429`, `500`, `502`, `503` and `504` are retryable. HTTP `400`, `401`, `403` and `404`, and each other failure of the credentials, are not. Encrypt and decrypt change no state in KMS, so a retry is safe.
+- *The health probe.* `check()` sends one encrypt of one byte, with one attempt. It needs only the role above.
+- *A proxy.* `fetch` of Node.js 24 ignores `HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1`, but the token request of the library obeys it. So the package sends the KMS call through the library, or its documentation names `NODE_USE_ENV_PROXY=1`.
+
+**Key versions.** `keyRef` is the CryptoKey, so a new primary version does not change `master_key_ref`, and the instance still starts. A manual new version and an automatic rotation in KMS have the same effect. The ciphertext names its key version, and decrypt finds that version. KMS does not encrypt the old data keys again, so a data key stays on its version until a rewrap.
+
+Warning: keep each old key version enabled while a data key uses it. A disabled version gives `FAILED_PRECONDITION` with no retry, and the instance cannot start. A destroyed version loses each data key on it and each row that those data keys encrypt.
+
+`zelkova keys rewrap` refuses the same provider and key as the old and the new key, so it cannot move the data keys to the new version. An old version that stays enabled is safe. A rewrap from `env` to `gcp-kms` reads the old key from `ZELKOVA_MASTER_KEY`, and the new key from `ZELKOVA_NEW_MASTER_KEY_PROVIDER=gcp-kms` and `ZELKOVA_NEW_MASTER_KEY_REF`. A rewrap from key A to key B puts key A in `ZELKOVA_MASTER_KEY_REF` and key B in the `NEW` variables. The credentials need decrypt on the old key, and encrypt and decrypt on the new key.
+
+The tests of the package use a fake KMS over HTTP, so they need no network. The provider takes `endpoint`, `auth` and the limits as options for them. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0006 against a real key.
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| 1 | The fake KMS | A data key goes through `wrap` and `unwrap` | The data key comes back, and the request carries the additional authenticated data and its CRC32C (#486) |
+| 2 | A new primary version in the fake KMS | An old wrap goes through `unwrap` | It succeeds, and `keyRef` does not change (#486) |
+| 3 | A fake KMS that answers `503` twice | The provider wraps | The third attempt succeeds (#486) |
+| 4 | A fake KMS that does not answer | The provider unwraps | Each attempt times out, and the call fails within the deadline of 30 seconds (#486) |
+| 5 | `ZELKOVA_MASTER_KEY_REF` with `/cryptoKeyVersions/1` | `create` runs | `invalid_input`, and no call goes to KMS (#486) |
+| 6 | A key without the IAM role | The provider wraps | The call fails at once, and the message names `roles/cloudkms.cryptoKeyEncrypterDecrypter` (#486) |
+| 7 | Data keys under `env` | `zelkova keys rewrap` runs to `gcp-kms` on the fake KMS | Each data key moves, and a second run changes nothing (#486) |
 
 **Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.

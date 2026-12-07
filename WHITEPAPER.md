@@ -1197,16 +1197,18 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 
 ### 5. Safe with real data
 
-**Scenario.** The CRM context is restricted to a self-hosted model. A run that reads it and then asks a hosted model is refused. Alice's monthly model budget runs out and her next model call is refused, while Bob's runs go on. An administrator replaces the CRM password in the console without restarting anything. Administrators must sign in with a passkey or a second factor, and a stolen copy of the database reveals no secret.
+**Scenario.** The CRM context restricts its data to a self-hosted model. Zelkova refuses a run that reads it and then asks a hosted model. Alice's monthly model budget runs out, and Zelkova refuses her next model call. Bob's runs go on. Administrators must sign in with a passkey or a second factor. A stolen copy of the database reveals no data key and no run data.
 
 **Builds.**
 
-- Governance: restricted contexts and per-run model restriction, budgets and usage reports, managing secrets and replacing credentials while running, passkeys and two-factor sign-in required for administrators, and the rules for reading logs.
-- System store: the key services (Google Cloud KMS, AWS KMS, and Vault), `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
-- Adapters: the OpenAI-compatible model adapter, the HTTP API adapter, and S3.
-- Console: the Secrets, Models, Logs, and Data contexts pages.
+- Governance: restricted contexts and per-run model restriction, budgets and usage reports, passkeys and two-factor sign-in required for administrators, and the read rules of the logs.
+- System store: the key provider as an adapter kind in `@zelkovajs/adapter-kit`, and Google Cloud KMS in `@zelkovajs/key-gcp-kms`. Also `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
+- Adapters: the OpenAI-compatible model adapter and the HTTP API adapter.
+- Console: the Models, Logs, and Data contexts pages.
 
-**Leaves out.** More than one instance and deployment by an operator.
+**Leaves out.** More than one instance and deployment by an operator. AWS KMS, Vault transit and the S3 adapter come when somebody asks for them (Limitations and future work). The secret store work moves to milestone 7. On 2026-12-07 the user chose a secret store adapter outside Zelkova in place of the database secret store.
+
+**Settles.** Passkeys and two-factor sign-in in Better Auth (decision 0005). Google Cloud KMS as a key provider adapter (decision 0006). The OpenAI-compatible APIs for one model adapter (decision 0007).
 
 ### 6. Running for a customer
 
@@ -1238,6 +1240,7 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
+- Governance: the secret store adapter in `@zelkovajs/adapter-kit`, in place of the database secret store. Also the swap of a connection credential after a change in the secret store, and the Secrets page. #498 states them in SPECS.md.
 
 **Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
@@ -1262,6 +1265,8 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | --- | --- | --- |
 | Data access | Adapters reach every source with one connection credential; Zelkova's permissions are the only per-user check | Keeps identity small and lets scheduled runs work with nobody signed in |
 | Secrets | Secrets live encrypted in the system store | Small installations need no extra infrastructure |
+| Key services | Google Cloud KMS is the only key service. AWS KMS and Vault transit come when somebody asks for them | Each key service is one more adapter to build and test against a real account |
+| Storage adapters | No S3 adapter. It comes when somebody asks for it | No scenario of v0 needs it |
 | Tenancy | One organization per deployment | Each organization's data stays in a deployment of its own |
 | Hosting | An operator that holds both the database and the key store can read the organization's data; systems in the office are reached through Tailscale, a paid service the organization subscribes to | Most organizations have no IT staff to run Zelkova; keeping the key store lets them hold the operator out |
 | Execution | One process type serves requests and runs workflows; long runs occupy a run slot | One image to build, deploy, and reason about |
