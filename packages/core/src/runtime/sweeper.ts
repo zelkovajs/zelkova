@@ -272,6 +272,7 @@ export function failEndedRunsTask(options: {
           if (!endedIds.has(row.id)) continue;
           const failed = await records.transition({
             id: row.id as RunId,
+            workflow: row.workflow,
             from: row.status,
             to: 'failed',
             error: { code: 'internal', step: null, message: ENDED_RUN_MESSAGE },

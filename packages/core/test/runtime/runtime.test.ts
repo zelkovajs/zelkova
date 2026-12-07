@@ -358,11 +358,15 @@ describe('the run record', () => {
     const { run } = await scoped(h, () =>
       h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
     );
-    expect(await h.runtime.records.transition({ id: run.id, from: 'running', to: 'succeeded', retentionMs: 1 })).toBe(false);
+    const change = { id: run.id, workflow: 'monthly-sales-report', from: 'running', to: 'succeeded', retentionMs: 1 } as const;
+    expect(await h.runtime.records.transition(change)).toBe(false);
     expect((await h.runtime.records.read(run.id))?.status).toBe('queued');
     await h.logger.flush();
-    const { rows } = await h.pg.query<{ kind: string; meta: unknown }>(`select kind, meta from logs where kind = 'conflict'`);
-    expect(rows).toEqual([{ kind: 'conflict', meta: { from: 'running', to: 'succeeded' } }]);
+    const { rows } = await h.pg.query<{ kind: string; workflow: string | null; meta: unknown }>(
+      `select kind, workflow, meta from logs where kind = 'conflict'`,
+    );
+    // Outside the run scope, the caller gives the workflow, so the workflow filter finds the entry.
+    expect(rows).toEqual([{ kind: 'conflict', workflow: 'monthly-sales-report', meta: { from: 'running', to: 'succeeded' } }]);
   });
 });
 
