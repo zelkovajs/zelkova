@@ -122,8 +122,11 @@ async function factorsOf(deps: IdentityDeps, accountId: string): Promise<{ passk
  * One transaction deletes the rows and writes one `account.end-sessions` admin entry for
  * each account. Two instances can run the step at the same time: PostgreSQL deletes
  * each row in one transaction only, so no session is in two entries. The step never
- * ends a session that the rule allows. Such a session starts only after the first factor
- * commits, and the statement then does not select the account.
+ * ends a session that the rule allows on a factor path. Such a session starts only after
+ * the first factor commits, and the statement then does not select the account.
+ *
+ * Warning: the step can end a session of `asAccount`. That enrollment request then
+ * fails, and the person sends it again with the same enrollment cookie.
  *
  * @returns the count of ended sessions.
  */

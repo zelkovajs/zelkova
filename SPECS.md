@@ -1237,7 +1237,8 @@ The hook also lets through each `/enroll/` path and each session that the proces
 
 - One transaction deletes the `auth_sessions` rows and writes one `account.end-sessions` admin entry for each account. The entry holds `meta.target`, `meta.reason = 'factor_required'` and `meta.sessions`, a count. No account acts, so the actor is `MIGRATE_ACTOR`, as for `keys.rotate`. A start that ends no session writes no entry.
 - Two instances can run the step at the same time. PostgreSQL deletes each row in one transaction only, so no session is in two entries.
-- The step never ends a session that the rule allows. Such a session starts only after the first factor commits, and the step then does not select the account.
+- The step never ends a session that the rule allows on a path that proves a factor. Such a session starts only after the first factor commits, and the step then does not select the account.
+- The step can end a session that the process creates outside an endpoint, for example for `/auth/enroll/totp`. That request then fails. The enrollment cookie stays valid, so the person sends the request again.
 - The step runs at each start, before the entry points open. In a rolling restart, an instance of the old version can still start such a session. The next start of an instance ends it.
 - The step does not revoke an OAuth token, as a promotion does not. An OAuth token never reaches an administration endpoint, because each one needs a session.
 
