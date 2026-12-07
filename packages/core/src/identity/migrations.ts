@@ -169,7 +169,7 @@ export const identityMigrations: Migration[] = [
     ],
   },
   {
-    // The user adapter registrations of milestone 4, and the links that
+    // The chat service adapter registrations of milestone 4, and the links that
     // `Authenticator.adapter` reads. The link flows write the links. The retention job
     // deletes a revoked registration one year after `revoked_at`, as for a grant. Each
     // new table is empty, so a database of an earlier version migrates.

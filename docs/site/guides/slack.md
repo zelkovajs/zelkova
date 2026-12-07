@@ -10,7 +10,7 @@ The Slack adapter is new. It can change in a minor version before 1.0.
 :::
 
 [Chat](../concepts/chat.md) explains how Zelkova turns a chat conversation into a run.
-[Write a user adapter](./user-adapter.md) explains the adapter kit that the Slack
+[Write a chat service adapter](./chat-service-adapter.md) explains the adapter kit that the Slack
 adapter uses.
 
 ## What the adapter does
@@ -58,7 +58,7 @@ provider `slack` and the team ID as the `tenant`:
 ```
 
 The answer holds the `zka_...` credential once. Give it to the service at once.
-[User adapters](../concepts/identity-and-roles.md#user-adapters) states the request
+[Chat service adapters](../concepts/identity-and-roles.md#chat-service-adapters) states the request
 and its permission.
 
 To link each Slack user by email, add `"autoLinkByEmail": true` to the body. Then set

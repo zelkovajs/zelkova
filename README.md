@@ -73,7 +73,7 @@ All the packages share one version.
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
 | [`@zelkovajs/key-gcp-kms`](packages/key-gcp-kms) | The Google Cloud KMS key provider: it keeps the master key in a Cloud KMS key |
-| [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a user adapter |
+| [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a chat service adapter |
 
 `@zelkovajs/core` has these entry points:
 

@@ -14,13 +14,13 @@ import { insertLink } from './links.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdapterRegistration, Authenticator, IdentityAdmin } from './types.js';
 
-// SPECS.md, section Identity: user adapter registrations, `Authenticator.adapter` and
+// SPECS.md, section Identity: chat service adapter registrations, `Authenticator.adapter` and
 // `Authenticator.adapterOnly`.
 
 // The core contracts own the permission, because the console reads it.
 export { ADAPTERS_PERMISSION };
 
-/** The prefix of each user adapter credential. The web server reads it to choose the check. */
+/** The prefix of each chat service adapter credential. The web server reads it to choose the check. */
 export const ADAPTER_CREDENTIAL_PREFIX = 'zka_';
 /** A successful check changes `last_used_at` of a registration at most once in this time. */
 export const ADAPTER_USE_INTERVAL_MS = GRANT_USE_INTERVAL_MS;

@@ -18,7 +18,7 @@ export function webHeaders(request: FastifyRequest): Headers {
   return headers;
 }
 
-/** The header that names the platform user of a user adapter request. */
+/** The header that names the platform user of a chat service adapter request. */
 export const PLATFORM_USER_HEADER = 'zelkova-platform-user';
 /** The header with the email that the platform verified, for the automatic link by email. */
 export const VERIFIED_EMAIL_HEADER = 'zelkova-verified-email';
@@ -31,7 +31,7 @@ export function bearerTokenOf(authorization: string): string | null {
 
 /**
  * Steps 3 and 4 of "Handling a web request" in SPECS.md, section "Entry points".
- * It tries each credential in the order of the conventions: a user adapter credential
+ * It tries each credential in the order of the conventions: a chat service adapter credential
  * (`zka_`) with the `Zelkova-Platform-User` header, then a different `Authorization:
  * Bearer` token for the resource `api`, then the session cookie. A request with an
  * `Authorization` header does not fall back to the cookie, and it needs no `Origin` check.

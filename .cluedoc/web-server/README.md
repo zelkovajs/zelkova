@@ -93,7 +93,7 @@ sequenceDiagram
 ```
 
 - The server makes each request ID. It does not trust an ID from a client.
-- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a user adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
+- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a chat service adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
 - A bearer request needs no `Origin` check, because a browser does not send the header by itself.
 - A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
@@ -139,15 +139,15 @@ sequenceDiagram
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
-| GET /v1/admin/adapters | identity's `admin.listAdapters`: the user adapter registrations, the newest first, with the revoked ones |
+| GET /v1/admin/adapters | identity's `admin.listAdapters`: the chat service adapter registrations, the newest first, with the revoked ones |
 | POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
 | DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
 | GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
 | /v1/admin/schedules | the scheduler's `SchedulerAdmin`: `GET` and `POST` on the collection, `GET /workflows`, `GET`, `PATCH` and `DELETE` on `/{id}`, `POST /{id}/fire` and `GET /{id}/firings`. Each route needs a session |
-| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
-| GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a user adapter credential without the platform user header passes |
-| POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a user adapter credential without the platform user header passes |
+| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a chat service adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
+| GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a chat service adapter credential without the platform user header passes |
+| POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a chat service adapter credential without the platform user header passes |
 | GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.

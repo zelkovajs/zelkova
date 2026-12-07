@@ -8,6 +8,7 @@ import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { AccountPage } from './pages/account.js';
 import { AdaptersPage } from './pages/adapters.js';
+import { ChatServicesPage } from './pages/chat-services.js';
 import { ConsentPage } from './pages/consent.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
@@ -153,6 +154,8 @@ const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/
 
 const schedulesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules', component: SchedulesPage });
 
+const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/chat-services', component: ChatServicesPage });
+
 const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
 
 const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/logs', component: LogsPage });
@@ -161,7 +164,7 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, adaptersRoute, logsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkRoute, peopleRoute, schedulesRoute, chatServicesRoute, adaptersRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

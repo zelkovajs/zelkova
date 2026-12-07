@@ -1,5 +1,5 @@
 // `@zelkovajs/adapter-kit/contracts`: the contracts and helpers of a database adapter,
-// a storage adapter, a model adapter and a key provider. A user adapter does not load
+// a storage adapter, a model adapter and a key provider. A chat service adapter does not load
 // this entry point. `@zelkovajs/core` imports it, so the core and each adapter share
 // one copy of each decorator and of `ZelkovaError`.
 export * from './errors.js';

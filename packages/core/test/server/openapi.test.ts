@@ -138,7 +138,7 @@ describe('GET /v1/openapi.json', () => {
     expect(operations(document)).toContain('GET /v1/me');
   });
 
-  it('lists the chat route only for a session caller and a user adapter', async () => {
+  it('lists the chat route only for a session caller and a chat service adapter', async () => {
     const h = await open();
     const chat = 'POST /v1/threads/{thread}/messages';
     expect(operations(await documentOf(h.server, h.bob.cookie))).toContain(chat);

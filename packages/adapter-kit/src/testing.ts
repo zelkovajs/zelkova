@@ -115,7 +115,7 @@ export async function fakeZelkova(): Promise<FakeZelkova> {
       return json(res, 200, replies.shift() ?? { kind: 'message', text: 'Received.' });
     }
     if (url.pathname.startsWith('/v1/adapter/outbox') && platformUser !== undefined) {
-      return error(res, 403, 'permission_denied', 'The outbox takes only the credential of a user adapter, without a platform user.');
+      return error(res, 403, 'permission_denied', 'The outbox takes only the credential of a chat service adapter, without a platform user.');
     }
     if (req.method === 'GET' && url.pathname === '/v1/adapter/outbox') {
       const afterParam = url.searchParams.get('after');

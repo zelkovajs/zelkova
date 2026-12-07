@@ -147,7 +147,7 @@ The identity module holds:
 - **Linked identities** — the person's accounts elsewhere: a Slack user, a Discord user, a corporate sign-in. Each link records the provider, the external ID, and when and how it was verified.
 - **Client grants** — permissions given to MCP clients such as Claude, which act on an account's behalf through OAuth tokens.
 
-It also holds the registration of each user adapter. An administrator registers an adapter, such as the Slack adapter, and issues it a credential; only registered adapters may send requests on behalf of platform users, and an administrator can revoke a registration at any time.
+It also holds the registration of each chat service adapter. An administrator registers an adapter, such as the Slack adapter, and issues it a credential. Only registered adapters may send requests for platform users. An administrator can revoke a registration at any time.
 
 **Sign-in.** Zelkova manages sign-in itself. Administrators create or invite accounts (in v0 Zelkova sends no email, so an invitation is a link the administrator passes on, and a new invitation also resets a forgotten password), and credentials — passwords, passkeys, multi-factor settings, and sessions — are stored by Zelkova, not in an outside directory. Zelkova may also offer sign-in through other OAuth providers, but it keeps the resulting identity and session itself. It is also the OAuth authorization server that issues tokens to MCP clients. The implementation can build on an open-source identity library such as Better Auth instead of writing these protocols from scratch.
 
@@ -258,7 +258,7 @@ An MCP tool call expects an answer, but a Zelkova run is asynchronous and may pa
 
 **Required client support.** Clients must advertise the Tasks extension. A workflow tool call from a client that does not is refused with an error that names the requirement.
 
-### User adapters
+### Chat service adapters
 
 A channel that speaks neither protocol reaches Zelkova through an adapter: a small service that sits between the channel and the web server. An adapter:
 
@@ -270,7 +270,7 @@ To Zelkova an adapter is an ordinary client. Adding a channel never changes the 
 
 ### End-user identity
 
-Every request must carry the real end user, not just the channel. A user adapter authenticates with its own credential and passes the platform user's ID, such as a Slack user ID, which the identity module maps to a Zelkova account. A user with no linked account is asked to link one before any workflow runs. Adapter registration and account linking are described under Identity.
+Every request must carry the real end user, not just the channel. A chat service adapter authenticates with its own credential and passes the platform user's ID, such as a Slack user ID. The identity module maps that ID to a Zelkova account. Before any workflow runs, Zelkova asks a user with no linked account to link one. The section Identity describes the adapter registrations and the account links.
 
 ## Console
 
@@ -300,7 +300,8 @@ The console has three groups of pages: pages every account uses, management page
 | People | Administrators | Accounts and service accounts: invite, create, suspend, and assign roles |
 | Roles | Administrators | Read-only view of the roles defined in code, their permissions, and who holds each |
 | Schedules | Administrators | Create, edit, pause, and reassign schedules, with their missed-run and overlap policies |
-| Adapters | Administrators | User adapter registrations, and each data, storage, and model adapter with its connection status and the name of the secret it uses |
+| Chat services | Administrators | Chat service adapter registrations: add, rotate the credential, and revoke |
+| Adapters | Administrators | Each data, storage, and model adapter with its connection status and the name of the secret it uses |
 | Login view | The owner of a browser connection, administrators | Shows a worker browser on the website of the connection, so a person can log in and renew the session (milestone 7) |
 | Secrets | Administrators | Every stored secret by name — connection credentials, model API keys, provider client secrets — with what uses it and when and by whom it was last changed. Create, replace, and delete secrets; values are write-only and never shown. Also shows which master key provider is in use |
 | Data contexts | Administrators | Read-only view of contexts, their operations, required permissions, and model restrictions |
@@ -418,24 +419,24 @@ The web server exposes a JSON REST API under `/v1`. Zelkova generates its OpenAP
 |  | `GET /v1/runs?waiting=mine` | Runs waiting on an answer the caller may give |
 |  | `POST /v1/runs/{id}/answer` | Answer a waiting run |
 |  | `POST /v1/runs/{id}/cancel` | Cancel a run |
-| Chat | `POST /v1/threads/{thread}/messages` | A user adapter posts a message; the reply is the chat session manager's answer, question, or the started run's ID |
+| Chat | `POST /v1/threads/{thread}/messages` | A chat service adapter posts a message; the reply is the chat session manager's answer, question, or the started run's ID |
 | Self-service | `GET /v1/me` | The caller's account, roles, and permissions |
 |  | `/v1/me/links` | List, start, and remove linked channel accounts |
 |  | `/v1/me/grants` | List and revoke client grants |
 | Administration | `/v1/admin/accounts` | Create, invite, and suspend accounts, including service accounts |
 |  | `/v1/admin/accounts/{id}/roles` | Assign and remove roles |
 |  | `/v1/admin/schedules` | Create, edit, pause, and reassign schedules |
-|  | `/v1/admin/adapters` | Register and revoke user adapters |
+|  | `/v1/admin/adapters` | Register and revoke chat service adapters |
 |  | `/v1/admin/models` | Set allowed models |
 | OAuth | `/auth/oauth2/...` | Standard sign-in and token endpoints, for web sign-in and MCP clients |
 
-User adapters post messages to the chat endpoint and collect questions and results from an outbox endpoint. The table lists the main endpoints; the module specs list all of them, including secrets, budgets, usage, logs, and the read-only views the console uses. Administration is available only through this API, and only to a person signed in with a session. The MCP server exposes workflows, never administrative actions, and administrator permissions do not apply through OAuth tokens, user adapters, or service accounts. Administrative actions change who may do what, so they are the actions prompt injection would target.
+Chat service adapters post messages to the chat endpoint and collect questions and results from an outbox endpoint. The table lists the main endpoints; the module specs list all of them, including secrets, budgets, usage, logs, and the read-only views the console uses. Administration is available only through this API, and only to a person signed in with a session. The MCP server exposes workflows, never administrative actions, and administrator permissions do not apply through OAuth tokens, chat service adapters, or service accounts. Administrative actions change who may do what, so they are the actions prompt injection would target.
 
 | Caller | Credential | Acts as |
 | --- | --- | --- |
 | A person in a web app | Session from Zelkova sign-in | That person's account |
 | A program or MCP client | OAuth access token from a client grant | The granting account, narrowed by the grant |
-| A registered user adapter | The adapter's own credential, plus the platform user ID on each request | The account linked to that platform user |
+| A registered chat service adapter | The adapter's own credential, plus the platform user ID on each request | The account linked to that platform user |
 | An automation, such as CI | OAuth client credentials of a service account | That service account |
 
 ## Deployment
@@ -449,7 +450,7 @@ A Zelkova application is one container image with one process type, deployed on 
 
 ### Secrets
 
-Connection credentials, model API keys, and the client secrets of sign-in and channel-linking providers are stored in the system store, encrypted. Credentials that Zelkova issues itself, such as user adapter credentials and invitation links, are stored only as hashes. Each secret is encrypted with a data key, and data keys are encrypted with a master key held in the key store: a key service such as AWS KMS, Google Cloud KMS, or HashiCorp Vault. For development, tests, and trials, an environment variable can stand in for the key store, but it is no key store at all: whoever copies the machine has the key and the database together. Zelkova therefore refuses to start in production with the key in an environment variable. Administrators set secrets through the admin API, and secrets are write-only: once stored, no API returns them. Stored run results and logs use the same encryption. Fetching secrets from an external secret manager by reference is future work.
+Zelkova keeps connection credentials, model API keys and the client secrets of sign-in and channel-linking providers in the system store, encrypted. Zelkova keeps the credentials that it issues itself only as hashes, for example chat service adapter credentials and invitation links. A data key encrypts each secret, and a master key encrypts the data keys. The key store holds the master key: a key service such as AWS KMS, Google Cloud KMS, or HashiCorp Vault. For development, tests, and trials, an environment variable can stand in for the key store. But it is no key store at all: whoever copies the machine has the key and the database together. Zelkova therefore refuses to start in production with the key in an environment variable. Administrators set secrets through the admin API, and secrets are write-only: once stored, no API returns them. Stored run results and logs use the same encryption. Fetching secrets from an external secret manager by reference is future work.
 
 ### Who runs what
 
@@ -811,13 +812,13 @@ Each kind of adapter implements a small interface; Zelkova supplies everything a
 
 | Kind | The adapter author writes | Zelkova provides |
 | --- | --- | --- |
-| User adapter | Receiving platform events and sending replies | Calls to the chat session manager, identity resolution and account linking, reading the outbox, and relaying questions (`@zelkovajs/adapter-kit`) |
+| Chat service adapter | Receiving platform events and sending replies | Calls to the chat session manager, identity resolution and account linking, reading the outbox, and relaying questions (`@zelkovajs/adapter-kit`) |
 | Database adapter | The operations it supports and how to run them on the system | Source registry, credentials, permission checks, logging |
 | Storage adapter | get, put, list, and delete on the system | Location registry, credentials, permission checks, logging |
 | Model adapter | Sending a request to one vendor or self-hosted runtime and returning its response | Model registry, API keys, allowed-model and restricted-context checks, usage logging |
 | Browser adapter | Operations as Playwright scripts, and a session check | The browser worker, one browser context for each run, the session load and save, allowed origins, the re-login wait, permission checks, logging |
 
-**User adapter.** It runs as a separate service, outside the core. The author implements two methods; the kit handles the conversation with Zelkova.
+**Chat service adapter.** It runs as a separate service, outside the core. The author implements two methods; the kit handles the conversation with Zelkova.
 
 An adapter that can show buttons adds one optional method, `sendRich`. The kit then offers Start and Cancel for a confirmation, and a button per choice for a yes-or-no or short multiple-choice question. A button carries no authority: Zelkova still checks whether the person who pressed it may answer.
 
@@ -994,7 +995,7 @@ export class AppModule {}
 
 Each layer changes on its own. Moving contracts from the NAS to Drive changes `CrmContext`. Replacing Postgres with Snowflake changes the `crm-db` line here and the SQL behind its named operations. Workflows and tools change in neither case.
 
-User adapters are not listed here: they run as separate services and reach Zelkova through the web server.
+The application module does not list the chat service adapters: they run as separate services and reach Zelkova through the web server.
 
 **Providers.** The module can also list `providers`: plain helper classes, such as a report formatter, that workflows and tools may inject. A provider cannot reach data or models; those stay behind tools and the LLM client.
 
@@ -1187,9 +1188,9 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Intake: the scheduler with its policies for missed and overlapping runs; the chat session manager with proposals, confirmation, answers from text, and the outbox.
-- Governance: service accounts and their credentials, linking chat accounts, and user adapter registrations.
+- Governance: service accounts and their credentials, linking chat accounts, and chat service adapter registrations.
 - Users: the adapter kit and the Slack adapter.
-- Console: the Schedules and Adapters pages, and service accounts on the People page.
+- Console: the Schedules, Chat services and Adapters pages, and service accounts on the People page.
 
 **Leaves out.** Discord, budgets, restricted contexts, and production deployment.
 

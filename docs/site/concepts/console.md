@@ -22,7 +22,8 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
-| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
+| Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
+| Adapters | `/admin/adapters` | The data and storage connections and the models of the application. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header starts with the name of the console. The name links to `/`. The header
@@ -30,13 +31,13 @@ also shows your display name and your email, the link **My account** and **Sign 
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
 Inbox, Workflows and Runs. The group **Administration** holds People, Schedules,
-Adapters and Logs. The sidebar marks the page that is open.
+Chat services, Adapters and Logs. The sidebar marks the page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Schedules only to a
-person with `zelkova:schedules`. It shows Adapters only to a person with
-`zelkova:adapters`, and Logs only to a person with `zelkova:logs`. A person without
-these permissions sees no Administration group.
+person with `zelkova:schedules`. It shows Chat services and Adapters only to a person
+with `zelkova:adapters`, and Logs only to a person with `zelkova:logs`. A person
+without these permissions sees no Administration group.
 
 On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
 the left of the header to open the sidebar. A click on a link, the close button or the
@@ -405,14 +406,14 @@ The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`
 `GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
 `DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
 
-## Adapters
+## Chat services
 
-The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
-shows the state of each data and storage connection of the application. An owner and an
-administrator have the permission `zelkova:adapters`, so they see the page. If a person
-without the permission opens `/admin/adapters`, the page names the missing permission.
+The Chat services page shows the chat service adapters of the instance, such as a Slack
+bot. An owner and an administrator have the permission `zelkova:adapters`, so they see
+the page. If a person without the permission opens `/admin/chat-services`, the page
+names the missing permission.
 
-A row of **User adapters** shows these values:
+A row of **Chat services** shows these values:
 
 | Value | What it is |
 | --- | --- |
@@ -423,12 +424,12 @@ A row of **User adapters** shows these values:
 | Status | **Active** or **Revoked** |
 | Last used | The last time that the adapter called the instance, or **Never** |
 
-### Register a user adapter
+### Add a chat service
 
 1. Type the name and the provider. If the platform has a tenant, type it too.
 2. To link a platform user by a verified email, tick the box **Link by verified email
    automatically**.
-3. Click **Register**. A dialog shows the credential of the adapter.
+3. Click **Add**. A dialog shows the credential of the adapter.
 4. Click **Copy**, and put the credential in the configuration of the adapter.
 5. Click **Close**.
 
@@ -441,7 +442,7 @@ Click **Rotate** in the row of the adapter. The dialog shows the new credential 
 the same way. The old credential fails at the next request of the adapter. So give the
 new credential to the adapter at once.
 
-### Revoke a user adapter
+### Revoke a chat service adapter
 
 1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
    provider.
@@ -449,6 +450,18 @@ new credential to the adapter at once.
 
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
 request of the adapter fails. You cannot undo a revoke.
+
+The page reads `GET /v1/admin/adapters`. It sends `POST /v1/admin/adapters`,
+`POST /v1/admin/adapters/<id>/rotate` and `DELETE /v1/admin/adapters/<id>`.
+[Identity and roles](./identity-and-roles.md#chat-service-adapters) states the adapter
+routes.
+
+## Adapters
+
+The Adapters page shows the state of each data and storage adapter and each model of
+the application. The page only shows the state. An owner and an administrator have the
+permission `zelkova:adapters`, so they see the page. If a person without the permission
+opens `/admin/adapters`, the page names the missing permission.
 
 ### Data and storage connections
 
@@ -465,10 +478,7 @@ model name, its kind, the status and the last error code with its time. A model 
 **Unavailable** when the secret store has no key for it, or its adapter did not open.
 To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
 
-The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
-`POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
-`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
-states the adapter routes. `GET /v1/admin/connections` needs a session and
+The page reads `GET /v1/admin/connections`. That route needs a session and
 `zelkova:adapters`.
 
 ## Logs

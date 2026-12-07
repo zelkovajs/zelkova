@@ -50,7 +50,7 @@ flowchart TB
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a user adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers user adapters through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a chat service adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers chat service adapters through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -60,7 +60,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform arrives in a later issue. The fifth milestone adds the change of a system role.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform arrives in a later issue. The fifth milestone adds the change of a system role.
 
 ## Related Work
 
@@ -289,9 +289,9 @@ sequenceDiagram
 - **A failed write.** If the transaction fails, for example for a third credential at the same moment, identity deletes the new client.
 - **A revoke.** A revoke sets the revoke time and deletes the client, so the token endpoint gives it no new token and no secret hash stays. The check of a token reads the credential, so a token that has not expired fails too.
 
-### User adapter registrations
+### Chat service adapter registrations
 
-A user adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each adapter in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
+A chat service adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each adapter in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
 
 | Method | Change |
 | --- | --- |
@@ -396,4 +396,4 @@ The library writes its own tables, so neither identity nor the library sets the 
 
 ## Conclusion
 
-Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes roles and suspends accounts. Each change writes an admin entry. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie, an access token or a chat service adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes roles and suspends accounts. Each change writes an admin entry. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

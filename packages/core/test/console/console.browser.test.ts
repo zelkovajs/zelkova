@@ -188,12 +188,12 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
   return rows.map((row) => row.scope);
 }
 
-/** Registers a user adapter on the Adapters page, closes the dialog, and returns the credential. */
+/** Registers a chat service adapter on the Chat services page, closes the dialog, and returns the credential. */
 async function registerAdapter(page: Page, name: string): Promise<string> {
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Provider').fill('slack');
   await page.getByLabel('Tenant').fill(name);
-  await page.getByRole('button', { name: 'Register', exact: true }).click();
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `The credential of ${name}` });
   await dialog.waitFor();
   const credential = await dialog.getByLabel('Credential').inputValue();
@@ -216,7 +216,7 @@ function adapterMe(credential: string, user: string): Promise<Response> {
   return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
 }
 
-/** Registers a user adapter through the API as Alice, and returns its ID. */
+/** Registers a chat service adapter through the API as Alice, and returns its ID. */
 async function adapterId(name: string): Promise<AdapterRegistrationId> {
   const cookie = await instance.sessionCookie(instance.alice);
   const response = await fetch(`${instance.url}/v1/admin/adapters`, {
@@ -437,7 +437,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Adapters', 'Logs'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Chat services', 'Adapters', 'Logs'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -1025,7 +1025,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Adapters', 'Logs']);
+    expect(items.slice(-5)).toEqual(['People', 'Schedules', 'Chat services', 'Adapters', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1295,6 +1295,26 @@ describe('console in the browser', () => {
     expect(await page.getByRole('form').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('adapters: an owner sees the data and storage connections and the models with their state', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Adapters', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+
+    // The connections of access management show with their state.
+    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
+    const files = page.locator('[data-connection="files"]');
+    await files.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await files.textContent()).toContain('connection.files');
+    // The models of the LLM provider show with their state and their last error.
+    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
+    const fast = page.locator('[data-model="fast"]');
+    await fast.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await fast.textContent()).toContain('source_unavailable');
+    // The page has no chat service form.
+    expect(await page.getByRole('form').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 7: the credential of a new adapter registration shows once, and no later network response holds it', async () => {
     const tab = await newTab();
     const { page } = tab;
@@ -1311,25 +1331,16 @@ describe('console in the browser', () => {
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
-    await navLinks(page).getByText('Adapters').click();
-    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
-
-    // The connections of access management show with their state.
-    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
-    const files = page.locator('[data-connection="files"]');
-    await files.locator('[data-connection-status="unavailable"]').waitFor();
-    expect(await files.textContent()).toContain('connection.files');
-    // The models of the LLM provider show with their state and their last error.
-    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
-    const fast = page.locator('[data-model="fast"]');
-    await fast.locator('[data-connection-status="unavailable"]').waitFor();
-    expect(await fast.textContent()).toContain('source_unavailable');
+    await navLinks(page).getByText('Chat services').click();
+    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
+    // The page has the chat services only. The Adapters page shows the connections.
+    expect(await page.locator('[data-connection]').count()).toBe(0);
 
     await page.getByLabel('Name', { exact: true }).fill('slack-main');
     await page.getByLabel('Provider').fill('slack');
     await page.getByLabel('Tenant').fill('T-main');
     await page.getByLabel('Link by verified email automatically').click();
-    await page.getByRole('button', { name: 'Register', exact: true }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'The credential of slack-main' });
     await dialog.waitFor();
     expect(await dialog.getByText('The console shows this credential only once.', { exact: false }).count()).toBe(1);
@@ -1350,7 +1361,6 @@ describe('console in the browser', () => {
     // A reload and the list refresh read the registrations again. No response holds the credential.
     await page.reload();
     await row.locator('[data-adapter-status="active"]').waitFor();
-    await page.locator('[data-connection="crm-db"]').waitFor();
     expect(await page.content()).not.toContain(credential);
     const secret = credential.slice('zka_'.length);
     expect(bodies.length).toBeGreaterThan(0);
@@ -1360,7 +1370,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner rotates a credential, and the old one fails at the next request of the adapter', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/adapters');
+    await page.goto('/admin/chat-services');
     const credential = await registerAdapter(page, 'slack-rotate');
     await linkBob('slack-rotate', 'U-rotate');
     expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
@@ -1382,7 +1392,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner revokes a registration after the confirmation that names it', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/adapters');
+    await page.goto('/admin/chat-services');
     const credential = await registerAdapter(page, 'slack-revoke');
     await linkBob('slack-revoke', 'U-revoke');
     const row = page.locator('tr', { hasText: 'slack-revoke' });
@@ -1404,13 +1414,17 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('adapters: a member who opens /admin/adapters sees the message with zelkova:adapters', async () => {
+  it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    expect(await navLinks(page).allTextContents()).not.toContain('Adapters');
-    await page.goto('/admin/adapters');
-    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
-    expect(await page.getByRole('form').count()).toBe(0);
-    expect(await page.getByRole('table').count()).toBe(0);
+    const items = await navLinks(page).allTextContents();
+    expect(items).not.toContain('Chat services');
+    expect(items).not.toContain('Adapters');
+    for (const path of ['/admin/chat-services', '/admin/adapters']) {
+      await page.goto(path);
+      await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+      expect(await page.getByRole('form').count()).toBe(0);
+      expect(await page.getByRole('table').count()).toBe(0);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

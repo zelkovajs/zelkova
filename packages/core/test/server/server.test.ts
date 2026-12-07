@@ -2075,7 +2075,7 @@ describe('OAuth access tokens on /v1', () => {
   });
 });
 
-describe('user adapters on /v1', () => {
+describe('chat service adapters on /v1', () => {
   /** A request of an adapter: its credential and the platform user, no cookie and no Origin header. */
   function adapter(h: ServerHarness, url: string, credential: string, user: string | null, options: Omit<Send, 'cookie' | 'origin'> = {}) {
     return send(h, url, {

@@ -1,7 +1,7 @@
-# Write a user adapter
+# Write a chat service adapter
 
-A user adapter connects a chat platform, such as Slack, to Zelkova. People then start
-workflows and answer questions of runs from that platform. A user adapter is a
+A chat service adapter connects a chat platform, such as Slack, to Zelkova. People then start
+workflows and answer questions of runs from that platform. A chat service adapter is a
 separate service, not a part of the Zelkova instance. This guide shows how to write
 one with `@zelkovajs/adapter-kit`.
 
@@ -35,7 +35,7 @@ Install the kit in the project of the service:
 
 The service needs an adapter credential. An administrator registers the adapter with
 `POST /v1/admin/adapters`, and the answer holds one `zka_...` credential.
-[User adapters](../concepts/identity-and-roles.md#user-adapters) states the steps, and
+[Chat service adapters](../concepts/identity-and-roles.md#chat-service-adapters) states the steps, and
 how a platform user gets a link to a Zelkova account.
 
 Give the service two environment variables:

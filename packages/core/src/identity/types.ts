@@ -51,7 +51,7 @@ export interface Authenticator {
    */
   bearer(token: string, resource: TokenResource): Promise<Caller>;
   /**
-   * A registered user adapter that acts for one platform user. The checks, in order:
+   * A registered chat service adapter that acts for one platform user. The checks, in order:
    * an active registration for the credential, a link of the platform user on the
    * provider and the tenant of the registration, and an active account. A valid call
    * sets `last_used_at` of the registration, at most once a minute.
@@ -68,7 +68,7 @@ export interface Authenticator {
    */
   adapter(credential: string, platformUserId: string, hints?: { verifiedEmail?: string }): Promise<Caller>;
   /**
-   * A registered user adapter that acts for itself, for the outbox endpoints. A valid
+   * A registered chat service adapter that acts for itself, for the outbox endpoints. A valid
    * call sets `last_used_at`, as `adapter` does.
    * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential.
    */
@@ -284,7 +284,7 @@ export interface IdentityAdmin {
    */
   removeRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
   /**
-   * Registers a user adapter, such as a Slack bot. Needs `zelkova:adapters`. The
+   * Registers a chat service adapter, such as a Slack bot. Needs `zelkova:adapters`. The
    * credential is `zka_` and 32 random bytes in base64url. Only this response holds
    * it, and identity stores only its SHA-256.
    * @throws {ZelkovaError} `invalid_input` for a bad name, provider or tenant.

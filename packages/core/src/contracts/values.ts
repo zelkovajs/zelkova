@@ -35,7 +35,7 @@ export const LOGS_PERMISSION = 'zelkova:logs' as const;
 /** The permission to invite, list, suspend and reactivate accounts. Identity owns it. */
 export const ACCOUNTS_PERMISSION: Permission = 'zelkova:accounts';
 
-/** The permission to register, rotate and revoke user adapters. Identity owns it. */
+/** The permission to register, rotate and revoke chat service adapters. Identity owns it. */
 export const ADAPTERS_PERMISSION: Permission = 'zelkova:adapters';
 
 /** The permission of each method of `SchedulerAdmin`. The scheduler owns it. */

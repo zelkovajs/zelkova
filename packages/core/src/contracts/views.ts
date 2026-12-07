@@ -110,7 +110,7 @@ export interface ClientGrantList {
 }
 
 /**
- * A registered user adapter, such as a Slack bot. Identity owns it. No response holds
+ * A registered chat service adapter, such as a Slack bot. Identity owns it. No response holds
  * its credential after the response of the registration or the rotation.
  */
 export interface AdapterRegistration {

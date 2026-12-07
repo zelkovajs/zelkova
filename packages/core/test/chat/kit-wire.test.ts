@@ -4,7 +4,7 @@ import type * as Kit from '@zelkovajs/adapter-kit';
 
 import type * as Core from '../../src/contracts/index.js';
 
-// The kit copies the wire types, so a user adapter loads nothing from the core. The
+// The kit copies the wire types, so a chat service adapter loads nothing from the core. The
 // typecheck fails if a copy differs from the type of the core.
 describe('the wire types of @zelkovajs/adapter-kit', () => {
   it('equal the types of the core', () => {

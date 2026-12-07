@@ -66,7 +66,7 @@ To see a run at once, click **Fire now** in the row of the schedule. The run act
 Do the steps of [Connect Slack](../guides/slack.md):
 
 1. Create the Slack app from its manifest, and install it in your workspace.
-2. Register the adapter on the page **Adapters** of the console.
+2. Add the chat service on the page **Chat services** of the console.
 3. Start the Slack adapter service with the two Slack tokens and the credential of
    the registration.
 4. Add the app to a channel, for example `#sales`.
@@ -101,7 +101,7 @@ cannot answer the question. A second press of **Start** starts no second run.
 ## The automated test of the scenario
 
 `test/chat-scenario.test.ts` of the example runs this page as a test. It starts the
-application module with `startTestInstance`. A user adapter of the adapter kit connects
+application module with `startTestInstance`. A chat service adapter of the adapter kit connects
 a chat platform in memory, not Slack. The test also checks that a revoked adapter
-registration stops the adapter. [Write a user adapter](../guides/user-adapter.md)
+registration stops the adapter. [Write a chat service adapter](../guides/chat-service-adapter.md)
 explains the adapter kit.

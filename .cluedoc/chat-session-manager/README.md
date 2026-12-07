@@ -12,7 +12,7 @@ sources:
 
 ```mermaid
 flowchart LR
-    adapter["User adapter, such as Slack"]
+    adapter["Chat service adapter, such as Slack"]
     web["Web app chat box: a session"]
     route["POST /v1/threads/{thread}/messages"]
     subgraph chat["Chat session manager"]
@@ -76,7 +76,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 - [Web server](../web-server/README.md) — the chat endpoint calls the manager.
 - [System store](../system-store/README.md) — the encryption of the session columns, and the retention job.
 - [Core contracts](../core-contracts/README.md) — the wire types `IncomingMessage`, `Reply` and `ThreadRef`.
-- [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a user adapter service.
+- [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a chat service adapter.
 
 ## Description
 
@@ -84,7 +84,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 
 `POST /v1/threads/{thread}/messages` takes an `IncomingMessage` and returns a `Reply`. The thread holds at most 256 characters after the server decodes the URL. The web server raises the limit of a path parameter for this reason.
 
-A user adapter gets the thread key `<adapter id>:<thread>`. A session caller gets `web:<account id>:<thread>`, so a web thread belongs to one account. An OAuth client and a service credential get `permission_denied`.
+A chat service adapter gets the thread key `<adapter id>:<thread>`. A session caller gets `web:<account id>:<thread>`, so a web thread belongs to one account. An OAuth client and a service credential get `permission_denied`.
 
 If identity reports the platform user as `not_linked`, the authentication hook of the chat route does not fail. It reads the registration with `adapterOnly`, and the route calls `handleUnlinked`. Each other route still answers `401`.
 

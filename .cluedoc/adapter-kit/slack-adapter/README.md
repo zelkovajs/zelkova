@@ -34,7 +34,7 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-slack` is a user adapter on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
+`@zelkovajs/adapter-slack` is a chat service adapter on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
 
 ## Introduction
 

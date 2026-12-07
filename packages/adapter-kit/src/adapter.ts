@@ -89,7 +89,7 @@ function choicesOf(schema: object): Array<{ label: string; value: unknown }> | n
 }
 
 /**
- * The base class of a user adapter. The subclass connects to the platform in `start`, calls
+ * The base class of a chat service adapter. The subclass connects to the platform in `start`, calls
  * `receive` for each event and posts to the platform in `send` and `sendRich`. The kit keeps no
  * state on disk.
  */

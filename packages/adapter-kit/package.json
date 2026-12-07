@@ -1,7 +1,7 @@
 {
   "name": "@zelkovajs/adapter-kit",
   "version": "0.8.0",
-  "description": "The kit for each Zelkova adapter: the contracts of a database, storage and model adapter, and the library of a user adapter, a service that connects a chat platform, such as Slack, to Zelkova.",
+  "description": "The kit for each Zelkova adapter: the contracts of a database, storage and model adapter, and the library of a chat service adapter, a service that connects a chat platform, such as Slack, to Zelkova.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

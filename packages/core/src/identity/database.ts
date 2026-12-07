@@ -109,7 +109,7 @@ export interface ServiceCredentialsTable {
   purge_after: ColumnType<Date | null, never, never>;
 }
 
-/** A row of `adapter_registrations`: one user adapter, such as a Slack bot, and the hash of its credential. */
+/** A row of `adapter_registrations`: one chat service adapter, such as a Slack bot, and the hash of its credential. */
 export interface AdapterRegistrationsTable {
   id: string;
   /** Unique, also among the revoked registrations. */
