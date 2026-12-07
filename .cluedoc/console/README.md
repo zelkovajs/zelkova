@@ -279,7 +279,7 @@ The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:
 ```
 
 - The Roles page uses the query key of the People page, `admin-roles`. So a role change on People also refreshes Roles. A member gets a `403` that names `zelkova:roles`. The route also needs `zelkova:accounts` for the holders of each role.
-- `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else it answers `permission_denied` with no `missing`, and the page shows "You do not have the permission for this action."
+- `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else access management writes an `access.denied` entry and answers `permission_denied` with no `missing`. The page then shows "You do not have the permission for this action."
 - The OpenAPI description lists the route only for an administrator: `RouteDoc.administrator`.
 - `ToolsDescription` and `zelkova:roles` moved to the core contracts, so the console imports them. The tools module and identity export them again.
 

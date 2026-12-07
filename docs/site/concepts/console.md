@@ -591,7 +591,8 @@ The section **Tools** shows each tool. A row holds the tool name, its descriptio
 effect, its permissions and whether the tool is safe to repeat.
 
 The page reads `GET /v1/admin/contexts`. That route needs a session and a `zelkova:`
-permission. The answer is the same for each administrator.
+permission. The answer is the same for each administrator. The route records each
+refusal as an `access.denied` log entry with the name `admin:contexts`.
 
 ## Models
 

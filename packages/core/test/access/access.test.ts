@@ -270,6 +270,40 @@ describe('access management', () => {
     ]);
   });
 
+  it('requireAdministrator passes an admin in a session, and refuses a member and an OAuth token of an owner', async () => {
+    const f = await startAccess({ roles, declared: declaredPermissions });
+    f.roles.set(ALICE, { systemRole: 'admin' });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    await f.access.scope(() => f.access.requireAdministrator(sessionCaller(ALICE)));
+    expect(f.entries).toEqual([]);
+
+    const member = await f.access.scope(() =>
+      rejection(f.access.requireAdministrator(sessionCaller(BOB), { attempt: 'admin:contexts' })),
+    );
+    expect(member.code).toBe('permission_denied');
+    expect(member.details).toBeUndefined();
+    const token = await f.access.scope(() => rejection(f.access.requireAdministrator(grantCaller(ALICE, ['crm:read']))));
+    expect(token.details).toEqual({ reason: 'session_required' });
+
+    expect(f.entries).toEqual([
+      {
+        kind: 'access.denied',
+        accountId: BOB,
+        outcome: 'error',
+        errorCode: 'permission_denied',
+        name: 'admin:contexts',
+        meta: { via: 'session' },
+      },
+      {
+        kind: 'access.denied',
+        accountId: ALICE,
+        outcome: 'error',
+        errorCode: 'permission_denied',
+        meta: { via: 'grant', reason: 'session_required' },
+      },
+    ]);
+  });
+
   it('gives an account that does not exist no permissions', async () => {
     const f = await startAccess({ roles, declared: declaredPermissions });
     expect(await f.access.scope(() => f.access.effectivePermissions(sessionCaller(BOB)))).toEqual(new Set());

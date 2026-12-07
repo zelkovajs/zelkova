@@ -106,6 +106,8 @@ When a caller lacks a permission, access management does two things.
 1. It writes an access denial entry. The entry names the caller, the missing permissions and the attempted action.
 2. It throws "permission denied" with the list of missing permissions.
 
+Some routes are for any administrator: a caller with at least one administrative permission. `requireAdministrator` checks this rule. A denial writes the same entry and throws the same error, but the error holds no permission list. `GET /v1/admin/contexts` uses it with the attempt `admin:contexts`.
+
 ### Operations and adapters
 
 An operation belongs to a data context. The context declares the adapters that it uses.

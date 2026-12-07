@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { ZelkovaError, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import { ZelkovaError, isAdministrator, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
 import type { RoleReader, SystemRole } from '../identity/index.js';
 import type { Logger } from '../logger/index.js';
@@ -213,6 +213,36 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     return { sessionPermissions: union, effective, fromRoles, sessionOnlyRemoved: sessionOnlyRemoved.sort(), ignoredRoles };
   };
 
+  /** Writes the `access.denied` entry, then throws `permission_denied`. `missing` is undefined for the administrator check. */
+  const deny = (caller: Caller, attempt: string | undefined, sessionRequired: boolean, missing?: Permission[]): never => {
+    const details: Record<string, unknown> = missing !== undefined ? { missing } : {};
+    if (sessionRequired) details.reason = 'session_required';
+
+    const meta: Record<string, string> = {
+      ...(missing !== undefined ? { missing: missing.join(' ').slice(0, MISSING_META_MAX) } : {}),
+      via: caller.via.kind,
+    };
+    if (sessionRequired) meta.reason = 'session_required';
+    logger.write({
+      kind: 'access.denied',
+      accountId: caller.accountId,
+      outcome: 'error',
+      errorCode: 'permission_denied',
+      ...(attempt !== undefined ? { name: attempt } : {}),
+      meta,
+      ...(missing !== undefined ? { data: { missing } } : {}),
+    });
+    throw new ZelkovaError(
+      'permission_denied',
+      sessionRequired
+        ? 'The caller holds this permission only in a signed-in session.'
+        : missing !== undefined
+          ? 'The caller does not have the permissions that this action needs.'
+          : 'Only an administrator can do this action.',
+      Object.keys(details).length > 0 ? details : undefined,
+    );
+  };
+
   const requirePermissions = async (
     caller: Caller,
     permissions: readonly Permission[],
@@ -225,27 +255,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     const sessionRequired =
       caller.via.kind !== 'session' &&
       missing.some((p) => namespaceOf(p) === 'zelkova' && resolution.sessionPermissions.has(p));
-    const details: Record<string, unknown> = { missing };
-    if (sessionRequired) details.reason = 'session_required';
-
-    const meta: Record<string, string> = { missing: missing.join(' ').slice(0, MISSING_META_MAX), via: caller.via.kind };
-    if (sessionRequired) meta.reason = 'session_required';
-    logger.write({
-      kind: 'access.denied',
-      accountId: caller.accountId,
-      outcome: 'error',
-      errorCode: 'permission_denied',
-      ...(attempt !== undefined ? { name: attempt } : {}),
-      meta,
-      data: { missing },
-    });
-    throw new ZelkovaError(
-      'permission_denied',
-      sessionRequired
-        ? 'The caller holds this permission only in a signed-in session.'
-        : 'The caller does not have the permissions that this action needs.',
-      details,
-    );
+    deny(caller, attempt, sessionRequired, missing);
   };
 
   const contribution = accessContribution(bindings);
@@ -261,6 +271,12 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
 
     require(caller, permissions, requireOptions) {
       return requirePermissions(caller, permissions, requireOptions?.attempt);
+    },
+
+    async requireAdministrator(caller, requireOptions) {
+      const resolution = await resolve(caller);
+      if (isAdministrator(resolution.effective)) return;
+      deny(caller, requireOptions?.attempt, caller.via.kind !== 'session' && isAdministrator(resolution.sessionPermissions));
     },
 
     async operation(caller, op, fn) {

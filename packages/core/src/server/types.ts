@@ -25,7 +25,7 @@ export interface Server {
 /** The modules that the web server of milestone 1 calls. */
 export interface ServerModules {
   identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'links' | 'grants' | 'admin' | 'httpHandler'>;
-  access: Pick<AccessManagement, 'scope' | 'require' | 'effectivePermissions' | 'explain' | 'roles' | 'connections'>;
+  access: Pick<AccessManagement, 'scope' | 'require' | 'requireAdministrator' | 'effectivePermissions' | 'explain' | 'roles' | 'connections'>;
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
