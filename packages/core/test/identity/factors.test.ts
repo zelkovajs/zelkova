@@ -661,6 +661,23 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect((await rows(h, `select two_factor_enabled from auth_users where id = '${erin.accountId}'`))[0].two_factor_enabled).toBe(true);
   });
 
+  it('an administrator with a passkey and TOTP turns TOTP off, gets a new session and one factor.remove entry', async () => {
+    fixTime();
+    const { h, alice } = await openWithRule();
+    const erin = await activeMember(h, alice, 'erin');
+    const key = new SoftPasskey();
+    expect((await registerPasskey(h, key, { cookie: erin.cookie })).status).toBe(200);
+    await h.identity.admin.setSystemRole(alice, erin.accountId, 'admin');
+    const { cookie } = await enrollTotp(h, cookiesOf(await passkeySignIn(h, key)));
+    const removesBefore = (await entries(h, erin.accountId)).filter((e) => e['action'] === 'factor.remove').length;
+
+    const disabled = await send(h.identity, 'POST', '/auth/two-factor/disable', { cookie, body: { password: PASSWORD } });
+    expect(disabled.status, await disabled.clone().text()).toBe(200);
+    expect(cookiesOf(disabled)).not.toBe('');
+    expect((await rows(h, `select two_factor_enabled from auth_users where id = '${erin.accountId}'`))[0].two_factor_enabled).toBe(false);
+    expect((await entries(h, erin.accountId)).filter((e) => e['action'] === 'factor.remove')).toHaveLength(removesBefore + 1);
+  });
+
   it('acceptance 28: resetFactors issues an invitation for a sole owner with one entry, and the acceptance deletes her factors', async () => {
     const { h, alice } = await openWithRule();
     const key = new SoftPasskey();

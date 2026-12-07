@@ -1228,6 +1228,7 @@ The factor rule for an external sign-in provider of an owner or an administrator
 - `/two-factor/verify-totp` and `/two-factor/verify-backup-code`;
 - `/passkey/verify-authentication` and `/passkey/verify-registration`;
 - `/enroll/totp/verify`;
+- `/two-factor/disable`. That endpoint needs a session that passed this rule, and it replaces that session after it removes TOTP;
 - `/sign-in/email` when `two_factor_enabled` is true. The `twoFactor` plugin deletes that session in the same request and asks for the code.
 
 The hook also lets through each `/enroll/` path and each session that the process creates outside an endpoint. The enrollment endpoints check the enrollment cookie themselves, and they need the session that only the process sees. On each other path, the hook refuses with `403`. No session row and no session cookie exist, so an OAuth authorization does not continue. An account with no factor gets the code `enrollment_required` and the enrollment cookie. An account with a passkey and no TOTP gets the code `passkey_required` after a password, and no enrollment cookie. The page then asks for the passkey. A member gets a session with a password only.

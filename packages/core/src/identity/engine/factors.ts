@@ -41,6 +41,9 @@ const FACTOR_PATHS: ReadonlySet<string> = new Set([
   '/passkey/verify-authentication',
   '/passkey/verify-registration',
   '/enroll/totp/verify',
+  // Not a proof, but the endpoint needs a session that passed this rule. It replaces
+  // that session after it removes TOTP, so a refusal here would hide a done removal.
+  '/two-factor/disable',
 ]);
 
 const columns = (...fields: string[]): Record<string, string> =>
