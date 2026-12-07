@@ -122,8 +122,9 @@ async function factorsOf(deps: IdentityDeps, accountId: string): Promise<{ passk
  * @throws {APIError} `403 enrollment_required` with the enrollment cookie for an account
  *   with no factor. `403 passkey_required` with no cookie for an account with a factor.
  */
-export async function checkFactor(deps: IdentityDeps, ctx: GenericEndpointContext | null, accountId: string): Promise<void> {
-  if (ctx === null || ctx.path.startsWith('/enroll/') || FACTOR_PATHS.has(ctx.path)) return;
+export async function checkFactor(deps: IdentityDeps, ctx: GenericEndpointContext | null | undefined, accountId: string): Promise<void> {
+  // Outside an endpoint, the library gives `undefined`, not the `null` of its types.
+  if (ctx == null || ctx.path.startsWith('/enroll/') || FACTOR_PATHS.has(ctx.path)) return;
   const factors = await factorsOf(deps, accountId);
   if (ctx.path === '/sign-in/email' && factors.totp) return;
   // Warning: only an account with no factor gets the enrollment cookie. With the cookie,

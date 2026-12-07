@@ -695,6 +695,13 @@ describe('the factor rule for administrators: acceptance tests', () => {
 
 
 describe('the factor rule for administrators', () => {
+  it('an owner with no factor issues a service credential: the process session passes the rule', async () => {
+    const { h, alice } = await openWithRule();
+    const service = await h.identity.admin.createServiceAccount(alice, { serviceName: 'nightly', displayName: 'Nightly' });
+    const credential = await h.identity.admin.issueServiceCredential(alice, service.id);
+    expect(credential.id.startsWith('svc_')).toBe(true);
+  });
+
   it('an invited administrator who sets a password gets the enrollment cookie and no session, and enrolls a passkey at /enroll', async () => {
     const { h, alice } = await openWithRule();
     const { account, inviteUrl } = await h.identity.admin.invite(alice, { email: 'pia@example.com', displayName: 'Pia', systemRole: 'admin' });
