@@ -11,7 +11,7 @@ Give `@DataContext` the option `restricted`, with the names of the approved mode
 
 <<< ../../../packages/core/test/tools/restricted.test.ts#restricted-context
 
-A file context takes the same option: `fileContext(name, { ..., restricted: { models: ['private'] } })`.
+A file context takes the same option `restricted`, with the same rules.
 
 Each name must be a model in `models` of the application module. If `models` does not
 hold a name, the instance does not start, and it names the context and the model.
@@ -52,4 +52,3 @@ A chat call has no run, so this rule does not apply to it.
   the first restricted read. The list holds model names only, so each caller who can
   see the run sees it.
 - In a test, `TestRun.restrictedModels` shows the same value.
-- `tools.describe()` shows the approved models of each context as `restrictedModels`.

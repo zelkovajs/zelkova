@@ -8,7 +8,7 @@ import { runHooks } from '../../src/runtime/index.js';
 import { createTools, defineTools } from '../../src/tools/index.js';
 import type { ModelAdapter } from '@zelkovajs/adapter-kit/contracts';
 
-import { createTestingModule, scriptedLlm } from '../../src/testing/index.js';
+import { createTestingModule, fakeContext, scriptedLlm } from '../../src/testing/index.js';
 import type { TestingModule } from '../../src/testing/index.js';
 
 // SPECS.md, section "Tools, data contexts, and adapters", acceptance tests 12, 13 and 19,
@@ -135,6 +135,25 @@ describe('a restricted data context', () => {
 
     expect(run.status).toBe('succeeded');
     expect(run.result).toBe('Acme is c1.');
+  });
+
+  it('applies the restriction of the real class to a fake context', async () => {
+    const made = await createTestingModule({
+      workflows: [Scripted],
+      tools: [TOOLS[0]!],
+      contexts: { crm: fakeContext(CrmContext, { customerByEmail: async () => ({ id: 'fake' }) }) },
+      llm: { default: scriptedLlm([]), private: scriptedLlm([]) },
+    });
+    modules.push(made);
+    script = async (ctx, llm) => {
+      await ctx.step('lookup', () => ctx.tools.call('lookup_customer', { email: 'acme@example.com' }));
+      return failure(() => ask(llm, 'summary', 'default'));
+    };
+
+    const run = await made.start('scripted', {});
+
+    expect(run.restrictedModels).toEqual(['private']);
+    expect(run.result).toMatchObject({ code: 'model_not_allowed', details: { reason: 'restricted' } });
   });
 
   it('leaves restrictedModels null for a run that reads no restricted context', async () => {
