@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 
 import inject from 'light-my-request';
+import { z } from 'zod';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -26,9 +27,14 @@ import type {
   RunId,
   RunPage,
   StepList,
+  ToolsDescription,
   WaitId,
 } from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
+import { DataContext, Operation, fromOperation } from '../../src/index.js';
+import { createData, defineAdapters, defineContexts } from '../../src/data/index.js';
+import { runHooks } from '../../src/runtime/index.js';
+import { createTools, defineTools } from '../../src/tools/index.js';
 import { createLlm } from '../../src/llm/index.js';
 import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
 import type { RunningLlm } from '../../src/llm/index.js';
@@ -2487,6 +2493,91 @@ describe('GET /v1/admin/connections', () => {
     const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
     const server = withConnections(h, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
     const response = await send(h, '/v1/admin/connections', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+@DataContext('crm', { restricted: { models: ['private'] } })
+class RestrictedCrm {
+  @Operation({ input: z.object({ email: z.string() }), permissions: ['crm:read'] })
+  async customerByEmail(input: { email: string }) {
+    return { email: input.email };
+  }
+}
+
+@DataContext('archive')
+class OpenArchive {
+  @Operation({ input: z.object({}), permissions: ['archive:read'], onSourceFailure: 'partial' })
+  async files() {
+    return [];
+  }
+}
+
+describe('GET /v1/admin/contexts', () => {
+  /** A server with a real tools module over two contexts. `describe()` calls no operation, so it needs no access management. */
+  const withContexts = (h: ServerHarness, changes: Partial<ServerOptions> = {}): RunningServer => {
+    const contexts = defineContexts([RestrictedCrm, OpenArchive], { adapters: defineAdapters({}), models: ['private'] });
+    const tools = createTools({
+      tools: defineTools(
+        [
+          fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer by email address' }),
+          fromOperation('archive.files', { name: 'archive_files', description: 'List the archived files' }),
+        ],
+        { contexts },
+      ),
+      data: createData({ contexts, access: {} as never }),
+      access: {} as never,
+      hooks: runHooks,
+      logger: { write() {} },
+    });
+    return h.serverWith({ tools, ...changes });
+  };
+
+  it('Entry points acceptance 21: an owner sees the restricted crm context with its models, and a member gets 403', async () => {
+    const h = await open();
+    const server = withContexts(h);
+    const response = await send(h, '/v1/admin/contexts', { server, cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<ToolsDescription>();
+    // Both lists are in name order.
+    expect(body.contexts.map((context) => context.name)).toEqual(['archive', 'crm']);
+    expect(body.contexts[1]).toEqual({
+      name: 'crm',
+      restrictedModels: ['private'],
+      adapters: [],
+      operations: [{ name: 'customerByEmail', permissions: ['crm:read'], effect: 'read', onSourceFailure: 'fail' }],
+    });
+    expect(body.contexts[0]).toMatchObject({ restrictedModels: null, operations: [{ name: 'files', onSourceFailure: 'partial' }] });
+    expect(body.tools.map((tool) => tool.name)).toEqual(['archive_files', 'lookup_customer']);
+    expect(body.tools[1]).toEqual({ name: 'lookup_customer', description: 'Find a customer by email address', effect: 'read', permissions: ['crm:read'], repeatSafe: true });
+
+    const member = await send(h, '/v1/admin/contexts', { server, cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(403);
+    expect(member.json()).toMatchObject({ error: { code: 'permission_denied' } });
+  });
+
+  it('answers any caller with one zelkova: permission', async () => {
+    const h = await open();
+    // Bob holds one zelkova: permission and no other.
+    const effectivePermissions: ServerOptions['access']['effectivePermissions'] = async () => new Set(['zelkova:logs' as const]);
+    const server = withContexts(h, { access: { ...h.access, effectivePermissions } });
+    const response = await send(h, '/v1/admin/contexts', { server, cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it('answers empty lists without a tools module', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/contexts', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ contexts: [], tools: [] });
+  });
+
+  it('gives 403 with session_required to an OAuth token of an owner', async () => {
+    const h = await open();
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = withContexts(h, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    const response = await send(h, '/v1/admin/contexts', { server });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });

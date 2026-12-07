@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { MenuIcon, XIcon } from 'lucide-react';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -17,12 +17,17 @@ const MAIN_PAGES = [
   { to: '/runs', label: 'nav.runs' },
 ] as const;
 
-/** The pages of the admin group of the sidebar. A new admin page adds one entry here. */
+/**
+ * The pages of the admin group of the sidebar. A new admin page adds one entry here. The
+ * permission `null` shows the page to each administrator: a person with a `zelkova:` permission.
+ */
 const ADMIN_PAGES = [
   { to: '/admin/people', label: 'nav.people', permission: ACCOUNTS_PERMISSION },
+  { to: '/admin/roles', label: 'nav.roles', permission: ROLES_PERMISSION },
   { to: '/admin/schedules', label: 'nav.schedules', permission: SCHEDULES_PERMISSION },
   { to: '/admin/chat-services', label: 'nav.chatServices', permission: ADAPTERS_PERMISSION },
   { to: '/admin/adapters', label: 'nav.adapters', permission: ADAPTERS_PERMISSION },
+  { to: '/admin/contexts', label: 'nav.contexts', permission: null },
   { to: '/admin/models', label: 'nav.models', permission: MODELS_PERMISSION },
   { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
 ] as const;
@@ -149,7 +154,8 @@ export function Layout() {
 function SidebarNav({ permissions, onNavigate }: { permissions: readonly string[]; onNavigate?: () => void }) {
   const adminLabel = useId();
   // The API checks each permission. The sidebar only hides the pages that the person cannot use.
-  const adminPages = ADMIN_PAGES.filter((page) => permissions.includes(page.permission));
+  const administrator = permissions.some((permission) => permission.startsWith('zelkova:'));
+  const adminPages = ADMIN_PAGES.filter((page) => (page.permission === null ? administrator : permissions.includes(page.permission)));
   const item = (page: (typeof MAIN_PAGES)[number] | (typeof ADMIN_PAGES)[number]) => (
     <li key={page.to}>
       <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold">

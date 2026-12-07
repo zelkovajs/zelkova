@@ -277,6 +277,55 @@ const SCHEMAS: Json = {
       accounts: { type: 'array', items: { type: 'object' } },
     },
   }),
+  ToolsDescription: {
+    type: 'object',
+    required: ['contexts', 'tools'],
+    properties: {
+      contexts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'restrictedModels', 'adapters', 'operations'],
+          properties: {
+            name: { type: 'string' },
+            restrictedModels: {
+              type: ['array', 'null'],
+              items: { type: 'string' },
+              description: 'The models that may read the results of the context. `null` when the context is not restricted.',
+            },
+            adapters: { type: 'array', items: { type: 'string' } },
+            operations: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['name', 'permissions', 'effect', 'onSourceFailure'],
+                properties: {
+                  name: { type: 'string' },
+                  permissions: { type: 'array', items: { type: 'string' } },
+                  effect: { type: 'string', enum: ['read', 'write'] },
+                  onSourceFailure: { type: 'string', enum: ['fail', 'partial'] },
+                },
+              },
+            },
+          },
+        },
+      },
+      tools: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'description', 'effect', 'permissions', 'repeatSafe'],
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            effect: { type: 'string', enum: ['read', 'action'] },
+            permissions: { type: 'array', items: { type: 'string' } },
+            repeatSafe: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
   ModelList: list({
     type: 'object',
     required: ['name', 'kind', 'allowed', 'available', 'lastErrorCode', 'lastErrorAt', 'capabilities', 'price'],
@@ -547,6 +596,7 @@ export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<P
     const doc = ROUTE_DOCS[route];
     if (doc.session === true && via !== 'session') return false;
     if (doc.via !== undefined && !doc.via.includes(via)) return false;
+    if (doc.administrator === true && ![...permissions].some((permission) => permission.startsWith('zelkova:'))) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }

@@ -52,3 +52,6 @@ A chat call has no run, so this rule does not apply to it.
   the first restricted read. The list holds model names only, so each caller who can
   see the run sees it.
 - In a test, `TestRun.restrictedModels` shows the same value.
+- The console page **Data contexts** at `/admin/contexts` shows the models of each
+  restricted context. `GET /v1/admin/contexts` gives the same list as
+  `restrictedModels`. Each administrator can read it.

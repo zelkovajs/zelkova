@@ -35,6 +35,9 @@ export const LOGS_PERMISSION = 'zelkova:logs' as const;
 /** The permission to invite, list, suspend and reactivate accounts. Identity owns it. */
 export const ACCOUNTS_PERMISSION: Permission = 'zelkova:accounts';
 
+/** The permission to assign and remove application roles, and to read the roles. Identity owns it. */
+export const ROLES_PERMISSION: Permission = 'zelkova:roles';
+
 /** The permission to register, rotate and revoke chat service adapters. Identity owns it. */
 export const ADAPTERS_PERMISSION: Permission = 'zelkova:adapters';
 

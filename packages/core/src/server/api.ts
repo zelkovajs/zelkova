@@ -52,6 +52,7 @@ import type {
   StartableWorkflowList,
   StepList,
   ThreadRef,
+  ToolsDescription,
   UsageReport,
   WaitId,
 } from '../contracts/index.js';
@@ -181,6 +182,7 @@ export interface ApiResponses {
   'DELETE /admin/accounts/:id/roles/:role': null;
   'PUT /admin/accounts/:id/system-role': null;
   'GET /admin/roles': RoleList;
+  'GET /admin/contexts': ToolsDescription;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
   'GET /admin/budgets': BudgetList;
@@ -242,7 +244,7 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat, schedules } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
@@ -658,6 +660,16 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
     }
     return { items };
+  });
+
+  route('GET /admin/contexts', async ({ caller }) => {
+    requireSession(caller);
+    // Any administrator may read the contexts: a caller with at least one zelkova: permission.
+    const permissions = await access.effectivePermissions(caller);
+    if (![...permissions].some((permission) => permission.startsWith('zelkova:'))) {
+      throw new ZelkovaError('permission_denied', 'Only an administrator can read the data contexts and the tools.');
+    }
+    return tools != null ? tools.describe() : { contexts: [], tools: [] };
   });
 
   // The model routes need a session and zelkova:models. llm.admin.setAllowed checks both again.
