@@ -1,14 +1,36 @@
+import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
+import { MenuIcon, XIcon } from 'lucide-react';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, SCHEDULES_PERMISSION } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
+import { Dialog } from '../ui/dialog.js';
+
+/** The pages of the main group of the sidebar. Each person has them. */
+const MAIN_PAGES = [
+  { to: '/home', label: 'nav.home' },
+  { to: '/inbox', label: 'nav.inbox' },
+  { to: '/workflows', label: 'nav.workflows' },
+  { to: '/runs', label: 'nav.runs' },
+] as const;
+
+/** The pages of the admin group of the sidebar. A new admin page adds one entry here. */
+const ADMIN_PAGES = [
+  { to: '/admin/people', label: 'nav.people', permission: ACCOUNTS_PERMISSION },
+  { to: '/admin/schedules', label: 'nav.schedules', permission: SCHEDULES_PERMISSION },
+  { to: '/admin/adapters', label: 'nav.adapters', permission: ADAPTERS_PERMISSION },
+  { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
+] as const;
+
+/** The width where the sidebar shows beside the page: `md` of Tailwind CSS. */
+const WIDE = '(min-width: 48rem)';
 
 /**
- * The frame of each page after sign-in: the header with the navigation and the
- * signed-in account, and the page.
+ * The frame of each page after sign-in: the header with the signed-in account, the
+ * sidebar with the navigation, and the page.
  */
 export function Layout() {
   const navigate = useNavigate();
@@ -16,11 +38,20 @@ export function Layout() {
   // The app route loads `GET /v1/me` before this frame shows, so the data is in the cache.
   const me = useQuery(meQuery).data;
   const account = me?.account;
-  // The API checks each permission. The navigation only hides the pages that the person cannot use.
-  const showPeople = me?.access.permissions.includes(ACCOUNTS_PERMISSION) ?? false;
-  const showSchedules = me?.access.permissions.includes(SCHEDULES_PERMISSION) ?? false;
-  const showAdapters = me?.access.permissions.includes(ADAPTERS_PERMISSION) ?? false;
-  const showLogs = me?.access.permissions.includes(LOGS_PERMISSION) ?? false;
+  const permissions = me?.access.permissions ?? [];
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // On a wide screen the sidebar shows, so the menu closes. An open modal menu makes the page inert.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const wide = window.matchMedia(WIDE);
+    const close = (): void => {
+      if (wide.matches) setMenuOpen(false);
+    };
+    close();
+    wide.addEventListener('change', close);
+    return () => wide.removeEventListener('change', close);
+  }, [menuOpen]);
 
   const signOut = async (): Promise<void> => {
     try {
@@ -33,70 +64,111 @@ export function Layout() {
   };
 
   return (
-    <>
+    <div className="flex min-h-screen flex-col">
       <header className="border-b bg-muted/40">
-        <div className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-2">
+        <div className="flex items-center gap-2 px-4 py-2 sm:gap-4">
+          {/* On a narrow screen the sidebar hides, and this button opens it as a menu. */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="md:hidden"
+            aria-label={t('nav.openMenu')}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            <MenuIcon aria-hidden="true" />
+          </Button>
           {/* The name opens `/`: the landing page, or Home when `console.links` has no entry. */}
-          <Link to="/" className="font-semibold">
-            {APP_TITLE}
-          </Link>
-          <nav aria-label={t('nav.label')} className="flex flex-1 gap-1">
-            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-              <Link to="/home">
-                {t('nav.home')}
-              </Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-              <Link to="/inbox">{t('nav.inbox')}</Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-              <Link to="/workflows">{t('nav.workflows')}</Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-              <Link to="/runs">{t('nav.runs')}</Link>
-            </Button>
-            {showPeople && (
-              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-                <Link to="/admin/people">{t('nav.people')}</Link>
-              </Button>
+          {/* On a narrow screen the name gives its room first, so that the account area stays. */}
+          <div className="min-w-0 flex-1">
+            <Link to="/" className="block w-fit max-w-full truncate font-semibold">
+              {APP_TITLE}
+            </Link>
+          </div>
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            {account !== undefined && (
+              <div role="group" aria-label={t('nav.account')} className="flex min-w-0 flex-col items-end text-right leading-tight">
+                <span className="max-w-24 truncate text-sm font-medium sm:max-w-48">{account.displayName}</span>
+                {account.email !== null && (
+                  // On a narrow screen the email hides, so that the header stays on one line.
+                  <span className="hidden max-w-48 truncate text-xs text-muted-foreground sm:block">{account.email}</span>
+                )}
+              </div>
             )}
-            {showSchedules && (
-              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-                <Link to="/admin/schedules">{t('nav.schedules')}</Link>
-              </Button>
-            )}
-            {showAdapters && (
-              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-                <Link to="/admin/adapters">{t('nav.adapters')}</Link>
-              </Button>
-            )}
-            {showLogs && (
-              <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-                <Link to="/admin/logs">{t('nav.logs')}</Link>
-              </Button>
-            )}
-          </nav>
-          {account !== undefined && (
-            <div role="group" aria-label={t('nav.account')} className="flex min-w-0 flex-col items-end text-right leading-tight">
-              <span className="max-w-48 truncate text-sm font-medium">{account.displayName}</span>
-              {account.email !== null && (
-                // On a narrow screen the email hides, so that the header stays on one line.
-                <span className="hidden max-w-48 truncate text-xs text-muted-foreground sm:block">{account.email}</span>
-              )}
-            </div>
-          )}
-          {/* My account is in the account area, not in the main navigation: each person has the page. */}
-          <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
-            <Link to="/account">{t('nav.myAccount')}</Link>
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => void signOut()}>
-            {t('nav.signOut')}
-          </Button>
+            {/* My account is in the account area, not in the sidebar: each person has the page. */}
+            <Button asChild variant="ghost" size="sm" className="data-[status=active]:bg-accent">
+              <Link to="/account">{t('nav.myAccount')}</Link>
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => void signOut()}>
+              {t('nav.signOut')}
+            </Button>
+          </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl p-4">
-        <Outlet />
-      </main>
-    </>
+      <div className="flex flex-1">
+        <aside className="hidden w-56 shrink-0 border-r p-2 md:block">
+          <SidebarNav permissions={permissions} />
+        </aside>
+        <main className="min-w-0 flex-1 p-4">
+          <div className="mx-auto max-w-5xl">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+      {menuOpen && (
+        <Dialog
+          aria-label={t('nav.menu')}
+          className="m-0 h-full max-h-none w-72 max-w-[calc(100%-3rem)] content-start gap-2 rounded-none p-2 sm:max-w-[calc(100%-3rem)]"
+          onClose={() => setMenuOpen(false)}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="justify-self-end"
+            aria-label={t('nav.closeMenu')}
+            onClick={() => setMenuOpen(false)}
+          >
+            <XIcon aria-hidden="true" />
+          </Button>
+          <SidebarNav permissions={permissions} onNavigate={() => setMenuOpen(false)} />
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The navigation of the sidebar: the main group, and the admin group with only the
+ * pages that the person can open. The link of the current page has `aria-current`.
+ */
+function SidebarNav({ permissions, onNavigate }: { permissions: readonly string[]; onNavigate?: () => void }) {
+  const adminLabel = useId();
+  // The API checks each permission. The sidebar only hides the pages that the person cannot use.
+  const adminPages = ADMIN_PAGES.filter((page) => permissions.includes(page.permission));
+  const item = (page: (typeof MAIN_PAGES)[number] | (typeof ADMIN_PAGES)[number]) => (
+    <li key={page.to}>
+      <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold">
+        <Link to={page.to} onClick={onNavigate}>
+          {t(page.label)}
+        </Link>
+      </Button>
+    </li>
+  );
+
+  return (
+    <nav aria-label={t('nav.label')} className="flex flex-col gap-4">
+      <ul className="flex flex-col gap-1">{MAIN_PAGES.map(item)}</ul>
+      {adminPages.length > 0 && (
+        <div role="group" aria-labelledby={adminLabel}>
+          <p id={adminLabel} className="px-3 pb-1 text-xs font-medium text-muted-foreground">
+            {t('nav.admin')}
+          </p>
+          <ul className="flex flex-col gap-1">{adminPages.map(item)}</ul>
+        </div>
+      )}
+    </nav>
   );
 }

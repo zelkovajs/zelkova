@@ -25,14 +25,22 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
-The header starts with the name of the console. The name links to `/`. Then the header
-shows Home, Inbox, Workflows and Runs.
+The header starts with the name of the console. The name links to `/`. The header
+also shows your display name and your email, the link **My account** and **Sign out**.
 
-The header shows People, Schedules, Adapters and Logs after Runs. The link **My
-account** is next to **Sign out**, for each person. It shows People only to a person
-with the permission `zelkova:accounts`. It shows Schedules only to a person with
-`zelkova:schedules`. It shows Adapters only to a person with `zelkova:adapters`, and
-Logs only to a person with `zelkova:logs`.
+The sidebar at the left of each page holds the navigation. Its first group holds Home,
+Inbox, Workflows and Runs. The group **Administration** holds People, Schedules,
+Adapters and Logs. The sidebar marks the page that is open.
+
+The group **Administration** shows only the pages that you can open. It shows People
+only to a person with the permission `zelkova:accounts`. It shows Schedules only to a
+person with `zelkova:schedules`. It shows Adapters only to a person with
+`zelkova:adapters`, and Logs only to a person with `zelkova:logs`. A person without
+these permissions sees no Administration group.
+
+On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
+the left of the header to open the sidebar. A click on a page or the Escape key closes
+it.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
