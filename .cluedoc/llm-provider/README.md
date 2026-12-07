@@ -83,6 +83,7 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the tool loop and the model tool set. The loop sends each turn to the provider, and the tool set checks and runs each tool call of the model.
 - [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
+- [OpenAI-compatible model adapter](./openai-model-adapter/README.md) — the child paper: the adapter for OpenAI and the self-hosted runtimes that copy its API.
 - [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description

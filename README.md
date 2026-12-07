@@ -72,6 +72,7 @@ All the packages share one version.
 | [`@zelkovajs/adapter-http`](packages/adapter-http) | The HTTP API database adapter: named, reviewed requests to a REST API |
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
+| [`@zelkovajs/model-openai`](packages/model-openai) | The OpenAI-compatible model adapter: OpenAI, Ollama, vLLM and other runtimes that copy the API |
 | [`@zelkovajs/key-gcp-kms`](packages/key-gcp-kms) | The Google Cloud KMS key provider: it keeps the master key in a Cloud KMS key |
 | [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a chat service adapter |
 

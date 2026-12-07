@@ -133,7 +133,8 @@ create-zelkova                   the starter of a new project
 @zelkovajs/adapter-postgres  ─┐  one package for each integration;
 @zelkovajs/adapter-http      ─┤  each one has the adapter kit as a peer dependency
 @zelkovajs/adapter-gdrive    ─┤
-@zelkovajs/model-anthropic   ─┘
+@zelkovajs/model-anthropic   ─┤
+@zelkovajs/model-openai      ─┘
 @zelkovajs/adapter-kit           the adapter contracts, and the library of a chat service adapter;
  └─ entry: contracts             no dependency on the core. The core depends on it.
 @zelkovajs/adapter-slack         the Slack chat service adapter; depends on the adapter kit only

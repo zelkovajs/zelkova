@@ -29,10 +29,14 @@ Some parts of milestones 5 and 6 came early. You can use them now:
 - `zelkova check`, and `zelkova keys rewrap` for a new master key;
 - Google Cloud KMS for the master key, with the package `@zelkovajs/key-gcp-kms`;
 - the HTTP API adapter;
+- the model adapter for OpenAI-compatible APIs, with the package
+  `@zelkovajs/model-openai`;
 - the Logs page of the console.
 
 [Deploy an instance](../guides/deploy.md) and [The master key](../guides/master-key.md)
-state these parts.
+state these parts. [Use an OpenAI-compatible model](../guides/openai-compatible.md)
+states the model adapter. Its automated tests use a fake API, and a check against
+OpenAI, Ollama and vLLM is still to do.
 
 ## Planned features
 
@@ -44,7 +48,7 @@ This version does not have these features. They come in later milestones.
 | Budgets for model use, for each account, each workflow or each run | 5 |
 | More key services for the master key. They come when somebody asks for them | 5 |
 | Passkeys and a second factor for administrators | 5 |
-| More adapters: a model adapter for OpenAI-compatible APIs, and S3 | 5 |
+| An S3 storage adapter. It comes when somebody asks for it | 5 |
 | Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
 

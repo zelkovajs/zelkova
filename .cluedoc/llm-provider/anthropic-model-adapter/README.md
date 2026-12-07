@@ -32,7 +32,7 @@ The Anthropic model adapter connects the LLM provider to the Anthropic Messages 
 
 ## Introduction
 
-The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. Zelkova ships one adapter, for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
+The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. This adapter is for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
 
 The configuration has the model ID of the vendor, the name of the stored key, and the price per million tokens. A test or a proxy can also set the base URL of the API.
 
@@ -41,6 +41,7 @@ The configuration has the model ID of the vendor, the name of the stored key, an
 - [LLM provider](../README.md) — the parent paper. The provider opens the adapter, sends each turn and retries in place.
 - [Model adapter conformance](../model-adapter-conformance/README.md) — the tests that each model adapter must pass. This adapter passes them.
 - [Core contracts](../../core-contracts/README.md) — the error codes and their retry rules.
+- [OpenAI-compatible model adapter](../openai-model-adapter/README.md) — the other shipped model adapter. It builds HTTP requests itself.
 
 ## Description
 

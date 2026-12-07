@@ -75,7 +75,7 @@ flowchart LR
         types["DataAdapter, FileAdapter, ModelAdapter, helpers"]
         keys["KeyProvider, KeyProviderModule"]
     end
-    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic, key-gcp-kms"] -->|"imports"| kitc
+    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic, model-openai, key-gcp-kms"] -->|"imports"| kitc
     core["@zelkovajs/core"] -->|"imports"| kitc
     adapters -.->|"tests only: conformance suites"| core
 ```

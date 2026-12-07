@@ -3,6 +3,7 @@ title: Model adapter conformance
 sources:
   - packages/core/src/testing/model.ts
   - packages/model-anthropic/test/
+  - packages/model-openai/test/
   - SPECS.md  # section "Testing module", part "Conformance suites"
 ---
 
@@ -36,6 +37,7 @@ The suite tells the fake what to reply in neutral terms, for example "rate limit
 
 - [LLM provider](../README.md) — the parent paper. The provider depends on the behavior that this suite checks.
 - [Anthropic model adapter](../anthropic-model-adapter/README.md) — the first adapter that passes the suite.
+- [OpenAI-compatible model adapter](../openai-model-adapter/README.md) — the second adapter that passes the suite.
 
 ## Description
 

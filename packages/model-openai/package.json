@@ -1,0 +1,44 @@
+{
+  "name": "@zelkovajs/model-openai",
+  "version": "0.8.0",
+  "description": "The OpenAI-compatible model adapter of Zelkova.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/model-openai"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/model-openai#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*",
+    "@zelkovajs/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
