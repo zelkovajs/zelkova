@@ -141,7 +141,7 @@ describe('a restricted data context', () => {
     const made = await createTestingModule({
       workflows: [Scripted],
       tools: [TOOLS[0]!],
-      contexts: { crm: fakeContext(CrmContext, { customerByEmail: async () => ({ id: 'fake' }) }) },
+      contexts: { crm: fakeContext(CrmContext, { customerByEmail: async (input: { email: string }) => ({ id: 'fake', email: input.email }) }) },
       llm: { default: scriptedLlm([]), private: scriptedLlm([]) },
     });
     modules.push(made);
