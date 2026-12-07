@@ -104,7 +104,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 - `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
 - The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
 - The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
-- Below the `md` width (48rem), the sidebar hides, and the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
+- Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
 - On a narrow screen, the name of the console gives its room first and truncates, so that the account area stays.
 - The browser test "sidebar" checks the header of an owner at 1920 px and at 375 px: no overflow, no overlap, and each item shows. It also opens the menu with the keyboard.
 
