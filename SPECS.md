@@ -2470,7 +2470,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 4. `access.require(caller, ['model:<name>'])`.
 5. Workflow calls only: the run's current `restricted_models`, read through RunHooks.restrictedModels(), is null or contains the model; otherwise `model_not_allowed` with `details.reason = 'restricted'`.
    A tool call commits its restriction before its sub-step ends, so the check of the next turn sees it (milestone 5).
-6. No budget that applies is spent: the run's, its workflow's for this month, and the account's for this month. A specific `target` overrides `'*'`. If any total is at or over its limit, `budget_exceeded` with the scope, limit, and amount spent in `details`.
+6. No budget that applies is spent: the run's, its workflow's for this month, and the account's for this month. A specific `target` overrides `'*'`. If any total is at or over its limit, `budget_exceeded`. Its `details` hold `scope`, `target`, `limitUsd` and `spentUsd`.
 7. Tools are requested but the adapter lacks tool support: `invalid_input`.
 
 The budget check reads totals before the call and the call adds to them after, so calls running at the same moment can overshoot a limit by what they cost together. The overshoot is bounded by the number of concurrent calls and is accepted in v0.
