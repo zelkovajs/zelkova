@@ -110,6 +110,8 @@ const call = (options = {}) => ({ baseUrl, model: 'trial-model', credential: 'sk
   reply(200, chat({ content: null, tool_calls: [{ id: 'call_y', type: 'function', function: { name: 'lookup_customer', arguments: '{"email": ' } }] }, { finish: 'tool_calls' }));
   const broken = await complete({ ...call(), request: { ...base, messages: [ask], tools: [lookup] } });
   check('item 2: arguments that are not JSON stay a string, so the tool check refuses them with invalid_input', broken.content[0].input === '{"email": ', broken.content[0]);
+  const back = toBody('m', { ...base, messages: [ask, { role: 'assistant', content: broken.content }] }).messages[2].tool_calls[0].function.arguments;
+  check('item 2: the next turn sends such arguments back as the original text, not as a JSON string literal', back === '{"email": ', back);
 }
 
 // ---------------------------------------------------------------- item 2: structured output
@@ -127,6 +129,15 @@ const call = (options = {}) => ({ baseUrl, model: 'trial-model', credential: 'sk
   check('item 2: a nested object without additionalProperties false makes the schema not strict',
     isStrictSchema({ type: 'object', properties: { a: { type: 'object', properties: {} } }, required: ['a'], additionalProperties: false }) === false);
   check('item 3: with structuredOutput false the adapter sends no response_format', !('response_format' in toBody('m', request, { structuredOutput: false })));
+
+  const list = { type: 'array', items: { type: 'string' } };
+  const wrapped = toBody('m', { ...request, responseSchema: list }).response_format.json_schema;
+  check('item 2: a schema with no object at the root goes into the property value of an object (OpenAI needs an object)',
+    wrapped.schema.type === 'object' && wrapped.schema.properties.value.type === 'array' && wrapped.strict === true, wrapped);
+  reset();
+  reply(200, chat({ content: '{"value":["Ada","Grace"]}' }));
+  const unwrapped = await complete({ ...call(), request: { ...request, responseSchema: list } });
+  check('item 2: the adapter takes the value out of the reply of a wrapped schema', unwrapped.content[0].text === '["Ada","Grace"]', unwrapped.content);
 
   reset();
   reply(200, chat({ content: '{"name":"Ada","score":9}' }));
@@ -181,6 +192,9 @@ async function errorOf(status, body, headers) {
     ['Ollama { error: "... does not support tools" } is invalid_input', [400, { error: 'registry.ollama.ai/library/gemma3:1b does not support tools' }], 'invalid_input', undefined, (e) => /does not support tools/.test(e.message)],
     ['vLLM 400 for tools without --enable-auto-tool-choice is invalid_input', [400, { error: { message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set', type: 'BadRequestError', code: 400 } }], 'invalid_input'],
     ['404 for an unknown model is not_found', [404, { error: { message: 'The model `nope` does not exist.', type: 'invalid_request_error', code: 'model_not_found' } }], 'not_found'],
+    ['403 is source_unavailable with permission_refused', [403, { error: { message: 'The project has no access to the model.' } }], 'source_unavailable', 'permission_refused'],
+    ['408 is timeout', [408, { error: { message: 'Request timeout.' } }], 'timeout'],
+    ['413 is invalid_input with context_too_long', [413, 'Request Entity Too Large'], 'invalid_input', 'context_too_long'],
     ['500 is source_unavailable', [500, { error: { message: 'The server had an error.' } }], 'source_unavailable'],
     ['503 is source_unavailable', [503, 'Service Unavailable'], 'source_unavailable'],
   ];
@@ -196,6 +210,10 @@ async function errorOf(status, body, headers) {
   reply(200, chat({ content: null, refusal: 'I cannot help with that.' }));
   const refusal = await failure(complete({ ...call(), request: { ...base, messages: [ask] } }));
   check('item 4: a refusal of the model is non_retryable with model_refused', refusal?.code === 'non_retryable' && refusal.details.reason === 'model_refused', refusal?.details);
+
+  reply(200, chat({ content: '' }, { finish: 'content_filter' }));
+  const filtered = await failure(complete({ ...call(), request: { ...base, messages: [ask] } }));
+  check('item 4: finish_reason content_filter is non_retryable with content_filtered', filtered?.code === 'non_retryable' && filtered.details.reason === 'content_filtered', filtered?.details);
 
   const controller = new AbortController();
   controller.abort();
@@ -242,6 +260,10 @@ for (const field of ['reasoning', 'reasoning_content']) {
   reply(200, { object: 'list', data: [{ id: 'Qwen/Qwen3-8B', object: 'model', owned_by: 'vllm', max_model_len: 32768 }] });
   const entry = await openModel({ baseUrl, model: 'Qwen/Qwen3-8B', credential: null });
   check('item 3: open reads the model from GET /v1/models, and the vLLM entry has max_model_len', received[2].url === '/v1/models' && entry.max_model_len === 32768, entry);
+
+  reply(200, { object: 'list', data: [{ id: 'llama3.1:latest', object: 'model', owned_by: 'library' }] });
+  const tagless = await openModel({ baseUrl, model: 'llama3.1', credential: null });
+  check('item 6: open finds the Ollama entry llama3.1:latest for the model llama3.1', tagless.id === 'llama3.1:latest', tagless);
 
   reply(200, { object: 'list', data: [{ id: 'gpt-5.5', object: 'model', owned_by: 'system' }] });
   const missing = await failure(openModel({ baseUrl, model: 'gpt-nope', credential: 'sk-trial' }));

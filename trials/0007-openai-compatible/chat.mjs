@@ -40,7 +40,9 @@ export function urlOf(baseUrl, path) {
 export async function openModel({ baseUrl, model, credential, signal }) {
   const response = await send(urlOf(baseUrl, '/models'), { method: 'GET', headers: headersOf(credential), signal });
   const body = await response.json();
-  const entry = Array.isArray(body?.data) ? body.data.find((item) => item?.id === model) : undefined;
+  // Ollama lists each model with its tag, and a call without a tag uses `:latest`.
+  const ids = [model, `${model}:latest`];
+  const entry = Array.isArray(body?.data) ? body.data.find((item) => ids.includes(item?.id)) : undefined;
   if (entry === undefined) {
     throw new TrialError('source_unavailable', `The runtime has no model "${model}".`, { reason: 'model_not_found' });
   }
@@ -66,7 +68,7 @@ export function toBody(model, request, { structuredOutput = true, tokenField = '
     }));
   }
   if (request.responseSchema !== undefined && structuredOutput) {
-    const schema = stripMeta(request.responseSchema);
+    const schema = wrapSchema(stripMeta(request.responseSchema));
     body.response_format = { type: 'json_schema', json_schema: { name: 'response', schema, strict: isStrictSchema(schema) } };
   }
   return body;
@@ -95,7 +97,7 @@ function toMessages(message) {
   for (const part of message.content) {
     if (part.type === 'text') texts.push(part.text);
     else if (part.type === 'tool_call') {
-      (out.tool_calls ??= []).push({ id: part.id, type: 'function', function: { name: part.name, arguments: JSON.stringify(part.input) } });
+      (out.tool_calls ??= []).push({ id: part.id, type: 'function', function: { name: part.name, arguments: typeof part.input === 'string' ? part.input : JSON.stringify(part.input) } });
     } else if (part.type === 'vendor') {
       // The reasoning goes back in the field that it came in. A part of a different vendor gives nothing.
       if (part.vendor === VENDOR && REASONING_FIELDS.includes(part.data?.field) && typeof part.data?.text === 'string') {
@@ -105,6 +107,26 @@ function toMessages(message) {
   }
   if (texts.length > 0) out.content = texts.join('');
   return [out];
+}
+
+/**
+ * OpenAI needs an object at the root of a response schema. The adapter puts each other
+ * schema, for example an array, into the property `value` of an object. `unwrapText`
+ * takes it out of the reply.
+ */
+export function wrapSchema(schema) {
+  if (schema.type === 'object') return schema;
+  return { type: 'object', properties: { value: schema }, required: ['value'], additionalProperties: false };
+}
+
+/** Takes the value out of the text of a wrapped reply. A text that is not JSON stays, so the zod check of the tool loop refuses it. */
+export function unwrapText(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return parsed !== null && typeof parsed === 'object' && 'value' in parsed ? JSON.stringify(parsed.value) : text;
+  } catch {
+    return text;
+  }
 }
 
 /** Removes the `$schema` key that zod writes. */
@@ -132,7 +154,7 @@ export function isStrictSchema(schema) {
 }
 
 /** Converts a reply of Chat Completions to a `ModelResponse`. */
-export function toResponse(body) {
+export function toResponse(body, { wrapped = false } = {}) {
   const choice = body?.choices?.[0];
   if (choice === undefined) throw new TrialError('internal', 'The reply has no choice.');
   const message = choice.message ?? {};
@@ -146,7 +168,12 @@ export function toResponse(body) {
       break;
     }
   }
-  if (typeof message.content === 'string' && message.content.length > 0) content.push({ type: 'text', text: message.content });
+  if (choice.finish_reason === 'content_filter') {
+    throw new TrialError('non_retryable', 'The content filter of the runtime stopped the reply.', { reason: 'content_filtered' });
+  }
+  if (typeof message.content === 'string' && message.content.length > 0) {
+    content.push({ type: 'text', text: wrapped ? unwrapText(message.content) : message.content });
+  }
   const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
   for (const call of calls) {
     content.push({ type: 'tool_call', id: call.id, name: call.function?.name, input: parseArguments(call.function?.arguments) });
@@ -177,13 +204,15 @@ function parseArguments(text) {
 
 /** Sends one request to Chat Completions and returns the `ModelResponse`. */
 export async function complete({ baseUrl, model, credential, request, options, signal, idempotencyKey }) {
+  const body = toBody(model, request, options);
   const response = await send(urlOf(baseUrl, '/chat/completions'), {
     method: 'POST',
     headers: headersOf(credential, idempotencyKey),
-    body: JSON.stringify(toBody(model, request, options)),
+    body: JSON.stringify(body),
     signal,
   });
-  return toResponse(await response.json());
+  const wrapped = body.response_format !== undefined && stripMeta(request.responseSchema).type !== 'object';
+  return toResponse(await response.json(), { wrapped });
 }
 
 /** Calls `fetch`, and maps each failure to a `TrialError`. */

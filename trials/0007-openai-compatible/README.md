@@ -65,6 +65,13 @@ capabilities `tools` and `thinking`. Then run the script with no key:
     TRIAL_RUNTIME=ollama TRIAL_BASE_URL=http://localhost:11434/v1 \
       TRIAL_MODEL=qwen3:1.7b TRIAL_CONTEXT_WORDS=20000 node manual.mjs 2>&1 | tee ollama-run.log
 
+Run part `m1` once more with a model ID without a tag. Ollama then uses the tag
+`latest`. The first command copies the model to the name `trial0007:latest`:
+
+    docker exec trial-0007-ollama ollama cp qwen3:1.7b trial0007
+    TRIAL_RUNTIME=ollama TRIAL_BASE_URL=http://localhost:11434/v1 \
+      TRIAL_MODEL=trial0007 node manual.mjs 2>&1 | grep ' m1: ' | tee ollama-tag-run.log
+
 One word of part `m9` is about two tokens, so 20,000 words are about 40,000 tokens. Part
 `m1` prints the context size of the model from `/api/show`. The default context of
 Ollama depends on the version and on the memory of the GPU. If the log of Ollama shows

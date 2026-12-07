@@ -67,7 +67,7 @@ own lockfile, outside the pnpm workspace.
 
 ## Evidence
 
-`node checks.mjs` gave 48 `PASS` lines, 2 `INFO` lines and `RESULT: all checks
+`node checks.mjs` gave 56 `PASS` lines, 2 `INFO` lines and `RESULT: all checks
 passed`. These are the lines, without the detail at the end of each line:
 
 ```text
@@ -78,10 +78,13 @@ PASS item 2: the second turn sends the tool call back with JSON arguments, and t
 PASS item 2: the second turn ends with text and the stop reason end
 PASS item 2: a tool call with finish_reason stop still gives the stop reason tool_calls, and empty content gives no text part
 PASS item 2: arguments that are not JSON stay a string, so the tool check refuses them with invalid_input
+PASS item 2: the next turn sends such arguments back as the original text, not as a JSON string literal
 PASS item 2: a schema that fits strict mode goes as response_format json_schema with strict true
 PASS item 2: a schema with an optional field goes with strict false (OpenAI refuses it with strict true)
 PASS item 2: a nested object without additionalProperties false makes the schema not strict
 PASS item 3: with structuredOutput false the adapter sends no response_format
+PASS item 2: a schema with no object at the root goes into the property value of an object (OpenAI needs an object)
+PASS item 2: the adapter takes the value out of the reply of a wrapped schema
 PASS item 2: the structured reply comes back as one text part
 PASS item 3: the default token field is max_completion_tokens
 PASS item 3: the option tokenField max_tokens sends max_tokens
@@ -99,10 +102,14 @@ PASS item 4: the older vLLM body { object: error, message } is read too
 PASS item 4: Ollama { error: "... does not support tools" } is invalid_input
 PASS item 4: vLLM 400 for tools without --enable-auto-tool-choice is invalid_input
 PASS item 4: 404 for an unknown model is not_found
+PASS item 4: 403 is source_unavailable with permission_refused
+PASS item 4: 408 is timeout
+PASS item 4: 413 is invalid_input with context_too_long
 PASS item 4: 500 is source_unavailable
 PASS item 4: 503 is source_unavailable
 PASS item 4: a refused connection is source_unavailable with connection_failed
 PASS item 4: a refusal of the model is non_retryable with model_refused
+PASS item 4: finish_reason content_filter is non_retryable with content_filtered
 PASS item 4: an aborted signal is cancelled
 PASS item 5: the field reasoning becomes a vendor part of the vendor openai before the tool call
 PASS item 5: the next turn sends the reasoning back in the field reasoning
@@ -113,6 +120,7 @@ PASS item 6: with no credential the adapter sends no Authorization header
 PASS item 6: the adapter sends the idempotency key as Idempotency-Key
 PASS item 6: with a credential the adapter sends a bearer token, and a baseUrl with a final slash works
 PASS item 3: open reads the model from GET /v1/models, and the vLLM entry has max_model_len
+PASS item 6: open finds the Ollama entry llama3.1:latest for the model llama3.1
 PASS item 6: open with an unknown model is source_unavailable with model_not_found
 PASS item 6: open with a rejected key is source_unavailable with credential_rejected
 PASS item 7: the SDK refuses to start with no apiKey, so a runtime without a key needs a dummy key
@@ -159,7 +167,8 @@ tool result is one message with the role `tool` and its `tool_call_id`.
 - Some runtimes give `finish_reason: "stop"` with a tool call. So the adapter gives
   the stop reason `tool_calls` when the message holds a tool call.
 - A model can give arguments that are not JSON. The adapter then keeps the string as
-  `input`. The tool check refuses it with `invalid_input`, and the loop continues.
+  `input`. The tool check refuses it with `invalid_input`, and the loop continues. The
+  next turn sends the string back as the model wrote it.
 
 **Structured output.** The adapter sends `response_format: { type: 'json_schema',
 json_schema: { name: 'response', schema, strict } }`. OpenAI refuses `strict: true` for
@@ -167,6 +176,11 @@ a schema with an optional field or without `additionalProperties: false`. So
 `isStrictSchema` in `chat.mjs` sets `strict` to true only for a schema that fits. With
 `strict: false`, OpenAI does not guarantee the schema. The tool loop checks the reply
 with zod in each case, and it asks once more on a failure.
+
+OpenAI also needs an object at the root of the schema. A zod `output` such as
+`z.array(...)` or `z.enum(...)` gives a different root. The adapter then puts the schema
+into the property `value` of an object, and `unwrapText` takes the value out of the
+reply. The tool loop then sees the JSON of the original schema.
 
 **A runtime without the support.**
 
@@ -202,7 +216,8 @@ export interface OpenAIConfig extends ModelConfig {
 ```
 
 `open` calls `GET /models`. It fails with `source_unavailable` and `model_not_found`
-if the list has no entry for `model`. It reads `max_model_len` if the entry has it and
+if the list has no entry for `model` or for `<model>:latest`. Ollama lists each model
+with its tag, and a call without a tag uses `:latest`. It reads `max_model_len` if the entry has it and
 the configuration has no `contextTokens`. `open` does not call `/api/show`, because
 that route is Ollama only.
 
@@ -250,6 +265,7 @@ gives `{ object: 'error', message, type, code }`. Ollama can give `{ error: "tex
 | Each other `400` or `422` | `invalid_input` |
 | A refused connection | `source_unavailable`, `connection_failed` |
 | A message with `refusal` | `non_retryable`, `model_refused` |
+| `finish_reason: "content_filter"` | `non_retryable`, `content_filtered` |
 
 OpenAI sends `429` with `insufficient_quota` when the account has no credit. A retry
 does not help, so the adapter does not give `rate_limited`. OpenAI also sends the
@@ -357,9 +373,11 @@ Anthropic adapter uses its SDK, because the Anthropic API is one vendor.
    `cachedInputTokens`. `costOf` depends on that rule (item 4).
 7. The rule of the `vendor` part names only the vendor `anthropic`. It must state the
    vendor `openai` and the data `{ field, text }` (item 5).
-8. Structured output does not state the `strict` rule (item 2).
+8. Structured output does not state the `strict` rule, or the object around a schema
+   with a different root (item 2).
 9. A refusal of the model is `non_retryable` with `model_refused` in the Anthropic
-   adapter. The error rules of "Model adapters" do not list it.
+   adapter. The error rules of "Model adapters" do not list it. They also do not list
+   a reply that a content filter stopped: `non_retryable` with `content_filtered`.
 10. A `temperature` that a model refuses gives `invalid_input`. SPECS lets each
     workflow give a temperature, and does not state this case (item 3).
 11. WHITEPAPER.md, milestone 5, puts the restricted CRM context on a self-hosted
@@ -379,6 +397,7 @@ answers, and the record then needs them:
 - `PASS` for one tool call and one structured output on each runtime (parts `m5` and
   `m6`).
 - Whether Ollama obeys `json_schema` (part `m6`).
+- Whether `open` finds an Ollama model without its tag (part `m1`).
 - Which token field each runtime obeys (part `m3`).
 - Whether each runtime gives `cached_tokens` (part `m7`).
 - Whether each runtime accepts the reasoning field in a request (part `m5`).
