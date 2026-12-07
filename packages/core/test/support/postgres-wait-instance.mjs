@@ -141,7 +141,7 @@ if (process.argv[2] === 'migrate') {
     env.UPGRADE === '1' ? await readRuntimeUpgrade(moduleOptionsOf(WaitModule), { cwd: process.cwd(), env: upgradeEnv, out: silent }) : undefined;
   await migrateApplication({
     config: loaded,
-    access: storeAccess(loaded, env),
+    access: await storeAccess(loaded, env),
     contributions: moduleContributions({ databaseUrl: env.ZELKOVA_DATABASE_URL, ...(upgrade !== undefined ? { upgrade } : {}), out: silent }),
     env,
     out: silent,
