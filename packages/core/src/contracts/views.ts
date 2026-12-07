@@ -23,8 +23,18 @@ export interface RunView {
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
+  restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
            timeoutAt: Timestamp | null; mayAnswer: boolean };
+}
+
+/**
+ * A restricted data context that a run read, and the models that the run may use after
+ * that read. A run records each context once, at its first read.
+ */
+export interface RestrictedContextRead {
+  name: string;
+  models: readonly string[];
 }
 
 /** One page of runs: the body of `GET /v1/runs`. `next` is absent on the last page. */

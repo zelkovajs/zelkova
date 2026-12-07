@@ -5,6 +5,7 @@ import { Context, DataContext, LlmClient, Operation, Tool, Workflow, ZelkovaErro
 import type { WorkflowContext } from '../../src/index.js';
 import { createData, defineAdapters, defineContexts } from '../../src/data/index.js';
 import { runHooks } from '../../src/runtime/index.js';
+import { restrictedError } from '../../src/llm/provider.js';
 import { createTools, defineTools } from '../../src/tools/index.js';
 import type { ModelAdapter } from '@zelkovajs/adapter-kit/contracts';
 
@@ -41,6 +42,14 @@ class NarrowContext {
   }
 }
 
+@DataContext('hr', { restricted: { models: ['hr-model'] } })
+class HrContext {
+  @Operation({ input: z.object({}), permissions: ['hr:read'] })
+  async read() {
+    return 'hr';
+  }
+}
+
 /** The restricted models that the tool `lookup_and_see` read after its operation returned. */
 let seen: readonly string[] | null | undefined;
 
@@ -50,7 +59,7 @@ class LookupAndSee {
 
   async handle() {
     const customer = await this.crm.customerByEmail({ email: 'acme@example.com' });
-    seen = await runHooks.restrictedModels();
+    seen = (await runHooks.restriction())?.models ?? null;
     return customer;
   }
 }
@@ -59,6 +68,7 @@ const TOOLS = [
   fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer by email address' }),
   fromOperation('wide.read', { name: 'read_wide', description: 'Reads the wide context' }),
   fromOperation('narrow.read', { name: 'read_narrow', description: 'Reads the narrow context' }),
+  fromOperation('hr.read', { name: 'read_hr', description: 'Reads the hr context' }),
   LookupAndSee,
 ];
 
@@ -87,19 +97,19 @@ async function testing(llm: Record<string, ModelAdapter> = {}): Promise<TestingM
   const made = await createTestingModule({
     workflows: [Scripted],
     tools: TOOLS,
-    contexts: { crm: CrmContext, wide: WideContext, narrow: NarrowContext },
-    llm: { default: scriptedLlm([]), private: scriptedLlm([]), eu: scriptedLlm([]), ...llm },
+    contexts: { crm: CrmContext, wide: WideContext, narrow: NarrowContext, hr: HrContext },
+    llm: { default: scriptedLlm([]), private: scriptedLlm([]), eu: scriptedLlm([]), 'hr-model': scriptedLlm([]), ...llm },
   });
   modules.push(made);
   return made;
 }
 
-/** The code and the details of the error of `fn`. */
-async function failure(fn: () => Promise<unknown>): Promise<{ code: string; details: unknown }> {
+/** The code, the message and the details of the error of `fn`. */
+async function failure(fn: () => Promise<unknown>): Promise<{ code: string; message: string; details: unknown }> {
   try {
     await fn();
   } catch (error) {
-    if (error instanceof ZelkovaError) return { code: error.code, details: error.details };
+    if (error instanceof ZelkovaError) return { code: error.code, message: error.message, details: error.details };
     throw error;
   }
   throw new Error('The call did not fail.');
@@ -120,7 +130,12 @@ describe('a restricted data context', () => {
     expect(run.status).toBe('succeeded');
     expect(seen).toEqual(['private']);
     expect(run.restrictedModels).toEqual(['private']);
-    expect(run.result).toMatchObject({ code: 'model_not_allowed', details: { reason: 'restricted', model: 'default' } });
+    expect(run.restrictedContexts).toEqual([{ name: 'crm', models: ['private'] }]);
+    expect(run.result).toEqual({
+      code: 'model_not_allowed',
+      message: 'The run read the restricted data contexts "crm". They approve only these models: "private". They do not approve the model "default".',
+      details: { reason: 'restricted', model: 'default', allowedModels: ['private'], contexts: ['crm'] },
+    });
     expect(t.modelCalls(run)).toEqual([]);
   });
 
@@ -156,7 +171,7 @@ describe('a restricted data context', () => {
     expect(run.result).toMatchObject({ code: 'model_not_allowed', details: { reason: 'restricted' } });
   });
 
-  it('leaves restrictedModels null for a run that reads no restricted context', async () => {
+  it('leaves restrictedModels and restrictedContexts null for a run that reads no restricted context', async () => {
     const t = await testing({ default: scriptedLlm([{ text: 'Hello.' }]) });
     script = async (_ctx, llm) => (await ask(llm, 'summary', 'default')).text;
 
@@ -164,6 +179,7 @@ describe('a restricted data context', () => {
 
     expect(run.status).toBe('succeeded');
     expect(run.restrictedModels).toBeNull();
+    expect(run.restrictedContexts).toBeNull();
   });
 
   it('Tools acceptance 13: a run that touches contexts approving private and eu, and eu, may use only eu', async () => {
@@ -180,23 +196,35 @@ describe('a restricted data context', () => {
 
     expect(run.status).toBe('succeeded');
     expect(run.restrictedModels).toEqual(['eu']);
+    // The second read of wide adds no entry.
+    expect(run.restrictedContexts).toEqual([
+      { name: 'wide', models: ['eu', 'private'] },
+      { name: 'narrow', models: ['eu'] },
+    ]);
   });
 
   it('empties the restricted models when the contexts do not overlap, and each later model call fails', async () => {
     const t = await testing();
     script = async (ctx, llm) => {
       await ctx.step('crm', () => ctx.tools.call('lookup_customer', { email: 'acme@example.com' }));
-      await ctx.step('narrow', () => ctx.tools.call('read_narrow', {}));
-      return [await failure(() => ask(llm, 'one', 'private')), await failure(() => ask(llm, 'two', 'eu'))];
+      await ctx.step('hr', () => ctx.tools.call('read_hr', {}));
+      return [await failure(() => ask(llm, 'one', 'private')), await failure(() => ask(llm, 'two', 'hr-model'))];
     };
 
     const run = await t.start('scripted', {});
 
     expect(run.status).toBe('succeeded');
     expect(run.restrictedModels).toEqual([]);
-    expect(run.result).toMatchObject([
-      { code: 'model_not_allowed', details: { reason: 'restricted' } },
-      { code: 'model_not_allowed', details: { reason: 'restricted' } },
+    expect(run.restrictedContexts).toEqual([
+      { name: 'crm', models: ['private'] },
+      { name: 'hr', models: [] },
+    ]);
+    const message =
+      'The run read the restricted data contexts "crm", "hr". No model is approved for all of them, so the run can use no model. ' +
+      'The context "hr" removed the last approved model.';
+    expect(run.result).toEqual([
+      { code: 'model_not_allowed', message, details: { reason: 'restricted', model: 'private', allowedModels: [], contexts: ['crm', 'hr'] } },
+      { code: 'model_not_allowed', message, details: { reason: 'restricted', model: 'hr-model', allowedModels: [], contexts: ['crm', 'hr'] } },
     ]);
   });
 
@@ -239,12 +267,22 @@ describe('a restricted data context', () => {
     await run.restart();
     expect(run.status).toBe('waiting');
     expect(run.restrictedModels).toEqual(['private']);
+    expect(run.restrictedContexts).toEqual([{ name: 'crm', models: ['private'] }]);
 
     await run.answer({ go: true });
 
     expect(run.status).toBe('succeeded');
     expect(run.result).toEqual({ early: 'Early.', refused: 'model_not_allowed', late: 'Late.' });
     expect(run.restrictedModels).toEqual(['private']);
+    expect(run.restrictedContexts).toEqual([{ name: 'crm', models: ['private'] }]);
+  });
+});
+
+describe('restrictedError', () => {
+  it('keeps the general message for a run that read its restricted contexts before runs.restricted_contexts existed', () => {
+    const error = restrictedError('default', { models: ['private'], contexts: [] });
+    expect(error.message).toBe('The run read a restricted data context that does not approve the model "default".');
+    expect(error.details).toEqual({ reason: 'restricted', model: 'default', allowedModels: ['private'], contexts: [] });
   });
 });
 
@@ -286,7 +324,7 @@ describe('a restricted context in the tool loop', () => {
 
 describe('describe()', () => {
   it('returns the restriction of each context', () => {
-    const contexts = defineContexts([CrmContext, WideContext, NarrowContext], { adapters: defineAdapters({}), models: ['private', 'eu'] });
+    const contexts = defineContexts([CrmContext, WideContext, NarrowContext, HrContext], { adapters: defineAdapters({}), models: ['private', 'eu', 'hr-model'] });
     const tools = createTools({
       tools: defineTools(TOOLS, { contexts }),
       // describe() calls no operation, so it needs no access management.
@@ -298,6 +336,7 @@ describe('describe()', () => {
     const described = tools.describe().contexts;
     expect(described.map((context) => [context.name, context.restrictedModels])).toEqual([
       ['crm', ['private']],
+      ['hr', ['hr-model']],
       ['narrow', ['eu']],
       ['wide', ['eu', 'private']],
     ]);

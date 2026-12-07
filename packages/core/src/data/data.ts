@@ -24,9 +24,10 @@ export interface DataOptions {
   settings?: DataSettingsInput;
   /**
    * `RunHooks.restrictModels` of the runtime. It narrows the models of the current run,
-   * and resolves after the change commits. Each operation of a restricted context calls it.
+   * records the context, and resolves after the change commits. Each operation of a
+   * restricted context calls it.
    */
-  restrictModels?: (models: readonly string[]) => Promise<void>;
+  restrictModels?: (context: string, models: readonly string[]) => Promise<void>;
 }
 
 /** The data contexts of a running instance. */
@@ -176,7 +177,7 @@ async function invoke(
       } finally {
         // 5. The method possibly read restricted data, also when it failed. So the restriction
         // commits before the operation returns or throws.
-        if (context.restrictedModels !== null) await restrictModels!(context.restrictedModels);
+        if (context.restrictedModels !== null) await restrictModels!(context.name, context.restrictedModels);
       }
       // 6. The output.
       if (operation.output !== undefined && !operation.output.safeParse(value).success) {
