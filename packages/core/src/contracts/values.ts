@@ -38,6 +38,9 @@ export const ACCOUNTS_PERMISSION: Permission = 'zelkova:accounts';
 /** The permission to assign and remove application roles, and to read the roles. Identity owns it. */
 export const ROLES_PERMISSION: Permission = 'zelkova:roles';
 
+/** The permission to change a system role, and to act on an `admin` or `owner` account. Only owners hold it. Identity owns it. */
+export const ADMINS_PERMISSION: Permission = 'zelkova:admins';
+
 /** The permission to register, rotate and revoke chat service adapters. Identity owns it. */
 export const ADAPTERS_PERMISSION: Permission = 'zelkova:adapters';
 

@@ -150,7 +150,7 @@ export function accountsPath(kind: 'person' | 'service', limit: number, cursor?:
 }
 
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
-export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links'): string {
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links' | 'system-role'): string {
   const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }

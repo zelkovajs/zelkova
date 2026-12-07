@@ -438,7 +438,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -817,7 +817,7 @@ describe('console in the browser', () => {
 
     const { page, problems } = await signedIn(instance.alice);
     const items = await navLinks(page).allTextContents();
-    expect(items[items.length - 1]).toBe('Logs');
+    expect(items.slice(-2)).toEqual(['Logs', 'Administrators']);
     await navLinks(page).getByText('Logs').click();
     await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
     const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
@@ -1047,7 +1047,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-8)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs']);
+    expect(items.slice(-9)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs', 'Administrators']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -2192,6 +2192,75 @@ describe('console in the browser', () => {
     expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+
+  it('administrators: an owner makes a member an admin and then a member again, each after a confirmation that names the person', async () => {
+    const vera = await invitePerson('vera@example.com', 'Vera');
+    await instance.activate(vera);
+    const veraCookie = await instance.sessionCookie(vera);
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Administrators', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Administrators', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/owner/admins');
+    // The page names the rule of the last owner and the end of the sessions.
+    expect(await page.locator('[data-admins-rule="last-owner"]').textContent()).toContain('at least one active owner');
+    expect(await page.locator('[data-admins-rule="sessions"]').textContent()).toContain('ends each session');
+
+    const row = page.locator(`[data-account-id="${vera.id}"]`);
+    await row.locator('[data-system-role="member"]').waitFor();
+    await row.getByLabel('New system role for Vera').selectOption('admin');
+    await row.getByRole('button', { name: 'Change the system role of Vera' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Change the system role of Vera?' });
+    expect(await dialog.textContent()).toContain('The system role of Vera (vera@example.com) changes from member to admin.');
+    expect(await dialog.textContent()).toContain('Each session of Vera ends now');
+    await dialog.getByRole('button', { name: 'Make Vera admin' }).click();
+    await row.locator('[data-system-role="admin"]').waitFor();
+    await page.getByRole('status').getByText('The system role of Vera is now admin.').waitFor();
+    // The promotion ended the session of Vera.
+    expect((await fetch(`${instance.url}/v1/me`, { headers: { cookie: veraCookie } })).status).toBe(401);
+
+    await row.getByLabel('New system role for Vera').selectOption('member');
+    await row.getByRole('button', { name: 'Change the system role of Vera' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Make Vera member' }).click();
+    await row.locator('[data-system-role="member"]').waitFor();
+    const { rows } = await instance.pg.query<{ meta: { before: string; after: string } }>(
+      "select meta from logs where kind = 'admin' and meta->>'action' = 'account.set-system-role' and meta->>'target' = $1 order by id",
+      [vera.id],
+    );
+    expect(rows.map((entry) => [entry.meta.before, entry.meta.after])).toEqual([
+      ['member', 'admin'],
+      ['admin', 'member'],
+    ]);
+
+    // Alice is the last active owner, so the API refuses her demotion, and the page shows the message.
+    const alice = page.locator(`[data-account-id="${instance.alice.id}"]`);
+    await alice.getByLabel('New system role for Alice').selectOption('member');
+    await alice.getByRole('button', { name: 'Change the system role of Alice' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Make Alice member' }).click();
+    await page.getByText('The account is the last active owner.', { exact: false }).waitFor();
+    expect(await alice.locator('[data-system-role="owner"]').count()).toBe(1);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('administrators: an admin who is not an owner does not see the page, and the API refuses the change', async () => {
+    const wade = await invitePerson('wade@example.com', 'Wade', 'admin');
+    await instance.activate(wade);
+    const { page, problems } = await signedIn(wade);
+    const links = await navLinks(page).allTextContents();
+    expect(links).toContain('People');
+    expect(links).not.toContain('Administrators');
+    await page.goto('/owner/admins');
+    await page.getByText('This needs a permission that you do not have: zelkova:admins.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+
+    const response = await fetch(`${instance.url}/v1/admin/accounts/${instance.bob.id}/system-role`, {
+      method: 'PUT',
+      headers: { cookie: await instance.sessionCookie(wade), origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { details: { missing: string[] } } }).error.details.missing).toEqual(['zelkova:admins']);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
 });
 
 /** Adds a CDP virtual authenticator of Chromium to the page (decision 0005). The page then does each passkey ceremony. */
@@ -2361,7 +2430,7 @@ describe('console in the browser: the factor rule for administrators', () => {
     return person;
   }
 
-  it('acceptance 11: an owner makes a member an administrator, and the next sign-in asks for a factor, and the pages change', async () => {
+  it('acceptance 11: an owner makes a member an administrator on the Administrators page, and the next sign-in asks for a factor, and the pages change', async () => {
     const mona = await activeMember('mona@example.com', 'Mona');
     const { page, problems } = await ruledTab();
     await virtualAuthenticator(page);
@@ -2372,7 +2441,21 @@ describe('console in the browser: the factor rule for administrators', () => {
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     expect(await navLinks(page).getByText('People').count()).toBe(0);
 
-    await ruled.identity.admin.setSystemRole(owner, mona.id, 'admin');
+    // The owner Alice has no factor yet, so she enrolls a passkey at her sign-in. Then she changes the role on the page.
+    const ownerTab = await ruledTab();
+    await virtualAuthenticator(ownerTab.page);
+    await ownerTab.page.goto('/sign-in');
+    await signIn(ownerTab.page, ruled.alice);
+    await ownerTab.page.waitForURL((url) => url.pathname === '/enroll');
+    await ownerTab.page.getByRole('button', { name: 'Add a passkey' }).click();
+    await landingHeading(ownerTab.page).waitFor();
+    await navLinks(ownerTab.page).getByText('Administrators', { exact: true }).click();
+    const row = ownerTab.page.locator(`[data-account-id="${mona.id}"]`);
+    await row.getByLabel('New system role for Mona').selectOption('admin');
+    await row.getByRole('button', { name: 'Change the system role of Mona' }).click();
+    await ownerTab.page.getByRole('dialog').getByRole('button', { name: 'Make Mona admin' }).click();
+    await row.locator('[data-system-role="admin"]').waitFor();
+    expect(ownerTab.problems).toEqual([]);
     // The promotion ended the session, so the next page goes to sign-in.
     await navLinks(page).getByText('Runs').click();
     await page.waitForURL((url) => url.pathname === '/sign-in');
