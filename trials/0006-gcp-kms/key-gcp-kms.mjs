@@ -84,16 +84,27 @@ export function createGcpKmsKeyProvider(options) {
   const fetchFn = options.fetch ?? fetch;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  async function token() {
+  /**
+   * Gets an access token from ADC within `limitMs`. A timeout is retryable, because the
+   * metadata server or the token endpoint can answer late. Each other failure is not.
+   */
+  async function token(limitMs) {
+    let timer;
     try {
-      const value = await auth.getAccessToken();
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error(`no token in ${limitMs} ms`), { name: 'TimeoutError' })), limitMs);
+      });
+      const value = await Promise.race([auth.getAccessToken(), late]);
       if (typeof value !== 'string' || value === '') throw new Error('ADC gave no access token.');
       return value;
     } catch (error) {
+      const timeout = error.name === 'TimeoutError' || /timeout|timed out/i.test(error.message ?? '');
       throw new KeyServiceError(
         `Google Cloud KMS: Application Default Credentials gave no access token: ${error.message}`,
-        { retryable: false, cause: error },
+        { retryable: timeout, cause: error },
       );
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -112,22 +123,23 @@ export function createGcpKmsKeyProvider(options) {
     let last;
     let attempt = 0;
     while (attempt < maxAttempts) {
-      attempt += 1;
       const remaining = deadlineMs - (Date.now() - started);
       if (remaining <= 0) break;
+      attempt += 1;
       try {
-        const bearer = await token();
+        const bearer = await token(Math.min(timeoutMs, remaining));
+        const limit = Math.max(1, Math.min(timeoutMs, deadlineMs - (Date.now() - started)));
         let response;
         try {
           response = await fetchFn(`${endpoint}/v1/${keyRef}:${method}`, {
             method: 'POST',
             headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
+            signal: AbortSignal.timeout(limit),
           });
         } catch (error) {
           const code = error.cause?.code ? ` (${error.cause.code})` : '';
-          const what = error.name === 'TimeoutError' ? `no answer in ${Math.min(timeoutMs, remaining)} ms` : `${error.message}${code}`;
+          const what = error.name === 'TimeoutError' ? `no answer in ${limit} ms` : `${error.message}${code}`;
           throw new KeyServiceError(`Google Cloud KMS ${method} on ${keyRef} failed: ${what}`, { retryable: true, cause: error });
         }
         const json = await response.json().catch(() => ({}));

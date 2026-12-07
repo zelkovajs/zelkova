@@ -70,7 +70,7 @@ The trial does not import the core. #486 runs the same cases on the real store.
 
 ## Evidence
 
-`node checks.mjs` gave 34 `PASS` lines, 1 `INFO` line and `RESULT: all checks
+`node checks.mjs` gave 37 `PASS` lines, 1 `INFO` line and `RESULT: all checks
 passed`. In these lines, `<key A>` is
 `projects/trial/locations/europe-west3/keyRings/zelkova/cryptoKeys/master-a`, and
 `<key B>` is the same name with `master-b`.
@@ -96,15 +96,18 @@ PASS check 4: after a new primary version, an old wrap still unwraps; usedPrimar
 PASS check 4: a new wrap uses the new primary version; keyRef does not change, so master_key_ref still matches {"version":"<key A>/cryptoKeyVersions/2"}
 PASS check 4: a disabled old version fails at once (FAILED_PRECONDITION), with no retry "Google Cloud KMS decrypt on <key A> failed: HTTP 400 FAILED_PRECONDITION: <key A>/cryptoKeyVersions/1 is not enabled, current state is: DISABLED."
 PASS check 5: rewrap env -> gcp-kms; the instance then loads each data key with gcp-kms {"rewrapped":["dk_1","dk_2"],"alreadyRewrapped":[]}
-PASS check 5: an instance that still has the env key refuses to start "The data key dk_1 uses the master key gcp-kms <key A>, but this instance has env sha256:7cfbfac967ba7910."
+PASS check 5: an instance that still has the env key refuses to start "The data key dk_1 uses the master key gcp-kms <key A>, but this instance has env sha256:10a962ac54c3f592."
 PASS check 5: rewrap from one KMS key to another {"rewrapped":["dk_1","dk_2"],"alreadyRewrapped":[]}
 PASS check 5: a second run changes nothing {"rewrapped":[],"alreadyRewrapped":["dk_1","dk_2"]}
 PASS check 5: the same KMS key as old and new key fails, also after a new key version "The new master key is the same as the old master key."
 PASS check 5: a rewrap to a key without permission fails with the IAM role in the message, and changes no row "Google Cloud KMS encrypt on <key A> failed: HTTP 403 PERMISSION_DENIED: Permission 'cloudkms.cryptoKeyVersions.useToEncrypt' denied on resource '<key A>' (or it may not exist). Give the service account the role roles/cloudkms.cryptoKeyEncrypterDecrypter on the key."
 PASS check 6: two 503 answers, then a success on the third attempt {"attempts":3}
 PASS check 6: a reset connection is retryable {"attempts":2}
-PASS check 6: a KMS that does not answer: each attempt times out, and the call fails after 3 attempts {"ms":648,"message":"Google Cloud KMS decrypt on <key A> failed: no answer in 200 ms"}
-PASS check 6: all attempts of one call end within deadlineMs {"ms":502,"attempts":4}
+PASS check 6: a KMS that does not answer: each attempt times out, and the call fails after 3 attempts {"ms":639,"message":"Google Cloud KMS decrypt on <key A> failed: no answer in 200 ms"}
+PASS check 6: all attempts of one call end within deadlineMs {"ms":501,"attempts":3}
+PASS check 6: a token request with no answer times out within timeoutMs, and the next attempt succeeds {"attempts":2}
+PASS check 6: the deadline also bounds the token requests of ADC {"ms":501,"attempts":3}
+PASS check 6: missing credentials are not retried "Google Cloud KMS: Application Default Credentials gave no access token: Could not load the default credentials."
 PASS check 6: PERMISSION_DENIED is not retried {"attempts":1}
 PASS check 6: startup with KMS not reachable fails after the retries; the message names the key and the cause "Google Cloud KMS decrypt on <key A> failed: fetch failed (ECONNREFUSED)"
 PASS check 6: the health probe gives ok while KMS answers
@@ -257,13 +260,14 @@ transaction back, and each row stays as it was.
 
 Each KMS call of the provider follows these rules:
 
-- Each attempt has a timeout of 10 seconds.
+- Each attempt has a timeout of 10 seconds. The timeout applies to the token request
+  of ADC and to the KMS request, each with the rest of the deadline.
 - The call tries up to 4 times, with exponential backoff from 250 ms and jitter.
 - All attempts of one call end within 30 seconds. Startup waits 30 seconds for
   PostgreSQL too.
 - A network failure, a timeout, a CRC32C mismatch and HTTP 429, 500, 502, 503 and 504
-  are retryable.
-- HTTP 400, 401, 403 and 404 and a failure of ADC are not retryable. A second attempt
+  are retryable. A token request of ADC that times out is retryable too.
+- HTTP 400, 401, 403 and 404 and each other failure of ADC are not retryable. A second attempt
   gives the same result.
 
 Encrypt and decrypt change no state in KMS, so a retry is safe.

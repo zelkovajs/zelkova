@@ -285,6 +285,23 @@ try {
     fake.faults.length = 0;
     check('check 6: all attempts of one call end within deadlineMs', late !== null && ms < 900, { ms, attempts: late?.attempts });
 
+    // ADC that answers late, for example a slow metadata server.
+    let slowCalls = 0;
+    const slowAuth = { getAccessToken: () => { slowCalls += 1; return slowCalls === 1 ? new Promise(() => {}) : Promise.resolve(FAKE_TOKEN); } };
+    const slow = kms(KEY_A, { auth: slowAuth, timeoutMs: 200, attempts: 3 });
+    await slow.unwrap(wrapped);
+    check('check 6: a token request with no answer times out within timeoutMs, and the next attempt succeeds',
+      slow.last.attempts === 2, { attempts: slow.last.attempts });
+    const stuck = kms(KEY_A, { auth: { getAccessToken: () => new Promise(() => {}) }, timeoutMs: 200, attempts: 10, deadlineMs: 500 });
+    started = Date.now();
+    const noToken = await failureOf(() => stuck.unwrap(wrapped));
+    ms = Date.now() - started;
+    check('check 6: the deadline also bounds the token requests of ADC',
+      noToken !== null && /no token in/.test(noToken.message) && ms < 900, { ms, attempts: noToken?.attempts });
+    const noCredentials = kms(KEY_A, { auth: { getAccessToken: () => Promise.reject(new Error('Could not load the default credentials.')) } });
+    const absent = await failureOf(() => noCredentials.unwrap(wrapped));
+    check('check 6: missing credentials are not retried', absent?.attempts === 1 && /default credentials/.test(absent.message), absent?.message);
+
     fake.denied.add(KEY_A);
     const denied = await failureOf(() => a.unwrap(wrapped));
     fake.denied.delete(KEY_A);
