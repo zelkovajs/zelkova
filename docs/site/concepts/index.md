@@ -8,6 +8,7 @@ are new to Zelkova, read the [Overview](../overview/index.md) first.
 | [Workflows and runs](./workflows-and-runs.md) | A workflow, its steps, and the statuses of a run |
 | [Identity and roles](./identity-and-roles.md) | Accounts, permissions, system roles and application roles |
 | [Secrets and connections](./secrets-and-connections.md) | The adapters of an application, and their stored secrets |
+| [Data security](./data-security.md) | Which data the instance encrypts, the chain of keys, and what a stolen copy of the database shows |
 | [File contexts](./file-contexts.md) | How tools read and write files through storage adapters |
 | [The console](./console.md) | The web client: its pages, and how it starts and follows a run |
 | [Workflows as APIs](./workflows-as-apis.md) | How a program calls each workflow through the HTTP API, so one instance is the API server for many workflows |

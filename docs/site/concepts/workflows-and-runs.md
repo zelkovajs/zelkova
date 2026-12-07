@@ -198,7 +198,8 @@ the run and its question, but not its result or its error message. For each othe
 caller, the run does not exist.
 
 The instance encrypts the input, the result and each saved step result. It keeps a
-finished run for 30 days by default, and then it deletes the run.
+finished run for 30 days by default, and then it deletes the run. [Data security](./data-security.md)
+states which columns of a run stay plain.
 
 ## Related pages
 
