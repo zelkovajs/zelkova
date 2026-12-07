@@ -12,7 +12,8 @@ flowchart TB
     owner["Create the first owner"]
     invite["Invitation: one-time token, 24 hours"]
     accept["Accept: set the password"]
-    signin["Sign in: email and password"]
+    signin["Sign in: email and password, then TOTP if on; or a passkey"]
+    factors["Factors: passkeys, TOTP, backup codes"]
     session["Session cookie"]
     caller["Caller for each request"]
     roles["Role reader, for access management"]
@@ -29,6 +30,8 @@ flowchart TB
     owner --> invite --> accept --> session
     admin --> invite
     signin --> session
+    session -->|"add and remove, fresh session for a passkey"| factors
+    factors -.->|"second step"| signin
     session -->|"each request"| caller
     caller -.-> roles
     caller -.-> reader
@@ -60,7 +63,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes.
 
 ## Related Work
 
@@ -171,7 +174,7 @@ Each change writes one admin entry in its transaction. The entry holds the actor
 
 ### Sessions
 
-Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It also serves the OAuth paths of the next section. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
+Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It also serves the passkey and two-factor paths of the section "Passkeys and two-factor sign-in", and the OAuth paths of the next section. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
 
 - A session lasts 7 days by default.
 - The session extends when it is older than 1 day by default.
@@ -181,6 +184,28 @@ Identity serves only a few sign-in paths: sign in with an email, sign out, read 
 - Only the `HttpOnly` session cookie carries the session token. Identity removes the token from each response body of the sign-in paths, because a page script can read a body.
 
 When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied" with the reason "suspended". Identity creates no session for a suspended account, so a sign-in after a suspension also gets "permission denied".
+
+### Passkeys and two-factor sign-in
+
+Decision 0005 adds two plugins of the library: `@better-auth/passkey` and `twoFactor`. `engine/factors.ts` builds them, and one plugin of identity, `zelkova-factors`, adds the rules of Zelkova. The tables `auth_passkeys` and `auth_two_factors` are migrations of identity, and `auth_users` gets `two_factor_enabled`.
+
+```mermaid
+flowchart TB
+    pw["POST /auth/sign-in/email"] -->|"two-factor off"| session["session cookie"]
+    pw -->|"two-factor on: twoFactorRedirect"| step["cookie of the second step, 10 minutes"]
+    step -->|"verify-totp or verify-backup-code"| session
+    pk["passkey: generate-authenticate-options, verify-authentication"] --> session
+    inv["invitation: generate-register-options?context=invite:token"] -->|"verify-registration: new user row, completeInvitation"| session
+```
+
+- **The RP ID.** The RP ID is the host name of `server.publicUrl`, and the only origin of a ceremony is its origin. `server.allowedOrigins` does not add an origin.
+- **Invitation.** A registration without a session needs the context `invite:<token>` of an open invitation. Without it, identity answers "unauthenticated". An unknown token gives "not found". After the verification, identity creates the user row and completes the invitation, as a password acceptance does. So a passkey can be the only credential of an account.
+- **A fresh session.** With a session, a new passkey needs a session younger than 10 minutes on the Clock of identity. An older session gets 403 `fresh_session_required`.
+- **TOTP.** The library makes the secret and 10 backup codes, and it keeps both encrypted with the sign-in secret. The library reads `Date.now()` for the code, not the Clock. `trustDevice` gets "invalid input", so each sign-in asks for the code. The second step accepts `oauth_query`, so an MCP sign-in continues to the consent page.
+- **Closed paths.** Identity serves only the paths that the console uses. The paths of email and SMS codes, `get-totp-uri` and `update-passkey` give "not found".
+- **Admin entries.** An after hook writes `factor.add`, `factor.remove` or `factor.renew-backup-codes` with the factor, in its own transaction. No entry holds a secret, a code or a public key.
+
+The rule that an administrator needs a second factor, and the reset of the factors, belong to issue #485.
 
 ### The OAuth authorization server
 

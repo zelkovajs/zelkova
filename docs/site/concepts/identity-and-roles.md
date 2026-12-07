@@ -15,9 +15,17 @@ It can also hold application roles.
 | system role | `owner`, `admin`, `member` |
 | application roles | the names from the roles file |
 
-A person signs in to the console with an email and a password. A session lasts 7
-days by default. After 10 failed sign-ins in 15 minutes, identity refuses each
+A person signs in to the console with an email and a password, or with a passkey. A
+person can also turn on two-factor sign-in. A sign-in with the password then also
+asks for a code from an authenticator app (TOTP), or for a backup code. A session
+lasts 7 days by default. After 10 failed sign-ins in 15 minutes, identity refuses each
 sign-in for that email for 15 minutes.
+
+Each person adds passkeys and turns on two-factor sign-in on **My account**.
+[The console](./console.md#passkeys) states the steps. A person adds a passkey only
+with a session younger than 10 minutes, so an old session that someone stole cannot
+add one. The admin log records each added or removed passkey and TOTP, and each new
+set of backup codes. No entry holds a secret or a code.
 
 ## Permissions
 

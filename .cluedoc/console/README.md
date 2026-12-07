@@ -62,9 +62,9 @@ This paper describes the pages of the first milestone and the consent page for a
 
 | Route | Page | Calls |
 | --- | --- | --- |
-| `/sign-in` | email and password; with a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email` |
+| `/sign-in` | email and password, then a TOTP code or a backup code if the account has two-factor sign-in; or a passkey. With a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email`, `POST /auth/two-factor/verify-totp`, `POST /auth/two-factor/verify-backup-code`, `GET /auth/passkey/generate-authenticate-options`, `POST /auth/passkey/verify-authentication` |
 | `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
-| `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
+| `/invite/<token>` | accept an invitation, choose a password or register a passkey | `GET` and `POST /auth/invite/<token>`, `GET /auth/passkey/generate-register-options?context=invite:<token>`, `POST /auth/passkey/verify-registration` |
 | `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
@@ -73,7 +73,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
-| `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
+| `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
@@ -285,6 +285,25 @@ sequenceDiagram
 - The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives `/`. A sign-in without a return path also opens `/`: the landing page, or Home through the redirect.
 - After sign-in, sign-out or an accepted invitation, the console clears its query cache.
 
+### Passkeys and two-factor sign-in (milestone 5)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Password: open /sign-in
+    Password --> Code: 200 with twoFactorRedirect
+    Password --> Done: 200 with a session
+    Code --> Done: verify-totp or verify-backup-code
+    Code --> Password: Start again
+    [*] --> Passkey: Use a passkey
+    Passkey --> Done: verify-authentication
+    Done --> [*]: oauth_query? open url : open return
+```
+
+- `pages/sign-in.tsx` sends each request of a path through one function. With a signed OAuth query, that function adds `oauth_query` to each request. So the last request of each path carries it, and the server answers `{ redirect, url }`.
+- The page uses `startAuthentication` and `startRegistration` of `@simplewebauthn/browser`. The console bundles the package, so the CSP needs no change.
+- A failed passkey ceremony, a wrong code and a wrong password each have their own message. A network error, a `429` or a `5xx` shows the general error message.
+- The invitation page offers **Use a passkey**. It asks for options with `context=invite:<token>` and sends `createSession: true`, so the person gets a session at once.
+
 ### The consent page for an MCP client
 
 ```mermaid
@@ -321,6 +340,15 @@ sequenceDiagram
  /account
    Profile            <-- GET /v1/me: account, system role, application roles
    Permissions        <-- GET /v1/me: access.permissions, grouped by namespace
+   Passkeys           <-- GET /auth/passkey/list-user-passkeys
+     Add a passkey --> generate-register-options --> startRegistration --> verify-registration
+       403 fresh_session_required --> Sign in again --> sign-out --> /sign-in?return=/account
+     Remove --> dialog --> POST /auth/passkey/delete-passkey
+   Two-factor sign-in <-- GET /auth/get-session: user.twoFactorEnabled
+     Turn on (password) --> /auth/two-factor/enable --> QR code (SVG), key, backup codes
+       --> code --> /auth/two-factor/verify-totp
+     Make new backup codes (password) --> /auth/two-factor/generate-backup-codes
+     Turn off (password) --> /auth/two-factor/disable
    Chat accounts      <-- GET /v1/me/links
      Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
      Connect Slack for chat --> POST /v1/me/links --> Slack sign-in
@@ -338,6 +366,7 @@ sequenceDiagram
 - Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
 - The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Slack for chat". Without a chat service, the section shows no button.
 - The callback page sends the state and the code one time. After a success, it opens `/account`, which shows the new link. A wrong, used or expired state shows a message and a link back to My account.
+- `pages/account-security.tsx` holds the sections Passkeys and Two-factor sign-in. The QR code is an SVG element from the module matrix of `uqr`, because the CSP refuses a `data:` image. The page shows the backup codes one time, and keeps them only in the React state.
 - The page has no password change. No milestone builds it yet.
 
 ### The link page

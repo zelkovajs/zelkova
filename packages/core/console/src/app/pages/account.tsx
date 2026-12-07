@@ -13,6 +13,7 @@ import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
+import { SignInMethods } from './account-security.js';
 
 /** The profile of the person from `GET /v1/me`: the account, the roles and the permissions by namespace. */
 function Profile({ me }: { me: Me }) {
@@ -416,6 +417,7 @@ export function AccountPage() {
     <>
       <PageTitle>{t('account.title')}</PageTitle>
       {me.isPending ? <Loading /> : me.isError ? <ErrorMessage error={me.error} /> : <Profile me={me.data} />}
+      <SignInMethods />
       <section aria-labelledby="account-links">
         <SectionTitle id="account-links">{t('account.links')}</SectionTitle>
         <p className="mb-3 text-sm text-muted-foreground">{t('account.linksIntro')}</p>

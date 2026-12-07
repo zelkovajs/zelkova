@@ -20,6 +20,7 @@ import type { AdapterRegistrationId, WaitId } from '../../src/contracts/index.js
 import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
+import { totpCode } from '../identity/support/factors.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
 // instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
@@ -2060,6 +2061,136 @@ describe('console in the browser', () => {
     await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
     expect(await page.getByRole('table').count()).toBe(0);
     expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+/** Adds a CDP virtual authenticator of Chromium to the page (decision 0005). The page then does each passkey ceremony. */
+async function virtualAuthenticator(page: Page): Promise<() => Promise<{ rpId?: string }[]>> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
+}
+
+/** Invites a person through the API as Alice. */
+async function invitePerson(email: string, displayName: string, systemRole: 'member' | 'admin' = 'member'): Promise<Person> {
+  const response = await aliceRequest('POST', '/v1/admin/accounts', { email, displayName, systemRole });
+  expect(response.status).toBe(201);
+  const { account, inviteUrl } = (await response.json()) as { account: { id: Person['id'] }; inviteUrl: string };
+  return { id: account.id, email, displayName, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+}
+
+async function signOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForURL((url) => url.pathname === '/sign-in');
+}
+
+describe('console in the browser: passkeys and two-factor', () => {
+  it('acceptance 13: an administrator accepts her invitation with a passkey, and then signs in with it, with no password and no TOTP', async () => {
+    const pia = await invitePerson('pia@example.com', 'Pia', 'admin');
+    const { page, problems } = await newTab();
+    const credentials = await virtualAuthenticator(page);
+    await page.goto(`/invite/${pia.inviteToken}`);
+    await expect.poll(() => page.getByText('pia@example.com', { exact: false }).count()).toBe(1);
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await landingHeading(page).waitFor();
+    // The RP ID is the host of server.publicUrl, and the account has no password.
+    expect((await credentials()).map((c) => c.rpId)).toEqual(['localhost']);
+    expect((await instance.pg.query('select id from auth_credentials where user_id = $1', [pia.id])).rows).toEqual([]);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [pia.id])).rows).toHaveLength(1);
+
+    await signOut(page);
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await landingHeading(page).waitFor();
+    await page.goto('/account');
+    await page.getByRole('region', { name: 'Profile' }).getByText('pia@example.com', { exact: true }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: a person adds a passkey after a new sign-in when the session is old, and removes it after the confirmation', async () => {
+    const quinn = await invitePerson('quinn@example.com', 'Quinn');
+    await instance.activate(quinn);
+    const { page, problems } = await signedIn(quinn);
+    await virtualAuthenticator(page);
+    // The session started 11 minutes ago, so it cannot add a passkey.
+    await instance.pg.query("update auth_sessions set created_at = now() - interval '11 minutes' where user_id = $1", [quinn.id]);
+    await page.goto('/account');
+    const passkeys = page.getByRole('region', { name: 'Passkeys' });
+    await passkeys.getByText('You have no passkey.').waitFor();
+    await passkeys.getByRole('button', { name: 'Add a passkey' }).click();
+    await passkeys.getByText('To add a passkey, sign in again.', { exact: false }).waitFor();
+    await passkeys.getByRole('button', { name: 'Sign in again' }).click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, quinn);
+    await page.waitForURL((url) => url.pathname === '/account');
+
+    await passkeys.getByRole('button', { name: 'Add a passkey' }).click();
+    await passkeys.getByText('You added a passkey.').waitFor();
+    const row = passkeys.locator('[data-passkey-id]');
+    expect(await row.count()).toBe(1);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toHaveLength(1);
+
+    await row.getByRole('button', { name: 'Remove the passkey Passkey' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove the passkey' }).click();
+    await passkeys.getByText('You removed a passkey.').waitFor();
+    expect(await row.count()).toBe(0);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: a person turns on TOTP with an SVG QR code, then signs in with a code and with a backup code', async () => {
+    const tess = await invitePerson('tess@example.com', 'Tess');
+    await instance.activate(tess);
+    const tab = await newTab();
+    const { page, problems } = tab;
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    await page.goto('/sign-in');
+    await signIn(page, tess);
+    await landingHeading(page).waitFor();
+    await page.goto('/account');
+    const twoFactor = page.getByRole('region', { name: 'Two-factor sign-in' });
+    await twoFactor.locator('[data-two-factor="off"]').waitFor();
+    await twoFactor.getByLabel('Password').fill(PASSWORD);
+    await twoFactor.getByRole('button', { name: 'Turn on' }).click();
+
+    // The QR code is an SVG element, not a data: image.
+    await twoFactor.locator('svg[data-qr-code]').waitFor();
+    expect(await page.locator('img').count()).toBe(0);
+    const key = (await twoFactor.locator('[data-totp-key]').textContent()) ?? '';
+    const uri = `otpauth://totp/Zelkova:tess?secret=${key}`;
+    const backupCodes = await twoFactor.getByRole('list', { name: 'Backup codes' }).getByRole('listitem').allTextContents();
+    expect(backupCodes).toHaveLength(10);
+    await twoFactor.getByLabel('Code from the app').fill(totpCode(uri));
+    await twoFactor.getByRole('button', { name: 'Confirm' }).click();
+    await twoFactor.getByText('Two-factor sign-in is now on.').waitFor();
+    await twoFactor.locator('[data-two-factor="on"]').waitFor();
+    expect(await page.evaluate('window.violations')).toEqual([]);
+
+    // A password sign-in now asks for the code.
+    await signOut(page);
+    await signIn(page, tess);
+    await page.getByLabel('Code', { exact: true }).fill(totpCode(uri));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await landingHeading(page).waitFor();
+
+    await signOut(page);
+    await signIn(page, tess);
+    await page.getByRole('button', { name: 'Use a backup code' }).click();
+    await page.getByLabel('Backup code').fill(backupCodes[0] ?? '');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await landingHeading(page).waitFor();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

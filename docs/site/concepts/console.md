@@ -8,8 +8,8 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 
 | Page | Path | What it shows |
 | --- | --- | --- |
-| Sign in | `/sign-in` | The form for the email and the password |
-| Accept an invitation | `/invite/<token>` | The form for the password of a new account |
+| Sign in | `/sign-in` | The form for the email and the password, the code of two-factor sign-in, and the passkey button. The section [Sign in](#sign-in) states the page |
+| Accept an invitation | `/invite/<token>` | The form for the password of a new account, and the passkey button |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
 | Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
@@ -19,7 +19,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
-| My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
+| My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
@@ -46,6 +46,20 @@ Escape key closes it.
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
 tasks.
+
+## Sign in
+
+The page `/sign-in` offers two ways to sign in:
+
+- Type your email and your password, and click **Sign in**. If your account has
+  two-factor sign-in, the page then asks for the code from your authenticator app.
+  Click **Use a backup code** to type a backup code in its place.
+- Click **Use a passkey**. Your browser then asks for the passkey. A passkey sign-in
+  needs no email, no password and no code.
+
+An invitation page offers the same two ways. Choose a password, or click **Use a
+passkey**. A passkey can be the only credential of your account. The section
+[My account](#my-account) states how to add a passkey or two-factor sign-in later.
 
 ## Connect an MCP client
 
@@ -113,15 +127,17 @@ The page reads `GET /v1/me/link-challenges/<token>`, and it sends
 
 ## My account
 
-The page **My account** shows your account, your chat accounts and the MCP clients
-that have access to it. Each person sees the page. Click **My account** in the header to open it.
+The page **My account** shows your account, your sign-in methods, your chat accounts
+and the MCP clients that have access to it. Each person sees the page. Click **My account** in the header to open it.
 
-The page has four sections:
+The page has six sections:
 
 | Section | What it shows |
 | --- | --- |
 | Profile | Your name, your email, your system role and your application roles |
 | Permissions | Your permissions, grouped by namespace |
+| Passkeys | Each passkey of your account. The section [Passkeys](#passkeys) states it |
+| Two-factor sign-in | The state of two-factor sign-in. The section [Two-factor sign-in](#two-factor-sign-in) states it |
 | Chat accounts | Each chat account that has a link to your account |
 | Connected clients | Each client that has an active grant for your account |
 
@@ -178,6 +194,46 @@ The page reads `GET /v1/me`, `GET /v1/me/links` and `GET /v1/me/grants`. It send
 `DELETE /v1/me/links/<id>` and `DELETE /v1/me/grants/<id>`.
 [Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
 the routes. The page has no password change yet.
+
+### Passkeys
+
+A passkey signs you in with no password. Your device or your password manager keeps
+it. A passkey works only at the address in `server.publicUrl`. On `zelkova dev`,
+open the console at `http://localhost:8080`, not at `http://127.0.0.1:8080`. The
+browser refuses a passkey for `localhost` on `127.0.0.1`.
+
+To add a passkey, click **Add a passkey** in the section **Passkeys**. Your browser
+then asks you to create the passkey. If your session started more than 10 minutes
+ago, the page asks you to sign in again first. Click **Sign in again**. After the
+sign-in, the console opens **My account** again, and you can add the passkey.
+
+To remove a passkey, click **Remove** in its row. Then click **Remove the passkey** in
+the dialog.
+
+A passkey belongs to the host name of `server.publicUrl`. If an operator changes that
+host name, each passkey stops working. Then sign in with your password, or ask an
+administrator for a new invitation.
+
+### Two-factor sign-in
+
+With two-factor sign-in on, a sign-in with your password also asks for a code. An
+authenticator app, for example Google Authenticator or 1Password, makes the code. A
+sign-in with a passkey asks for no code.
+
+To turn on two-factor sign-in, follow these steps:
+
+1. In the section **Two-factor sign-in**, type your password. Click **Turn on**.
+2. Scan the QR code with your authenticator app. You can also type the key into the app.
+3. Keep the 10 backup codes in a safe place. The page shows them only one time.
+4. Type the code from the app, and click **Confirm**.
+
+Each backup code signs you in one time when you do not have your authenticator app.
+To get 10 new backup codes, type your password and click **Make new backup codes**.
+The old backup codes then stop working. To turn off two-factor sign-in, type your
+password and click **Turn off**.
+
+The section needs your password. An account that has only a passkey has no password,
+so it cannot turn on two-factor sign-in.
 
 ## The name of the console
 
