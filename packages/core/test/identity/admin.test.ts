@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { AccountId, Caller } from '../../src/contracts/index.js';
+import type { AccountId, Caller, GrantId } from '../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../src/access/index.js';
 import type { RunningAccess } from '../../src/access/index.js';
 import type { SystemRole } from '../../src/identity/index.js';
@@ -390,6 +390,104 @@ describe('identity admin: the admin log', () => {
       h.identity.admin.invite(h.alice, { email: 'x@example.com', displayName: 'X', appRoles: ['unknown'] }),
     ).rejects.toMatchObject({ code: 'invalid_input' });
     expect(await rows(h, "select id from logs where kind = 'admin'")).toEqual(before);
+  });
+});
+
+describe('identity admin: system roles', () => {
+  it('acceptance 13: refuses to demote the last active owner with conflict, and demotes her when a second owner exists', async () => {
+    const h = await open();
+    await expect(h.identity.admin.setSystemRole(h.alice, h.alice.accountId, 'admin')).rejects.toMatchObject({
+      code: 'conflict',
+      details: { reason: 'last_owner' },
+    });
+    expect((await h.identity.accounts.get(h.alice.accountId)).systemRole).toBe('owner');
+
+    const { caller: carol } = await activePerson(h, 'carol', 'owner');
+    await h.identity.admin.setSystemRole(h.alice, carol.accountId, 'member');
+    expect((await h.identity.accounts.get(carol.accountId)).systemRole).toBe('member');
+  });
+
+  it('acceptance 14: refuses an administrator who is not an owner with permission_denied', async () => {
+    const h = await open();
+    const { caller: dave } = await activePerson(h, 'dave', 'admin');
+    const { caller: bob } = await activePerson(h, 'bob');
+    const missing = { code: 'permission_denied', details: { missing: ['zelkova:admins'] } };
+    await expect(h.identity.admin.setSystemRole(dave, bob.accountId, 'admin')).rejects.toMatchObject(missing);
+    await expect(h.identity.admin.setSystemRole(dave, dave.accountId, 'member')).rejects.toMatchObject(missing);
+    await expect(h.identity.admin.setSystemRole(bob, bob.accountId, 'owner')).rejects.toMatchObject(missing);
+    expect((await h.identity.accounts.get(bob.accountId)).systemRole).toBe('member');
+  });
+
+  it('refuses an owner without a session with the reason session_required', async () => {
+    const h = await open();
+    const { caller: bob } = await activePerson(h, 'bob');
+    const grant: Caller = { ...h.alice, via: { kind: 'grant', grantId: 'grant_01ARZ3NDEKTSV4RRFFQ69G5FAV' as GrantId, clientName: 'C' } };
+    await expect(h.identity.admin.setSystemRole(grant, bob.accountId, 'admin')).rejects.toMatchObject({
+      code: 'permission_denied',
+      details: { reason: 'session_required' },
+    });
+  });
+
+  it('ends each session of the account at a change to admin or owner, and no session at a change to member', async () => {
+    const h = await open();
+    const { caller: bob, cookie } = await activePerson(h, 'bob');
+    await h.identity.admin.setSystemRole(h.alice, bob.accountId, 'admin');
+    expect(await h.identity.authenticate.session(new Headers({ cookie }))).toBeNull();
+
+    const again = cookiesOf(await signIn(h, 'bob@example.com'));
+    await h.identity.admin.setSystemRole(h.alice, bob.accountId, 'member');
+    expect(await h.identity.authenticate.session(new Headers({ cookie: again }))).toEqual(bob);
+    expect([...(await h.access.scope(() => h.access.effectivePermissions(bob)))]).not.toContain('zelkova:accounts');
+  });
+
+  it('lets an owner demote herself to admin when a second owner exists, and ends her session', async () => {
+    const h = await open();
+    await activePerson(h, 'carol', 'owner');
+    const own = cookiesOf(await signIn(h, 'alice@example.com'));
+    await h.identity.admin.setSystemRole(h.alice, h.alice.accountId, 'admin');
+    expect((await h.identity.accounts.get(h.alice.accountId)).systemRole).toBe('admin');
+    expect(await h.identity.authenticate.session(new Headers({ cookie: own }))).toBeNull();
+  });
+
+  it('writes one entry with the role before and after, and no entry for the same role or a failed change', async () => {
+    const h = await open();
+    const { caller: bob } = await activePerson(h, 'bob');
+    await h.identity.admin.setSystemRole(h.alice, bob.accountId, 'member');
+    await h.identity.admin.setSystemRole(h.alice, bob.accountId, 'owner');
+    await h.identity.admin.setSystemRole(h.alice, bob.accountId, 'owner');
+    await expect(h.identity.admin.setSystemRole(h.alice, bob.accountId, 'boss' as SystemRole)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    expect((await adminEntries(h, h.alice.accountId)).filter((m) => m.action === 'account.set-system-role')).toEqual([
+      { action: 'account.set-system-role', target: bob.accountId, before: 'member', after: 'owner' },
+    ]);
+  });
+
+  it('changes the role of an invited and of a suspended account, and a suspended owner is not the last active owner', async () => {
+    const h = await open();
+    const { account } = await h.identity.admin.invite(h.alice, { email: 'bob@example.com', displayName: 'Bob' });
+    await h.identity.admin.setSystemRole(h.alice, account.id, 'admin');
+    expect(await h.identity.accounts.get(account.id)).toMatchObject({ status: 'invited', systemRole: 'admin' });
+
+    const { caller: carol } = await activePerson(h, 'carol', 'owner');
+    await h.identity.admin.suspend(h.alice, carol.accountId, 'x');
+    await h.identity.admin.setSystemRole(h.alice, carol.accountId, 'member');
+    expect(await h.identity.accounts.get(carol.accountId)).toMatchObject({ status: 'suspended', systemRole: 'member' });
+  });
+
+  it('refuses admin or owner for a service account with invalid_input, and an unknown account with not_found', async () => {
+    const h = await open();
+    const service = await h.identity.admin.createServiceAccount(h.alice, { serviceName: 'ci', displayName: 'CI' });
+    for (const role of ['admin', 'owner'] as const) {
+      await expect(h.identity.admin.setSystemRole(h.alice, service.id, role)).rejects.toMatchObject({
+        code: 'invalid_input',
+        details: { field: 'role' },
+      });
+    }
+    await h.identity.admin.setSystemRole(h.alice, service.id, 'member');
+    expect((await h.identity.accounts.get(service.id)).systemRole).toBe('member');
+    const ghost = 'acc_01ARZ3NDEKTSV4RRFFQ69G5FAV' as AccountId;
+    await expect(h.identity.admin.setSystemRole(h.alice, ghost, 'admin')).rejects.toMatchObject({ code: 'not_found' });
   });
 });
 

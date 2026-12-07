@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
 import type { Caller, Permission } from '../contracts/index.js';
-import { ROLES_PERMISSION } from '../identity/index.js';
+import { ADMINS_PERMISSION, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
@@ -88,6 +88,7 @@ export const inviteBody = z
   })
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
+export const systemRoleBody = z.object({ role: z.enum(['owner', 'admin', 'member']) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
 export const linkParams = z.object({ id: z.string().min(1).max(128) });
 export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
@@ -348,6 +349,16 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     session: true,
     permissions: [ROLES_PERMISSION],
     params: accountRoleParams,
+    status: 204,
+    response: null,
+  },
+  'PUT /admin/accounts/:id/system-role': {
+    summary:
+      'Give an account a system role. A change to `admin` or `owner` ends each session of the account. A service account can only be `member`. The change of the last active owner answers 409 `conflict`.',
+    session: true,
+    permissions: [ADMINS_PERMISSION],
+    params: accountParams,
+    body: systemRoleBody,
     status: 204,
     response: null,
   },
