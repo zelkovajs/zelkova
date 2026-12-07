@@ -257,7 +257,8 @@ async function buildStore(
           return result;
         });
     }
-    // A slow probe does not slow `/readyz`: the check gives the last result while the next probe runs.
+    // After the first probe, a slow probe does not slow `/readyz`: the check gives the
+    // last result while the next probe runs. The first check waits for the first probe.
     return lastProbe ?? (await probing) ?? 'unavailable';
   };
 

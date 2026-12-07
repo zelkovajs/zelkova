@@ -234,7 +234,7 @@ stateDiagram-v2
 
 The health check reports three facts: the database answers, the key service answers, and the listener of the secret notifications has its connection. The store probes the key service with `check()` at most once in 60 seconds, because each probe is a billed call.
 
-After 60 seconds, a health check starts the next probe and gives the last result at once. So a slow key service does not slow `/readyz`. A provider without `check`, such as `env`, is always `ok`. A key service outage gives `masterKey: 'unavailable'`, but `ok` stays true. So `/readyz` answers `200`, and a load balancer keeps the instance.
+After 60 seconds, a health check starts the next probe and gives the last result at once. So after the first probe, a slow key service does not slow `/readyz`. The first health check waits for the first probe. A provider without `check`, such as `env`, is always `ok`. A key service outage gives `masterKey: 'unavailable'`, but `ok` stays true. So `/readyz` answers `200`, and a load balancer keeps the instance.
 
 ### Credential swap
 
