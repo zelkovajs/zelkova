@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 
 import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS, ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { AccountId, Budget, BudgetScope, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission, UsageRow } from '../contracts/index.js';
+import type { AccountId, Budget, BudgetScope, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission, RestrictedContextRead, UsageRow } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import { openCredentialSwap } from '../store/index.js';
@@ -129,8 +129,11 @@ export interface TurnInput {
      * saved turn does not call `send`. `send` takes the abort signal of the sub-step.
      */
     save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse>;
-    /** `RunHooks.restrictedModels`: the current `runs.restricted_models` of the run, for check 5. */
-    restrictedModels(): Promise<readonly string[] | null>;
+    /**
+     * `RunHooks.restriction`: the current `runs.restricted_models` and `runs.restricted_contexts`
+     * of the run, for check 5. `null` before a restricted read.
+     */
+    restriction(): Promise<{ models: readonly string[]; contexts: readonly RestrictedContextRead[] } | null>;
   } | null;
 }
 
@@ -372,13 +375,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     return run.save(async (signal) => {
       // Check 5 runs only before an adapter call. A saved turn came before each later
       // restriction, so its replay does not check it again.
-      const restricted = await run.restrictedModels();
-      if (restricted !== null && !restricted.includes(input.model)) {
-        throw new ZelkovaError('model_not_allowed', `The run read a restricted data context that does not approve the model "${input.model}".`, {
-          reason: 'restricted',
-          model: input.model,
-        });
-      }
+      const restricted = await run.restriction();
+      if (restricted !== null && !restricted.models.includes(input.model)) throw restrictedError(input.model, restricted);
       await checkBudgets(model, input.caller.accountId, run);
       return turn(model, input.call, input.step, input.request, {
         runId: run.id,
@@ -856,6 +854,25 @@ function normalize(response: unknown): ModelResponse {
   if (!parsed.success) throw new ZelkovaError('internal', 'The model adapter returned a response that is not a ModelResponse.');
   const text = JSON.stringify(parsed.data);
   return JSON.parse(text) as ModelResponse;
+}
+
+/**
+ * The error of check 5. The message names the restricted contexts that the run read and
+ * the models that remain. A run from before `runs.restricted_contexts` has no contexts.
+ */
+export function restrictedError(model: string, { models, contexts }: { models: readonly string[]; contexts: readonly RestrictedContextRead[] }): ZelkovaError {
+  const names = contexts.map((context) => context.name);
+  const quoted = (list: readonly string[]) => list.map((name) => `"${name}"`).join(', ');
+  let message = `The run read a restricted data context that does not approve the model "${model}".`;
+  if (names.length > 0 && models.length > 0) {
+    message = `The run read the restricted data contexts ${quoted(names)}. They approve only these models: ${quoted(models)}. They do not approve the model "${model}".`;
+  } else if (names.length > 0) {
+    const emptied = contexts.find((context) => context.models.length === 0);
+    message =
+      `The run read the restricted data contexts ${quoted(names)}. No model is approved for all of them, so the run can use no model.` +
+      (emptied !== undefined ? ` The context "${emptied.name}" removed the last approved model.` : '');
+  }
+  return new ZelkovaError('model_not_allowed', message, { reason: 'restricted', model, allowedModels: [...models], contexts: names });
 }
 
 /**

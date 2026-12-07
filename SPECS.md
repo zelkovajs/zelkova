@@ -254,6 +254,7 @@ create table runs (
   error_message_enc  bytea,
   cancel_reason      text,                        -- e.g. 'user', 'admin', 'upgrade', 'account-suspended'
   restricted_models  text[],                      -- set once the run reads a restricted context
+  restricted_contexts jsonb,                      -- [{ name, models }]: each restricted context the run read, in order, with the models after its first read
   active_ms          bigint not null default 0,   -- time spent running, for the run timeout
   created_at         timestamptz not null default now(),
   started_at         timestamptz,
@@ -1673,6 +1674,7 @@ export interface RunView {
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
+  restrictedContexts: readonly { name: string; models: readonly string[] }[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
            timeoutAt: Timestamp | null; mayAnswer: boolean };
 }
@@ -2144,8 +2146,8 @@ export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal }; // workflow: the name, which the tool loop gives to the LLM provider for the usage records
   markUnsafe(): Promise<void>;                                  // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<{ approve: boolean; note?: string; approver: AccountId }>; // opens the wait `name` with humanOnly; approver answered it
-  restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
-  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; the tool loop gives it to the LLM provider
+  restrictModels(context: string, models: readonly string[]): Promise<void>; // narrows runs.restricted_models; adds the context to runs.restricted_contexts
+  restriction(): Promise<{ models: readonly string[]; contexts: readonly { name: string; models: readonly string[] }[] } | null>; // read fresh from the run; null before a restricted read; the tool loop gives it to the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the turns and tool calls of the tool loop
   reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove
@@ -2159,7 +2161,7 @@ The module has no tables. It writes to the run only through `RunHooks`, and logs
 - One `tool.call` entry per call: tool, effect, caller, whether a model made the call, the approver if any, duration, and the outcome's error code or `ok`. The input goes in `data_enc`; outputs are not logged.
 - Operations and adapter calls are not logged separately; their failures appear in the tool call's entry and in the step's error.
 
-Restricted reads change one column, `runs.restricted_models`: the first restricted context a run touches sets it to that context's models, and each further one intersects it, so a run touching two restricted contexts may use only the models both approve.
+Restricted reads change two columns. The first restricted context that a run touches sets `runs.restricted_models` to the models of that context. Each further one intersects it, so a run that touches two restricted contexts may use only the models that both approve. The first read of each restricted context adds `{ name, models }` to the end of `runs.restricted_contexts`, with the models after that read. A later read of the same context adds nothing. The error of check 5 of the LLM provider uses this column to name the contexts.
 
 ### 4. Behavior
 
@@ -2197,13 +2199,13 @@ Direct calls from workflow code need no approval, whatever the effect.
 2. Validate the input against the operation's schema.
 3. Call `access.operation(caller, { context, operation, requires, adapters }, fn)`, where `adapters` are the context's `@DataSource` names.
 4. Inside `fn`, call the method with the input and an `OperationContext`. The context's `@DataSource` clients resolve through the `AdapterSet` of this call only.
-5. If the context is restricted, call `RunHooks.restrictModels(models)` and wait for it to commit before returning, so no restricted data leaves the operation unrecorded. This happens for every operation of the context, read or write, because a write's result can carry data too.
+5. If the context has a restriction, call `RunHooks.restrictModels(context, models)`. Wait for the commit before the operation returns, so no restricted data leaves the operation unrecorded. This happens for every operation of the context, read or write, because a write's result can carry data too.
 
 6. If the operation declares `output`, check the result against it.
 
-**The commit of a restriction (milestone 5).** `restrictModels` updates `runs.restricted_models` in a transaction of its own. It does not wait for the step or the sub-step that holds the call. So the restriction stays when that step later fails, or when the instance stops before the step saves its result. The operation also commits the restriction when its body fails, because the body possibly read data before the failure. A tool call of the tool loop runs in the sub-step `<name>/tool-<k>-<i>`. Check 5 of the LLM provider then sees the restriction at the next turn. A sub-step that replays its saved result does not call the operation again, and the committed restriction stays. A second intersection with the same models gives the same value, so a repeated call is harmless.
+**The commit of a restriction (milestone 5).** `restrictModels` updates `runs.restricted_models` and `runs.restricted_contexts` with one `UPDATE`, in a transaction of its own. So the two columns always agree, also after a restart. It does not wait for the step or the sub-step that holds the call. So the restriction stays when that step later fails, or when the instance stops before the step saves its result. The operation also commits the restriction when its body fails, because the body possibly read data before the failure. A tool call of the tool loop runs in the sub-step `<name>/tool-<k>-<i>`. Check 5 of the LLM provider then sees the restriction at the next turn. A sub-step that replays its saved result does not call the operation again, and the committed restriction stays. A second intersection with the same models gives the same value. A second read of the same context adds no entry. So a repeated call is harmless.
 
-`RunView.restrictedModels` shows the value of `runs.restricted_models` to each caller who may read the run. The value holds model names only, which are not organization data. `TestRun.restrictedModels` shows the same value in a test.
+`RunView.restrictedModels` shows the value of `runs.restricted_models` to each caller who may read the run. The value holds model names only, which are not organization data. `RunView.restrictedContexts` shows the value of `runs.restricted_contexts` to the same callers. Context names come from the code, so they are not organization data either. `TestRun.restrictedModels` and `TestRun.restrictedContexts` show the same values in a test.
 
 Operations of one context may call each other through `this`; those calls are part of the outer operation and are not checked again. A context may not call another context.
 
@@ -2492,7 +2494,7 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 2. The model is registered (`invalid_input` otherwise) and available (`source_unavailable`).
 3. `model_settings.allowed` is true; otherwise `model_not_allowed` with `details.reason = 'not_allowed'`.
 4. `access.require(caller, ['model:<name>'])`.
-5. Workflow calls only: the run's current `restricted_models`, read through RunHooks.restrictedModels(), is null or contains the model; otherwise `model_not_allowed` with `details.reason = 'restricted'`.
+5. Workflow calls only: the run's current `restricted_models`, read through RunHooks.restriction(), is null or contains the model; otherwise `model_not_allowed` with `details.reason = 'restricted'`. The details also hold `allowedModels`, the current list, and `contexts`, the names from `runs.restricted_contexts` in order. `allowedModels` can be empty. The message names the contexts and the allowed models. For an empty list, the message says that the contexts have no approved model in common. It also names the first context whose entry has no models: the context that emptied the list. A run that read its restricted contexts before `runs.restricted_contexts` existed gets the general message and an empty `contexts`.
    A tool call commits its restriction before its sub-step ends, so the check of the next turn sees it (milestone 5).
 6. No budget that applies is spent: the run's, its workflow's for this month, and the account's for this month. A specific `target` overrides `'*'`. If any total is at or over its limit, `budget_exceeded`. Its `details` hold `scope`, `target`, `limitUsd` and `spentUsd`.
 7. Tools are requested but the adapter lacks tool support: `invalid_input`.
@@ -2574,7 +2576,7 @@ The testing module's scripted model adapter returns fixed responses in order and
 | --- | --- | --- | --- |
 | 1 | A model registered for the first time | A workflow calls it | `model_not_allowed` until an administrator allows it |
 | 2 | A caller without `model:private` | A step asks for `private` | `permission_denied`, and the adapter is not called |
-| 3 | A run that read the restricted `crm` context approving only `private` | A step asks for `default` | `model_not_allowed` with reason `restricted` |
+| 3 | A run that read the restricted `crm` context approving only `private` | A step asks for `default` | `model_not_allowed` with reason `restricted`, `allowedModels: ['private']` and `contexts: ['crm']`; the message names `crm` and `private` |
 | 4 | A tool loop where the model's first tool call reads the restricted `crm` context | The loop reaches its second turn on `default` | The second turn is refused with reason `restricted` |
 | 5 | An account budget of $10 with $10 spent this month | Any model call for that account, from a workflow or chat | `budget_exceeded` |
 | 6 | A run budget of $1 for `monthly-sales-report` | A run of it spends $1 | Its next call fails with `budget_exceeded`; other workflows' runs are unaffected |
@@ -2590,8 +2592,9 @@ The testing module's scripted model adapter returns fixed responses in order and
 | 16 | An administrator in a session | She puts `{ "limitUsd": 10 }` at `/v1/admin/budgets/account/%2A`, then lists the budgets | `204`; the list holds the budget with the target `*`, and one `budget.set` entry exists |
 | 17 | A month with two successful calls and one failed call of one model | An administrator reads `/v1/admin/usage?month=<month>&groupBy=model` | One row with `calls: 3`, `failedCalls: 1`, and the cost of the two successful calls |
 | 18 | The testing module with a price for `default` | A test sets an account budget of 0 with `budgets.set` and starts a workflow that calls `default` | The model call fails with `budget_exceeded`, and the scripted model is not called |
+| 19 | A run that read `crm` approving `private`, then `hr` approving `hr-model` | A step asks for any model | `model_not_allowed` with reason `restricted`, `allowedModels: []` and `contexts: ['crm', 'hr']`; the message says that no model is approved for all of them, and names `hr` as the context that emptied the list |
 
-Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18.
+Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18. #519 builds test 19.
 
 ## Entry points
 
@@ -3673,6 +3676,7 @@ export interface TestRun {
   readonly error: RunView['error'];
   readonly wait: RunView['wait'];
   readonly restrictedModels: readonly string[] | null; // milestone 5: runs.restricted_models, always current
+  readonly restrictedContexts: RunView['restrictedContexts']; // milestone 5: runs.restricted_contexts, always current
   answer(value: unknown, options?: { as?: TestCaller }): Promise<void>;
   approve(options?: { as?: TestCaller }): Promise<void>;          // answers an approval wait
   decline(note?: string, options?: { as?: TestCaller }): Promise<void>;

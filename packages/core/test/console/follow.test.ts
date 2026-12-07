@@ -14,6 +14,7 @@ function run(status: RunStatus): RunView {
     startedAt: null,
     finishedAt: null,
     restrictedModels: null,
+    restrictedContexts: null,
   };
 }
 

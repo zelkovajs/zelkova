@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { ColumnType } from 'kysely';
 
 import { MIGRATE_ACTOR, RUN_STATUSES, ZelkovaError } from '../contracts/index.js';
-import type { RunStatus } from '../contracts/index.js';
+import type { RestrictedContextRead, RunStatus } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of the runtime in `schema_migrations`. */
@@ -37,6 +37,7 @@ export interface RunsTable {
   error_message_enc: Buffer | null;
   cancel_reason: string | null;
   restricted_models: string[] | null;
+  restricted_contexts: ColumnType<RestrictedContextRead[] | null, string | null | undefined, string | null>;
   active_ms: ColumnType<string, string | number | undefined, string | number>;
   created_at: ColumnType<Date, Date | undefined, never>;
   started_at: Date | null;
@@ -196,6 +197,12 @@ export const runtimeMigrations: Migration[] = [
         primary key (run_id, step)
       )`,
     ],
+  },
+  {
+    // The restricted contexts of issue #519. The migration only adds a nullable column,
+    // so an older instance runs on the new schema during a rolling restart.
+    id: '202612070400_runtime_restricted-contexts',
+    sql: [`alter table runs add column restricted_contexts jsonb`],
   },
 ];
 
