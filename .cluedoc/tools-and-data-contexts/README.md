@@ -138,9 +138,9 @@ flowchart LR
     both -->|"no model in common"| empty["No model"]
 ```
 
-The operation proxy asks the runtime to narrow the restricted models of the run. The runtime changes one column of the run in its own transaction, so the change does not wait for the step. Thus the restriction stays when the step fails later, or when the instance stops. A second call with the same models changes nothing. The [LLM provider](../llm-provider/README.md) reads the list before each model call of the run.
+The operation proxy gives the runtime the name of the context and its models. The runtime narrows the restricted models of the run. At the first read of each context, it also adds the context, with the models after the read, to a second list. One update in its own transaction changes both columns, so the change does not wait for the step. Thus the restriction stays when the step fails later, or when the instance stops. A second call for the same context changes nothing. The [LLM provider](../llm-provider/README.md) reads both lists before each model call of the run.
 
-The run view shows the list to each caller who can see the run, because it holds only model names. The test run of the testing module shows the same list. The description of the contexts, for the console, gives the approved models of each context.
+The run view shows both lists to each caller who can see the run, because they hold only model names and context names. The test run of the testing module shows the same lists. The description of the contexts, for the console, gives the approved models of each context.
 
 ### Effects
 

@@ -33,6 +33,7 @@ import type {
   ReissuedInvitation,
   Reply,
   RoleList,
+  ToolsDescription,
   RotatedAdapterCredential,
   RunPage,
   RunStatus,
@@ -56,6 +57,7 @@ import type {
 import type { LlmProvider } from '../../src/llm/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { SchedulerAdmin } from '../../src/scheduler/index.js';
+import type { ToolsModule } from '../../src/tools/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
 import type { ApiOptions, ApiResponses } from '../../src/server/api.js';
@@ -104,6 +106,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/accounts/:id/roles/:role': true,
   'PUT /admin/accounts/:id/system-role': true,
   'GET /admin/roles': true,
+  'GET /admin/contexts': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
   'GET /admin/budgets': true,
@@ -148,6 +151,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/credentials']>().toEqualTypeOf<ServiceCredentialList>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
+    expectTypeOf<ApiResponses['GET /admin/contexts']>().toEqualTypeOf<ToolsDescription>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
     expectTypeOf<ApiResponses['GET /admin/budgets']>().toEqualTypeOf<BudgetList>();
     expectTypeOf<ApiResponses['GET /admin/budgets/:scope/:target']>().toEqualTypeOf<Budget>();
@@ -189,6 +193,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['issueServiceCredential']>>>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
+    expectTypeOf<ReturnType<ToolsModule['describe']>>().toEqualTypeOf<ToolsDescription>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();

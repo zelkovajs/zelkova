@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Adapters, Models, Logs"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Chat services, Adapters, Models, Logs and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -77,9 +77,11 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
+| `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
 | `/admin/adapters` | Adapters: the data and storage connections and the models | `GET /v1/admin/connections` |
+| `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
@@ -98,16 +100,18 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 | [Runs]         |   [Runs]: the open page, aria-current="page"  |
 | Administration |   [=]: shows only on a narrow screen          |
 |   People       |                                               |
+|   Roles        |                                               |
 |   Schedules    |                                               |
 |   Chat services|                                               |
 |   Adapters     |                                               |
+|   Data contexts|                                               |
 |   Models       |                                               |
 |   Logs         |                                               |
 +----------------+-----------------------------------------------+
 ```
 
 - `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
-- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
+- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts shows to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
 - The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
 - The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
 - Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
@@ -253,6 +257,31 @@ The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova
 - The Adapters page keeps its Models section. SPECS gives that section `GET /v1/admin/connections`, and the Models page the three routes above.
 
 `zelkova:models`, the budget scopes, the highest limit and the usage groups moved to `contracts/values.ts`, so the console imports them. The LLM provider exports them again.
+
+### The Roles page and the Data contexts page
+
+The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:roles`. It comes after People. It shows Data contexts to each person with a `zelkova:` permission, after Adapters. Each page reads one route and only shows its answer. A failed refresh keeps the last answer and shows the error above it, as on the Models page.
+
+```
+ Roles (/admin/roles, pages/roles.tsx)
+   Role                   | Permissions | Accounts
+   reporter               | reports:run | Alice  alice@example.com
+   (description, if any)  |             | Bob    bob@example.com  [Invited]
+
+ Data contexts (/admin/contexts, pages/contexts.tsx)
+ +-- Data contexts
+ |   crm      Models: Restricted to [default]   Adapters: crm-db
+ |     Operation       | Permissions | Effect | If a source fails
+ |     customerByEmail | crm:read    | Read   | Fail
+ +-- Tools
+     Tool            | Description | Effect | Permissions | Safe to repeat
+     lookup_customer | Find a ...  | Read   | crm:read    | Yes
+```
+
+- The Roles page uses the query key of the People page, `admin-roles`. So a role change on People also refreshes Roles. A member gets a `403` that names `zelkova:roles`. The route also needs `zelkova:accounts` for the holders of each role.
+- `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else it answers `permission_denied` with no `missing`, and the page shows "You do not have the permission for this action."
+- The OpenAPI description lists the route only for an administrator: `RouteDoc.administrator`.
+- `ToolsDescription` and `zelkova:roles` moved to the core contracts, so the console imports them. The tools module and identity export them again.
 
 ### The name of the console
 

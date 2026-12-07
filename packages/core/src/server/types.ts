@@ -9,6 +9,7 @@ import type { Logger } from '../logger/index.js';
 import type { McpSettingsInput } from '../mcp/settings.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { SchedulerAdmin } from '../scheduler/index.js';
+import type { ToolsModule } from '../tools/index.js';
 import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
 
 import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
@@ -24,13 +25,15 @@ export interface Server {
 /** The modules that the web server of milestone 1 calls. */
 export interface ServerModules {
   identity: Pick<IdentityModule, 'authenticate' | 'accounts' | 'links' | 'grants' | 'admin' | 'httpHandler'>;
-  access: Pick<AccessManagement, 'scope' | 'require' | 'explain' | 'roles' | 'connections'>;
+  access: Pick<AccessManagement, 'scope' | 'require' | 'effectivePermissions' | 'explain' | 'roles' | 'connections'>;
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
   store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
+  /** The tools module, for `GET /v1/admin/contexts`. Without it, the route answers empty lists. */
+  tools?: Pick<ToolsModule, 'describe'> | null;
   /**
    * The chat session manager, for `POST /v1/threads/{thread}/messages` and the outbox
    * routes. Without it, those routes answer `not_found`.

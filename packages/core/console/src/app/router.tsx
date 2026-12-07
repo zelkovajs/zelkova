@@ -10,6 +10,7 @@ import { AccountPage } from './pages/account.js';
 import { AdaptersPage } from './pages/adapters.js';
 import { ChatServicesPage } from './pages/chat-services.js';
 import { ConsentPage } from './pages/consent.js';
+import { ContextsPage } from './pages/contexts.js';
 import { EnrollPage } from './pages/enroll.js';
 import { HomePage } from './pages/home.js';
 import { InboxPage } from './pages/inbox.js';
@@ -21,6 +22,7 @@ import { LinkCallbackPage } from './pages/link-callback.js';
 import { LogsPage } from './pages/logs.js';
 import { ModelsPage } from './pages/models.js';
 import { PeoplePage } from './pages/people.js';
+import { RolesPage } from './pages/roles.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
 import { SchedulesPage } from './pages/schedules.js';
@@ -187,6 +189,10 @@ const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/
 
 const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
 
+const rolesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/roles', component: RolesPage });
+
+const contextsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/contexts', component: ContextsPage });
+
 const modelsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/models', component: ModelsPage });
 
 const logsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/logs', component: LogsPage });
@@ -196,7 +202,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, schedulesRoute, chatServicesRoute, adaptersRoute, modelsRoute, logsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, contextsRoute, modelsRoute, logsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

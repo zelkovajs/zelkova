@@ -438,7 +438,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Chat services', 'Adapters', 'Models', 'Logs'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -1047,7 +1047,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-6)).toEqual(['People', 'Schedules', 'Chat services', 'Adapters', 'Models', 'Logs']);
+    expect(items.slice(-8)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1517,6 +1517,65 @@ describe('console in the browser', () => {
     expect(await page.getByText('This needs a permission').count()).toBe(1);
     expect(await page.getByRole('form').count()).toBe(0);
     expect(await page.getByRole('table').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('roles: an owner sees each role of the roles file with its permissions and the accounts that hold it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Roles', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Roles', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/roles');
+
+    // The roles are in name order. Each row names its permissions and its accounts.
+    const rows = page.locator('[data-role]');
+    await expect.poll(async () => Promise.all((await rows.all()).map((item) => item.getAttribute('data-role')))).toEqual(['approver', 'payroll', 'reporter']);
+    const reporter = page.locator('[data-role="reporter"]');
+    expect(await reporter.textContent()).toContain('reports:run');
+    await reporter.locator(`[data-holder="${instance.alice.id}"]`).waitFor();
+    await reporter.locator(`[data-holder="${instance.bob.id}"]`).waitFor();
+    expect(await page.locator(`[data-role="approver"] [data-holder="${instance.bob.id}"]`).count()).toBe(1);
+    expect(await page.locator('[data-role="approver"] [data-holder]').count()).toBe(1);
+    // The page only reads: it has no form and no button.
+    expect(await page.getByRole('main').getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('main').getByRole('button').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('data contexts: an owner sees each context with its restriction and operations, and each tool', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Data contexts', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Data contexts', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/contexts');
+
+    // The contexts are in name order. Only crm is restricted, to the model default.
+    const sections = page.locator('[data-context]');
+    await expect.poll(async () => Promise.all((await sections.all()).map((item) => item.getAttribute('data-context')))).toEqual(['archive', 'crm']);
+    expect(await page.locator('[data-context="crm"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('default');
+    expect(await page.locator('[data-context="archive"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('none');
+    expect(await page.locator('[data-operation="crm.customerByEmail"] td').allTextContents()).toEqual(['customerByEmail', 'crm:read', 'Read', 'Fail']);
+    expect(await page.locator('[data-operation="archive.files"] td').allTextContents()).toEqual(['files', 'archive:read', 'Read', 'Partial result']);
+    expect(await page.locator('[data-tool="lookup_customer"] td').allTextContents()).toEqual([
+      'lookup_customer',
+      'Find a customer by email address',
+      'Read',
+      'crm:read',
+      'Yes',
+    ]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('roles and data contexts: a member does not see the pages, and the API refuses them', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const links = await navLinks(page).allTextContents();
+    expect(links).not.toContain('Roles');
+    expect(links).not.toContain('Data contexts');
+    await page.goto('/admin/roles');
+    await page.getByText('This needs a permission that you do not have: zelkova:roles.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+    await page.goto('/admin/contexts');
+    await page.getByText('You do not have the permission for this action.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+    expect(await page.locator('[data-context]').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

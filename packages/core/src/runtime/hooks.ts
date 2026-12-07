@@ -1,5 +1,5 @@
 import type { AnswerRule } from '../access/index.js';
-import type { AccountId, Caller, RunId } from '../contracts/index.js';
+import type { AccountId, Caller, RestrictedContextRead, RunId } from '../contracts/index.js';
 
 /**
  * `ctx.tools`. The tools module (issue #16) implements it and gives it the types of
@@ -18,6 +18,12 @@ export interface ApprovalAnswer {
   approver: AccountId;
 }
 
+/** What `RunHooks.restriction` returns: `runs.restricted_models` and `runs.restricted_contexts`. */
+export interface Restriction {
+  models: readonly string[];
+  contexts: readonly RestrictedContextRead[];
+}
+
 /**
  * What the tools module, with the tool loop of a model, needs from the runtime. Copied from
  * SPECS.md, section "Tools, data contexts, and adapters", part "2. Public interface".
@@ -32,8 +38,8 @@ export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal };
   markUnsafe(tool: string): Promise<void>;                                 // records the call in run_unsafe_calls and commits, before the tool runs
   approval(name: string, question: string, answerable: AnswerRule): Promise<ApprovalAnswer>; // opens the wait `name` with humanOnly
-  restrictModels(models: readonly string[]): Promise<void>;     // narrows runs.restricted_models
-  restrictedModels(): Promise<readonly string[] | null>;        // read fresh from the run; the tool loop gives it to the LLM provider
+  restrictModels(context: string, models: readonly string[]): Promise<void>; // narrows runs.restricted_models; adds the context to runs.restricted_contexts
+  restriction(): Promise<Restriction | null>;                   // read fresh from the run; null before a restricted read; the tool loop gives it to the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the turns and tool calls of the tool loop
   reserveStep(name: string): void;                              // reserves a name in the run, as ctx.step does; throws internal for a used name
   autoApproved(tool: string): boolean;                          // from the workflow's autoApprove

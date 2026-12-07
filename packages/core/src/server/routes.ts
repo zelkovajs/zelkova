@@ -187,6 +187,7 @@ export type ResponseSchema =
   | 'IssuedServiceCredential'
   | 'ServiceCredentialList'
   | 'RoleList'
+  | 'ToolsDescription'
   | 'ModelList'
   | 'Budget'
   | 'BudgetList'
@@ -212,6 +213,11 @@ export interface RouteDoc {
    * lists the route only for a caller that holds each of them.
    */
   permissions?: readonly Permission[];
+  /**
+   * True for a route of any administrator: a caller with at least one `zelkova:`
+   * permission. The description lists the route only for such a caller.
+   */
+  administrator?: true;
   /**
    * The kinds of `Caller.via` that the route takes. The description lists the route
    * only for a caller of one of these kinds. Without it, the route takes each kind.
@@ -429,6 +435,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/roles': { summary: 'List the roles and the accounts that hold them.', session: true, permissions: [ROLES_PERMISSION, ACCOUNTS_PERMISSION], status: 200, response: 'RoleList' },
+  'GET /admin/contexts': {
+    summary: 'List the data contexts with their operations and the tools, each list in name order. Any administrator may read them.',
+    session: true,
+    administrator: true,
+    status: 200,
+    response: 'ToolsDescription',
+  },
   'GET /admin/models': { summary: 'List the registered models.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'ModelList' },
   'PUT /admin/models/:name': {
     summary: 'Allow or refuse a model.',

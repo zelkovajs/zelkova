@@ -148,6 +148,7 @@ A console reads the body of each `/v1` route. A custom console cannot import the
 | POST /v1/admin/accounts | `InvitedAccount`: the `AdminAccount` and its invitation URL |
 | POST /v1/admin/accounts/{id}/invitation | `ReissuedInvitation`: the new invitation URL |
 | GET /v1/admin/roles | `RoleList`: each role is a `RoleView` with its permissions and its holders |
+| GET /v1/admin/contexts | `ToolsDescription`: what `tools.describe()` returns, each context and each tool in name order |
 
 The contracts own these types. The runtime, identity, access management and the web server export them again under the same names. The compatibility rule of the public interfaces covers each type.
 
@@ -160,7 +161,7 @@ A console also needs some values of the API. `values.ts` holds them, and `@zelko
 | `RUN_STATUSES`, `FINISHED_STATUSES` | runtime |
 | `CANCEL_REASONS` and the type `CancelReason` | none: the runtime checks its reasons against the list |
 | `LOG_KINDS`, `LOGS_PERMISSION` | logger |
-| `ACCOUNTS_PERMISSION` | identity |
+| `ACCOUNTS_PERMISSION`, `ROLES_PERMISSION` | identity |
 | `SYSTEM_ROLES`, from `member` to `owner` | access management |
 | `REQUEST_ID_HEADER` | web server |
 

@@ -234,8 +234,10 @@ export function createTools(options: ToolsOptions): ToolsModule {
     caller: () => caller,
     forModel,
     describe() {
+      // `GET /v1/admin/contexts` returns this result as it is, and SPECS orders both lists by name.
+      const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
       return {
-        contexts: data.contexts.all().map((context) => ({
+        contexts: [...data.contexts.all()].sort(byName).map((context) => ({
           name: context.name,
           restrictedModels: context.restrictedModels !== null ? [...context.restrictedModels] : null,
           adapters: [...context.adapters],
@@ -246,7 +248,7 @@ export function createTools(options: ToolsOptions): ToolsModule {
             onSourceFailure: operation.onSourceFailure,
           })),
         })),
-        tools: tools.all().map((tool) => ({
+        tools: [...tools.all()].sort(byName).map((tool) => ({
           name: tool.name,
           description: tool.description,
           effect: tool.effect,

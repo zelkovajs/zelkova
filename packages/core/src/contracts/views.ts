@@ -23,8 +23,18 @@ export interface RunView {
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
+  restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
            timeoutAt: Timestamp | null; mayAnswer: boolean };
+}
+
+/**
+ * A restricted data context that a run read, and the models that the run may use after
+ * that read. A run records each context once, at its first read.
+ */
+export interface RestrictedContextRead {
+  name: string;
+  models: readonly string[];
 }
 
 /** One page of runs: the body of `GET /v1/runs`. `next` is absent on the last page. */
@@ -209,6 +219,16 @@ export interface ModelConnectionView {
 export interface ConnectionList {
   items: ConnectionView[];
   models: ModelConnectionView[];
+}
+
+/**
+ * The body of `GET /v1/admin/contexts`: what `tools.describe()` returns. Each data
+ * context and each tool, in name order. The tools module owns it.
+ */
+export interface ToolsDescription {
+  contexts: Array<{ name: string; restrictedModels: readonly string[] | null; adapters: readonly string[];
+                    operations: Array<{ name: string; permissions: readonly Permission[]; effect: 'read' | 'write'; onSourceFailure: 'fail' | 'partial' }> }>;
+  tools: Array<{ name: string; description: string; effect: 'read' | 'action'; permissions: readonly Permission[]; repeatSafe: boolean }>;
 }
 
 /** The permissions of a caller and where they come from. Access management owns it. */

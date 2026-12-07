@@ -137,6 +137,7 @@ sequenceDiagram
 | DELETE /v1/admin/links/{id} | identity's `links.remove`, after a check of `zelkova:accounts`. It answers 204, and identity stores a block of the automatic link |
 | DELETE /v1/admin/link-blocks | identity's `links.unblock`, with the query `provider`, `tenant` and `externalId`. It answers 204, also for a chat account without a block |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
+| GET /v1/admin/contexts | the tools module's `describe()` as it is: each context with its restriction, adapters and operations, and each tool, in name order. Any administrator: the route needs a session and at least one `zelkova:` permission. Else it answers `permission_denied`. Without a tools module, both lists are empty |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
 | GET /v1/admin/budgets; GET, PUT, DELETE /v1/admin/budgets/{scope}/{target} | after a check of the session and `zelkova:models`: the LLM provider's `admin.budgets` and `admin.setBudget`. The server decodes the path, so `%2A` becomes the target `*`. PUT takes `{ limitUsd }`. PUT and DELETE answer 204. An application without models gives an empty list |

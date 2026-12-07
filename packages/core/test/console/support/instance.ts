@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
+import { z } from 'zod';
 
 import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
 import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
@@ -15,6 +16,8 @@ import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/a
 import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
+import { DataContext, Operation, createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
+import { createTools, defineTools, fromOperation } from '../../../src/tools/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
@@ -22,7 +25,7 @@ import { createLlm, llmContribution } from '../../../src/llm/index.js';
 import type { RunningLlm } from '../../../src/llm/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
+import { createRuntime, defineWorkflows, runHooks, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
 import { createScheduler, schedulerContribution } from '../../../src/scheduler/index.js';
@@ -137,6 +140,24 @@ const MODELS = {
   default: OpenModel.configure({ price: { inputPerMTok: 3, outputPerMTok: 15 } }),
   fast: DownModel.configure({}),
 };
+
+/** A data context that only the model `default` may read, for the Data contexts page. */
+@DataContext('crm', { restricted: { models: ['default'] } })
+class CrmContext {
+  @Operation({ input: z.object({ email: z.string() }), permissions: ['crm:read'] })
+  async customerByEmail(input: { email: string }) {
+    return { email: input.email };
+  }
+}
+
+/** A data context without a restriction. A failed source gives a partial result. */
+@DataContext('archive')
+class ArchiveContext {
+  @Operation({ input: z.object({}), permissions: ['archive:read'], onSourceFailure: 'partial' })
+  async files() {
+    return [];
+  }
+}
 
 // The directory of the console app: its `index.html` and its `vite.config.ts`.
 const consoleDir = fileURLToPath(new URL('../../../console/', import.meta.url));
@@ -311,6 +332,16 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     out: () => {},
   });
 
+  // The tools module, for the Data contexts page. The tests call no tool.
+  const contexts = defineContexts([CrmContext, ArchiveContext], { adapters: defineAdapters({}), models: Object.keys(MODELS) });
+  const tools = createTools({
+    tools: defineTools([fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer by email address' })], { contexts }),
+    data: createData({ contexts, access }),
+    access,
+    hooks: runHooks,
+    logger,
+  });
+
   const server = createServer({
     identity,
     access,
@@ -319,6 +350,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     logger,
     store,
     llm,
+    tools,
     settings: { publicUrl: url, port },
     schedules: scheduler.admin,
     console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ERROR_CODES } from '../contracts/index.js';
+import { ERROR_CODES, isAdministrator } from '../contracts/index.js';
 import type { Caller, Permission, StartableWorkflow } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
@@ -86,7 +86,7 @@ const SCHEMAS: Json = {
   },
   RunView: {
     type: 'object',
-    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt', 'restrictedModels'],
+    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt', 'restrictedModels', 'restrictedContexts'],
     properties: {
       id: { type: 'string' },
       workflow: { type: 'string' },
@@ -107,6 +107,15 @@ const SCHEMAS: Json = {
         type: ['array', 'null'],
         items: { type: 'string' },
         description: 'The models that the run may use after it read a restricted data context. null before such a read.',
+      },
+      restrictedContexts: {
+        type: ['array', 'null'],
+        items: {
+          type: 'object',
+          required: ['name', 'models'],
+          properties: { name: { type: 'string' }, models: { type: 'array', items: { type: 'string' } } },
+        },
+        description: 'The restricted data contexts that the run read, in the order of the first read of each. Each holds the models that the run may use after that read. null before such a read.',
       },
       wait: {
         type: 'object',
@@ -277,6 +286,55 @@ const SCHEMAS: Json = {
       accounts: { type: 'array', items: { type: 'object' } },
     },
   }),
+  ToolsDescription: {
+    type: 'object',
+    required: ['contexts', 'tools'],
+    properties: {
+      contexts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'restrictedModels', 'adapters', 'operations'],
+          properties: {
+            name: { type: 'string' },
+            restrictedModels: {
+              type: ['array', 'null'],
+              items: { type: 'string' },
+              description: 'The models that may read the results of the context. `null` when the context is not restricted.',
+            },
+            adapters: { type: 'array', items: { type: 'string' } },
+            operations: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['name', 'permissions', 'effect', 'onSourceFailure'],
+                properties: {
+                  name: { type: 'string' },
+                  permissions: { type: 'array', items: { type: 'string' } },
+                  effect: { type: 'string', enum: ['read', 'write'] },
+                  onSourceFailure: { type: 'string', enum: ['fail', 'partial'] },
+                },
+              },
+            },
+          },
+        },
+      },
+      tools: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'description', 'effect', 'permissions', 'repeatSafe'],
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            effect: { type: 'string', enum: ['read', 'action'] },
+            permissions: { type: 'array', items: { type: 'string' } },
+            repeatSafe: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
   ModelList: list({
     type: 'object',
     required: ['name', 'kind', 'allowed', 'available', 'lastErrorCode', 'lastErrorAt', 'capabilities', 'price'],
@@ -547,6 +605,7 @@ export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<P
     const doc = ROUTE_DOCS[route];
     if (doc.session === true && via !== 'session') return false;
     if (doc.via !== undefined && !doc.via.includes(via)) return false;
+    if (doc.administrator === true && !isAdministrator(permissions)) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }
