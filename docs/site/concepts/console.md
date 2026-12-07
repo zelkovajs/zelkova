@@ -24,6 +24,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Adapters | `/admin/adapters` | The data and storage connections and the models of the application. Only for the permission `zelkova:adapters` |
+| Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
 
 The header starts with the name of the console. The name links to `/`. The header
@@ -31,12 +32,13 @@ also shows your display name and your email, the link **My account** and **Sign 
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
 Inbox, Workflows and Runs. The group **Administration** holds People, Schedules,
-Chat services, Adapters and Logs. The sidebar marks the page that is open.
+Chat services, Adapters, Models and Logs. The sidebar marks the page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Schedules only to a
 person with `zelkova:schedules`. It shows Chat services and Adapters only to a person
-with `zelkova:adapters`, and Logs only to a person with `zelkova:logs`. A person
+with `zelkova:adapters`. It shows Models only to a person with `zelkova:models`, and
+Logs only to a person with `zelkova:logs`. A person
 without these permissions sees no Administration group.
 
 On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
@@ -479,7 +481,48 @@ model name, its kind, the status and the last error code with its time. A model 
 To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
 
 The page reads `GET /v1/admin/connections`. That route needs a session and
-`zelkova:adapters`.
+`zelkova:adapters`. The Models page allows a model. [Allow a model](#allow-a-model) states the steps.
+
+## Models
+
+The Models page shows the models, the model budgets and the model usage. An owner and
+an administrator have the permission `zelkova:models`, so they see the page. If a
+person without the permission opens `/admin/models`, the page names the missing
+permission.
+
+### Allow a model
+
+The section **Models** shows each registered model with its kind, its price, its
+status and its allowed setting. A new model shows **Not allowed**, and each call of it
+fails with `model_not_allowed`. Click **Allow** in the row of the model to allow it.
+Click **Disallow** to stop it. The change applies to the next model call of each run.
+
+### Set a budget
+
+The section **Budgets** lists each budget with its scope, its target and its limit in
+USD. To set a budget, choose the scope and give the target and the limit. Then click
+**Set the budget**. A new limit for the same scope and target replaces the old limit.
+
+| Scope | Target | The limit applies to |
+| --- | --- | --- |
+| Account, each month | an account ID, or `*` | the model calls of the account in a calendar month |
+| Workflow, each month | a workflow name, or `*` | the model calls of the runs of the workflow in a calendar month |
+| Each run of a workflow | a workflow name, or `*` | the model calls of one run |
+
+The target `*` is the default for each account or workflow without its own budget.
+Click **Remove** in the row of a budget to remove it.
+[Model budgets](./model-budgets.md) states how Zelkova uses the budgets.
+
+### Read the usage
+
+The section **Usage** shows the model usage of one calendar month in UTC. The highest
+cost comes first. Choose the month and the group: account, workflow or model. Each row
+holds the cost, the tokens, the calls and the failed calls. A chat call has no
+workflow, so the group of workflows shows it as **Chat, no workflow**.
+
+The page reads `GET /v1/admin/models`, `GET /v1/admin/budgets` and
+`GET /v1/admin/usage`. It sends `PUT /v1/admin/models/<name>`, and `PUT` and `DELETE`
+to `/v1/admin/budgets/<scope>/<target>`.
 
 ## Logs
 

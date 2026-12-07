@@ -43,3 +43,8 @@ export function formatDuration(from: string | null, to: string | null): string |
   const seconds = Math.floor((ms % 60_000) / 1_000);
   return `${minutes} min ${seconds} s`;
 }
+
+/** An amount in USD, for example `$0.75`. The store keeps a cost with six decimals, so the text keeps up to six. */
+export function formatUsd(value: number): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value);
+}

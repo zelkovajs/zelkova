@@ -51,8 +51,9 @@ nothing, and the budget does not refuse it.
 
 ## Set a budget
 
-An administrator sets a budget through the API. Each request needs a session and the
-permission `zelkova:models`. A caller with an OAuth token gets `403` with
+An administrator sets a budget on the Models page of the console, or through the API.
+[The console](./console.md#set-a-budget) states the page. Each request needs a session
+and the permission `zelkova:models`. A caller with an OAuth token gets `403` with
 `details.reason = 'session_required'`.
 
 | Request | What it does |

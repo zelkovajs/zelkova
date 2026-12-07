@@ -437,7 +437,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Chat services', 'Adapters', 'Logs'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Schedules', 'Chat services', 'Adapters', 'Models', 'Logs'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -1046,7 +1046,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-5)).toEqual(['People', 'Schedules', 'Chat services', 'Adapters', 'Logs']);
+    expect(items.slice(-6)).toEqual(['People', 'Schedules', 'Chat services', 'Adapters', 'Models', 'Logs']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1446,6 +1446,76 @@ describe('console in the browser', () => {
       expect(await page.getByRole('form').count()).toBe(0);
       expect(await page.getByRole('table').count()).toBe(0);
     }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('models: an owner allows a model, sets and removes a budget for an account, and reads the usage of a month', async () => {
+    // Bob made two successful calls of `default` and one failed call this month.
+    const call = async (cost: number, errorCode: string | null) =>
+      instance.pg.query(
+        `insert into model_calls (id, account_id, purpose, model, input_tokens, output_tokens, cost_usd, duration_ms, error_code, created_at, purge_after)
+         values ($1, $2, 'chat', 'default', $3, $3, $4, 1, $5, now(), now() + interval '13 months')`,
+        [`mcall_${ulid()}`, instance.bob.id, errorCode === null ? 100 : 0, cost, errorCode],
+      );
+    await call(0.25, null);
+    await call(0.5, null);
+    await call(0, 'rate_limited');
+
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Models', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
+
+    // A new model is not allowed. The owner allows it, and the setting changes in the store.
+    const model = page.locator('[data-model="default"]');
+    await model.locator('[data-model-allowed="false"]').waitFor();
+    expect(await model.textContent()).toContain('Input $3.00, output $15.00');
+    await page.getByRole('button', { name: 'Allow default', exact: true }).click();
+    await model.locator('[data-model-allowed="true"]').waitFor();
+    const { rows } = await instance.pg.query<{ allowed: boolean }>(`select allowed from model_settings where name = 'default'`);
+    expect(rows).toEqual([{ allowed: true }]);
+    await page.locator('[data-model="fast"] [data-model-status="unavailable"]').waitFor();
+
+    // A target that is not an account shows a message. Then the owner sets a budget for Bob.
+    const form = page.getByRole('form', { name: 'Set a budget' });
+    await form.getByLabel('Scope').selectOption('account');
+    await form.getByLabel('Target').fill('acc_unknown');
+    await form.getByLabel('Limit in USD').fill('12.5');
+    await form.getByRole('button', { name: 'Set the budget' }).click();
+    await page.getByText('No account or workflow has the target acc_unknown.').waitFor();
+    await form.getByLabel('Target').fill(instance.bob.id);
+    await form.getByRole('button', { name: 'Set the budget' }).click();
+    const budget = page.locator(`[data-budget="account/${instance.bob.id}"]`);
+    await budget.waitFor();
+    expect(await budget.textContent()).toContain('$12.50');
+    await expect.poll(() => page.getByText('No account or workflow has the target').count()).toBe(0);
+
+    // The usage of this month, by account and then by model. Each failed call counts too.
+    const byAccount = page.locator(`[data-usage="${instance.bob.id}"]`);
+    await byAccount.waitFor();
+    expect(await byAccount.locator('td').allTextContents()).toEqual([instance.bob.id, '$0.75', '200', '200', '0', '3', '1']);
+    await page.getByLabel('Group by').selectOption('model');
+    await page.locator('[data-usage="default"]').waitFor();
+    expect(await page.locator('[data-usage="default"] td').allTextContents()).toEqual(['default', '$0.75', '200', '200', '0', '3', '1']);
+    // The month before has no call.
+    const now = new Date();
+    const before = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    await page.getByLabel('Month (UTC)').fill(before);
+    await page.getByText(`No model call in ${before}.`).waitFor();
+
+    // The owner removes the budget.
+    await page.getByRole('button', { name: `Remove the budget account ${instance.bob.id}` }).click();
+    await expect.poll(() => budget.count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('models: a member who opens /admin/models sees the message with zelkova:models', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('Models');
+    await page.goto('/admin/models');
+    await page.getByText('This needs a permission that you do not have: zelkova:models.').waitFor();
+    expect(await page.getByText('This needs a permission').count()).toBe(1);
+    expect(await page.getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('table').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

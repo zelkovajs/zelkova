@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { z } from 'zod';
 
-import { ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS, ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Budget, BudgetScope, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission, UsageRow } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
@@ -33,25 +33,16 @@ export const RETRY_IN_PLACE: readonly ErrorCode[] = ['rate_limited', 'source_una
 /** The longest wait that `details.retryAfter` can ask for. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
+// The console reads these values, so the core contracts hold them.
+export { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS };
+
 /** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
 export const RETRY_BACKOFF_FIRST_MS = 1_000;
-
-/** The permission of the admin methods, and of the routes `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage`. */
-export const MODELS_PERMISSION = 'zelkova:models' as const;
 
 /** The permission that a caller needs to use a model: `model:<name>`. */
 export function modelPermission(name: string): Permission {
   return `model:${name}` as Permission;
 }
-
-/** The scopes of a budget. */
-export const BUDGET_SCOPES: readonly BudgetScope[] = ['account', 'workflow', 'run'];
-
-/** The highest limit of a budget: the largest value of `numeric(12,2)`. */
-export const BUDGET_LIMIT_MAX = 9_999_999_999.99;
-
-/** The groups of the usage report. */
-export const USAGE_GROUPS = ['account', 'workflow', 'model'] as const;
 
 /** A month of the usage report: `YYYY-MM`. */
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;

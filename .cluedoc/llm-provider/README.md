@@ -113,7 +113,7 @@ Each registered model has one row in the table `model_settings`. The row tells w
 
 At startup, the provider gives a row to each model that has none. A new row is "not allowed", so a deployed instance does not use a new model by itself. Under `zelkova dev` and in the testing module, a new row is "allowed" instead. `zelkova dev` tells the application process with `ZELKOVA_DEV=1`, and the testing module gives the option `allowNewModels`. The variable has no effect when `NODE_ENV` is `production`. A row that exists keeps its value.
 
-An administrator changes the setting with `PUT /v1/admin/models/{name}` and reads it with `GET /v1/admin/models`. The provider method `admin.setAllowed` needs a caller with a session and the permission `zelkova:models`. It writes the row and an admin log entry in one transaction. The Models page of the console comes in milestone 5.
+An administrator changes the setting with `PUT /v1/admin/models/{name}` and reads it with `GET /v1/admin/models`. The provider method `admin.setAllowed` needs a caller with a session and the permission `zelkova:models`. It writes the row and an admin log entry in one transaction. The Models page of the console at `/admin/models` sends the same requests, and also sets the budgets and reads the usage.
 
 ### A new key for a model
 

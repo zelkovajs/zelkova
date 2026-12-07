@@ -9,12 +9,17 @@ import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
 
-import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
+
+import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
+import { createLlm, llmContribution } from '../../../src/llm/index.js';
+import type { RunningLlm } from '../../../src/llm/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
 import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
@@ -102,6 +107,36 @@ const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as
   response_types: ['code'],
   token_endpoint_auth_method: 'none',
 }));
+
+/** A model adapter that opens. The tests call no model. */
+@ModelAdapterKind({ kind: 'anthropic' })
+class OpenModel {
+  declare static configure: ConfigurableModel<ModelConfig>['configure'];
+  readonly capabilities = { tools: true, structuredOutput: true, contextTokens: 1_000 };
+  constructor(readonly config: ModelConfig) {}
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async complete(): Promise<ModelResponse> {
+    throw new Error('The console tests call no model.');
+  }
+}
+
+/** A model adapter that does not open, so its model is unavailable. */
+@ModelAdapterKind({ kind: 'openai' })
+class DownModel extends OpenModel {
+  override async open(): Promise<void> {
+    throw new ZelkovaError('source_unavailable', 'The vendor does not answer.');
+  }
+}
+
+/**
+ * The models of the instance, for the Adapters page and the Models page. `default` has a
+ * price and opens. `fast` does not open. No administrator allowed either model yet.
+ */
+const MODELS = {
+  default: OpenModel.configure({ price: { inputPerMTok: 3, outputPerMTok: 15 } }),
+  fast: DownModel.configure({}),
+};
 
 // The directory of the console app: its `index.html` and its `vite.config.ts`.
 const consoleDir = fileURLToPath(new URL('../../../console/', import.meta.url));
@@ -196,7 +231,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const url = `http://localhost:${port}`;
 
   const pg = await newPglite();
-  const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution];
+  const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution, llmContribution(MODELS)];
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
@@ -262,6 +297,16 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   });
   identity.on('account.suspended', (accountId) => void scheduler.pauseSchedulesOf(accountId));
 
+  const llm: RunningLlm = await createLlm({
+    models: MODELS,
+    secrets: store.secrets,
+    store,
+    access,
+    workflows: new Set(workflows.all().map((workflow) => workflow.name)),
+    logger,
+    out: () => {},
+  });
+
   const server = createServer({
     identity,
     access,
@@ -269,14 +314,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     runs: runtime.runs,
     logger,
     store,
-    // Two models for the Adapters page. The key of `fast` did not read, so it is unavailable.
-    llm: {
-      models: async () => [
-        { name: 'default', kind: 'anthropic', allowed: true, available: true, lastErrorCode: null, lastErrorAt: null, capabilities: null, price: null },
-        { name: 'fast', kind: 'openai', allowed: true, available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z', capabilities: null, price: null },
-      ],
-      admin: { setAllowed: async () => {}, setBudget: async () => {}, budgets: async () => [], usage: async () => [] },
-    },
+    llm,
     settings: { publicUrl: url, port },
     schedules: scheduler.admin,
     console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },
@@ -376,6 +414,7 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     },
     async close() {
       await server.close();
+      await llm.close();
       await scheduler.close();
       await runtime.close();
       await access.close();

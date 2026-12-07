@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Adapters, Logs"]
+        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Chat services, Adapters, Models, Logs"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Chat services, Adapters, Logs and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Chat services, Adapters, Models, Logs and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -79,6 +79,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
 | `/admin/adapters` | Adapters: the data and storage connections and the models | `GET /v1/admin/connections` |
+| `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
@@ -99,6 +100,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 |   Schedules    |                                               |
 |   Chat services|                                               |
 |   Adapters     |                                               |
+|   Models       |                                               |
 |   Logs         |                                               |
 +----------------+-----------------------------------------------+
 ```
@@ -223,6 +225,33 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
 - A failed action on the Chat services page shows the message of the error above the page.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
+
+### The Models page
+
+The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova:models`. It comes after Adapters and before Logs. The page reads `GET /v1/admin/models` first. If that read fails, the page shows only its message. So a member sees one `403` message that names `zelkova:models`.
+
+```
+ Models (/admin/models, pages/models.tsx)
+ +-- Models
+ |   Model   | Kind      | Price per million tokens  | Status      | Allowed     | Actions
+ |   default | anthropic | Input $3.00, output $15.00 | Available   | Not allowed | [Allow]
+ |   fast    | openai    | No price                  | Unavailable | Not allowed | [Allow]
+ +-- Budgets
+ |   Scope                | Target       | Limit  | Changed by | Changed | Actions
+ |   Account, each month  | * (default)  | $10.00 | acc_...    | 10:02   | [Remove]
+ |   Set a budget: Scope [v]  Target [*]  Limit in USD [ ]  [Set the budget]
+ +-- Usage
+     Month (UTC) [2026-12]  Group by [Account v]
+     Account | Cost  | Input tokens | Output tokens | Cached input tokens | Calls | Failed calls
+```
+
+- Allow and Disallow send `PUT /v1/admin/models/<name>` with `{ "allowed" }`. The page then reads the models again.
+- The budget form sends `PUT /v1/admin/budgets/<scope>/<target>` with `{ "limitUsd" }`. The target `*` goes as it is. A `404` shows that no account or workflow has the target. Remove sends `DELETE` with no confirmation, because the form can set the budget again.
+- The usage reads `GET /v1/admin/usage?groupBy=<group>&month=<month>`. The month starts at the current month in UTC. A row with the key `null` is chat, with no workflow.
+- `formatUsd` in `format.ts` shows an amount with two to six decimals. The store keeps a cost with six decimals.
+- The Adapters page keeps its Models section. SPECS gives that section `GET /v1/admin/connections`, and the Models page the three routes above.
+
+`zelkova:models`, the budget scopes, the highest limit and the usage groups moved to `contracts/values.ts`, so the console imports them. The LLM provider exports them again.
 
 ### The name of the console
 
@@ -584,6 +613,8 @@ Vite builds the console into `dist/console` of the core package. The core export
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
 The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
+
+The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
 
 A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 

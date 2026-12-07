@@ -1,6 +1,6 @@
 import type { LogKind } from './log.js';
 import type { Permission } from './permissions.js';
-import type { RunStatus, SystemRole } from './views.js';
+import type { BudgetScope, RunStatus, SystemRole } from './views.js';
 
 // The values of the `/v1` API that a console needs. The default console bundles this
 // module, so it holds only constants. Keep each import type-only: a value import adds
@@ -40,6 +40,18 @@ export const ADAPTERS_PERMISSION: Permission = 'zelkova:adapters';
 
 /** The permission of each method of `SchedulerAdmin`. The scheduler owns it. */
 export const SCHEDULES_PERMISSION: Permission = 'zelkova:schedules';
+
+/** The permission of the model administration: `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage`. The LLM provider owns it. */
+export const MODELS_PERMISSION = 'zelkova:models' as const;
+
+/** The scopes of a model budget. The LLM provider owns it. */
+export const BUDGET_SCOPES: readonly BudgetScope[] = ['account', 'workflow', 'run'];
+
+/** The highest limit of a model budget: the largest value of `numeric(12,2)`. The LLM provider owns it. */
+export const BUDGET_LIMIT_MAX = 9_999_999_999.99;
+
+/** The groups of the model usage report. The LLM provider owns it. */
+export const USAGE_GROUPS = ['account', 'workflow', 'model'] as const;
 
 /**
  * The names of the system roles, from the lowest to the highest. An application role
