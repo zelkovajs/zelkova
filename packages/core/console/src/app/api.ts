@@ -50,6 +50,7 @@ export type { CancelReason } from '../../../src/contracts/values.js';
 export {
   ACCOUNTS_PERMISSION,
   ADAPTERS_PERMISSION,
+  ADMINS_PERMISSION,
   BUDGET_LIMIT_MAX,
   BUDGET_SCOPES,
   CANCEL_REASONS,

@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
 import { SYSTEM_ROLES } from '../access/roles.js';
-import { ACCOUNTS_PERMISSION, ROLES_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADMINS_PERMISSION, ROLES_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
 import type { AccountId, Caller, Permission } from '../contracts/index.js';
 import { advisoryLockKey } from '../store/index.js';
 import type { Transaction } from '../store/index.js';
@@ -16,9 +16,7 @@ import { issueInvitation } from './invitations.js';
 import type { Account, AccountStatus, AdminAccess, IdentityAdmin, SystemRole } from './types.js';
 
 // The core contracts own the permissions, because the console reads them.
-export { ACCOUNTS_PERMISSION, ROLES_PERMISSION };
-/** The permission to act on an `admin` or `owner` account. Only owners hold it. */
-export const ADMINS_PERMISSION: Permission = 'zelkova:admins';
+export { ACCOUNTS_PERMISSION, ADMINS_PERMISSION, ROLES_PERMISSION };
 
 export const ACCOUNT_LIST_LIMIT_DEFAULT = 50;
 export const ACCOUNT_LIST_LIMIT_MAX = 200;

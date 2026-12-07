@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs, Administrators"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs, Administrators and the logs of a run. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -84,6 +84,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
+| `/owner/admins` | Administrators: each person with the system role, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
 
@@ -107,6 +108,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 |   Data contexts|                                               |
 |   Models       |                                               |
 |   Logs         |                                               |
+|   Administrators|                                              |
 +----------------+-----------------------------------------------+
 ```
 
@@ -282,6 +284,29 @@ The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:
 - `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else access management writes an `access.denied` entry and answers `permission_denied` with no `missing`. The page then shows "You do not have the permission for this action."
 - The OpenAPI description lists the route only for an administrator: `RouteDoc.administrator`.
 - `ToolsDescription` and `zelkova:roles` moved to the core contracts, so the console imports them. The tools module and identity export them again.
+
+### The Administrators page
+
+The sidebar shows Administrators only when the permissions of `GET /v1/me` hold `zelkova:admins`. Only an owner holds it. The entry comes last in the admin group. The page changes the system role of a person after a confirmation.
+
+```
+ Administrators (/owner/admins, pages/admins.tsx)
+   the rule of the last active owner; the end of the sessions after a promotion
+   Name                  | Status | System role | Change
+   Vera vera@example.com | Active | member      | [admin v] [Change]
+                                                        |
+                                                        v
+   Change the system role of Vera?  member -> admin, each session ends
+   [Cancel] [Make Vera admin]  --> PUT /v1/admin/accounts/<id>/system-role
+```
+
+- The page reads the person accounts with the query key of the People page. So a change on one page also refreshes the other.
+- If `GET /v1/me` lacks `zelkova:admins`, the page reads no account. It shows the message that names `zelkova:admins`. An administrator holds `zelkova:accounts`, so the list route alone does not stop that person.
+- The confirmation names the person and the roles before and after. For `admin` or `owner`, it states that each session of the person ends. For `member`, it states that the sessions stay.
+- After a change, the page refreshes the accounts and `GET /v1/me`, so a change of the own role also changes the sidebar.
+- The last active owner gets `409 conflict`, and the page shows the message of the error above the list. A failed refresh keeps the last list and shows the error above it.
+- `zelkova:admins` moved to the core contracts, so the console imports it. Identity exports it again.
+- Console acceptance test 11 promotes a member on this page, with `identity.requireMfaForAdmins` on. The owner first adds a passkey on `/enroll`.
 
 ### The name of the console
 

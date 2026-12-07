@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { MenuIcon, XIcon } from 'lucide-react';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, isAdministrator } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ADMINS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, isAdministrator } from '../api.js';
 import { api, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
@@ -30,6 +30,7 @@ const ADMIN_PAGES = [
   { to: '/admin/contexts', label: 'nav.contexts', permission: null },
   { to: '/admin/models', label: 'nav.models', permission: MODELS_PERMISSION },
   { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
+  { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
 ] as const;
 
 /** The width where the sidebar shows beside the page: `md` of Tailwind CSS. */

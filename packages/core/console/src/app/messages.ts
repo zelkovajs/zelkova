@@ -25,6 +25,7 @@ export const en = {
   'nav.contexts': 'Data contexts',
   'nav.models': 'Models',
   'nav.logs': 'Logs',
+  'nav.admins': 'Administrators',
   'nav.admin': 'Administration',
   'nav.menu': 'Menu',
   'nav.openMenu': 'Open the menu',
@@ -657,6 +658,30 @@ export const en = {
   'schedules.deleteTitle': 'Delete {name}?',
   'schedules.deleteText': 'This deletes the schedule {name} and its firings. The runs that it started stay.',
   'schedules.deleteConfirm': 'Delete {name}',
+
+  'admins.title': 'Administrators',
+  'admins.help':
+    'An owner gives each person a system role on this page. A member uses the workflows. An administrator also manages the deployment. An owner is an administrator who also changes system roles.',
+  'admins.lastOwner':
+    'Zelkova keeps at least one active owner. It refuses a change of the last active owner. To change that owner, make a different person an owner first.',
+  'admins.sessions':
+    'A change to admin or owner ends each session of the person, and the person signs in again. When the deployment requires a second factor for administrators, that sign-in needs a passkey or a TOTP code. A change to member ends no session. The new permissions apply at the next request.',
+  'admins.none': 'No person has an account.',
+  'admins.more': 'Show more',
+  'admins.column.name': 'Name',
+  'admins.column.status': 'Status',
+  'admins.column.systemRole': 'System role',
+  'admins.column.change': 'Change',
+  'admins.roleFor': 'New system role for {name}',
+  'admins.change': 'Change',
+  'admins.changeLabel': 'Change the system role of {name}',
+  'admins.confirmTitle': 'Change the system role of {name}?',
+  'admins.confirmText': 'The system role of {name} ({email}) changes from {before} to {after}.',
+  'admins.confirmElevated': 'Each session of {name} ends now, and {name} must sign in again.',
+  'admins.confirmMember': 'The sessions of {name} stay. {name} loses the administration permissions at the next request.',
+  'admins.confirm': 'Make {name} {after}',
+  'admins.cancel': 'Cancel',
+  'admins.changed': 'The system role of {name} is now {role}.',
 
   'status.queued': 'Queued',
   'status.running': 'Running',

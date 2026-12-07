@@ -161,7 +161,7 @@ A console also needs some values of the API. `values.ts` holds them, and `@zelko
 | `RUN_STATUSES`, `FINISHED_STATUSES` | runtime |
 | `CANCEL_REASONS` and the type `CancelReason` | none: the runtime checks its reasons against the list |
 | `LOG_KINDS`, `LOGS_PERMISSION` | logger |
-| `ACCOUNTS_PERMISSION`, `ROLES_PERMISSION` | identity |
+| `ACCOUNTS_PERMISSION`, `ROLES_PERMISSION`, `ADMINS_PERMISSION` | identity |
 | `SYSTEM_ROLES`, from `member` to `owner` | access management |
 | `REQUEST_ID_HEADER` | web server |
 

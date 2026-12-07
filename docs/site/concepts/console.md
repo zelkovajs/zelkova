@@ -29,20 +29,22 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
+| Administrators | `/owner/admins` | Each person with their system role. An owner changes the system role of a person. Only for the permission `zelkova:admins`. The section [Administrators](#administrators) states the page |
 
 The header starts with the name of the console. The name links to `/`. The header
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
 Inbox, Workflows and Runs. The group **Administration** holds People, Roles,
-Schedules, Chat services, Adapters, Data contexts, Models and Logs. The sidebar marks the page that is open.
+Schedules, Chat services, Adapters, Data contexts, Models, Logs and Administrators. The sidebar marks the page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Roles only to a
 person with `zelkova:roles`. It shows Schedules only to a person with
 `zelkova:schedules`. It shows Chat services and Adapters only to a person
 with `zelkova:adapters`. It shows Models only to a person with `zelkova:models`, and
-Logs only to a person with `zelkova:logs`. It shows Data contexts to each person with
+Logs only to a person with `zelkova:logs`. It shows Administrators only to a person
+with `zelkova:admins`: an owner. It shows Data contexts to each person with
 a `zelkova:` permission. A person without these permissions sees no Administration
 group.
 
@@ -672,6 +674,33 @@ A person who can only answer the question of the run does not see the logs.
 
 The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
 and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
+
+## Administrators
+
+The Administrators page lists each person of the instance with their status and their
+system role. Only an owner has the permission `zelkova:admins`, so only an owner sees
+the page. An administrator who is not an owner does not see it. If such a person opens
+`/owner/admins`, the page names the missing permission.
+
+To change the system role of a person, follow these steps:
+
+1. Choose the new role in the row of the person.
+2. Click **Change**.
+3. Read the confirmation. It names the person and the roles before and after.
+4. Click the button with the name and the new role, for example **Make Vera admin**.
+
+The page states these rules:
+
+- The instance keeps at least one active owner. The page shows an error for a change
+  of the last active owner. Make a different person an owner first.
+- A change to `admin` or `owner` ends each session of the person. The person signs in
+  again. When `identity.requireMfaForAdmins` is on, that sign-in needs a passkey or a
+  TOTP code. A person with no factor adds one on `/enroll`.
+- A change to `member` ends no session. The new permissions apply at the next request.
+
+The page reads `GET /v1/admin/accounts?kind=person` and sends
+`PUT /v1/admin/accounts/<id>/system-role`.
+[System roles](identity-and-roles.md#system-roles) states each rule of the change.
 
 ## Start a run
 
