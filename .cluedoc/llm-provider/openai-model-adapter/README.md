@@ -87,7 +87,8 @@ A runtime gives reasoning text in one of two fields. The adapter keeps the name 
                               │ yes                              │
                               ▼                                  ▼
              strict only if each object is closed      reply: take the value out again
-             and requires each of its properties
+             and requires each of its properties,
+             and no keyword is one that strict mode refuses
 ```
 
 OpenAI needs an object at the root of the schema. The adapter wraps each other schema, and unwraps the reply. Thus the provider sees the JSON of the original schema. With structured output off in the configuration, the adapter sends no schema.

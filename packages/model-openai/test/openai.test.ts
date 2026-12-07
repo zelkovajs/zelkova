@@ -186,6 +186,8 @@ describe('the OpenAI-compatible adapter', () => {
       json_schema: { name: 'response', schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false }, strict: true },
     });
     expect(isStrictSchema({ type: 'object', properties: { a: { type: 'object', properties: {} } }, required: ['a'], additionalProperties: false })).toBe(false);
+    // z.object({ name: z.string().min(1) }) gives minLength, and strict mode refuses it.
+    expect(isStrictSchema({ type: 'object', properties: { name: { type: 'string', minLength: 1 } }, required: ['name'], additionalProperties: false })).toBe(false);
 
     const list = { type: 'array', items: { type: 'string' } };
     const adapter = await opened();

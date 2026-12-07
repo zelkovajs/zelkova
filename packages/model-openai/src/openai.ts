@@ -284,13 +284,25 @@ function unwrapText(text: string): string {
 }
 
 /**
+ * The JSON Schema keywords that OpenAI refuses in strict mode. zod writes some of
+ * them, for example `minLength` for `z.string().min(1)`.
+ */
+const NOT_STRICT_KEYWORDS = new Set([
+  'minLength', 'maxLength', 'default', 'patternProperties', 'unevaluatedProperties', 'propertyNames', 'minProperties',
+  'maxProperties', 'unevaluatedItems', 'contains', 'minContains', 'maxContains', 'uniqueItems', 'allOf', 'not', 'if',
+  'then', 'else', 'dependentRequired', 'dependentSchemas',
+]);
+
+/**
  * Returns true if OpenAI accepts the schema with `strict: true`. Each object must have
- * `additionalProperties: false` and must list each property in `required`. A schema
- * with an optional field then goes with `strict: false`.
+ * `additionalProperties: false` and must list each property in `required`. No part
+ * can use a keyword that strict mode refuses. Each other schema goes with `strict: false`.
+ * A property with the name of such a keyword also gives false, which is safe.
  */
 export function isStrictSchema(schema: unknown): boolean {
   if (Array.isArray(schema)) return schema.every(isStrictSchema);
   if (typeof schema !== 'object' || schema === null) return true;
+  if (Object.keys(schema).some((key) => NOT_STRICT_KEYWORDS.has(key))) return false;
   const node = schema as { type?: unknown; properties?: Record<string, unknown>; required?: unknown; additionalProperties?: unknown };
   if (node.type === 'object' || node.properties !== undefined) {
     const required = new Set(Array.isArray(node.required) ? node.required : []);
