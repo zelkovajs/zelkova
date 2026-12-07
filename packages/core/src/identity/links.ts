@@ -188,6 +188,8 @@ export function createLinks(context: LinksContext): Links {
         throw new ZelkovaError('invalid_input', 'The chat service is not in identity.linkProviders.', { field: 'provider' });
       }
       const endpoints = await endpointsOf(setting);
+      // A missing client secret fails here, before the person signs in to the chat service.
+      await context.secret(setting.clientSecret);
       const state = newToken();
       const expiresAt = new Date(deps.clock.now().getTime() + LINK_STATE_TTL_MS);
       await deps.store.db

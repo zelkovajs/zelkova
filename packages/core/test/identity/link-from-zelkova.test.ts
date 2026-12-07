@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { AccountId, Caller } from '../../src/contracts/index.js';
-import { LINK_CALLBACK_PATH, resolveIdentitySettings } from '../../src/identity/index.js';
+import { LINK_CALLBACK_PATH, identityContributionFor, resolveIdentitySettings } from '../../src/identity/index.js';
 import type { LinkProviderInput } from '../../src/identity/index.js';
 import { PUBLIC_URL, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness, StepClock } from './support/harness.js';
@@ -179,6 +179,19 @@ describe('the link from Zelkova', () => {
     });
     const { state, code } = await signIn(h, h.alice);
     await expect(h.identity.links.completeFromWeb(grant, state, code)).rejects.toMatchObject({ code: 'permission_denied' });
+  });
+
+  it('names the client secret as a secret of identity, so the store refuses to delete it', () => {
+    const references = identityContributionFor([{ provider: 'slack', clientSecret: SECRET_NAME }]).secretReferences?.();
+    expect(references?.[SECRET_NAME]).toEqual(['identity:link.slack']);
+  });
+
+  it('refuses the start when the client secret is not in the secret store', async () => {
+    const h = await open();
+    // The harness store has the contribution without the link providers, so the delete works.
+    await h.store.secrets.delete(SECRET_NAME, h.alice.accountId);
+    await expect(h.identity.links.startFromWeb(h.alice, 'slack')).rejects.toMatchObject({ code: 'not_found' });
+    expect(await rows(h, 'select state_hash from link_states')).toEqual([]);
   });
 
   it('gives source_unavailable when the provider does not answer', async () => {

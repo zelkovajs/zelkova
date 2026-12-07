@@ -384,7 +384,7 @@ function Links() {
               key={provider}
               type="button"
               variant="outline"
-              disabled={connect.isPending || connect.isSuccess}
+              disabled={connect.isPending}
               onClick={() => connect.mutate(provider)}
             >
               {t('account.connect', { name: providerName(provider) })}
