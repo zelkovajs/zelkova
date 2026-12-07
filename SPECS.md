@@ -592,7 +592,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 - Each instance gets the key provider before startup step 1. So a missing package stops startup before the store opens. In `Zelkova.create`, this happens before step 4 of section Application.
 - The core keeps the `env` provider for development and tests. For each other provider ID, the core holds the name of its package: `gcp-kms` is `@zelkovajs/key-gcp-kms`.
 - The core does not depend on the package. It resolves the package from the project root with `createRequire(join(cwd, 'package.json')).resolve(name)` and imports the file. So the package must export a `default` condition.
-- The package exports `keyProvider`, a `KeyProviderModule` (section Adapter kit). The core calls `create({ keyRef, setting })` with `ZELKOVA_MASTER_KEY_REF` and the provider ID. `create` connects to nothing. The first call to the key service is the first unwrap of step 3.
+- The package exports `keyProvider`, a `KeyProviderModule` (section Adapter kit). The core calls `create({ keyRef, setting })` with the value and the name of the variable of the key reference: `ZELKOVA_MASTER_KEY_REF`, or `ZELKOVA_NEW_MASTER_KEY_REF` for `zelkova keys rewrap`. The messages of the package name that variable. `create` connects to nothing. The first call to the key service is the first unwrap of step 3.
 - An unknown provider ID stops startup with `invalid_input`. The message names the ID and the known IDs: "Use env or gcp-kms."
 - A project without the package stops startup. The message names the package and the command `pnpm add @zelkovajs/key-gcp-kms`.
 - `zelkova keys rewrap` gets the new key provider with the same loader, from the `ZELKOVA_NEW_MASTER_KEY_` variables.
@@ -1177,12 +1177,14 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 1. `invite` creates the account with status `invited` and an invitation whose token is 32 random bytes, base64url, valid for 7 days. Only the token's hash is stored. If the email belongs to another account, the call fails with `conflict`.
 2. The person opens `/invite/<token>` and sets a password (at least 12 characters) or registers a passkey. For a passkey, the page calls `GET /auth/passkey/generate-register-options?context=invite:<token>`. The `resolveUser` hook of the passkey plugin finds the open invitation and returns the account ID and the email. The plugin option `registration.requireSession` is `false`.
 3. The module creates the `auth_users` row with the account's ID, then, in one transaction, marks the invitation used and sets the account `active`. If the second step fails, opening the same URL again finds the existing user row and finishes the job, so the order is safe to retry.
-   For a passkey, the `afterVerification` hook of the plugin does this step after `POST /auth/passkey/verify-registration`. The plugin then writes the passkey.
+   For a passkey, the `afterVerification` hook of the plugin does this step after `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. The plugin then writes the passkey.
 4. A session starts, with one exception. With `identity.requireMfaForAdmins` on, an owner or an administrator who sets a password gets no session. The answer is `{ "enroll": true }` with the enrollment cookie, and the person enrolls a factor at `/enroll`. A passkey is a factor, so a person who registers one gets a session.
 
 `reissueInvite` invalidates the account's open invitations and issues a new one. For an active account it is the v0 password reset: accepting it replaces the password and ends existing sessions.
 
 `reissueInvite` is also the recovery of a person who lost each factor (milestone 5). An owner reissues the invitation of an owner or an administrator, because the change needs `zelkova:admins`. The acceptance deletes the `auth_passkeys` rows and the `auth_two_factors` row of the account, and sets `two_factor_enabled` to false. It does this in the transaction that marks the invitation used. The person then enrolls again. The `invitation.accept` admin entry records the reset with `meta.passkeysDeleted`, a count, and `meta.totpDeleted`, a boolean. Until the acceptance, the old factors stay in force, so the old password alone gives no session.
+
+Open questions (milestone 5): a deployment with one owner who loses each factor has no recovery here, because `zelkova accounts create-owner` needs no active owner. The factor rule for an external sign-in provider of an owner or an administrator is open too. Identity does not build these providers yet. The passkey plugin with `registration.requireSession: false` also does not check the age of the session of a person who adds a passkey on My account.
 
 **Sign-in.**
 
@@ -1211,20 +1213,20 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 - `/enroll/totp/verify`;
 - `/sign-in/email` when `two_factor_enabled` is true. The `twoFactor` plugin deletes that session in the same request and asks for the code.
 
-On each other path, the hook refuses with `403`. No session row and no session cookie exist, so an OAuth authorization does not continue. An account with no factor gets the code `enrollment_required` and the enrollment cookie. An account with a passkey and no TOTP gets the code `passkey_required` after a password, and no enrollment cookie. The page then asks for the passkey. A member gets a session with a password only.
+The hook also lets through each `/enroll/` path and each session that the process creates outside an endpoint. The enrollment endpoints check the enrollment cookie themselves, and they need the session that only the process sees. On each other path, the hook refuses with `403`. No session row and no session cookie exist, so an OAuth authorization does not continue. An account with no factor gets the code `enrollment_required` and the enrollment cookie. An account with a passkey and no TOTP gets the code `passkey_required` after a password, and no enrollment cookie. The page then asks for the passkey. A member gets a session with a password only.
 
-**Enrollment.** The enrollment cookie is a signed cookie of Better Auth. It names an `auth_verifications` row that holds the account ID for 10 minutes. Warning: identity gives the cookie only to an account with no factor. With the cookie, a person who knows only the password could otherwise enroll a new TOTP and get a session. Each enrollment endpoint reads the account again and refuses a cookie for an account that has a factor. So an old cookie stops at the first factor.
+**Enrollment.** The enrollment cookie is a signed cookie of Better Auth. It names an `auth_verifications` row that holds the account ID for 10 minutes. Warning: identity gives the cookie only to an account with no factor. With the cookie, a person who knows only the password could otherwise enroll a new TOTP and get a session. Each enrollment endpoint reads the account again and refuses a cookie for an account that has a factor. So an old cookie stops at the first factor. A missing, expired or refused cookie answers `401` with the code `enrollment_expired`.
 
 At `/enroll`, the person enrolls one factor:
 
-- A passkey: the registration of "Invitations" step 2, with `context=enroll`. The plugin starts the session.
+- A passkey: the registration of "Invitations" step 2, with `context=enroll`. The body of `verify-registration` holds `createSession: true`, and the plugin starts the session.
 - TOTP: `POST /auth/enroll/totp` with `{ password }` answers `{ "totpURI", "backupCodes" }`. Then `POST /auth/enroll/totp/verify` with `{ code }`, and `oauth_query` when the page has it, ends the enrollment and starts the session. A wrong code answers `401` with the code `INVALID_CODE`.
 
 Both endpoints belong to the identity plugin. Each one calls `enableTwoFactor` or `verifyTOTP` of the engine with a session that only the process sees, as for `adminCreateOAuthClient`. The second endpoint deletes that session and then starts the real session.
 
 **My account.** A signed-in person lists, adds and removes passkeys with the passkey plugin: `GET /auth/passkey/list-user-passkeys`, the registration of step 2 without `context`, and `POST /auth/passkey/delete-passkey`. `POST /auth/two-factor/enable` with `{ password }` and the first code at `POST /auth/two-factor/verify-totp` enroll TOTP. `POST /auth/two-factor/disable` with `{ password }` removes it. With `identity.requireMfaForAdmins` on, identity refuses with `409 conflict` the removal of the last factor of an owner or an administrator.
 
-Each added or removed factor writes an `admin` log entry, in the transaction that follows the change of Better Auth. The entry is `factor.add` or `factor.remove`, and `meta.factor` holds `passkey` or `totp`. A new set of backup codes writes `factor.renew-backup-codes`. No entry holds a secret, a code or a public key.
+Each added or removed factor writes an `admin` log entry. Better Auth runs its own transactions, so identity writes the entry in the next transaction. Logger part 2 states this rule. A crash between the two transactions can lose the entry. The entry is `factor.add` or `factor.remove`, and `meta.factor` holds `passkey` or `totp`. A new set of backup codes writes `factor.renew-backup-codes`. No entry holds a secret, a code or a public key.
 
 **Authenticating a request.** Each `Authenticator` method returns a `Caller` or throws.
 
@@ -1274,7 +1276,7 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 - `setSystemRole` (milestone 5) needs `zelkova:admins` in a session. A role equal to the current role changes nothing and writes no entry. An invited or a suspended account can get a new system role too.
 - An owner can demote themself when a second active owner exists. The rule of the last active owner applies to that change too.
 - A change to `admin` or `owner` ends each session of the account, also the session of an owner who demotes themself to `admin`. A change to `member` ends no session, because access management reads the role at the next request.
-- The entry of a change has `meta.action = 'account.set-system-role'`, with `meta.from` and `meta.to`.
+- The entry of a change has `meta.action = 'account.set-system-role'`, with `meta.target`, `meta.before` and `meta.after`, as the other admin entries.
 
 **Suspension.** `suspend` sets the account `suspended`, deletes its sessions, and emits `account.suspended` after commit. Its grants, credentials, and links are kept but refused while it is suspended, so `reactivate` restores them; the person must sign in again. What happens to the account's runs is the router's decision.
 
@@ -1300,7 +1302,7 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | Demoting or suspending the last active owner | `conflict` |
 | An owner or an administrator with no factor signs in, or accepts an invitation with a password | `403` with the code `enrollment_required`, the enrollment cookie and no session; the invitation answers `{ "enroll": true }` |
 | An owner or an administrator with a passkey and no TOTP signs in with a password | `403` with the code `passkey_required`, no enrollment cookie and no session |
-| An enrollment cookie for an account that has a factor, or an expired one | `401`, and no factor is added |
+| An enrollment cookie for an account that has a factor, or an expired one | `401` with the code `enrollment_expired`, and no factor is added |
 | `trustDevice: true` on the TOTP step | `400 invalid_input` |
 | A wrong TOTP code or a used backup code | `401` with the code `INVALID_CODE` or `INVALID_BACKUP_CODE` |
 | The removal of the last factor of an owner or an administrator | `409 conflict` |
@@ -1358,7 +1360,7 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | 19 | An invitation for an owner | She accepts it with a passkey | Her account is `active` with one `auth_passkeys` row and no password, she has a session, and the URL then returns `not_found` |
 | 20 | An administrator with TOTP, and an OAuth authorization with `oauth_query` | She signs in with a password, then gives the TOTP code with `oauth_query` | The password step starts no session; the TOTP step starts it and answers `{ redirect: true, url }` to `/consent` |
 | 21 | An administrator with a passkey and no TOTP | She signs in with a password | `403 passkey_required`, no session and no enrollment cookie |
-| 22 | An administrator with no factor and an enrollment cookie | She enrolls TOTP at `/enroll`, then uses the same cookie again | The first code starts a session and gives 10 backup codes; the second use answers `401` |
+| 22 | An administrator with no factor and an enrollment cookie | She enrolls TOTP at `/enroll`, then uses the same cookie again | The first code starts a session and gives 10 backup codes; the second use answers `401 enrollment_expired` |
 | 23 | A member with TOTP | She signs in with a backup code twice | The first sign-in succeeds; the second answers `401 INVALID_BACKUP_CODE` |
 | 24 | A member with TOTP | The TOTP step carries `trustDevice: true` | `400 invalid_input`, and no session starts |
 | 25 | An administrator who lost her passkey | An owner reissues her invitation, and she accepts it with a password | Her passkeys and TOTP row are gone, she must enroll at `/enroll`, and the `invitation.accept` entry records the reset |
@@ -2166,10 +2168,11 @@ Direct calls from workflow code need no approval, whatever the effect.
 4. Inside `fn`, call the method with the input and an `OperationContext`. The context's `@DataSource` clients resolve through the `AdapterSet` of this call only.
 5. If the context is restricted, call `RunHooks.restrictModels(models)` and wait for it to commit before returning, so no restricted data leaves the operation unrecorded. This happens for every operation of the context, read or write, because a write's result can carry data too.
 
+6. If the operation declares `output`, check the result against it.
+
 **The commit of a restriction (milestone 5).** `restrictModels` updates `runs.restricted_models` in a transaction of its own. It does not wait for the step or the sub-step that holds the call. So the restriction stays when that step later fails, or when the instance stops before the step saves its result. A tool call of the tool loop runs in the sub-step `<name>/tool-<k>-<i>`. Check 5 of the LLM provider then sees the restriction at the next turn. A sub-step that replays its saved result does not call the operation again, and the committed restriction stays. A second intersection with the same models gives the same value, so a repeated call is harmless.
 
 `RunView.restrictedModels` shows the value of `runs.restricted_models` to each caller who may read the run. The value holds model names only, which are not organization data. `TestRun.restrictedModels` shows the same value in a test.
-6. Check the result against `output`, if declared.
 
 Operations of one context may call each other through `this`; those calls are part of the outer operation and are not checked again. A context may not call another context.
 
@@ -2497,7 +2500,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 - `GET /v1/admin/usage` takes the query `month` (`YYYY-MM`) and `groupBy` (`account`, `workflow` or `model`). The default month is the current month, and the default `groupBy` is `account`. It answers `{ "month", "groupBy", "items": UsageRow[] }`, with the highest cost first.
 - A month is a calendar month in UTC, from the clock of the application. A month after the current month is `400 invalid_input`. The usage reads the `model_calls` rows whose `created_at` is in the month. The retention job deletes rows after 13 months, so an older month gives fewer rows or none.
 - The usage counts each failed adapter call in `calls` and in `failedCalls`. A failed call has no tokens and no cost, as "Recording usage" states.
-- Each budget change writes an `admin` log entry in its transaction. `budget.set` holds `meta.scope`, `meta.target`, `meta.from` (absent for a new budget) and `meta.to`. `budget.remove` holds `meta.scope`, `meta.target` and `meta.from`. A change of `setAllowed` writes `model.set-allowed`. A read of the usage writes no entry.
+- Each budget change writes an `admin` log entry in its transaction. `budget.set` holds `meta.scope`, `meta.target`, `meta.before` (absent for a new budget) and `meta.after`. `budget.remove` holds `meta.scope`, `meta.target` and `meta.before`. A change of `setAllowed` writes `model.set-allowed`. A read of the usage writes no entry.
 
 ### 5. Errors and edge cases
 
@@ -2764,7 +2767,7 @@ General request rate limits are the reverse proxy's job. Zelkova limits only the
 | 19 | A queued run | A client calls `GET /v1/runs/{id}?wait=30&status=queued` and the run starts after 1 second | The response arrives after about 1 second with status `running` |
 | 20 | A queued run that starts after half a second | A client calls `GET /v1/runs/{id}?wait=3` without `status` | The response arrives after about 3 seconds with status `running` |
 | 21 | A restricted `crm` context approving `private` | An administrator calls `GET /v1/admin/contexts`, and then a member calls it | The administrator sees `crm` with `restrictedModels: ['private']`; the member gets `403` |
-| 22 | An owner and a member with a session | The owner puts `{ "role": "admin" }` at `/v1/admin/accounts/{id}/system-role` | `204`; the member's session ends, and one `account.set-system-role` entry holds `from: 'member'` and `to: 'admin'` |
+| 22 | An owner and a member with a session | The owner puts `{ "role": "admin" }` at `/v1/admin/accounts/{id}/system-role` | `204`; the member's session ends, and one `account.set-system-role` entry holds `before: 'member'` and `after: 'admin'` |
 
 Milestone 5 issues build these tests: #492 builds test 21, and #483 builds test 22.
 
@@ -3247,8 +3250,8 @@ The server serves a custom console on the origin of `server.publicUrl`. So the c
 | Page | Who sends the person there | Values | Calls of the page | After a success |
 | --- | --- | --- | --- | --- |
 | `/sign-in` | The console, after a `401` from `/v1`. In milestone 3, also the OAuth authorization at `/auth/oauth2/authorize` | Query `return`: optional, the console path to open after sign-in. From the OAuth authorization (milestone 3): the signed query that `/consent` also receives, with `sig` | `POST /auth/sign-in/email` with `{ "email", "password" }`. If the query holds `sig`, the body also holds `oauth_query`: the query of the page without the leading `?`. A `200` sets the session cookie. A `401` means a wrong email or password. A `429` with the code `rate_limited` means too many failed sign-ins for the email. Milestone 5: a `200` with `{ "twoFactorRedirect": true }` sets no session cookie. The page then asks for a TOTP code or a backup code, and sends `POST /auth/two-factor/verify-totp` or `POST /auth/two-factor/verify-backup-code` with `{ "code" }`. A `403` with `enrollment_required` opens `/enroll` with the same query. A `403` with `passkey_required` asks for the passkey. Passkey sign-in is `GET /auth/passkey/generate-authenticate-options`, then `POST /auth/passkey/verify-authentication` with `{ "response" }`. If the query holds `sig`, the last request of each path also holds `oauth_query` | With `oauth_query`, opens the `url` of the response body `{ "redirect": true, "url" }`: `/consent` or the client. Else opens `return` if it is a safe console path, else `/` |
-| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length. Milestone 5: for an owner or an administrator, the same call returns `{ "enroll": true }` with the enrollment cookie and no session cookie, and the page opens `/enroll`. The page also offers a passkey: `GET /auth/passkey/generate-register-options?context=invite:<token>`, then `POST /auth/passkey/verify-registration` with `{ "response" }`. That call sets the session cookie | Opens `/` |
-| `/enroll` (milestone 5) | `/sign-in` and `/invite/<token>`, after `enrollment_required` or `{ "enroll": true }` | The query of `/sign-in`, unchanged: `return`, or the signed OAuth query with `sig` | The page needs the enrollment cookie. A passkey: `GET /auth/passkey/generate-register-options?context=enroll`, then `POST /auth/passkey/verify-registration` with `{ "response" }`. TOTP: `POST /auth/enroll/totp` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. The page shows the QR code, the key as text and the backup codes once. Then `POST /auth/enroll/totp/verify` with `{ "code" }`. If the query holds `sig`, the last request also holds `oauth_query`. A `401` from an enrollment call opens `/sign-in` | As `/sign-in` |
+| `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length. Milestone 5: for an owner or an administrator, the same call returns `{ "enroll": true }` with the enrollment cookie and no session cookie, and the page opens `/enroll`. The page also offers a passkey: `GET /auth/passkey/generate-register-options?context=invite:<token>`, then `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. That call sets the session cookie | Opens `/` |
+| `/enroll` (milestone 5) | `/sign-in` and `/invite/<token>`, after `enrollment_required` or `{ "enroll": true }` | The query of `/sign-in`, unchanged: `return`, or the signed OAuth query with `sig` | The page needs the enrollment cookie. A passkey: `GET /auth/passkey/generate-register-options?context=enroll`, then `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. TOTP: `POST /auth/enroll/totp` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. The page shows the QR code, the key as text and the backup codes once. Then `POST /auth/enroll/totp/verify` with `{ "code" }`. If the query holds `sig`, the last request also holds `oauth_query`. A `401` with the code `enrollment_expired` opens `/sign-in`. A `401` with `INVALID_CODE` asks for the code again | As `/sign-in` |
 | `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
 | `/consent` (milestone 3) | Better Auth's `mcp()` at `/auth/oauth2/authorize`, for a signed-in person | The signed authorization query. The page reads `client_id` (the URL of the client's metadata document), `scope`, `resource` (one or more) and `redirect_uri`. It also gets `response_type`, `state`, `code_challenge`, `code_challenge_method`, `exp`, `ba_iat`, `ba_param` (one or more) and `sig`, and does not read them. The page must not change the query | The client's name from `GET /auth/oauth2/public-client?client_id=<client_id>`. The permission checklist from `GET /v1/me`. The decision: `POST /auth/oauth2/consent` with `{ "accept", "oauth_query", "zelkova_permissions" }`. `oauth_query` is the query of the page without the leading `?`. `zelkova_permissions` is the list of ticked permissions; identity, part 4, states its rule | Opens the `url` of the response body `{ "redirect": true, "url" }`. A changed or expired query fails with `invalid_signature` |
 
@@ -3379,7 +3382,7 @@ These run in a browser against an instance that the testing module starts on its
 | 14 | An administrator with no factor | She signs in with a password and enrolls TOTP on `/enroll` | The QR code is an SVG element or a canvas, the page causes no CSP violation, and she then has a session |
 | 15 | Log entries of two workflows | An administrator chooses one workflow on the Logs page | The page shows only the entries of that workflow |
 
-Milestone 5 issues build these tests: #485 and #493 build test 11, #484 builds tests 13 and 14, and #489 builds test 15. Tests 2 and 6 belong to the Secrets page of milestone 7 (#490).
+Milestone 5 issues build these tests: #485 and #493 build test 11, #484 builds test 13, #485 builds test 14, and #489 builds test 15. Tests 2 and 6 belong to the Secrets page of milestone 7 (#490).
 
 ## Application, configuration, and command line
 
