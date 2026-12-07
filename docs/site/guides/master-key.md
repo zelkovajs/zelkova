@@ -119,6 +119,49 @@ Startup stopped at step 1: ZELKOVA_MASTER_KEY must be 32 bytes in Base64.
 The check does not open the database. So it cannot find a key that does not match
 the data keys.
 
+## Data key rotation
+
+Each instance makes a new data key when the active data key is older than
+`store.dataKeyRotation`. The default is `30d`. The new key encrypts each new value.
+The old key stays in the database, so the instance still decrypts the old values.
+
+- An encryption makes the instance read the ID of the active data key, at most once a
+  minute. A new ID makes the instance unwrap the new key and write with it.
+- The instance does this check in the background. So the encryption that starts a
+  rotation still uses the old key. The next encryptions use the new key.
+- One instance makes the new data key. A second instance that tries at the same time
+  makes no key. It loads the key of the first instance.
+- A value that a data key not in memory encrypted makes the instance unwrap that key.
+- The store never deletes a data key. So each start unwraps one more data key for each
+  rotation period.
+
+The rotation writes one `keys.rotate` entry to the admin log, in the same transaction
+as the new key. The entry holds no key material:
+
+| Field | Value |
+| --- | --- |
+| `kind` | `admin` |
+| `account_id` | `acc_00000000000000000000000000`. No account starts the rotation. |
+| `meta.action` | `keys.rotate` |
+| `meta.oldDataKey` and `meta.newDataKey` | the IDs of the old and the new data key |
+| `meta.masterKeyProvider` and `meta.masterKeyRef` | the provider and the key reference of the master key |
+
+### When the key service stops
+
+A running instance keeps its data keys in memory. So when the key service stops, the
+runs and the secret reads continue. These things change:
+
+- A due rotation waits. The instance encrypts with the data key that it has, and it
+  tries the rotation again after a minute. It writes a `warn` line for each failed try.
+- If the instance reads a value of a data key that is not in memory, the read fails
+  with `source_unavailable`. The step then tries again.
+- The health check of the store reports `masterKey` as `unavailable`. It checks the
+  key service at most once in 60 seconds, because each check is a billed call.
+
+`/readyz` still answers `200` while the key service is down. So the load balancer
+keeps each instance. The `env` provider has no key service, so its `masterKey` is
+always `ok`.
+
 ## Change the master key
 
 `zelkova keys rewrap` unwraps each data key with the old master key. Then it wraps
@@ -186,9 +229,13 @@ Put the new key in the ZELKOVA_MASTER_KEY variables of each instance, and restar
 
 ### The running instances
 
-A running instance keeps the data keys in memory. It needs the master key again only
-when it starts. This version does not rotate the data keys. So the instances can run
-while the command runs.
+A running instance keeps the data keys in memory. It needs the master key again when
+it starts, and when it rotates or loads a data key. So the instances can run while the
+command runs.
+
+After the command, an instance with the old key does not rotate the data key. If an
+instance with the new key makes a new data key, an instance with the old key cannot
+unwrap it. So restart each instance soon after step 4.
 
 ::: warning
 After the command, an instance with the old key cannot start. Before the command, an

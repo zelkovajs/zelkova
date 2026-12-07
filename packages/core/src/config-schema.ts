@@ -99,6 +99,7 @@ export const CONFIG_SCHEMA = z.strictObject({
       .optional(),
     statementTimeout: optional(duration, 'The longest time of one SQL statement of the store.'),
     secretCacheTtl: optional(duration, 'How long an instance keeps a secret value in its cache.'),
+    dataKeyRotation: optional(duration, 'The age of the active data key that makes an instance make a new data key.'),
     retention: z
       .strictObject({
         interval: optional(duration, 'The time between two runs of the retention job.'),
@@ -330,6 +331,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['store.pool.max', 'number'],
   ['store.statementTimeout', 'string'],
   ['store.secretCacheTtl', 'string'],
+  ['store.dataKeyRotation', 'string'],
   ['store.retention.interval', 'string'],
   ['store.retention.batchSize', 'number'],
   ['store.retention.maxRuntime', 'string'],

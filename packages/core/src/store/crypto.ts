@@ -64,9 +64,16 @@ export function additionalData(ctx: EncContext): Buffer {
 
 /** The unwrapped data keys in memory. The store never writes them to disk or to a log. */
 export interface DataKeyring {
-  /** The ID of the data key for new writes. */
-  activeKeyId: string;
-  keys: ReadonlyMap<string, Buffer>;
+  /** The ID and the key of the data key for a new write. It can start a check of the active key in the background. */
+  activeKey(): { id: string; key: Buffer };
+  /**
+   * The data key with the ID. A key that is not in memory comes from the database.
+   * Returns null if no data key has the ID.
+   * @throws {ZelkovaError} `source_unavailable` if the key service cannot unwrap the key.
+   */
+  key(id: string): Promise<Buffer | null>;
+  /** Stops the checks. A check that runs ends without a warning. */
+  close(): void;
 }
 
 /** Makes the `Crypto` of the store. */
@@ -83,22 +90,22 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
       if (json === undefined) {
         throw new ZelkovaError('internal', 'The value cannot be serialized to JSON.');
       }
-      const key = keyring.keys.get(keyring.activeKeyId);
-      if (key === undefined || key.length !== KEY_LENGTH) {
-        throw new ZelkovaError('internal', 'The active data key is not in memory.');
+      const { id, key } = keyring.activeKey();
+      if (key.length !== KEY_LENGTH) {
+        throw new ZelkovaError('internal', 'The active data key is not 32 bytes.');
       }
       const nonce = randomBytes(NONCE_LENGTH);
       const cipher = createCipheriv('aes-256-gcm', key, nonce);
       cipher.setAAD(aad);
       const ciphertext = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
-      return encodeBlob({ keyId: keyring.activeKeyId, nonce, ciphertext, tag: cipher.getAuthTag() });
+      return encodeBlob({ keyId: id, nonce, ciphertext, tag: cipher.getAuthTag() });
     },
 
     async decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T> {
       const aad = additionalData(ctx);
       const parts = decodeBlob(blob);
-      const key = parts === null ? undefined : keyring.keys.get(parts.keyId);
-      if (parts === null || key === undefined) {
+      const key = parts === null ? null : await keyring.key(parts.keyId);
+      if (parts === null || key === null) {
         throw decryptFailure(out, ctx, parts === null ? 'bad layout' : 'unknown data key');
       }
       let json: string;
