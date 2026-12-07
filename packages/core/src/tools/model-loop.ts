@@ -26,7 +26,7 @@ export type ModelTurns = Pick<LlmProvider, 'defaults' | 'modelOf' | 'turn'>;
 export interface ModelClientOptions {
   llm: ModelTurns;
   /** The turns and the tool calls are sub-steps of the run, and an approval is a wait of the run. */
-  hooks: Pick<RunHooks, 'current' | 'reserveStep' | 'subStep' | 'approval'>;
+  hooks: Pick<RunHooks, 'current' | 'reserveStep' | 'subStep' | 'approval' | 'restrictedModels'>;
   /** The tools that a model call offers. Without it, a model call that offers tools fails with `internal`. */
   tools?: Pick<ToolsModule, 'forModel'>;
 }
@@ -86,7 +86,11 @@ export function modelClient(options: ModelClientOptions): LlmClient {
       llm.turn({
         ...turn,
         caller: current.caller,
-        run: { ...run, save: (send) => hooks.subStep(turn.step, () => send(hooks.current().signal)) },
+        run: {
+          ...run,
+          save: (send) => hooks.subStep(turn.step, () => send(hooks.current().signal)),
+          restrictedModels: () => hooks.restrictedModels(),
+        },
       }),
     );
   });
@@ -116,8 +120,8 @@ type ToolCallPart = Extract<ContentPart, { type: 'tool_call' }>;
 
 /**
  * The model call of a workflow or of a chat: check 2, the turns, the tool calls and the
- * structured output. `history` comes before the input. The provider runs checks 3, 4
- * and 7 before each turn.
+ * structured output. `history` comes before the input. The provider runs checks 3, 4,
+ * 5 and 7 before each turn.
  */
 async function generate(
   llm: ModelTurns,

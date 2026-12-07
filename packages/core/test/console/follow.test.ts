@@ -13,6 +13,7 @@ function run(status: RunStatus): RunView {
     createdAt: '2026-11-26T00:00:00.000Z',
     startedAt: null,
     finishedAt: null,
+    restrictedModels: null,
   };
 }
 

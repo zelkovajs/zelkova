@@ -109,6 +109,8 @@ export interface TurnInput {
      * saved turn does not call `send`. `send` takes the abort signal of the sub-step.
      */
     save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse>;
+    /** `RunHooks.restrictedModels`: the current `runs.restricted_models` of the run, for check 5. */
+    restrictedModels(): Promise<readonly string[] | null>;
   } | null;
 }
 
@@ -125,11 +127,12 @@ export interface LlmProvider {
   modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
   /**
    * Sends one model turn. It runs checks 3, 4 and 7 before each turn, also before a saved
-   * turn. Then it calls the adapter, with the timeout and the retries in place, and it
+   * turn. For a run, it runs check 5 only before an adapter call, not before a saved turn.
+   * Then it calls the adapter, with the timeout and the retries in place, and it
    * records the usage of each adapter call. The runtime group runs the tool loop around it.
    * @throws {ZelkovaError} `invalid_input` for a model that is not registered, or for tools
    *   that the adapter does not support. `model_not_allowed` and `permission_denied` from
-   *   checks 3 and 4. `source_unavailable` if the model is unavailable.
+   *   checks 3, 4 and 5. `source_unavailable` if the model is unavailable.
    */
   turn(input: TurnInput): Promise<ModelResponse>;
   /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
@@ -325,14 +328,25 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         idempotencyKey: `${newId('mcall')}:${input.step}`,
       });
     }
-    return run.save((signal) => turn(model, input.call, input.step, input.request, {
-      runId: run.id,
-      step: input.step,
-      accountId: input.caller.accountId,
-      workflow: run.workflow,
-      signal,
-      idempotencyKey: `${run.id}:${input.step}`,
-    }));
+    return run.save(async (signal) => {
+      // Check 5 runs only before an adapter call. A saved turn came before each later
+      // restriction, so its replay does not check it again.
+      const restricted = await run.restrictedModels();
+      if (restricted !== null && !restricted.includes(input.model)) {
+        throw new ZelkovaError('model_not_allowed', `The run read a restricted data context that does not approve the model "${input.model}".`, {
+          reason: 'restricted',
+          model: input.model,
+        });
+      }
+      return turn(model, input.call, input.step, input.request, {
+        runId: run.id,
+        step: input.step,
+        accountId: input.caller.accountId,
+        workflow: run.workflow,
+        signal,
+        idempotencyKey: `${run.id}:${input.step}`,
+      });
+    });
   };
 
   /**

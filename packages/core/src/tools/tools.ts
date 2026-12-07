@@ -237,7 +237,7 @@ export function createTools(options: ToolsOptions): ToolsModule {
       return {
         contexts: data.contexts.all().map((context) => ({
           name: context.name,
-          restrictedModels: null,
+          restrictedModels: context.restrictedModels !== null ? [...context.restrictedModels] : null,
           adapters: [...context.adapters],
           operations: [...context.operations.values()].map((operation) => ({
             name: operation.name,

@@ -28,6 +28,7 @@ flowchart TB
     subgraph data["Data contexts"]
         proxy["Operation proxy: scope check, input check, effect check"]
         op["Operation body"]
+        restrict["Restriction of the run: restricted context only"]
         client["Data client"]
         fclient["File client: path checks, limits"]
     end
@@ -40,6 +41,7 @@ flowchart TB
     wf -->|"call a tool by name"| call --> unsafe --> scope --> handler --> proxy
     proxy -->|"permission check"| access
     access -->|"the declared adapters only"| op
+    op -->|"commits before the result returns"| restrict
     op --> client -->|"listed operation, checked input"| adapter --> system
     op --> fclient -->|"checked path"| storage --> system
 ```
@@ -52,7 +54,7 @@ Tools and data contexts are the only road from a run to organization data. A wor
 
 A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of a model uses it. Restricted contexts arrive in a later issue. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
+The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of a model uses it. The fifth milestone adds restricted contexts. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
 
 ## Related Work
 
@@ -76,7 +78,7 @@ The application builds the three layers in order. Each layer checks all its entr
 | Layer | Checks |
 | --- | --- |
 | Adapters | each name is valid; each class carries the database or the storage adapter decorator |
-| Contexts | names are unique; each data source names a registered adapter; each operation has an input schema; each file context route names a storage adapter, and its write adapter is the adapter of a route |
+| Contexts | names are unique; each data source names a registered adapter; each operation has an input schema; each file context route names a storage adapter, and its write adapter is the adapter of a route; each approved model of a restricted context is a registered model |
 | Tools | names are unique and valid; each `fromOperation` names an existing operation; each class has `@Tool`, an effect and a `handle` method; each `@Context` names a registered context; a read tool declares `repeatSafe` only as true; each schema converts to JSON Schema |
 | Placement | a data source outside a context constructor fails startup; a `@Context` outside a tool constructor fails startup |
 
@@ -94,9 +96,9 @@ A workflow calls a tool only inside a step, because a tool call is a side effect
  3. check the tool permissions            3. check the input
  4. record a repeatSafe: false call       4. access management checks the permissions
  5. open the call scope, run the handler  5. run the body with the declared adapters
-    or the operation, check the output    6. check the output
-    and the size
- 6. write one tool call entry
+    or the operation, check the output    6. restricted context: narrow the models
+    and the size                             of the run, also after a failed body
+ 6. write one tool call entry             7. check the output
 ```
 
 The tool call entry records the tool, the effect, the caller, the duration and the outcome. It records a refused call too. The input goes into the encrypted part of the entry.
@@ -124,6 +126,21 @@ flowchart LR
 For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The question ends with `Do you approve this call?`, which the answer buttons of a chat answer. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
 
 `run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws, so the sub-step retries it. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
+
+### Restricted contexts
+
+A data context, or a file context, can approve a list of models. After a run calls any operation of such a context, the run can use only those models. The rule applies to a read and to a write, and also to an operation that fails, because each one can carry data.
+
+```mermaid
+flowchart LR
+    none["No restriction: each model"] -->|"first restricted context"| first["The models of that context"]
+    first -->|"next restricted context"| both["The models in both lists"]
+    both -->|"no model in common"| empty["No model"]
+```
+
+The operation proxy asks the runtime to narrow the restricted models of the run. The runtime changes one column of the run in its own transaction, so the change does not wait for the step. Thus the restriction stays when the step fails later, or when the instance stops. A second call with the same models changes nothing. The [LLM provider](../llm-provider/README.md) reads the list before each model call of the run.
+
+The run view shows the list to each caller who can see the run, because it holds only model names. The test run of the testing module shows the same list. The description of the contexts, for the console, gives the approved models of each context.
 
 ### Effects
 
@@ -179,4 +196,4 @@ For a storage adapter, a failed get gives no file, and a failed list gives no it
 
 ## Conclusion
 
-Workflow code reaches data only through a tool, a tool reaches data only through an operation, and an operation reaches a system only through a listed adapter operation. Read [Access management](../access-management/README.md) next for the permission check of each operation.
+Workflow code reaches data only through a tool. A tool reaches data only through an operation, and an operation reaches a system only through a listed adapter operation. A restricted context also limits the models that the run can use after the operation. Read [Access management](../access-management/README.md) next for the permission check of each operation.

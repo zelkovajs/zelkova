@@ -175,7 +175,7 @@ export function fileContext(name: string, options: FileContextOptions): ContextC
   operation('list', { input: LIST_INPUT, permissions: [read], effect: 'read' });
   operation('delete', { input: PATH_INPUT, permissions: [write], effect: 'write' });
   adapters.forEach((adapter, index) => DataSource(adapter)(FileContext, undefined, index));
-  DataContext(name, options?.restricted !== undefined ? ({ restricted: options.restricted } as object) : {})(FileContext);
+  DataContext(name, options?.restricted !== undefined ? { restricted: options.restricted } : {})(FileContext);
   FILE_CONTEXTS.set(FileContext, { routes, writeTo, rawRoutes });
   return FileContext;
 }

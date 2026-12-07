@@ -308,7 +308,9 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     }
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
-  const contexts = adapters === null ? null : attempt(() => defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses] }));
+  const contexts = adapters === null ? null : attempt(() =>
+    defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses], models: Object.keys(models) }),
+  );
   const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts, others: [...workflowClasses, ...providers, ...contextClasses] }));
   const workflows = attempt(() =>
     defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), out }),
@@ -608,7 +610,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // Step 7: the data contexts, the tools, the runtime with its executor, the chat
         // session manager and the scheduler.
         step = 7;
-        const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data });
+        const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data, restrictModels: runHooks.restrictModels });
         const tools = createTools({
           tools: registries.tools,
           data,

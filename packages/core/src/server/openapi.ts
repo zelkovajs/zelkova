@@ -86,7 +86,7 @@ const SCHEMAS: Json = {
   },
   RunView: {
     type: 'object',
-    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt'],
+    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt', 'restrictedModels'],
     properties: {
       id: { type: 'string' },
       workflow: { type: 'string' },
@@ -103,6 +103,11 @@ const SCHEMAS: Json = {
         properties: { code: { type: 'string', enum: [...ERROR_CODES] }, step: { type: ['string', 'null'] }, message: { type: 'string' } },
       },
       cancelReason: { type: 'string' },
+      restrictedModels: {
+        type: ['array', 'null'],
+        items: { type: 'string' },
+        description: 'The models that the run may use after it read a restricted data context. null before such a read.',
+      },
       wait: {
         type: 'object',
         required: ['id', 'name', 'question', 'answerSchema', 'timeoutAt', 'mayAnswer'],
