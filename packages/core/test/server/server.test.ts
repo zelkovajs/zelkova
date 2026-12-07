@@ -2560,13 +2560,32 @@ describe('GET /v1/admin/contexts', () => {
     expect(member.json()).toMatchObject({ error: { code: 'permission_denied' } });
   });
 
-  it('answers any caller with one zelkova: permission', async () => {
+  it('answers an admin who is not the owner', async () => {
     const h = await open();
-    // Bob holds one zelkova: permission and no other.
-    const effectivePermissions: ServerOptions['access']['effectivePermissions'] = async () => new Set(['zelkova:logs' as const]);
-    const server = withContexts(h, { access: { ...h.access, effectivePermissions } });
-    const response = await send(h, '/v1/admin/contexts', { server, cookie: h.bob.cookie });
-    expect(response.statusCode).toBe(200);
+    // The harness is shared, so Bob becomes a member again at the end.
+    await h.pg.query(`update accounts set system_role = 'admin' where id = $1`, [h.bob.id]);
+    try {
+      const response = await send(h, '/v1/admin/contexts', { server: withContexts(h), cookie: h.bob.cookie });
+      expect(response.statusCode).toBe(200);
+    } finally {
+      await h.pg.query(`update accounts set system_role = 'member' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('records the refusal of a member as an access.denied entry with the attempt admin:contexts', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/contexts', { server: withContexts(h), cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json<{ error: { details?: unknown } }>().error.details).toBeUndefined();
+
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([
+      expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id, name: 'admin:contexts', meta: { via: 'session' } }),
+    ]);
   });
 
   it('answers empty lists without a tools module', async () => {

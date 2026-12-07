@@ -1468,6 +1468,8 @@ export type AnswerRule =
   & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
 
 export interface AccessManagement extends AccessCheck {
+  /** Resolves if the caller holds at least one zelkova: permission; otherwise throws ZelkovaError('permission_denied'). */
+  requireAdministrator(caller: Caller, options?: { attempt?: string }): Promise<void>;
   /** Runs fn inside a permission cache scope. Entry points wrap each request, and the runtime wraps each run resume. */
   scope<R>(fn: () => Promise<R>): Promise<R>;
   /** Checks op.requires, then calls fn with only the adapters the operation's context declared. */
@@ -1525,6 +1527,8 @@ The cache lives in an `AsyncLocalStorage` scope opened by `scope()`, so a role c
 **Administration needs a session.** `zelkova:` permissions apply only when `caller.via.kind` is `session`, meaning a person signed in to the console or a web app. A client grant, an adapter, a service credential, or a schedule never carries them, even when the account is an owner. This extends the whitepaper's rule that the MCP server exposes no administration: without it, a chat adapter or an OAuth client acting for an administrator could call the administration API.
 
 **`require`.** Computes effective permissions and throws `permission_denied` with `details.missing` if any requested permission is absent. When a missing permission is a `zelkova:` one that the account would hold in a session, `details.reason` is `'session_required'`. Every denial writes an `access.denied` log entry with the caller, the missing permissions, and what was being attempted.
+
+**`requireAdministrator`.** It checks the rule "any administrator": the caller holds at least one `zelkova:` permission. It refuses a caller without one with `permission_denied`. The error has no `details.missing`, because the rule names no single permission. If the account holds a `zelkova:` permission only in a session, `details.reason` is `'session_required'`. Each denial writes an `access.denied` entry with the caller and the attempt, as `require` does. The entry has no `missing`.
 
 **Checking an operation.**
 
@@ -2636,7 +2640,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/me/link-challenges/{token}/confirm` | Session | Identity: confirms a link from a chat channel and returns the six-digit code |
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /system` | Session | Read-only views for the console, as its spec lists |
-| `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` |
+| `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` from `access.requireAdministrator`, and an `access.denied` entry with the attempt `admin:contexts` |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links, linkProviders }`: `links` from the `console.links` setting, and `linkProviders` from `links.providers()` |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller; `POST` needs a session | `links.list`, `links.startFromWeb` (body `{ "provider" }`, returns `{ "url", "expiresAt" }`), `links.remove` |
 | `POST /v1/me/links/callback` | Session | `links.completeFromWeb`; body `{ "state", "code" }`; returns the `LinkedIdentity` |

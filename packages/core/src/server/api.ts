@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError, isAdministrator } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
 import type {
   Account,
   AccountId,
@@ -665,9 +665,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('GET /admin/contexts', async ({ caller }) => {
     requireSession(caller);
     // Any administrator may read the contexts: a caller with at least one zelkova: permission.
-    if (!isAdministrator(await access.effectivePermissions(caller))) {
-      throw new ZelkovaError('permission_denied', 'Only an administrator can read the data contexts and the tools.');
-    }
+    await access.requireAdministrator(caller, { attempt: 'admin:contexts' });
     return tools != null ? tools.describe() : { contexts: [], tools: [] };
   });
 
