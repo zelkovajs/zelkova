@@ -39,8 +39,8 @@ person with `zelkova:schedules`. It shows Adapters only to a person with
 these permissions sees no Administration group.
 
 On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
-the left of the header to open the sidebar. A click on a page or the Escape key closes
-it.
+the left of the header to open the sidebar. A click on a link, the close button or the
+Escape key closes it.
 
 The Workflows page shows only the workflows that the person may start. The console has
 no page for the roles file or for secrets. The `zelkova` command and the API do these
