@@ -126,7 +126,9 @@ Behind a proxy, also set `NODE_USE_ENV_PROXY=1`. Without it, Node.js sends the K
 past `HTTPS_PROXY`, and each call fails.
 
 Each instance calls KMS at startup, once for each data key. If KMS is not reachable,
-the instance stops within 30 seconds. [The master key](./master-key.md#the-gcp-kms-provider)
+the instance stops within 30 seconds. A running instance calls KMS for a new data key
+and for the health check. [The master key](./master-key.md#when-the-key-service-stops)
+states what continues while KMS is down. [The master key](./master-key.md#the-gcp-kms-provider)
 states the rules for key versions.
 
 ### Recovery of the runs of an instance
@@ -251,7 +253,8 @@ The instance answers two endpoints. Neither endpoint needs a sign-in:
 | `GET /readyz` | the database is healthy, no migration is pending, and the instance does not stop | the readiness check of your load balancer |
 
 The server starts at the last step of the startup. So `/readyz` answers `200` only
-after the startup completes. If a check fails, it answers `503`. The body names each
+after the startup completes. A key service that is not reachable does not make
+`/readyz` fail, because a running instance keeps its data keys in memory. If a check fails, it answers `503`. The body names each
 check:
 
 ```json

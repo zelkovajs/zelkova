@@ -616,7 +616,7 @@ A key provider from a third party, in a package that the core does not name, is 
 **Key rotation.**
 
 - *Data keys.* Every 30 days, the first instance to notice creates a new data key, wraps it with the master key, and retires the old one in the same transaction. Other instances load the new key when a write first needs it.
-  Each instance reads the ID of the active data key before an encryption, at most once a minute. An active key older than `store.dataKeyRotation` makes the instance rotate. The unique index `data_keys_one_active` lets one instance win. The other instance gets a conflict and loads the new key.
+  An encryption makes the instance read the ID of the active data key, at most once a minute. An active key older than `store.dataKeyRotation` makes the instance rotate. The instance does this check in the background, because a caller can encrypt inside a transaction, and the check needs a second connection. So the encryption that starts a rotation uses the old key, and the next encryptions use the new key. The unique index `data_keys_one_active` lets one instance win. The other instance gets a conflict and loads the new key.
   The rotation writes one `keys.rotate` admin entry in its transaction, with the actor `MIGRATE_ACTOR`. The entry holds the IDs of the old and the new data key and the provider and key reference. It never holds key material.
   A new active key ID makes an instance unwrap that key, and the instance then encrypts with it. A blob whose data key is not in memory makes the instance load and unwrap that key.
   While the key service is unreachable, an instance encrypts with the data key that it has. The rotation waits, and the instance tries it again at most once a minute. A read of a blob whose data key the instance cannot unwrap fails with `source_unavailable` and `details.source = 'key-service'`, so the step retries.
@@ -701,7 +701,7 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | 15 | `ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms` and a project without `@zelkovajs/key-gcp-kms` | The instance starts | It exits before it opens the store, and the message names the package and `pnpm add @zelkovajs/key-gcp-kms` |
 | 16 | `ZELKOVA_MASTER_KEY_PROVIDER=aws-kms` | The instance starts | It exits, and the message says that `aws-kms` is not known and names `env` and `gcp-kms` |
 | 17 | A fake key provider whose key service is unreachable | The health check runs twice within 60 seconds | The provider gets one probe, `checks.masterKey` is `unavailable`, `ok` is true, and `/readyz` answers `200` |
-| 18 | An active data key older than `store.dataKeyRotation` | An instance encrypts a value | A new data key encrypts it, the old key is retired, and one `keys.rotate` admin entry exists |
+| 18 | An active data key older than `store.dataKeyRotation` | An instance encrypts a value | After the check of that encryption, a new data key encrypts each value, the old key is retired, and one `keys.rotate` admin entry exists |
 | 19 | A fake key provider whose key service is unreachable, and a data key that the instance did not load | A step reads a blob of that data key | The read fails with `source_unavailable`, and the step retries |
 
 Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16.

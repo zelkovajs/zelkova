@@ -227,13 +227,23 @@ describe('configuration', () => {
 
   it('applies the defaults of the store settings', () => {
     const retentionDefaults = { retentionIntervalMs: 600_000, retentionBatchSize: 1000, retentionMaxRuntimeMs: 300_000 };
-    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000, ...retentionDefaults });
+    const rotation = { dataKeyRotationMs: 30 * 86_400_000 };
+    expect(resolveStoreSettings()).toEqual({
+      poolMax: 20,
+      statementTimeoutMs: 30_000,
+      secretCacheTtlMs: 60_000,
+      ...rotation,
+      ...retentionDefaults,
+    });
     expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
       poolMax: 5,
       statementTimeoutMs: 5_000,
       secretCacheTtlMs: 60_000,
+      ...rotation,
       ...retentionDefaults,
     });
+    expect(resolveStoreSettings({ dataKeyRotation: '7d' })).toMatchObject({ dataKeyRotationMs: 7 * 86_400_000 });
+    expect(() => resolveStoreSettings({ dataKeyRotation: '0s' })).toThrow(/store.dataKeyRotation/);
     expect(resolveStoreSettings({ retention: { interval: '1m', batchSize: 10, maxRuntime: '30s' } })).toMatchObject({
       retentionIntervalMs: 60_000,
       retentionBatchSize: 10,

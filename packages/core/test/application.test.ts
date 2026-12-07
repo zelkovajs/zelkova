@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { fakeKeyProvider } from '@zelkovajs/adapter-kit/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -99,6 +100,43 @@ describe('the application', () => {
     expect(logs.items.length).toBeGreaterThan(0);
     expect(logs.items.every((item) => item.runId === run.id)).toBe(true);
 
+    const ready = await modules.server.fastify.inject({ method: 'GET', url: '/readyz' });
+    expect(ready.statusCode).toBe(200);
+  });
+
+  it('system store acceptance 14 and 17: while the key service is down, a run completes, and /readyz answers 200', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const provider = fakeKeyProvider();
+    db = { ...db, masterKeyProvider: provider };
+    await migrated(db, dir);
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await Zelkova.create(AppModule, testOptions(db, dir, {}, engine));
+    apps.push(app);
+    await app.start();
+    const modules = app.modules()!;
+    provider.reachable = false;
+
+    const alice = ids('acc');
+    await db.pg.query(
+      `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', 'alice@example.com', 'active', 'member')`,
+      [alice],
+    );
+    await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'analyst', $1)`, [alice]);
+    const caller = { accountId: alice, accountKind: 'person' as const, via: { kind: 'session' as const } };
+    const { run } = await modules.access.scope(() =>
+      modules.runtime.router.submit({
+        requestId: ids('req') as RequestId,
+        receivedAt: new Date().toISOString(),
+        trigger: 'api',
+        caller,
+        workflow: 'monthly-sales-report',
+        input: { month: '2026-12' },
+      }),
+    );
+    await engine.memory!.idle();
+    expect((await modules.access.scope(() => modules.runtime.runs.get(caller, run.id))).status).toBe('succeeded');
+
+    expect(await modules.store.health()).toMatchObject({ ok: true, checks: { masterKey: 'unavailable' } });
     const ready = await modules.server.fastify.inject({ method: 'GET', url: '/readyz' });
     expect(ready.statusCode).toBe(200);
   });

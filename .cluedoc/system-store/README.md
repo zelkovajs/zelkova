@@ -28,7 +28,7 @@ flowchart TB
     modules -->|"migrations, at migrate time"| mig
     secrets --> crypto
     crypto --> keyring
-    keyring -->|"unwrap at startup"| mk
+    keyring -->|"unwrap at startup, rotate, health probe"| mk
     db --> pg
     mig --> pg
     modules -->|"retention targets"| ret
@@ -132,9 +132,36 @@ flowchart LR
 
 The `gcp-kms` provider calls the REST API of Cloud KMS. It gets a token from the Application Default Credentials of Google Cloud. Each call tries up to 4 times, and all the attempts of one call end within 30 seconds. A network failure, a timeout, a checksum mismatch and a busy service are retryable. A refused permission stops the call at once, and the message names the role that the credentials need.
 
-A new key version in KMS does not change the key reference, so the instance still starts. A data key stays on its key version until the next master key change. Data key rotation and the health probe of the key service arrive in a later issue.
+A new key version in KMS does not change the key reference, so the instance still starts. A data key stays on its key version until the next master key change.
 
 The store holds one set of rules for the database address and the master key settings. Startup step 1 and the check command both use these rules. So the check passes only if step 1 accepts the variables in the environment. The database address must hold a user name, a host name and a database name, as DBOS requires. So the check also refuses an address that DBOS would refuse later at startup.
+
+### Data key rotation
+
+Each instance makes a new data key when the active key is older than `store.dataKeyRotation`, 30 days by default. Old keys stay for reads, because each blob names its data key.
+
+```mermaid
+flowchart TB
+    enc["encrypt"] --> use["encrypt with the active key in memory"]
+    enc --> due{"a minute since the last check, and no check runs?"}
+    due -->|"yes: start a check in the background"| read["read the active key ID"]
+    read -->|"new ID"| load["unwrap the new key, write with it"]
+    read --> old{"active key older than the setting?"}
+    old -->|"yes"| rot["wrap a new key, retire the old key, insert the new key, write keys.rotate"]
+    rot -->|"no row retired"| adopt["a different instance won: load its key"]
+    rot -->|"key service fails"| warn["warn line, try again after a minute"]
+```
+
+- An encryption never waits for the check. A caller can encrypt inside a transaction, and the check needs a second connection. On PGlite, with one connection, a wait would never end.
+- So the encryption that starts a rotation uses the old key. The encryptions after the check use the new key.
+- If the active key is due at startup, the first encryption starts a check. Otherwise the first check comes a minute after startup.
+- The rotation wraps the new key before its transaction, so a slow key service holds no row lock.
+- The update retires the old row only while it is active and this master key wraps it. So two instances make one key, and an instance with an old master key after a rewrap makes none.
+- The `keys.rotate` admin entry commits with the new key. It holds the two key IDs and the master key provider and reference. The actor is `MIGRATE_ACTOR`.
+- Without an attached logger, the rotation waits.
+- A blob of a key that is not in memory makes the keyring load and unwrap that key. If the key service fails, the read fails with `source_unavailable` and `details.source = 'key-service'`, so the step retries.
+- Any failure of a check writes a `warn` line. The instance encrypts with the key that it has and tries again after a minute.
+- The store of `zelkova migrate` starts no check, and `close()` stops the checks.
 
 ### Encrypted and plain columns
 
@@ -205,13 +232,15 @@ stateDiagram-v2
 
 ### Health
 
+The health check reports three facts: the database answers, the key service answers, and the listener of the secret notifications has its connection. The store probes the key service with `check()` at most once in 60 seconds, because each probe is a billed call.
+
+After 60 seconds, a health check starts the next probe and gives the last result at once. So after the first probe, a slow key service does not slow `/readyz`. The first health check waits for the first probe. A provider without `check`, such as `env`, is always `ok`. A key service outage gives `masterKey: 'unavailable'`, but `ok` stays true. So `/readyz` answers `200`, and a load balancer keeps the instance.
+
 ### Credential swap
 
 The store also gives a credential swap. A swap holds one instance that a stored secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
 
 If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
-
-The health check reports three facts: the database answers, the master key is ready, and the listener of the secret notifications has its connection.
 
 ### Retention
 

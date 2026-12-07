@@ -7,14 +7,14 @@ import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
 import { createCrypto } from './crypto.js';
 import type { Database } from './database.js';
-import { loadDataKeys, rewrapDataKeys } from './data-keys.js';
+import { openDataKeyring, rewrapDataKeys } from './data-keys.js';
 import type { RewrapResult } from './data-keys.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
 import type { AdminLogWriter, SecretStoreInternals } from './secrets.js';
 import { assertMasterKeyProviderAllowed, resolveStoreSettings } from './settings.js';
-import type { StoreSettingsInput } from './settings.js';
+import type { StoreSettings, StoreSettingsInput } from './settings.js';
 import type { MasterKeyProvider, StoreContribution, SystemStore } from './types.js';
 
 export interface StoreOptions {
@@ -59,6 +59,7 @@ export type SecretChangeListener = (name: string) => void;
 
 const CONNECT_RETRY_MS = 1_000;
 const LISTEN_RETRY_MS = 5_000;
+const KEY_SERVICE_PROBE_TTL_MS = 60_000;
 
 /**
  * Opens the system store, as the startup steps of SPECS.md state:
@@ -81,7 +82,7 @@ export async function openSystemStore(options: StoreOptions): Promise<OpenSystem
     await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
     const pending = await findPendingMigrations(db, contributions);
     if (pending.length > 0) throw pendingMigrationsError(pending);
-    return await buildStore(db, options, clock, contributions, settings.secretCacheTtlMs, true);
+    return await buildStore(db, options, clock, contributions, settings, true);
   } catch (error) {
     await db.destroy().catch(() => {});
     throw error;
@@ -112,7 +113,7 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
       const hooks = contributions.filter((c) => c.upgrade !== undefined);
       if (hooks.length === 0) return;
       // The hooks get a store without a listener. The hooks do not read secrets from a cache.
-      const store = await buildStore(db, options, clock, contributions, settings.secretCacheTtlMs, false);
+      const store = await buildStore(db, options, clock, contributions, settings, false);
       if (options.logger !== undefined) store.attachLogger(options.logger);
       for (const contribution of hooks) {
         await contribution.upgrade?.(store);
@@ -191,19 +192,29 @@ async function buildStore(
   options: StoreOptions,
   clock: Clock,
   contributions: readonly StoreContribution[],
-  cacheTtlMs: number,
+  settings: StoreSettings,
   listen: boolean,
 ): Promise<OpenSystemStore> {
   const out = options.out ?? standardOutput;
   const provider = options.masterKeyProvider;
-  const keyring = await loadDataKeys(db, provider, clock);
-  const crypto = createCrypto(keyring, out);
   let logger: AdminLogWriter | null = null;
+  const keyring = await openDataKeyring({
+    db,
+    provider,
+    clock,
+    out,
+    rotationMs: settings.dataKeyRotationMs,
+    logger: () => logger,
+  });
+  // The store of `zelkova migrate` is never closed, and the command ends soon. So it
+  // starts no background check of the data key.
+  if (!listen) keyring.close();
+  const crypto = createCrypto(keyring, out);
   const secrets: SecretStoreInternals = createSecretStore({
     db,
     crypto,
     clock,
-    cacheTtlMs,
+    cacheTtlMs: settings.secretCacheTtlMs,
     contributions,
     logger: () => logger,
   });
@@ -223,6 +234,33 @@ async function buildStore(
     }
   };
   const stop = new AbortController();
+
+  /**
+   * One probe of the key service, kept for 60 seconds, because each probe is a billed
+   * call. A provider without `check`, such as `env`, has no key service to probe.
+   */
+  let probedAt = Number.NEGATIVE_INFINITY;
+  let lastProbe: string | null = null;
+  let probing: Promise<string> | null = null;
+  const masterKeyCheck = async (): Promise<string> => {
+    const check = provider.check?.bind(provider);
+    if (check === undefined) return 'ok';
+    const now = clock.now().getTime();
+    if (probing === null && now - probedAt >= KEY_SERVICE_PROBE_TTL_MS) {
+      probedAt = now;
+      probing = Promise.resolve()
+        .then(check)
+        .catch(() => 'unavailable' as const)
+        .then((result) => {
+          lastProbe = result;
+          probing = null;
+          return result;
+        });
+    }
+    // After the first probe, a slow probe does not slow `/readyz`: the check gives the
+    // last result while the next probe runs. The first check waits for the first probe.
+    return lastProbe ?? (await probing) ?? 'unavailable';
+  };
 
   /**
    * Opens the listener, and tries again until it connects or the store closes.
@@ -307,10 +345,11 @@ async function buildStore(
         const mapped = toStoreError(error);
         checks['database'] = mapped instanceof ZelkovaError && mapped.code === 'source_unavailable' ? 'unreachable' : 'failed';
       }
-      // The data keys stay in memory. The `env` provider has no key service to check.
-      checks['masterKey'] = 'ok';
+      // A key service outage does not set `ok` to false. The data keys stay in memory,
+      // so the instance keeps its work, and a load balancer keeps the instance.
+      checks['masterKey'] = await masterKeyCheck();
       if (listen) checks['secretNotifications'] = listener !== null ? 'ok' : 'not listening';
-      return { ok: checks['database'] === 'ok' && checks['masterKey'] === 'ok', checks };
+      return { ok: checks['database'] === 'ok', checks };
     },
 
     async info() {
@@ -330,6 +369,7 @@ async function buildStore(
     async close() {
       if (closed) return;
       closed = true;
+      keyring.close();
       stop.abort();
       secrets.setCacheEnabled(false);
       const current = listener;

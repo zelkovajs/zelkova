@@ -5,14 +5,13 @@ import { loadKeyProvider } from './key-provider.js';
 import { envMasterKeyProvider } from './master-key.js';
 import type { MasterKeyProvider } from './types.js';
 
-/**
- * The `store` section of `zelkova.config.ts`. `store.dataKeyRotation` belongs to a
- * later milestone, so this version does not read it.
- */
+/** The `store` section of `zelkova.config.ts`. */
 export interface StoreSettingsInput {
   pool?: { max?: number };
   statementTimeout?: Duration;
   secretCacheTtl?: Duration;
+  /** The age of the active data key that makes an instance rotate it. */
+  dataKeyRotation?: Duration;
   /** The settings of the retention job. */
   retention?: { interval?: Duration; batchSize?: number; maxRuntime?: Duration };
 }
@@ -22,6 +21,8 @@ export interface StoreSettings {
   poolMax: number;
   statementTimeoutMs: number;
   secretCacheTtlMs: number;
+  /** The age of the active data key that makes an instance rotate it. */
+  dataKeyRotationMs: number;
   /** The time between two runs of the retention job. */
   retentionIntervalMs: number;
   /** The number of rows that the retention job deletes in one batch. */
@@ -34,6 +35,7 @@ export const STORE_SETTING_DEFAULTS = {
   pool: { max: 20 },
   statementTimeout: '30s',
   secretCacheTtl: '60s',
+  dataKeyRotation: '30d',
   retention: { interval: '10m', batchSize: 1000, maxRuntime: '5m' },
 } as const satisfies StoreSettingsInput;
 
@@ -64,13 +66,14 @@ export function resolveStoreSettings(input: StoreSettingsInput = {}): StoreSetti
     poolMax,
     statementTimeoutMs: parseSetting('store.statementTimeout', input.statementTimeout ?? STORE_SETTING_DEFAULTS.statementTimeout),
     secretCacheTtlMs: parseSetting('store.secretCacheTtl', input.secretCacheTtl ?? STORE_SETTING_DEFAULTS.secretCacheTtl),
+    dataKeyRotationMs: parsePositiveSetting('store.dataKeyRotation', input.dataKeyRotation ?? STORE_SETTING_DEFAULTS.dataKeyRotation),
     retentionIntervalMs: parsePositiveSetting('store.retention.interval', retention.interval),
     retentionBatchSize: retention.batchSize,
     retentionMaxRuntimeMs: parsePositiveSetting('store.retention.maxRuntime', retention.maxRuntime),
   };
 }
 
-/** Parses a duration that must be longer than zero. A zero interval makes the job run without a pause. */
+/** Parses a duration that must be longer than zero. A zero interval makes a job run without a pause. */
 function parsePositiveSetting(setting: string, value: string): number {
   const ms = parseSetting(setting, value);
   if (ms <= 0) {

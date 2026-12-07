@@ -71,8 +71,10 @@ the _enc columns of many rows in many tables
 
 To wrap a data key is to encrypt it with the master key. To unwrap a data key is to
 decrypt it with the master key. At startup, the instance unwraps each data key. Then
-it keeps the data keys in memory, and it does not need the master key until the next
-start.
+it keeps the data keys in memory. It needs the master key again only for a new data
+key. Each instance makes a new data key after `store.dataKeyRotation`, `30d` by
+default. [The master key](../guides/master-key.md#data-key-rotation) states the
+rotation.
 
 ## Why two levels of keys
 
@@ -85,8 +87,8 @@ reasons:
   calls at startup.
 - Size limits: a key service encrypts only small values. A data key is 32 bytes, so
   it fits. A run result can be much larger.
-- Outages: if the key service stops, a running instance continues. Only a start of an
-  instance needs the key service.
+- Outages: if the key service stops, a running instance continues. A start of an
+  instance needs the key service. A data key rotation waits until the service returns.
 
 Two levels also make a change of the master key fast. `zelkova keys rewrap` wraps
 each data key again, and no encrypted row changes.
@@ -154,7 +156,7 @@ instance refuses the `env` provider when `NODE_ENV` is `production`.
 
 `zelkova keys rewrap` does not encrypt the rows again. So an old backup and the old
 master key still give the data. Keep each old master key as safe as the backup that
-it opens. This version also does not rotate the data keys.
+it opens. A data key rotation also does not encrypt the old rows again.
 
 ## Related pages
 
