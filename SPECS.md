@@ -1553,6 +1553,7 @@ Adapter instances exist only inside access management. What a data context recei
 | Situation | Result |
 | --- | --- |
 | The caller lacks a permission | `permission_denied` with `details.missing`; an `access.denied` log entry |
+| `requireAdministrator`: the caller holds no `zelkova:` permission | `permission_denied` with no `details.missing`; an `access.denied` log entry |
 | The account is suspended or invited | No permissions, so every check fails with `permission_denied` |
 | The roles file is invalid, names an undeclared permission, or leaves a declared permission ungranted | The instance exits and lists every problem |
 | An assigned role is not in the roles file | Ignored; warned at startup and listed in `explain().ignoredRoles` |
