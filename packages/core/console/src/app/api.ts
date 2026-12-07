@@ -24,6 +24,7 @@ export type {
   LinkCode,
   LinkedIdentity,
   LinkedIdentityList,
+  LinkStart,
   Me,
   RegisteredAdapter,
   RotatedAdapterCredential,

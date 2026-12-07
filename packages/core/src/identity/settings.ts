@@ -1,4 +1,4 @@
-import { ZelkovaError, parseDuration } from '../contracts/index.js';
+import { ZelkovaError, isSecretName, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 /**
@@ -17,7 +17,34 @@ export interface IdentitySettingsInput {
   linkChallengeTtl?: Duration;
   /** The lifetimes of the tokens that the OAuth authorization server issues. */
   oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
+  /** `identity.linkProviders`: the chat services that a person can link from My account. */
+  linkProviders?: readonly LinkProviderInput[];
 }
+
+/** The chat services of `identity.linkProviders`. Discord and a generic OpenID Connect provider arrive later. */
+export type LinkProviderName = 'slack';
+
+/** One entry of `identity.linkProviders`. */
+export interface LinkProviderInput {
+  provider: LinkProviderName;
+  /** The OpenID Connect issuer. The default for Slack is `https://slack.com`. */
+  issuer?: string;
+  clientId: string;
+  /** The name of a stored secret of kind `adapter` that holds the client secret, never the value itself. */
+  clientSecret: string;
+}
+
+/** One entry of `identity.linkProviders` after `resolveIdentitySettings` checked it. */
+export interface LinkProviderSetting {
+  provider: LinkProviderName;
+  /** The issuer without a trailing slash. */
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** The default OpenID Connect issuer of each chat service. */
+export const LINK_PROVIDER_ISSUERS: { readonly [P in LinkProviderName]: string } = { slack: 'https://slack.com' };
 
 /** The identity settings after `resolveIdentitySettings` parsed them. */
 export interface IdentitySettings {
@@ -33,6 +60,8 @@ export interface IdentitySettings {
   oauthAccessTokenTtlMs: number;
   /** `identity.oauth.refreshTokenTtl`: the lifetime of an OAuth refresh token. */
   oauthRefreshTokenTtlMs: number;
+  /** `identity.linkProviders`, in the order of the setting. */
+  linkProviders: LinkProviderSetting[];
 }
 
 export const IDENTITY_SETTING_DEFAULTS = {
@@ -97,7 +126,42 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
       'identity.oauth.refreshTokenTtl',
       input.oauth?.refreshTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.refreshTokenTtl,
     ),
+    linkProviders: linkProviders(input.linkProviders ?? []),
   };
+}
+
+/** Checks `identity.linkProviders`: one entry for each chat service, an issuer URL and a secret name. */
+function linkProviders(input: readonly LinkProviderInput[]): LinkProviderSetting[] {
+  const setting = 'identity.linkProviders';
+  const fail = (message: string): never => {
+    throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${message}`, { setting });
+  };
+  const seen = new Set<string>();
+  return input.map((entry) => {
+    if (!Object.hasOwn(LINK_PROVIDER_ISSUERS, entry.provider)) fail(`the provider "${String(entry.provider)}" is not known.`);
+    if (seen.has(entry.provider)) fail(`the provider "${entry.provider}" occurs more than one time.`);
+    seen.add(entry.provider);
+    if (typeof entry.clientId !== 'string' || entry.clientId === '') fail('each entry needs a clientId.');
+    if (typeof entry.clientSecret !== 'string' || !isSecretName(entry.clientSecret)) {
+      fail('each clientSecret must be the name of a stored secret, such as identity.link.slack.');
+    }
+    return { provider: entry.provider, issuer: issuer(entry.issuer ?? LINK_PROVIDER_ISSUERS[entry.provider], fail), clientId: entry.clientId, clientSecret: entry.clientSecret };
+  });
+}
+
+/** An `https` issuer, or an `http` issuer on the loopback host for a test. */
+function issuer(value: string, fail: (message: string) => never): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // The check below refuses the value.
+  }
+  const loopback = url?.hostname === 'localhost' || url?.hostname === '127.0.0.1';
+  if (url === null || !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) || url.search !== '' || url.hash !== '') {
+    fail('each issuer must be an https URL without a query.');
+  }
+  return value.replace(/\/+$/, '');
 }
 
 function publicUrl(value: string): string {

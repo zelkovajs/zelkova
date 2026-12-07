@@ -97,10 +97,42 @@ in your own code. It also takes the options of the kit, such as `outboxWait`.
 
 ## Link a Slack user
 
-Each Slack user needs a link to a Zelkova account. At the first message, the bot
+Each Slack user needs a link to a Zelkova account. A person can make the link from the
+chat or from My account. At the first message, the bot
 replies with a link URL. The person opens the URL, signs in to Zelkova and sends the
 six-digit code to the bot. [Link a chat account](../concepts/identity-and-roles.md#link-a-chat-account)
 states the steps.
+
+### Connect Slack from My account
+
+A person can also start the link in the console. The section **Chat accounts** of
+**My account** then shows the button **Connect Slack for chat**. The button opens
+the "Sign in with Slack" page. After the sign-in, the console returns to My account
+and shows the new link. The button shows only when `identity.linkProviders` holds
+Slack.
+
+Set up the sign-in once:
+
+1. In the Slack app, open the page **OAuth & Permissions**.
+2. Add the redirect URL `<publicUrl>/account/link-callback`. Use the value of
+   `server.publicUrl`.
+3. Under **User Token Scopes**, add `openid` and `profile`.
+4. On the page **Basic Information**, copy the **Client ID** and the **Client Secret**.
+5. Store the client secret in Zelkova as a secret of kind `adapter`, for example
+   `identity.link.slack`. Use `PUT /v1/admin/secrets/identity.link.slack` with the
+   body `{ "kind": "adapter", "value": "<client secret>" }`.
+6. Add an entry to `identity.linkProviders` in `zelkova.config.ts`, as the table below
+   states. Then restart Zelkova.
+
+| Key | Value |
+| --- | --- |
+| `provider` | `slack` |
+| `clientId` | The client ID of the Slack app |
+| `clientSecret` | The name of the stored secret, such as `identity.link.slack`. Never put the client secret itself in the configuration. |
+| `issuer` | Optional. The default is `https://slack.com` |
+
+The sign-in gives the Slack user ID and the team ID. So the link has the provider
+`slack` and the team ID as its tenant, as the registration of the adapter has.
 
 With `autoLinkByEmail`, the adapter reads the email of the Slack user with
 `users.info`. It sends the email only if Slack confirmed it (`is_email_confirmed`). If

@@ -153,6 +153,14 @@ export const CONFIG_SCHEMA = z.strictObject({
         ),
       })
       .optional(),
+    linkProviders: optional(
+      z.array(
+        z.strictObject({ provider: z.enum(['slack']), issuer: z.string().optional(), clientId: z.string(), clientSecret: z.string() }),
+      ),
+      'The chat services that a person can link from My account, each with the client of its OpenID Connect sign-in. ' +
+        '`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`. ' +
+        'The redirect URL of the client is `<publicUrl>/account/link-callback`.',
+    ),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -350,6 +358,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.linkChallengeTtl', 'string'],
   ['identity.oauth.accessTokenTtl', 'string'],
   ['identity.oauth.refreshTokenTtl', 'string'],
+  ['identity.linkProviders', 'object-list'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],

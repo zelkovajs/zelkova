@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import type { ClientGrant, LinkedIdentity, Me } from '../api.js';
+import type { ClientGrant, LinkStart, LinkedIdentity, Me } from '../api.js';
 import { api, grantsPath, grantsQuery, linksPath, linksQuery, meQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
@@ -231,6 +231,15 @@ function Grants() {
   );
 }
 
+/** The message of the name of each chat service of `identity.linkProviders`. */
+const PROVIDER_NAMES: Readonly<Record<string, MessageKey>> = { slack: 'account.provider.slack' };
+
+/** The name of a chat service on a button, such as `Slack`. An unknown service keeps its own name. */
+function providerName(provider: string): string {
+  const key = Object.hasOwn(PROVIDER_NAMES, provider) ? PROVIDER_NAMES[provider] : undefined;
+  return key === undefined ? provider : t(key);
+}
+
 /** The name of a chat account in the text of the page: the display name, or the platform user ID. */
 function linkName(link: LinkedIdentity): string {
   return link.displayName ?? link.externalId;
@@ -288,6 +297,12 @@ function RemoveLinkDialog({
 function Links() {
   const queryClient = useQueryClient();
   const links = useQuery(linksQuery);
+  const providers = useQuery(meQuery).data?.console.linkProviders ?? [];
+  // The sign-in page of the chat service replaces the console. It returns to `/account/link-callback`.
+  const connect = useMutation({
+    mutationFn: (provider: string) => api.request<LinkStart>(linksPath(), { method: 'POST', body: { provider } }),
+    onSuccess: (start) => window.location.assign(start.url),
+  });
   const [removing, setRemoving] = useState<LinkedIdentity | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
   const remove = useMutation({
@@ -360,6 +375,22 @@ function Links() {
             ))}
           </TableBody>
         </Table>
+      )}
+      {connect.isError && <ErrorMessage error={connect.error} />}
+      {providers.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {providers.map((provider) => (
+            <Button
+              key={provider}
+              type="button"
+              variant="outline"
+              disabled={connect.isPending}
+              onClick={() => connect.mutate(provider)}
+            >
+              {t('account.connect', { name: providerName(provider) })}
+            </Button>
+          ))}
+        </div>
       )}
       {removing !== null && (
         <RemoveLinkDialog

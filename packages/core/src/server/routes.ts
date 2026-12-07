@@ -93,6 +93,8 @@ export const systemRoleBody = z.object({ role: z.enum(['owner', 'admin', 'member
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
 export const linkParams = z.object({ id: z.string().min(1).max(128) });
 export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
+export const startLinkBody = z.object({ provider: z.string().min(1).max(64) }).strict();
+export const completeLinkBody = z.object({ state: z.string().min(1).max(128), code: z.string().min(1).max(2048) }).strict();
 /** The chat account of a block. The tenant of a provider without tenants is the empty string. */
 export const linkBlockQuery = z.object({
   provider: z.string().min(1).max(256),
@@ -174,6 +176,8 @@ export type ResponseSchema =
   | 'ClientGrantList'
   | 'LinkChallenge'
   | 'LinkCode'
+  | 'LinkStart'
+  | 'LinkedIdentity'
   | 'LinkedIdentityList'
   | 'SecretList'
   | 'AdminAccountPage'
@@ -260,6 +264,20 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'LinkCode',
   },
   'GET /me/links': { summary: 'List the chat accounts that are linked to the caller.', status: 200, response: 'LinkedIdentityList' },
+  'POST /me/links': {
+    summary: 'Start a link from Zelkova: the response holds the URL of the sign-in page of the chat service.',
+    session: true,
+    body: startLinkBody,
+    status: 200,
+    response: 'LinkStart',
+  },
+  'POST /me/links/callback': {
+    summary: 'End a link from Zelkova with the `state` and the `code` of the sign-in callback. The response holds the link.',
+    session: true,
+    body: completeLinkBody,
+    status: 200,
+    response: 'LinkedIdentity',
+  },
   'DELETE /me/links/:id': { summary: 'Remove a link of a chat account of the caller.', params: linkParams, status: 204, response: null },
   'GET /admin/logs': {
     summary: 'Query the log.',

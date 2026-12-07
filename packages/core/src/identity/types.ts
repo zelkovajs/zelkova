@@ -118,10 +118,31 @@ export interface Grants {
 
 /**
  * The links of chat accounts to Zelkova accounts. A link needs proof that the person
- * holds both accounts. `startFromWeb` and the link with an OAuth sign-in to the
- * platform arrive in a later milestone.
+ * holds both accounts.
  */
 export interface Links {
+  /** The chat services of `identity.linkProviders`, in the order of the setting. */
+  providers(): string[];
+  /**
+   * Flow 1: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
+   * `state` with the account of the session, valid for 10 minutes. It returns the URL
+   * of the sign-in page of the provider.
+   * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
+   *   for a caller without a session. `invalid_input` for a chat service that is not in
+   *   `identity.linkProviders`. `source_unavailable` if the provider does not answer.
+   */
+  startFromWeb(actor: Caller, provider: string): Promise<{ url: string; expiresAt: Timestamp }>;
+  /**
+   * Flow 1: the callback of the sign-in. Identity uses the `state` once, exchanges the
+   * code for an ID token, and links the chat account with `verified_via: 'oauth'`. The
+   * link deletes a block of the chat account and writes an `admin` log entry. A link of
+   * the same chat account to the same account does not change.
+   * @throws {ZelkovaError} `not_found` for a wrong, used or expired `state`, or a `state`
+   *   of a different account. `conflict` if the chat account has a link to a different
+   *   account. `invalid_input` if the provider refuses the code.
+   *   `source_unavailable` if the provider does not answer.
+   */
+  completeFromWeb(actor: Caller, state: string, code: string): Promise<LinkedIdentity>;
   /**
    * The chat session manager calls it for a platform user without a link. It returns a
    * one-time URL `<publicUrl>/link/<token>` that is valid for `identity.linkChallengeTtl`.

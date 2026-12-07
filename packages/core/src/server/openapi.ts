@@ -196,7 +196,7 @@ const SCHEMAS: Json = {
       revokedAt: nullableTimestamp,
     },
   }),
-  LinkedIdentityList: list({
+  LinkedIdentity: {
     type: 'object',
     required: ['id', 'accountId', 'provider', 'tenant', 'externalId', 'displayName', 'verifiedVia', 'verifiedAt'],
     properties: {
@@ -209,7 +209,13 @@ const SCHEMAS: Json = {
       verifiedVia: { type: 'string', enum: ['oauth', 'channel-code', 'email-policy'] },
       verifiedAt: timestamp,
     },
-  }),
+  },
+  LinkedIdentityList: list('LinkedIdentity'),
+  LinkStart: {
+    type: 'object',
+    required: ['url', 'expiresAt'],
+    properties: { url: { type: 'string', description: 'The URL of the sign-in page of the chat service.' }, expiresAt: timestamp },
+  },
   LinkChallenge: {
     type: 'object',
     required: ['provider', 'displayName', 'expiresAt'],

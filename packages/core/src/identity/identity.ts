@@ -13,7 +13,7 @@ import { createGrants } from './grants.js';
 import { createLinks } from './links.js';
 import { createServiceAdmin } from './service-accounts.js';
 import type { ClientMetadataFetch } from './engine/port.js';
-import { AUTH_SECRET, identityContribution } from './migrations.js';
+import { AUTH_SECRET, identityContributionFor } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
 import type { IdentitySettingsInput } from './settings.js';
 import { createSignInLimit } from './sign-in-limit.js';
@@ -118,7 +118,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
-    links: createLinks({ deps, access: accessOf }),
+    links: createLinks({ deps, access: accessOf, secret: (name) => options.store.secrets.use(name) }),
     grants,
     admin,
     on(_event, listener) {
@@ -129,6 +129,6 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     createOwner: (input) => createOwner(deps, input),
     httpHandler: (request) => engine.handler(request),
-    store: identityContribution,
+    store: identityContributionFor(deps.settings.linkProviders),
   };
 }

@@ -212,6 +212,9 @@ export function linksPath(id?: string): string {
   return id === undefined ? '/v1/me/links' : `/v1/me/links/${encodeURIComponent(id)}`;
 }
 
+/** The path of `POST /v1/me/links/callback`: the end of a link from Zelkova. */
+export const LINK_CALLBACK_API_PATH = '/v1/me/links/callback';
+
 /** The chat accounts that are linked to the person, the newest first. */
 export const linksQuery = queryOptions({
   queryKey: ['me-links'],

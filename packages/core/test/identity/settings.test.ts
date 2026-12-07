@@ -14,6 +14,7 @@ describe('resolveIdentitySettings', () => {
       linkChallengeTtlMs: 900_000,
       oauthAccessTokenTtlMs: 3_600_000,
       oauthRefreshTokenTtlMs: 30 * 86_400_000,
+      linkProviders: [],
     });
   });
 

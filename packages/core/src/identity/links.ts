@@ -1,4 +1,4 @@
-import { randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 
 import type { Selectable } from 'kysely';
 
@@ -9,13 +9,19 @@ import type { Transaction } from '../store/index.js';
 import { ADAPTER_TEXT_MAX } from './adapters.js';
 import type { LinkChallengesTable, LinkedIdentitiesTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
+import { discover, exchange } from './link-oidc.js';
+import type { ProviderEndpoints } from './link-oidc.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdminAccess, LinkedIdentity, Links } from './types.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flows 2 and 3.
+// SPECS.md, section Identity, part 4: "Linking a channel account", flows 1, 2 and 3.
 
 /** The path of the link page. The link URL is `<publicUrl>/link/<token>`. */
 export const LINK_PATH = '/link/';
+/** The console page that the sign-in of a chat service returns to: the redirect URL of flow 1. */
+export const LINK_CALLBACK_PATH = '/account/link-callback';
+/** How long a `state` of flow 1 stays valid. */
+export const LINK_STATE_TTL_MS = 10 * 60_000;
 /** The fifth wrong code deletes the challenge. */
 export const LINK_CODE_MAX_ATTEMPTS = 5;
 
@@ -25,6 +31,8 @@ export interface LinksContext {
   deps: IdentityDeps;
   /** Access management, after `attachAccess`. */
   access(): AdminAccess;
+  /** Reads a stored secret: the client secret of a chat service of flow 1. */
+  secret(name: string): Promise<string>;
 }
 
 /** What a new link holds. */
@@ -57,7 +65,7 @@ function newCode(): string {
 
 function sessionRequired(actor: Caller): void {
   if (actor.via.kind !== 'session') {
-    throw new ZelkovaError('permission_denied', 'Only a caller that signed in with a session can confirm a link.', {
+    throw new ZelkovaError('permission_denied', 'Only a caller that signed in with a session can make a link.', {
       reason: 'session_required',
     });
   }
@@ -65,6 +73,11 @@ function sessionRequired(actor: Caller): void {
 
 function challengeNotFound(): ZelkovaError {
   return new ZelkovaError('not_found', 'The link does not exist or has expired. Ask the bot for a new link.');
+}
+
+/** The OpenID Connect nonce of a `state`. The ID token must hold it, so the code belongs to this sign-in. */
+function nonceOf(state: string): string {
+  return createHash('sha256').update(`nonce:${state}`, 'utf8').digest('base64url');
 }
 
 /**
@@ -119,9 +132,21 @@ export async function insertLink(deps: IdentityDeps, tx: Transaction, link: NewL
   return { accountId: link.accountId, created: true };
 }
 
-/** `Links` without `startFromWeb`, which arrives in a later milestone. */
 export function createLinks(context: LinksContext): Links {
   const { deps } = context;
+  const redirectUri = `${deps.settings.publicUrl}${LINK_CALLBACK_PATH}`;
+
+  /** The discovery document of each chat service. A failed read is not kept, so the next call reads again. */
+  const discovered = new Map<string, Promise<ProviderEndpoints>>();
+  const endpointsOf = (provider: (typeof deps.settings.linkProviders)[number]): Promise<ProviderEndpoints> => {
+    let endpoints = discovered.get(provider.provider);
+    if (endpoints === undefined) {
+      endpoints = discover(provider);
+      discovered.set(provider.provider, endpoints);
+      endpoints.catch(() => discovered.delete(provider.provider));
+    }
+    return endpoints;
+  };
 
   /** Resolves if the actor may act on the links of the account. */
   const mayActFor = async (actor: Caller, accountId: string): Promise<boolean> => {
@@ -152,6 +177,95 @@ export function createLinks(context: LinksContext): Links {
   };
 
   return {
+    providers() {
+      return deps.settings.linkProviders.map((entry) => entry.provider);
+    },
+
+    async startFromWeb(actor, provider) {
+      sessionRequired(actor);
+      const setting = deps.settings.linkProviders.find((entry) => entry.provider === provider);
+      if (setting === undefined) {
+        throw new ZelkovaError('invalid_input', 'The chat service is not in identity.linkProviders.', { field: 'provider' });
+      }
+      const endpoints = await endpointsOf(setting);
+      // A missing client secret fails here, before the person signs in to the chat service.
+      await context.secret(setting.clientSecret);
+      const state = newToken();
+      const expiresAt = new Date(deps.clock.now().getTime() + LINK_STATE_TTL_MS);
+      await deps.store.db
+        .insertInto('link_states')
+        .values({
+          state_hash: hashToken(state),
+          account_id: actor.accountId,
+          provider: setting.provider,
+          expires_at: expiresAt,
+          created_at: deps.clock.now(),
+        })
+        .execute();
+      const url = new URL(endpoints.authorizationEndpoint);
+      url.search = new URLSearchParams({
+        response_type: 'code',
+        client_id: setting.clientId,
+        scope: 'openid profile',
+        redirect_uri: redirectUri,
+        state,
+        nonce: nonceOf(state),
+      }).toString();
+      return { url: url.toString(), expiresAt: expiresAt.toISOString() };
+    },
+
+    async completeFromWeb(actor, state, code) {
+      sessionRequired(actor);
+      if (typeof state !== 'string' || state === '' || typeof code !== 'string' || code === '') {
+        throw new ZelkovaError('invalid_input', 'The callback needs a state and a code.', { field: 'state' });
+      }
+      // The delete uses the state once. A state of a different account looks unknown and stays.
+      const row = await deps.store.db
+        .deleteFrom('link_states')
+        .where('state_hash', '=', hashToken(state))
+        .where('account_id', '=', actor.accountId)
+        .returningAll()
+        .executeTakeFirst();
+      const setting = deps.settings.linkProviders.find((entry) => entry.provider === row?.provider);
+      if (row === undefined || row.expires_at <= deps.clock.now() || setting === undefined) {
+        throw new ZelkovaError('not_found', 'The sign-in to the chat service does not exist or has expired. Start the link again.');
+      }
+      const account = await exchange(setting, await endpointsOf(setting), {
+        code,
+        redirectUri,
+        clientSecret: await context.secret(setting.clientSecret),
+        nonce: nonceOf(state),
+        now: deps.clock.now(),
+      });
+      const chatAccount = { provider: setting.provider, tenant: account.tenant, externalId: account.externalId };
+      return deps.store.transaction(async (tx) => {
+        const stored = await insertLink(deps, tx, {
+          accountId: actor.accountId,
+          ...chatAccount,
+          displayName: account.displayName?.slice(0, ADAPTER_TEXT_MAX) ?? null,
+          verifiedVia: 'oauth',
+        });
+        if (stored.accountId !== actor.accountId) {
+          throw new ZelkovaError('conflict', 'This chat account has a link to a different account.', { reason: 'linked_elsewhere' });
+        }
+        // The person started this link, so it ends the block of the automatic link, as a link with a code does.
+        await tx
+          .deleteFrom('link_blocks')
+          .where('provider', '=', chatAccount.provider)
+          .where('tenant', '=', chatAccount.tenant)
+          .where('external_id', '=', chatAccount.externalId)
+          .execute();
+        const link = await tx
+          .selectFrom('linked_identities')
+          .selectAll()
+          .where('provider', '=', chatAccount.provider)
+          .where('tenant', '=', chatAccount.tenant)
+          .where('external_id', '=', chatAccount.externalId)
+          .executeTakeFirstOrThrow();
+        return toLink(link);
+      });
+    },
+
     async startFromChannel(adapterId, platformUserId, displayName) {
       if (typeof platformUserId !== 'string' || platformUserId === '' || platformUserId.length > ADAPTER_TEXT_MAX) {
         throw new ZelkovaError('invalid_input', `The platform user ID must have 1 to ${ADAPTER_TEXT_MAX} characters.`, {

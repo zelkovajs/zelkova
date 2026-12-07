@@ -25,6 +25,7 @@ import type {
   LinkCode,
   LinkedIdentity,
   LinkedIdentityList,
+  LinkStart,
   LogPage,
   Me,
   ModelList,
@@ -80,6 +81,8 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /me/link-challenges/:token': true,
   'POST /me/link-challenges/:token/confirm': true,
   'GET /me/links': true,
+  'POST /me/links': true,
+  'POST /me/links/callback': true,
   'DELETE /me/links/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
@@ -151,6 +154,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/usage']>().toEqualTypeOf<UsageReport>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
     expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['POST /me/links']>().toEqualTypeOf<LinkStart>();
+    expectTypeOf<ApiResponses['POST /me/links/callback']>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/links']>().toEqualTypeOf<LinkedIdentityList>();
     expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
     expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();

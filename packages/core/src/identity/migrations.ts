@@ -273,6 +273,25 @@ export const identityMigrations: Migration[] = [
       )`,
     ],
   },
+  {
+    // The open sign-ins to a chat service from My account (issue #509). The retention
+    // job deletes a row one day after it expires, as for a challenge. The new table is
+    // empty, so a database of an earlier version migrates.
+    id: '202612070310_identity_link-states',
+    sql: [
+      `create table link_states (
+        state_hash   bytea primary key,
+        account_id   text not null references accounts(id),
+        provider     text not null,
+        expires_at   timestamptz not null,
+        created_at   timestamptz not null default now(),
+        purge_after  timestamptz generated always as (
+          ((expires_at at time zone 'UTC') + interval '1 day') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index link_states_by_purge on link_states (purge_after)`,
+    ],
+  },
 ];
 
 /**
@@ -292,6 +311,7 @@ export const identityRetention: RetentionTarget[] = [
   { table: 'service_credentials', column: 'purge_after' },
   { table: 'adapter_registrations', column: 'purge_after' },
   { table: 'link_challenges', column: 'purge_after', idColumn: 'token_hash' },
+  { table: 'link_states', column: 'purge_after', idColumn: 'state_hash' },
 ];
 
 /**
@@ -309,12 +329,25 @@ export async function createAuthSecret(store: SystemStore): Promise<void> {
   await store.secrets.put(AUTH_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
 }
 
-/** The contribution of identity to the system store: its migrations, its retention rules and its secret. */
-export const identityContribution: StoreContribution = {
-  module: IDENTITY_MODULE,
-  migrations: identityMigrations,
-  retention: identityRetention,
-  // Identity uses the auth secret for the life of the deployment, so nobody can delete it.
-  secretReferences: () => ({ [AUTH_SECRET]: [IDENTITY_MODULE] }),
-  upgrade: createAuthSecret,
-};
+/**
+ * The contribution of identity to the system store: its migrations, its retention rules
+ * and its secrets. The secrets are the auth secret and the client secret of each entry
+ * of `identity.linkProviders`, so the store refuses to delete a secret that identity uses.
+ */
+export function identityContributionFor(linkProviders: readonly { provider: string; clientSecret: string }[]): StoreContribution {
+  return {
+    module: IDENTITY_MODULE,
+    migrations: identityMigrations,
+    retention: identityRetention,
+    secretReferences() {
+      // Identity uses the auth secret for the life of the deployment, so nobody can delete it.
+      const references: Record<string, string[]> = { [AUTH_SECRET]: [IDENTITY_MODULE] };
+      for (const { provider, clientSecret } of linkProviders) (references[clientSecret] ??= []).push(`identity:link.${provider}`);
+      return references;
+    },
+    upgrade: createAuthSecret,
+  };
+}
+
+/** The contribution of identity without `identity.linkProviders`. */
+export const identityContribution: StoreContribution = identityContributionFor([]);

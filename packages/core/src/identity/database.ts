@@ -156,6 +156,22 @@ export interface LinkBlocksTable {
 }
 
 /**
+ * A row of `link_states`: one open sign-in to a chat service from My account, from
+ * `startFromWeb` to `completeFromWeb`. Identity stores only the hash of the `state`.
+ */
+export interface LinkStatesTable {
+  /** The SHA-256 of the `state` of the authorization request. */
+  state_hash: Buffer;
+  /** The account of the session that started the sign-in. */
+  account_id: string;
+  provider: string;
+  expires_at: Date;
+  created_at: CreatedAt;
+  /** A generated column: `expires_at` plus one day. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date, never, never>;
+}
+
+/**
  * A row of `link_challenges`: one open link of a platform user, from `startFromChannel`
  * to `confirmFromChannel`. Identity stores only the hashes of the token and the code.
  */
@@ -211,6 +227,7 @@ declare module '../store/index.js' {
     linked_identities: LinkedIdentitiesTable;
     link_challenges: LinkChallengesTable;
     link_blocks: LinkBlocksTable;
+    link_states: LinkStatesTable;
     auth_oauth_clients: AuthOAuthClientsTable;
     auth_jwks: AuthJwksTable;
     auth_oauth_refresh_tokens: AuthOAuthRowOfUser;

@@ -930,8 +930,12 @@ export interface Links {
   /** Chat session manager: a message that may be a confirmation code. */
   confirmFromChannel(adapterId: AdapterRegistrationId, platformUserId: string, code: string):
     Promise<'linked' | 'no-match'>;
-  /** Web: begins a link from Zelkova; returns the provider's sign-in URL. The provider calls back at /auth/link/<provider>/callback. */
-  startFromWeb(actor: Caller, provider: string): Promise<{ redirectUrl: string }>;
+  /** Web: the chat services of identity.linkProviders. My account shows a button for each one. */
+  providers(): string[];
+  /** Web: begins a link from Zelkova; returns the provider's sign-in URL. The provider returns to <publicUrl>/account/link-callback. */
+  startFromWeb(actor: Caller, provider: string): Promise<{ url: string; expiresAt: Timestamp }>;
+  /** Web: the callback page sends the state and the code of the provider; returns the link. */
+  completeFromWeb(actor: Caller, state: string, code: string): Promise<LinkedIdentity>;
   /** Web: what the /link/<token> page shows before the person confirms. */
   challenge(actor: Caller, token: string): Promise<{ provider: string; displayName: string | null; expiresAt: Timestamp }>;
   /** Web: the signed-in person confirms the challenge; returns the six-digit code to send in the chat. */
@@ -999,7 +1003,7 @@ export interface IdentityModule {
 }
 ```
 
-**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/consent`). Section Console, part 2, states the contract of each page: its query values and the calls that it makes.
+**HTTP surface.** The web server mounts these; the console serves the pages they redirect to (`/sign-in`, `/invite/<token>`, `/link/<token>`, `/account/link-callback`, `/consent`). Section Console, part 2, states the contract of each page: its query values and the calls that it makes.
 
 | Path | Served by | Method behind it |
 | --- | --- | --- |
@@ -1095,6 +1099,14 @@ create table link_challenges (
   created_at        timestamptz not null default now()
 );
 create index link_challenges_by_user on link_challenges (adapter_id, platform_user_id);
+
+create table link_states (                       -- an open sign-in of flow 1 (issue #509)
+  state_hash   bytea primary key,                -- SHA-256 of the state
+  account_id   text not null references accounts(id),  -- the account of the session that started it
+  provider     text not null,
+  expires_at   timestamptz not null,             -- 10 minutes after the start
+  created_at   timestamptz not null default now()
+);
 
 create table link_blocks (                       -- a removed link blocks the automatic link by email
   provider     text not null,
@@ -1246,8 +1258,20 @@ The grant or credential row is read on every request, so revoking it applies at 
 **Linking a channel account.** A link is created only after the person proves they hold both accounts.
 
 1. **From Zelkova.** `POST /v1/me/links { provider }` redirects to the provider's OAuth sign-in (Slack's OpenID Connect sign-in, Discord's `identify` scope, or a configured OpenID Connect provider), with `state` bound to the session. The callback reads the external ID and, for Slack, the team ID as `tenant`, and saves the link with `verified_via: 'oauth'`.
+   Issue #509 builds Slack only. Discord and a generic OpenID Connect provider arrive with issue #520.
 2. **From the channel.** An unlinked platform user messages the bot. The chat session manager calls `links.startFromChannel` and replies with the URL, valid for 15 minutes. The person opens it and signs in to Zelkova. The page names the chat account being linked and asks them to continue only if it is theirs. On confirm, the module records the account on the challenge and shows a six-digit code, which the person sends to the bot from the same chat account. The chat session manager passes any six-digit message from that platform user to `links.confirmFromChannel`; a matching code creates the link with `verified_via: 'channel-code'` and deletes the challenge. Five wrong codes delete the challenge.
 3. **By policy.** When a registration has `autoLinkByEmail` and the adapter passes a `verifiedEmail` it obtained from the platform, a platform user who matches exactly one active person account by email is linked with `verified_via: 'email-policy'` on their first request. No match, or more than one, is treated as not linked.
+
+**Flow 1 in detail (issue #509).** My account shows the button "Connect Slack for chat" for each chat service of `identity.linkProviders`, and no button without one. `GET /v1/me` lists those services in `console.linkProviders`.
+
+- `POST /v1/me/links` with `{ "provider": "slack" }` needs a session. Identity reads the discovery document of the issuer, and stores the SHA-256 of a new `state` in `link_states` with the account of the session. The `state` expires after 10 minutes. The response is `{ "url", "expiresAt" }`, and the console opens `url`.
+- The URL asks for the scopes `openid profile`, with `state` and a `nonce` from the `state`. The redirect URL is `<publicUrl>/account/link-callback`.
+- The provider sends the browser to that console page with `state` and `code`. The page sends both to `POST /v1/me/links/callback`, which needs a session.
+- Identity deletes the `state` row of the account of the session. A wrong, used or expired `state`, or a `state` of a different account, answers `not_found` and creates no link. So `state` binds the sign-in to the account of the session. A new session of the same account after a sign-in can still end the link.
+- Identity exchanges the code at the token endpoint with `clientSecret`, which it reads from the secret store with `SecretStore.use`. It reads the ID token from that response over TLS, so it does not check the signature (OpenID Connect Core 1.0, 3.1.3.7). It checks `iss`, `aud`, `exp` and `nonce`.
+- For Slack, `sub` is the external ID and the claim `https://slack.com/team_id` is `tenant`. The claim `name` is the display name.
+- A chat account with a link to a different account answers `conflict` with `details.reason = 'linked_elsewhere'`, and the link stays. A link of the same chat account to the same account does not change. A new link deletes the block of the chat account, as flow 2 does, and writes the `link.create` entry.
+- A provider that refuses the code answers `invalid_input`. A provider that does not answer gives `source_unavailable`. After a success, the console opens `/account`, which shows the new link.
 
 The code in flow 2 is a deliberate addition to the whitepaper's flow. Without it, someone could message the bot, forward the link to a colleague, and have the colleague's sign-in attach the sender's chat account to the colleague's Zelkova account.
 
@@ -1330,9 +1354,9 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | `identity.oauth.accessTokenTtl` | duration | `1h` |
 | `identity.oauth.refreshTokenTtl` | duration | `30d` |
 | `identity.signInProviders` | list of `{ name, kind: 'google' \| 'microsoft' \| 'oidc', issuer?, clientId, clientSecret }` | none |
-| `identity.linkProviders` | list of `{ provider: 'slack' \| 'discord' \| 'oidc', issuer?, clientId, clientSecret }` | none |
+| `identity.linkProviders` | list of `{ provider: 'slack', issuer?, clientId, clientSecret }`. Issue #520 adds `'discord'` and `'oidc'` | none |
 
-`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself.
+`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself. The `issuer` of Slack is `https://slack.com` by default. An `issuer` is an `https` URL, or an `http` URL on `localhost` or `127.0.0.1` for a test. Each provider occurs one time. The store refuses to delete a `clientSecret` that an entry names.
 
 **The RP ID and the allowed origin of passkeys.** Identity sets the option `rpID` of the passkey plugin to the host name of `server.publicUrl`, and `origin` to its origin. With the `publicUrl` of the starter template, the RP ID is `localhost`.
 
@@ -2610,8 +2634,9 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /system` | Session | Read-only views for the console, as its spec lists |
 | `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` |
-| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links }` from the `console.links` setting |
-| `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller | `links.list`, start a link from Zelkova (returns the provider's redirect URL), `links.remove` |
+| `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links, linkProviders }`: `links` from the `console.links` setting, and `linkProviders` from `links.providers()` |
+| `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller; `POST` needs a session | `links.list`, `links.startFromWeb` (body `{ "provider" }`, returns `{ "url", "expiresAt" }`), `links.remove` |
+| `POST /v1/me/links/callback` | Session | `links.completeFromWeb`; body `{ "state", "code" }`; returns the `LinkedIdentity` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke`. The list is `{ items: ClientGrant[] }`; the revoke answers 204. A grant of a different account is `not_found` |
 | `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
 | `POST /v1/admin/service-accounts` | Session | `admin.createServiceAccount` |
@@ -3199,7 +3224,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
-| My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor. Milestone 5: if `GET /auth/passkey/generate-register-options` answers `403` with the code `fresh_session_required`, the page asks the person to sign in again, then returns to `/account` |
+| My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `POST /v1/me/links` for the button "Connect Slack for chat", `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor. Milestone 5: if `GET /auth/passkey/generate-register-options` answers `403` with the code `fresh_session_required`, the page asks the person to sign in again, then returns to `/account` |
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person and the removal of a block |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
@@ -3261,6 +3286,7 @@ The server serves a custom console on the origin of `server.publicUrl`. So the c
 | `/invite/<token>` | The invitation URL `<publicUrl>/invite/<token>` from `admin.invite`, `admin.reissueInvite` and `zelkova accounts create-owner` | Path `token`: only `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-` | `GET /auth/invite/<token>` returns `{ "email", "displayName", "expiresAt" }`. A `404` means an unknown, used or expired invitation. `POST /auth/invite/<token>` with `{ "password" }` returns `{ "accountId" }` and sets the session cookie. A `400` with the code `invalid_input` and `details.minLength` means a password of the wrong length. Milestone 5: for an owner or an administrator, the same call returns `{ "enroll": true }` with the enrollment cookie and no session cookie, and the page opens `/enroll`. The page also offers a passkey: `GET /auth/passkey/generate-register-options?context=invite:<token>`, then `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. That call sets the session cookie | Opens `/` |
 | `/enroll` (milestone 5) | `/sign-in` and `/invite/<token>`, after `enrollment_required` or `{ "enroll": true }` | The query of `/sign-in`, unchanged: `return`, or the signed OAuth query with `sig` | The page needs the enrollment cookie. A passkey: `GET /auth/passkey/generate-register-options?context=enroll`, then `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. TOTP: `POST /auth/enroll/totp` with `{ "password" }` returns `{ "totpURI", "backupCodes" }`. The page shows the QR code, the key as text and the backup codes once. Then `POST /auth/enroll/totp/verify` with `{ "code" }`. If the query holds `sig`, the last request also holds `oauth_query`. A `401` with the code `enrollment_expired` opens `/sign-in`. A `401` with `INVALID_CODE` asks for the code again | As `/sign-in` |
 | `/link/<token>` (milestone 4) | The chat session manager, which replies with `<publicUrl>/link/<token>`. The URL is valid for 15 minutes | Path `token` | Without a session, the page opens `/sign-in?return=/link/<token>`. `GET /v1/me/link-challenges/<token>` returns the chat account. After the person confirms, `POST /v1/me/link-challenges/<token>/confirm` returns the six-digit code | Shows the code |
+| `/account/link-callback` (issue #509) | The sign-in of a chat service of `identity.linkProviders`, after `POST /v1/me/links` | Query `state` and `code`. A sign-in that the person cancels has no `code` | Without a session, the page opens `/sign-in` with the page as `return`. `POST /v1/me/links/callback` with `{ "state", "code" }`, one time. A `404` means a wrong, used or expired `state`. Without `code`, the page makes no call and shows that no link exists | Opens `/account` |
 | `/consent` (milestone 3) | Better Auth's `mcp()` at `/auth/oauth2/authorize`, for a signed-in person | The signed authorization query. The page reads `client_id` (the URL of the client's metadata document), `scope`, `resource` (one or more) and `redirect_uri`. It also gets `response_type`, `state`, `code_challenge`, `code_challenge_method`, `exp`, `ba_iat`, `ba_param` (one or more) and `sig`, and does not read them. The page must not change the query | The client's name from `GET /auth/oauth2/public-client?client_id=<client_id>`. The permission checklist from `GET /v1/me`. The decision: `POST /auth/oauth2/consent` with `{ "accept", "oauth_query", "zelkova_permissions" }`. `oauth_query` is the query of the page without the leading `?`. `zelkova_permissions` is the list of ticked permissions; identity, part 4, states its rule | Opens the `url` of the response body `{ "redirect": true, "url" }`. A changed or expired query fails with `invalid_signature` |
 
 These rules apply to each page of a console:
