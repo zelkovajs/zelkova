@@ -300,7 +300,8 @@ The console has three groups of pages: pages every account uses, management page
 | People | Administrators | Accounts and service accounts: invite, create, suspend, and assign roles |
 | Roles | Administrators | Read-only view of the roles defined in code, their permissions, and who holds each |
 | Schedules | Administrators | Create, edit, pause, and reassign schedules, with their missed-run and overlap policies |
-| Chat services | Administrators | Chat service adapter registrations, and each data, storage, and model adapter with its connection status and the name of the secret it uses |
+| Chat services | Administrators | Chat service adapter registrations: add, rotate the credential, and revoke |
+| Adapters | Administrators | Each data, storage, and model adapter with its connection status and the name of the secret it uses |
 | Login view | The owner of a browser connection, administrators | Shows a worker browser on the website of the connection, so a person can log in and renew the session (milestone 7) |
 | Secrets | Administrators | Every stored secret by name — connection credentials, model API keys, provider client secrets — with what uses it and when and by whom it was last changed. Create, replace, and delete secrets; values are write-only and never shown. Also shows which master key provider is in use |
 | Data contexts | Administrators | Read-only view of contexts, their operations, required permissions, and model restrictions |
@@ -1189,7 +1190,7 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 - Intake: the scheduler with its policies for missed and overlapping runs; the chat session manager with proposals, confirmation, answers from text, and the outbox.
 - Governance: service accounts and their credentials, linking chat accounts, and chat service adapter registrations.
 - Users: the adapter kit and the Slack adapter.
-- Console: the Schedules and Chat services pages, and service accounts on the People page.
+- Console: the Schedules, Chat services and Adapters pages, and service accounts on the People page.
 
 **Leaves out.** Discord, budgets, restricted contexts, and production deployment.
 

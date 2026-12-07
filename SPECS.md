@@ -3203,7 +3203,8 @@ The console's interface is its pages. It is built with React and TypeScript into
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person and the removal of a block |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
 | Schedules | `/admin/schedules` | `zelkova:schedules` | `/v1/admin/schedules` |
-| Adapters | `/admin/adapters` | `zelkova:adapters` | `/v1/admin/adapters`, `GET /v1/admin/connections` |
+| Chat services | `/admin/chat-services` | `zelkova:adapters` | `/v1/admin/adapters` |
+| Adapters | `/admin/adapters` | `zelkova:adapters` | `GET /v1/admin/connections` |
 | Secrets (milestone 7, #490) | `/admin/secrets` | `zelkova:secrets` | `/v1/admin/secrets` |
 | Data contexts | `/admin/contexts` | Any administrator | `GET /v1/admin/contexts` |
 | Models | `/admin/models` | `zelkova:models` | `/v1/admin/models`, `/v1/admin/budgets`, `/v1/admin/usage` |

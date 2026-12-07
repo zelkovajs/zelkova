@@ -21,6 +21,7 @@ const MAIN_PAGES = [
 const ADMIN_PAGES = [
   { to: '/admin/people', label: 'nav.people', permission: ACCOUNTS_PERMISSION },
   { to: '/admin/schedules', label: 'nav.schedules', permission: SCHEDULES_PERMISSION },
+  { to: '/admin/chat-services', label: 'nav.chatServices', permission: ADAPTERS_PERMISSION },
   { to: '/admin/adapters', label: 'nav.adapters', permission: ADAPTERS_PERMISSION },
   { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
 ] as const;
