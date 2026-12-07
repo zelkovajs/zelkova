@@ -224,6 +224,7 @@ export const en = {
   'logs.kindAll': 'All kinds',
   'logs.account': 'Account ID',
   'logs.run': 'Run ID',
+  'logs.workflow': 'Workflow',
   'logs.since': 'From',
   'logs.until': 'Before',
   'logs.apply': 'Apply',

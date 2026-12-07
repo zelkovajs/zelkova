@@ -189,6 +189,7 @@ export function createRunRecords(options: RunRecordsOptions): RunRecords {
       logger.write({
         kind: 'run.state',
         runId: change.id,
+        workflow: updated.workflow,
         accountId: updated.caller_account_id as AccountId,
         name: updated.workflow,
         outcome: change.to === 'failed' ? 'error' : 'ok',

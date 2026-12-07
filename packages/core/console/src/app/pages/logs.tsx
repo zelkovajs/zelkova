@@ -49,10 +49,12 @@ export function LogsPage() {
     const until = isoTime(text('until') ?? '');
     const account = text('account');
     const run = text('run');
+    const workflow = text('workflow');
     setFilters({
       ...(kind !== undefined ? { kind: kind as LogKind } : {}),
       ...(account !== undefined ? { account } : {}),
       ...(run !== undefined ? { run } : {}),
+      ...(workflow !== undefined ? { workflow } : {}),
       ...(since !== undefined ? { since } : {}),
       ...(until !== undefined ? { until } : {}),
     });
@@ -85,6 +87,10 @@ export function LogsPage() {
         <div className="grid gap-1">
           <Label htmlFor="logs-run">{t('logs.run')}</Label>
           <Input id="logs-run" name="run" placeholder="run_…" autoComplete="off" />
+        </div>
+        <div className="grid gap-1">
+          <Label htmlFor="logs-workflow">{t('logs.workflow')}</Label>
+          <Input id="logs-workflow" name="workflow" placeholder="monthly-sales-report" autoComplete="off" />
         </div>
         <div className="grid gap-1">
           <Label htmlFor="logs-since">{t('logs.since')}</Label>

@@ -322,6 +322,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       options.logger?.write({
         kind: 'wait',
         runId: row.id as RunId,
+        workflow: row.workflow,
         accountId: row.caller_account_id as AccountId,
         name: wait.name,
         outcome: 'ok',

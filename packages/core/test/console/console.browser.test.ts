@@ -838,6 +838,27 @@ describe('console in the browser', () => {
     expect(member.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('logs, acceptance 15: an administrator chooses one workflow, and the Logs page shows only its entries', async () => {
+    // No workflow of the instance has these names, so only these two entries have them.
+    const reportEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWB';
+    const reminderEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWA';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, workflow, account_id, name, outcome) values ($1, now(), 'step', 'logs-report', $2, 'draft', 'ok'), ($3, now(), 'step', 'logs-reminder', $2, 'send', 'ok')`,
+      [reportEntry, instance.alice.id, reminderEntry],
+    );
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/logs');
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    await page.locator(`[data-log-id="${reminderEntry}"]`).waitFor();
+
+    await page.getByLabel('Workflow').fill('logs-report');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect.poll(() => page.locator('[data-log-id]').count()).toBe(1);
+    await page.locator(`[data-log-id="${reportEntry}"]`).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('run logs: the starter sees the logs of the run on the run page, and they refresh when the status changes', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);

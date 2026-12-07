@@ -849,6 +849,24 @@ describe('GET /v1/admin/logs', () => {
     expect(second.next).toBeUndefined();
   });
 
+  it('acceptance 14: the workflow filter gives the entries of the runs of one workflow, with the entries that the router writes', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const run = await startRun(h);
+    await entries(h, [{ kind: 'step', runId: run, workflow: 'invoice-reminder', outcome: 'ok' }]);
+    await h.logger.flush();
+    const read = async (workflow: string) => {
+      const response = await send(h, `/v1/admin/logs?since=${encodeURIComponent(since)}&workflow=${workflow}`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LogPage>().items;
+    };
+
+    const report = await read('monthly-sales-report');
+    expect(report.map((item) => item.kind)).toEqual(expect.arrayContaining(['request', 'run.state']));
+    expect(report.every((item) => item.runId === run && item.workflow === 'monthly-sales-report')).toBe(true);
+    expect((await read('invoice-reminder')).map((item) => item.kind)).toEqual(['step']);
+  });
+
   it('refuses a member without zelkova:logs, and records the denial as an access.denied entry', async () => {
     const h = await open();
     const since = new Date().toISOString();
@@ -891,7 +909,7 @@ describe('GET /v1/admin/logs', () => {
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 
-  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc'])(
+  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc', 'workflow=Not%20a%20name'])(
     'answers 400 invalid_input for %s',
     async (query) => {
       const h = await open();

@@ -115,6 +115,7 @@ export interface LogFilters {
   kind?: LogKind;
   account?: string;
   run?: string;
+  workflow?: string;
   since?: string;
   until?: string;
 }
@@ -122,7 +123,7 @@ export interface LogFilters {
 /** The path of `GET /v1/admin/logs` with the filters, the page size and the cursor. */
 export function logsPath(filters: LogFilters, limit: number, cursor?: string): string {
   const query = new URLSearchParams();
-  for (const name of ['kind', 'account', 'run', 'since', 'until'] as const) {
+  for (const name of ['kind', 'account', 'run', 'workflow', 'since', 'until'] as const) {
     const value = filters[name];
     if (value !== undefined && value !== '') query.set(name, value);
   }

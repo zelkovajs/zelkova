@@ -120,7 +120,7 @@ sequenceDiagram
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
-| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
+| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `workflow`, `since`, `until`, `cursor` and `limit` |
 | GET /v1/admin/accounts | identity's `admin.listAccounts`, with the filters `status`, `kind`, `role`, `cursor` and `limit`. Each account also has `unknownRoles` |
 | POST /v1/admin/accounts | identity's `admin.invite`. It answers 201 with the account and the invitation URL |
 | POST /v1/admin/accounts/{id}/suspend | identity's `admin.suspend`, with the body `{ reason }`. It answers 204 |
