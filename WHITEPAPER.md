@@ -1076,14 +1076,14 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 | Database | PostgreSQL 16 or later | The run engine, instance heartbeats, notifications, and transactional admin logs rely on it | None in v0 | PostgreSQL License, a permissive licence |
 | SQL access and migrations | Kysely with node-postgres | Typed SQL without an ORM; the specs write their tables in SQL, and `zelkova migrate` can sit on Kysely's migrator | Drizzle, or node-postgres alone | MIT |
 | Run execution | DBOS Transact 5.7, without its Conductor service or Enterprise package, under Zelkova's own rules | Waits with answer rules, permissions recomputed on resume, workflow versions, and recovery of lost instances are Zelkova's own rules | A runtime Zelkova writes itself, as the fallback; Temporal or Restate, which each need their own server | MIT. Its optional `@dbos-inc/dbos-enterprise` package is proprietary and is never installed |
-| Sign-in and OAuth | Better Auth with its `jwt`, `passkey`, and `twoFactor` plugins, plus `@better-auth/mcp` and `@better-auth/oauth-provider` for the OAuth server and `@better-auth/cimd` for Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
+| Sign-in and OAuth | Better Auth with its `jwt` and `twoFactor` plugins and `@better-auth/passkey`, plus `@better-auth/mcp` and `@better-auth/oauth-provider` for the OAuth server and `@better-auth/cimd` for Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
 | MCP | The official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`), with Zelkova's own handlers for the three Tasks methods | The stable implementation of protocol 2026-07-28. The SDK has no Tasks runtime for a server, and `@modelcontextprotocol/ext-tasks` serves only the client side, so Zelkova handles `tasks/get`, `tasks/update`, and `tasks/cancel` itself | A server Tasks module of the SDK, if one comes | Apache-2.0, with some older code still under MIT |
-| Model adapters | Each vendor's SDK, or the AI SDK's provider packages | Zelkova runs its own tool loop, so an adapter only needs one completion call | Any HTTP client for self-hosted runtimes with an OpenAI-compatible API | Apache-2.0 |
-| Encryption and master keys | `node:crypto` for AES-256-GCM; the AWS and Google Cloud KMS clients; Vault's transit API | The specs need only authenticated encryption and key wrapping | None needed | Node.js: MIT. KMS clients: Apache-2.0. node-vault: MIT. Vault itself is under the Business Source License; see below |
+| Model adapters | Each vendor's SDK, or `fetch` for the OpenAI-compatible API (decision 0007) | Zelkova runs its own tool loop, so an adapter only needs one completion call | Any HTTP client for self-hosted runtimes with an OpenAI-compatible API | Apache-2.0 |
+| Encryption and master keys | `node:crypto` for AES-256-GCM; `google-auth-library` and the Cloud KMS REST API in `@zelkovajs/key-gcp-kms` | The specs need only authenticated encryption and key wrapping | None needed | Node.js: MIT. `google-auth-library`: Apache-2.0 |
 | IDs and schedules | `ulid`; croner | Sortable IDs; cron with IANA time zones and clock changes | UUIDv7; cron-parser | MIT |
 | Operational logs | pino | Fast JSON lines on standard output, alongside the logger's records | None needed | MIT |
 | Console | React, Vite, TanStack Query and Router, react-jsonschema-form | A static single-page app, with forms generated from workflow and wait schemas | Any framework that builds to static files | MIT; react-jsonschema-form: Apache-2.0 |
-| First adapters | `@slack/web-api` and `@slack/socket-mode` for Slack, and discord.js, for chat; googleapis, the AWS S3 client, and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, S3, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Slack SDK: MIT. discord.js, googleapis, AWS: Apache-2.0 |
+| First adapters | `@slack/web-api` and `@slack/socket-mode` for Slack, and discord.js, for chat; googleapis and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Slack SDK: MIT. discord.js, googleapis: Apache-2.0 |
 | Browser automation (milestone 7) | Playwright, with `run-server` in the browser worker and its official Docker image | Playwright gives the scripts, `storageState` for sessions, and a server that the core reaches over WebSocket | Steel Browser as the worker, with its own sessions and live view; noVNC for the login view if the CDP screencast is not enough. Browserless is under SSPL or a commercial licence, so it is not a dependency. A spike compares the choices and confirms each licence | Playwright, Steel Browser: Apache-2.0. noVNC: MPL-2.0 |
 | Testing | Vitest with its SWC transform; PGlite, an embedded PostgreSQL, inside the testing module; Playwright for the console | Tests never connect to a database server, so they need nothing installed and cannot touch real data | Jest | Vitest, unplugin-swc: MIT. PGlite, Playwright, SWC: Apache-2.0 |
 | Repository and image | pnpm workspaces built with tsc; Changesets; the public npm registry under the @zelkovajs scope, from a GitHub Actions workflow with trusted publishing; a distroless Node.js image | One package per module, all on one version, and one image per application. tsc keeps the decorator metadata that injection reads, which bundlers built on esbuild, such as tsup, drop | Turborepo or Nx; GitHub Packages, which requires the GitHub owner's name as the scope | pnpm, Changesets: MIT. TypeScript: Apache-2.0. Distroless: Apache-2.0, with Debian packages inside under their own licences |
@@ -1091,7 +1091,7 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 **Licences.** Every library above allows use in commercial and proprietary software. In November 2026 the whole dependency tree was installed and scanned: 416 packages that ship in Zelkova and 85 build and test tools, all under MIT, Apache-2.0, BSD, ISC, or similar permissive licences, with no GPL or AGPL. Three things need care:
 
 - **DBOS's Enterprise package.** DBOS loads `@dbos-inc/dbos-enterprise`, which is proprietary, only when its configuration turns on auto-upgrade, sharding, suspending waits, external storage, workflow archiving, or a Conductor connection. Zelkova uses none of these, and a check in CI fails the build if the package appears in the lockfile.
-- **HashiCorp Vault.** Vault is under the Business Source License, which forbids only offering it as a product that competes with HashiCorp's. Zelkova never ships Vault; it calls a Vault server that someone already runs.
+- **HashiCorp Vault.** Vault is under the Business Source License, which forbids only offering it as a product that competes with HashiCorp's. Zelkova never ships Vault. v0 has no Vault adapter. A later one calls a Vault server that someone already runs.
 - **The image.** The distroless base image holds Debian packages, some under LGPL or GPL. An image delivered to an organization carries those packages' licence notices.
 
 Apache-2.0 packages require their licence and NOTICE files to be kept wherever Zelkova is distributed, and a licence scanner in CI keeps a dependency with a restrictive licence from entering unnoticed.
@@ -1197,16 +1197,18 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 
 ### 5. Safe with real data
 
-**Scenario.** The CRM context is restricted to a self-hosted model. A run that reads it and then asks a hosted model is refused. Alice's monthly model budget runs out and her next model call is refused, while Bob's runs go on. An administrator replaces the CRM password in the console without restarting anything. Administrators must sign in with a passkey or a second factor, and a stolen copy of the database reveals no secret.
+**Scenario.** The CRM context restricts its data to a self-hosted model. Zelkova refuses a run that reads it and then asks a hosted model. Alice's monthly model budget runs out, and Zelkova refuses her next model call. Bob's runs go on. Administrators must sign in with a passkey or a second factor. A stolen copy of the database reveals no data key and no run data.
 
 **Builds.**
 
-- Governance: restricted contexts and per-run model restriction, budgets and usage reports, managing secrets and replacing credentials while running, passkeys and two-factor sign-in required for administrators, and the rules for reading logs.
-- System store: the key services (Google Cloud KMS, AWS KMS, and Vault), `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
-- Adapters: the OpenAI-compatible model adapter, the HTTP API adapter, and S3.
-- Console: the Secrets, Models, Logs, and Data contexts pages.
+- Governance: restricted contexts and per-run model restriction, budgets and usage reports, passkeys and two-factor sign-in required for administrators, and the read rules of the logs.
+- System store: the key provider as an adapter kind in `@zelkovajs/adapter-kit`, and Google Cloud KMS in `@zelkovajs/key-gcp-kms`. Also `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
+- Adapters: the OpenAI-compatible model adapter and the HTTP API adapter.
+- Console: the Models, Logs, and Data contexts pages.
 
-**Leaves out.** More than one instance and deployment by an operator.
+**Leaves out.** More than one instance and deployment by an operator. AWS KMS, Vault transit and the S3 adapter come when somebody asks for them (Limitations and future work). The secret store work moves to milestone 7. On 2026-12-07 the user chose a secret store adapter outside Zelkova in place of the database secret store.
+
+**Settles.** Passkeys and two-factor sign-in in Better Auth (decision 0005). Google Cloud KMS as a key provider adapter (decision 0006). The OpenAI-compatible APIs for one model adapter (decision 0007).
 
 ### 6. Running for a customer
 
@@ -1238,6 +1240,7 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
+- Governance: the secret store adapter in `@zelkovajs/adapter-kit`, in place of the database secret store. Also the swap of a connection credential after a change in the secret store, and the Secrets page. #498 states them in SPECS.md.
 
 **Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
@@ -1262,6 +1265,8 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | --- | --- | --- |
 | Data access | Adapters reach every source with one connection credential; Zelkova's permissions are the only per-user check | Keeps identity small and lets scheduled runs work with nobody signed in |
 | Secrets | Secrets live encrypted in the system store | Small installations need no extra infrastructure |
+| Key services | Google Cloud KMS is the only key service. AWS KMS and Vault transit come when somebody asks for them | Each key service is one more adapter to build and test against a real account |
+| Storage adapters | No S3 adapter. It comes when somebody asks for it | No scenario of v0 needs it |
 | Tenancy | One organization per deployment | Each organization's data stays in a deployment of its own |
 | Hosting | An operator that holds both the database and the key store can read the organization's data; systems in the office are reached through Tailscale, a paid service the organization subscribes to | Most organizations have no IT staff to run Zelkova; keeping the key store lets them hold the operator out |
 | Execution | One process type serves requests and runs workflows; long runs occupy a run slot | One image to build, deploy, and reason about |
