@@ -31,7 +31,8 @@ Some parts of milestone 6 came early. You can use them now:
 [Deploy an instance](../guides/deploy.md) states these parts.
 
 The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
-milestone 5 check by hand uses Ollama. A check against OpenAI and vLLM is still to do.
+milestone 5 check by hand uses Ollama. A check by hand on 2026-12-08 also passed
+against OpenAI and vLLM.
 [Use an OpenAI-compatible model](../guides/openai-compatible.md) states the adapter.
 
 ## Planned features

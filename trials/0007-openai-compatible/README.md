@@ -49,12 +49,14 @@ Do not put the key in a file of the repository.
       TRIAL_MODEL=gpt-5-mini node manual.mjs 2>&1 | tee openai-run.log
     unset TRIAL_API_KEY
 
-Use a different model ID if `gpt-5-mini` is not available to the project. Do not set
+Use a different model ID if `gpt-5-mini` is not available to the project. On
+2026-12-08, `GET /models` gave the `shutdown_date` 2026-12-11 for `gpt-5-mini`. Do not set
 `TRIAL_CONTEXT_WORDS` for OpenAI. The too-long request sends more than one megabyte.
 
 ### 2. Ollama
 
-Install Ollama from <https://ollama.com/download>, or run its Docker image:
+Install Ollama from <https://ollama.com/download>, or run its Docker image. For an
+NVIDIA GPU, add `--gpus all` after `docker run -d`:
 
     docker run -d --rm --name trial-0007-ollama -p 127.0.0.1:11434:11434 ollama/ollama
     docker exec trial-0007-ollama ollama pull qwen3:1.7b
@@ -72,10 +74,13 @@ Run part `m1` once more with a model ID without a tag. Ollama then uses the tag
     TRIAL_RUNTIME=ollama TRIAL_BASE_URL=http://localhost:11434/v1 \
       TRIAL_MODEL=trial0007 node manual.mjs 2>&1 | grep ' m1: ' | tee ollama-tag-run.log
 
-One word of part `m9` is about two tokens, so 20,000 words are about 40,000 tokens. Part
+One word of part `m9` is about four tokens, so 20,000 words are about 78,000 tokens. Part
 `m1` prints the context size of the model from `/api/show`. The default context of
 Ollama depends on the version and on the memory of the GPU. If the log of Ollama shows
-a context of more than 40,000 tokens, run part `m9` again with more words.
+a context of more than 78,000 tokens, run part `m9` again with more words.
+
+On the CPU, parts `m7` and `m9` can take longer than the timeout of the script, 5
+minutes. Then they fail with `cancelled`. Use a GPU for these parts.
 
 ### 3. vLLM
 
@@ -86,6 +91,25 @@ parser of the model:
       vllm/vllm-openai:latest --model Qwen/Qwen3-1.7B --max-model-len 8192 \
       --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 \
       --enable-prompt-tokens-details --enable-prefix-caching
+
+This command fits a GPU with bf16 and enough memory for a context of 8192 tokens.
+
+Note: the manual run of 2026-12-08 used an NVIDIA RTX 2060 with 6 GB of memory. That
+GPU is a Turing GPU, and it has no bf16. vLLM started only with these changes:
+
+- `--dtype half`, because the GPU has no bf16;
+- `--enforce-eager` and `--max-num-seqs 4`, so that the KV cache gets more memory;
+- `--max-model-len 6144`, because the KV cache of 8192 tokens did not fit.
+
+Part `m7` needs a context of about 6100 tokens. With `--max-model-len 4096`, vLLM
+refuses its prompt with `context_too_long`.
+
+Note: with `Qwen3-1.7B`, structured output wrote only whitespace after `{ "name"`,
+until the token limit. Then part `m6` fails. To prevent it, add this flag:
+
+    --structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'
+
+vLLM refuses `disable_any_whitespace` without a named backend.
 
 Wait until `curl http://localhost:8000/v1/models` lists the model. Then run the script
 with no key:

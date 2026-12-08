@@ -4010,7 +4010,7 @@ export const crmQueries = {
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
 The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
 
-**OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial. The manual run against the three runtimes is still to do.
+**OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial and its manual run against OpenAI, Ollama and vLLM.
 
 ```ts
 export interface OpenAIConfig extends ModelConfig {
@@ -4056,7 +4056,7 @@ The adapter reads an error body in three forms: `{ error: { message, type, param
 
 Ollama gives no error for a request that is longer than its context: it cuts the prompt. So for Ollama, the adapter cannot give `context_too_long`. The administrator sets the context of the Ollama model with `OLLAMA_CONTEXT_LENGTH` or with `PARAMETER num_ctx` in a Modelfile, and puts the same value in `contextTokens`.
 
-The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. After the manual run, #488 drops `tokenField` if each runtime obeys `max_completion_tokens`.
+The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. The manual run showed that Ollama ignores `max_completion_tokens` and OpenAI refuses `max_tokens`, so `tokenField` stays.
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |

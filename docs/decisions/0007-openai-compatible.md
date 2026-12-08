@@ -1,8 +1,8 @@
 # 0007. OpenAI-compatible APIs for a model adapter
 
 - Issue: #478
-- Date: 2026-12-07
-- Status: proposed. The manual run against the three runtimes is still to do.
+- Date: 2026-12-07. The manual run: 2026-12-08.
+- Status: decided. The manual run against OpenAI, Ollama and vLLM passed.
 
 ## Question
 
@@ -27,17 +27,16 @@ from this record.
 | Item | Result |
 | --- | --- |
 | 1. The API | **Chat Completions.** OpenAI, Ollama and vLLM all serve `POST /v1/chat/completions`. Ollama serves only a stateless form of Responses. |
-| 2. Tools and structured output | **Both, where the runtime and the model support them.** A runtime without the support refuses the request with `400`. The adapter maps that to `invalid_input`. Ollama possibly ignores `json_schema`: the manual run checks it. |
-| 3. Capabilities | **Settings in the model configuration:** `tools`, `structuredOutput` and `contextTokens`. `open` reads `max_model_len` from the model list of vLLM. |
-| 4. Usage and errors | **`prompt_tokens` minus `cached_tokens` is `inputTokens`.** Only OpenAI gives `cached_tokens` reliably. `429` with `insufficient_quota` is not a rate limit. Ollama cuts a long prompt and gives no error. |
-| 5. Reasoning | **A `vendor` part with the vendor `openai`,** from the field `reasoning` or `reasoning_content`. The adapter sends it back in the same field. OpenAI gives no reasoning text in Chat Completions. |
-| 6. Credentials and `baseUrl` | **`credentials` is optional.** `baseUrl` defaults to `https://api.openai.com/v1`. Without `baseUrl`, a missing key fails `open`. |
+| 2. Tools and structured output | **Both, where the runtime and the model support them.** A runtime without the support refuses the request with `400`. The adapter maps that to `invalid_input`. OpenAI, Ollama and vLLM each gave JSON that fits the schema. |
+| 3. Capabilities | **Settings in the model configuration:** `tools`, `structuredOutput` and `contextTokens`. `open` reads `max_model_len` from the model list of vLLM. `tokenField` stays, because Ollama ignores `max_completion_tokens`. |
+| 4. Usage and errors | **`prompt_tokens` minus `cached_tokens` is `inputTokens`.** OpenAI, Ollama and vLLM each gave `cached_tokens`. `429` with `insufficient_quota` is not a rate limit. Ollama cuts a long prompt and gives no error. |
+| 5. Reasoning | **A `vendor` part with the vendor `openai`,** from the field `reasoning` or `reasoning_content`. The adapter sends it back in the same field. OpenAI gives no reasoning text in Chat Completions. Ollama and vLLM accept the field `reasoning` back. |
+| 6. Credentials and `baseUrl` | **`credentials` is optional.** `baseUrl` defaults to `https://api.openai.com/v1`. Without `baseUrl`, a missing key fails `open`. Ollama, and vLLM without `--api-key`, accept each key. |
 | 7. The client | **`fetch`, not the `openai` SDK.** The package then has no run-time dependency other than `@zelkovajs/adapter-kit`. |
 
 The automated checks pass. They check the prototype mapping against the reply shapes
-that each runtime documents. The manual run against the real runtimes is still to do.
-So the record has no runtime version yet, and items 2, 4 and 5 hold open points. The
-part "The manual run" below lists them.
+that each runtime documents. The manual run against the real runtimes passed each part.
+The part "The manual run" below states its answers and its limits.
 
 ## Versions
 
@@ -45,13 +44,17 @@ part "The manual run" below lists them.
 | --- | --- | --- |
 | `openai` (npm) | 7.71.0 (installed, item 7) | Apache-2.0 |
 | Node.js | v24.23.0 | MIT |
-| OpenAI API | To fill in from the manual run | Not applicable |
-| Ollama | To fill in from the manual run (`/api/version`) | MIT |
-| vLLM | To fill in from the manual run (`/version`) | Apache-2.0 |
+| OpenAI API | The model `gpt-5-mini` on 2026-12-08. The API gives no version. | Not applicable |
+| Ollama | 0.40.21 (`/api/version`), Docker image `ollama/ollama`, model `qwen3:1.7b` | MIT |
+| vLLM | 0.35.0 (`/version`), Docker image `vllm/vllm-openai:latest`, model `Qwen/Qwen3-1.7B` | Apache-2.0 |
 
 The trial installs one package, `openai`. It has no dependency. Its optional peer
 dependencies are `ws`, `zod`, `undici` and four packages for cloud sign-in. The
 package has 24,768,721 bytes unpacked.
+
+Ollama and vLLM ran on one NVIDIA RTX 2060 GPU with 6 GB of memory. Ollama also ran
+once on the CPU. For `gpt-5-mini`, `GET /models` of OpenAI gave the `shutdown_date`
+2026-12-11. A later run against OpenAI needs a different model.
 
 ## The trial
 
@@ -147,8 +150,8 @@ proves the runtimes.
 **Decision: the adapter uses Chat Completions.** Each of the three runtimes serves it.
 Most other runtimes that copy the OpenAI API also copy Chat Completions first. The
 tool loop of Zelkova sends the full conversation in each turn, so it needs no state on
-the server. Part `m8` of the manual run records what `POST /responses` does on each
-runtime.
+the server. In part `m8` of the manual run, a stateless `POST /responses` completed on
+each of the three runtimes.
 
 The cost: in Chat Completions, OpenAI keeps the reasoning of a reasoning model hidden.
 The next turn of the tool loop cannot send it back, so the model reasons again. A
@@ -187,8 +190,12 @@ reply. The tool loop then sees the JSON of the original schema.
 | Runtime | Tools | `json_schema` |
 | --- | --- | --- |
 | OpenAI | Each current model | Each current model |
-| Ollama | Only a model with the capability `tools`. Other models fail with `400` and `<model> does not support tools`. | The documentation lists `response_format`, but not `json_schema`. The manual run checks it. |
-| vLLM | Only with `--enable-auto-tool-choice` and a `--tool-call-parser` for the model. Without them, a request with tools fails with `400`. | On by default, with the backend `xgrammar` or `guidance` |
+| Ollama | Only a model with the capability `tools`. Other models fail with `400` and `<model> does not support tools`. | The documentation lists `response_format`, but not `json_schema`. Ollama 0.40.21 obeys it (part `m6`). |
+| vLLM | Only with `--enable-auto-tool-choice` and a `--tool-call-parser` for the model. Without them, a request with tools fails with `400`. | On by default, with the backend `xgrammar` or `guidance`. A small model can need `disable_any_whitespace` (part `m6`). |
+
+In part `m6`, OpenAI refused `strict: true` for a schema with an optional field. Ollama
+and vLLM accepted it. So `isStrictSchema` stays. The manual run did not send a schema
+with a keyword such as `minLength` or `default`.
 
 The adapter maps each such `400` to `invalid_input`. The error does not tell the tool
 loop to stop the use of tools, so the administrator must set `tools: false` for that
@@ -217,19 +224,30 @@ export interface OpenAIConfig extends ModelConfig {
 
 `open` calls `GET /models`. It fails with `source_unavailable` and `model_not_found`
 if the list has no entry for `model` or for `<model>:latest`. Ollama lists each model
-with its tag, and a call without a tag uses `:latest`. It reads `max_model_len` if the entry has it and
+with its tag, and a call without a tag uses `:latest`. In part `m1`, `open` found the
+entry `trial0007:latest` for the model `trial0007`. It reads `max_model_len` if the entry has it and
 the configuration has no `contextTokens`. `open` does not call `/api/show`, because
 that route is Ollama only.
 
 **The token field.** OpenAI refuses `max_tokens` for its reasoning models, and asks for
 `max_completion_tokens`. The Ollama documentation lists only `max_tokens`. So the
 adapter sends `max_completion_tokens` by default, and `tokenField` changes the name.
-Part `m3` of the manual run shows which name each runtime obeys. If all three obey
-`max_completion_tokens`, #488 drops `tokenField`.
+Part `m3` of the manual run shows which name each runtime obeys:
+
+| Runtime | `max_completion_tokens: 5` | `max_tokens: 5` |
+| --- | --- | --- |
+| OpenAI `gpt-5-mini` | Obeys: 5 tokens, `finish_reason: "length"` | Refuses: `400`, `unsupported_parameter` |
+| Ollama 0.40.21 | Accepts and ignores: 1383 tokens on the GPU, 1709 on the CPU, `finish_reason: "stop"` | Obeys: 5 tokens, `finish_reason: "length"` |
+| vLLM 0.35.0 | Obeys: 5 tokens, `finish_reason: "length"` | Obeys: 5 tokens, `finish_reason: "length"` |
+
+No one name works on all three runtimes. So `tokenField` stays. With the default
+`tokenField`, an Ollama model has no output limit. #546 decides the fix for Ollama.
 
 **The temperature.** Some OpenAI reasoning models refuse a `temperature` that is not
 the default. The adapter sends `temperature` only when the request has it. Such a
-refusal is `invalid_input`. Part `m4` of the manual run records it.
+refusal is `invalid_input`. In part `m4`, `gpt-5-mini` refused `temperature: 0` with
+`400` and `unsupported_value`, and the adapter gave `invalid_input`. Ollama and vLLM
+accepted it.
 
 ## Item 4: usage and errors
 
@@ -241,9 +259,9 @@ prompt_tokens - cached_tokens`.
 
 | Runtime | `cached_tokens` |
 | --- | --- |
-| OpenAI | Yes, for a prompt of 1024 tokens or more |
-| Ollama | Not documented. Part `m7` checks it. |
-| vLLM | Only with `--enable-prompt-tokens-details`. Issue reports say that the V1 engine gives `null`. Part `m7` checks it. |
+| OpenAI | Yes, for a prompt of 1024 tokens or more. Part `m7`: 4736 of 4813 tokens in the second call. |
+| Ollama | Yes, but not documented. Part `m7`: 2049 of 2050 tokens in the second call. Ollama cut the prompt to 2050 tokens. |
+| vLLM | Only with `--enable-prompt-tokens-details`. Part `m7`: 6016 of 6028 tokens in the second call. |
 
 A reply without usage gives zero tokens. The provider then counts no cost for that
 turn.
@@ -272,15 +290,19 @@ does not help, so the adapter does not give `rate_limited`. OpenAI also sends th
 `x-ratelimit-reset-requests` and `x-ratelimit-reset-tokens` headers, for example
 `1.5s`. The adapter reads only `retry-after-ms` and `retry-after`, as the Anthropic
 adapter does. The manual run cannot force a `429` at a low cost, so these rows rest on
-the OpenAI documentation.
+the OpenAI documentation. In part `m10`, OpenAI gave `401` for a wrong key. The adapter
+gave `source_unavailable` with `credential_rejected`.
 
 **A context that is too long.**
 
 - OpenAI gives `400` with `code: 'context_length_exceeded'`.
-- vLLM gives `400` with the message "This model's maximum context length is ...".
+- vLLM gives `400` with the message "This model's maximum context length is ...". In
+  part `m9`, the adapter gave `invalid_input` with `context_too_long`.
 - Ollama gives no error. Its documentation states that the OpenAI API cannot set
-  `num_ctx`. Reports state that Ollama cuts a longer prompt and writes only a line in
-  its own log. Part `m9` of the manual run checks it.
+  `num_ctx`. Ollama cuts a longer prompt and writes only a line in its own log. Part
+  `m9` confirms it. Ollama 0.40.21 used a context of 4096 tokens (`n_ctx_slot = 4096`).
+  For a prompt of 77832 tokens, its log shows `msg="truncating input prompt"
+  limit=2050 prompt=77832`. The reply had `prompt_tokens: 2050` and no error.
 
 So for Ollama the adapter cannot give `context_too_long`, and the model can answer
 from a cut prompt. The administrator sets the context of the Ollama model with
@@ -303,13 +325,14 @@ The adapter sends the text back on the assistant message, in the same field. A
 
 Some chat templates use the reasoning of an earlier turn in a tool loop, for example
 those of gpt-oss and DeepSeek. Other templates drop it. So the adapter sends it, and
-the template of the runtime decides. Part `m5` of the manual run checks that each
-runtime accepts the field in a request.
+the template of the runtime decides. In part `m5`, Ollama and vLLM gave the field
+`reasoning`. Each one accepted the field back in the next turn, and the next turn
+passed. OpenAI gave no reasoning, so the adapter sent none.
 
 ## Item 6: credentials and `baseUrl`
 
 - Ollama ignores the key. vLLM checks a key only with `--api-key`. Many other runtimes
-  need no key.
+  need no key. In part `m10`, Ollama and vLLM without `--api-key` accepted a wrong key.
 - `credentials` is already optional in `ModelConfig`. The LLM provider calls
   `open(null)` for a model without `credentials` (`openCredentialSwap` in
   `packages/core/src/store/credential-swap.ts`).
@@ -384,24 +407,168 @@ Anthropic adapter uses its SDK, because the Anthropic API is one vendor.
     model. The manual checklist must set the context of that model, and the
     `contextTokens` of its configuration (item 4).
 
+**Gaps that the manual run shows.** The manual run confirms the error rules, the usage
+rule and the reasoning rule of SPECS. It shows these gaps:
+
+12. Section "Shipped adapters", part "OpenAI-compatible", states that the manual run is
+    still to do. The run is complete. This change corrects that sentence.
+13. The same part states that #488 drops `tokenField` if each runtime obeys
+    `max_completion_tokens`. Ollama does not obey it, so `tokenField` stays. This change
+    corrects that sentence.
+14. SPECS does not state that Ollama ignores `max_completion_tokens`. With the default
+    `tokenField`, an Ollama model has no output limit. #546 owns this gap.
+15. SPECS does not state that a small model on vLLM can give only whitespace for
+    `json_schema`. The vLLM server then needs `disable_any_whitespace` with a named
+    backend. #548 owns this gap.
+16. The default `contextTokens` of 128,000 does not fit an Ollama model. Ollama 0.40.21
+    used 4096 tokens for `qwen3:1.7b`. SPECS already tells the administrator to set
+    `num_ctx` and `contextTokens`. Without them, the default is 31 times the real
+    context.
+
 ## The manual run
 
-`trials/0007-openai-compatible/README.md` states the steps. A person runs
-`manual.mjs` once against OpenAI, once against Ollama and once against vLLM. Parts
-`m5` and `m6` are the tool call and the structured output of the issue.
+`trials/0007-openai-compatible/README.md` states the steps. On 2026-12-08, the user ran
+`manual.mjs` against OpenAI. On the same day, `manual.mjs` ran against Ollama and vLLM
+on one computer with an NVIDIA RTX 2060 GPU. Parts `m5` and `m6` are the tool call and
+the structured output of the issue. The run used the prototype `chat.mjs` of the trial,
+not the package `@zelkovajs/model-openai`.
 
-The manual run is still to do. Nobody ran it for this record. It must give these
-answers, and the record then needs them:
+The answers:
 
-- The version of each runtime (part `m1`).
-- `PASS` for one tool call and one structured output on each runtime (parts `m5` and
+- The version of each runtime (part `m1`): the part "Versions" above states them.
+- One tool call and one structured output gave `PASS` on each runtime (parts `m5` and
   `m6`).
-- Whether Ollama obeys `json_schema` (part `m6`).
-- Whether `open` finds an Ollama model without its tag (part `m1`).
-- Which token field each runtime obeys (part `m3`).
-- Whether each runtime gives `cached_tokens` (part `m7`).
-- Whether each runtime accepts the reasoning field in a request (part `m5`).
-- What Ollama does with a too-long request (part `m9`).
+- Ollama obeys `json_schema` (part `m6`).
+- `open` finds an Ollama model without its tag. For `trial0007`, it found
+  `trial0007:latest` (part `m1`).
+- OpenAI obeys only `max_completion_tokens`. Ollama obeys only `max_tokens`. vLLM obeys
+  both (part `m3`).
+- Each runtime gives `cached_tokens` (part `m7`).
+- Ollama and vLLM accept the field `reasoning` in a request (part `m5`).
+- Ollama cuts a too-long request and gives no error (part `m9`).
+
+| Part | OpenAI `gpt-5-mini` | Ollama 0.40.21 | vLLM 0.35.0 |
+| --- | --- | --- | --- |
+| `m1` the model list | `PASS` | `PASS`, also without the tag | `PASS`, with `max_model_len` |
+| `m2` a plain completion | `PASS`, no reasoning field | `PASS`, the field `reasoning` | `PASS`, the field `reasoning` |
+| `m3` the token field | `max_completion_tokens` only | `max_tokens` only | Both |
+| `m4` `temperature: 0` | Refused: `400`, `unsupported_value` | Accepted | Accepted |
+| `m5` a tool call | `PASS`, no reasoning | `PASS`, the reasoning sent back | `PASS`, the reasoning sent back |
+| `m6` `json_schema` | `PASS` | `PASS` | `PASS` with `disable_any_whitespace` |
+| `m6` an optional field with `strict: true` | Refused: `400` | Accepted | Accepted |
+| `m7` cached tokens of the second call | 4736 of 4813 | 2049 of 2050 | 6016 of 6028 |
+| `m8` `POST /responses` | `completed` | `completed` | `completed` |
+| `m9` a too-long request | Not run, as the README states | No error. Ollama cut the prompt to 2050 tokens. | `invalid_input`, `context_too_long` |
+| `m10` a wrong key | `source_unavailable`, `credential_rejected` | Accepted | Accepted, without `--api-key` |
+
+These are the `PASS`, `FAIL` and `RESULT` lines of the passed runs, without the detail
+at the end of each line. The `PASS ollama m1` line after `RESULT ollama` comes from the
+second Ollama run of part `m1`, with a model ID without a tag.
+
+```text
+PASS openai m1: GET /models lists the model
+PASS openai m2: a plain completion gives text
+PASS openai m5: the model calls lookup_customer with the email
+PASS openai m5: the next turn reads the tool result, with the reasoning sent back
+PASS openai m6: response_format json_schema gives JSON that fits the schema
+RESULT openai: all parts passed
+PASS ollama m1: GET /models lists the model
+PASS ollama m2: a plain completion gives text
+PASS ollama m5: the model calls lookup_customer with the email
+PASS ollama m5: the next turn reads the tool result, with the reasoning sent back
+PASS ollama m6: response_format json_schema gives JSON that fits the schema
+RESULT ollama: all parts passed
+PASS ollama m1: GET /models lists the model
+PASS vllm m1: GET /models lists the model
+PASS vllm m2: a plain completion gives text
+PASS vllm m5: the model calls lookup_customer with the email
+PASS vllm m5: the next turn reads the tool result, with the reasoning sent back
+PASS vllm m6: response_format json_schema gives JSON that fits the schema
+PASS vllm m9: a too-long request gives invalid_input with context_too_long
+RESULT vllm: all parts passed
+```
+
+These lines hold the detail for the answers above:
+
+```text
+PASS openai m1: GET /models lists the model {"id":"gpt-5-mini","object":"model","created":1754425928,"owned_by":"system","shutdown_date":"2026-12-11"}
+INFO openai m3: max_completion_tokens=5 {"accepted":true,"finish":"length","completionTokens":5}
+INFO openai m3: max_tokens=5 {"accepted":false,"code":"invalid_input","message":"The runtime refused the request: Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","details":{"status":400,"type":"invalid_request_error","code":"unsupported_parameter"}}
+INFO openai m4: temperature 0 {"accepted":false,"code":"invalid_input","message":"The runtime refused the request: Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) value is supported.","details":{"status":400,"type":"invalid_request_error","code":"unsupported_value"}}
+INFO openai m6: a schema with an optional field, strict true {"accepted":false,"code":"invalid_input","message":"The runtime refused the request: Invalid schema for response_format 'response': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.","details":{"status":400,"type":"invalid_request_error","code":null}}
+INFO openai m10: a wrong key {"accepted":false,"code":"source_unavailable","message":"The runtime rejected the API key.","details":{"status":401,"type":"invalid_request_error","code":"invalid_api_key","reason":"credential_rejected"}}
+```
+
+```text
+INFO ollama m1: Ollama /api/show and /api/version {"version":"0.40.21","capabilities":["completion","tools","thinking"],"contextLength":40960,"numCtx":null}
+INFO ollama m3: max_completion_tokens=5 {"accepted":true,"finish":"stop","completionTokens":1383}
+INFO ollama m3: max_tokens=5 {"accepted":true,"finish":"length","completionTokens":5}
+PASS ollama m6: response_format json_schema gives JSON that fits the schema {"text":"{ \"name\": \"Ada Lovelace\", \"score\": 9 }"}
+INFO ollama m7: the usage of the first and the second call {"first":{"prompt_tokens":2050,"prompt_tokens_details":{"cached_tokens":1},"completion_tokens":274,"total_tokens":2324},"second":{"prompt_tokens":2050,"prompt_tokens_details":{"cached_tokens":2049},"completion_tokens":2300,"total_tokens":4350}}
+INFO ollama m9: the too-long request {"error":null,"promptTokens":2050,"answer":"To determine whether the numbers from **","words":20000}
+PASS ollama m1: GET /models lists the model {"id":"trial0007:latest","object":"model","created":1796733837,"owned_by":"library"}
+```
+
+```text
+INFO vllm m1: vLLM /version {"version":"0.35.0"}
+INFO vllm m3: max_completion_tokens=5 {"accepted":true,"finish":"length","completionTokens":5}
+INFO vllm m3: max_tokens=5 {"accepted":true,"finish":"length","completionTokens":5}
+PASS vllm m6: response_format json_schema gives JSON that fits the schema {"text":"{\"name\":\": Ada Lovelace\",\"score\":9}"}
+INFO vllm m7: the usage of the first and the second call {"first":{"prompt_tokens":6028,"total_tokens":6144,"completion_tokens":116,"prompt_tokens_details":{"cached_tokens":0,"created_cache_tokens":6016,"multimodal_tokens":null},"completion_tokens_details":{"reasoning_tokens":115}},"second":{"prompt_tokens":6028,"total_tokens":6144,"completion_tokens":116,"prompt_tokens_details":{"cached_tokens":6016,"created_cache_tokens":0,"multimodal_tokens":null},"completion_tokens_details":{"reasoning_tokens":115}}}
+PASS vllm m9: a too-long request gives invalid_input with context_too_long {"code":"invalid_input","message":"The request is longer than the context of the model.","details":{"status":400,"type":"BadRequestError","code":400,"reason":"context_too_long"}}
+INFO vllm m10: a wrong key {"accepted":true}
+```
+
+The log of the Ollama server for part `m9` held these values: `n_ctx_slot = 4096`, and
+`msg="truncating input prompt" limit=2050 prompt=77832`. In part `m6` of vLLM, the
+JSON fits the schema. But the value of `name` starts with the extra text `: `. The
+schema check of the tool loop cannot find such an error.
+
+**vLLM on a small GPU.** The RTX 2060 has 6 GB of memory and no bf16. vLLM started
+only with `--dtype half`, `--enforce-eager`, `--max-num-seqs 4` and `--max-model-len
+6144`. With `--max-model-len 8192`, the KV cache needed 0.88 GiB, and only 0.71 GiB was
+free. With 4096, `--gpu-memory-utilization 0.92` and CUDA graphs, no memory remained
+for cache blocks. This command started the server of the passed run:
+
+```sh
+docker run -d --name trial-0007-vllm --gpus all -p 127.0.0.1:8000:8000 -v trial-0007-hf:/root/.cache/huggingface \
+  vllm/vllm-openai:latest --model Qwen/Qwen3-1.7B --max-model-len 6144 --dtype half \
+  --enforce-eager --max-num-seqs 4 --structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}' \
+  --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 \
+  --enable-prompt-tokens-details --enable-prefix-caching
+```
+
+**vLLM and whitespace.** Without `disable_any_whitespace`, `Qwen3-1.7B` wrote only
+whitespace after `{ "name"`, until the token limit. vLLM refuses
+`disable_any_whitespace` without a named backend. So the setting names `xgrammar`.
+
+**The runs that failed.** Two runs before the passed runs gave `FAIL` lines:
+
+- Ollama on the CPU: parts `m7` and `m9` took longer than the timeout of 300,000 ms of
+  the script. The other parts passed, as on the GPU.
+- vLLM with `--max-model-len 4096` and no whitespace setting: part `m6` gave only
+  whitespace. The prompt of part `m7` was longer than the context of 4096 tokens, so
+  vLLM refused it with `context_too_long`. That error is correct for a small context.
+
+```text
+FAIL ollama m7: cached tokens {"code":"cancelled","message":"The model call stopped because its signal aborted.","details":null}
+FAIL ollama m9: a too-long request gives invalid_input with context_too_long {"code":"cancelled","message":"The model call stopped because its signal aborted.","details":null}
+RESULT ollama: 2 parts failed
+FAIL vllm m6: response_format json_schema gives JSON that fits the schema {"text":"{ \n\n\"name\"  \n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n  \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"}
+FAIL vllm m7: cached tokens {"code":"invalid_input","message":"The request is longer than the context of the model.","details":{"status":400,"type":"BadRequestError","code":400,"reason":"context_too_long"}}
+RESULT vllm: 2 parts failed
+```
+
+**Not checked.** The manual run did not check these points:
+
+- A `429` and the retry headers. The rows of item 4 rest on the OpenAI documentation.
+- A schema with a keyword that strict mode refuses, such as `minLength` or `default`.
+  Part `m6` sends only a schema with an optional field.
+- A vLLM server without a tool parser, and a vLLM server with `--api-key`.
+- The package `@zelkovajs/model-openai`. The run used `chat.mjs`.
+
+#547 runs the package against the three runtimes, and checks the keywords of strict
+mode.
 
 ## Consequences
 
@@ -409,3 +576,6 @@ answers, and the record then needs them:
   Completions. It copies the mapping of `chat.mjs` and its cases from `checks.mjs`.
 - #479 makes the SPECS changes of the list above.
 - The manual checklist of milestone 5 sets `num_ctx` for the self-hosted model.
+- `tokenField` stays. #546 decides the output limit of an Ollama model.
+- #547 runs the manual run with the package, and checks the keywords of strict mode.
+- #548 states the vLLM whitespace setting in SPECS and in the guide.
