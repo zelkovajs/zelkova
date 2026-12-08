@@ -5,6 +5,7 @@ import { migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, StartedApplication } from '../index.js';
 import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
+import type { MasterKeyProvider } from '../store/index.js';
 
 import { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, requestAccessToken, testClientMetadataTransport } from './oauth.js';
 import type { AccessTokenOptions, ClientMetadataDocument, TestTokens } from './oauth.js';
@@ -32,6 +33,11 @@ export interface TestInstanceOptions {
    * `TEST_CLIENT_ID`.
    */
   clientMetadataDocuments?: ClientMetadataDocument[];
+  /**
+   * The key provider of the system store, for example `gcp-kms` on a fake KMS. The
+   * default is the `env` provider with a new random key.
+   */
+  masterKeyProvider?: MasterKeyProvider;
 }
 
 export interface TestInstance {
@@ -65,7 +71,7 @@ export async function startTestInstance(appModule: object, options: TestInstance
   const env = { ...options.env, ZELKOVA__SERVER__PUBLIC_URL: url, ZELKOVA__SERVER__PORT: String(port) };
   const pg = await newPglite();
   const connection = pgliteConnection(pg);
-  const masterKeyProvider = envMasterKeyProvider(randomBytes(32));
+  const masterKeyProvider = options.masterKeyProvider ?? envMasterKeyProvider(randomBytes(32));
   let app: StartedApplication | undefined;
   try {
     app = await createApp(appModule, {

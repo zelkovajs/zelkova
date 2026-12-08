@@ -48,20 +48,20 @@ beforeAll(async () => {
   crmDb = await PGlite.create();
   await crmDb.exec(await readFile(new URL('../sql/sales.sql', import.meta.url), 'utf8'));
 
-  // The application module of the example, with the embedded crm database and the scripted
-  // model. The model answers in this order: the draft of the nightly run, the chat proposal
-  // of Alice and the draft of her run.
+  // The application module of the example, with the embedded crm database and scripted
+  // models. The models answer in this order: `private` drafts the nightly run, `default`
+  // gives the chat proposal of Alice, and `private` drafts her run.
   const options = appModuleOptions(FileSystemAdapter.configure({ mount }));
   @ZelkovaModule({
     ...options,
     adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) },
     models: {
       default: ScriptedModel.configure({
-        turns: [
-          { text: NIGHTLY },
-          { text: chatAction({ action: 'propose', workflow: 'monthly-sales-report', input: JSON.stringify({ month: '2026-11', region: 'kr' }) }) },
-          { text: DRAFT },
-        ],
+        turns: [{ text: chatAction({ action: 'propose', workflow: 'monthly-sales-report', input: JSON.stringify({ month: '2026-11', region: 'kr' }) }) }],
+        onRequest: (request) => requests.push(request),
+      }),
+      private: ScriptedModel.configure({
+        turns: [{ text: NIGHTLY }, { text: DRAFT }],
         onRequest: (request) => requests.push(request),
       }),
     },
@@ -159,7 +159,7 @@ describe('milestone 4 scenario: every night, and from Slack', () => {
     const runId = fired.body.runId as string;
 
     const run = await runUntil(owner, runId, (r) => r.status === 'waiting');
-    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 4, trigger: 'schedule', status: 'waiting' });
+    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 5, trigger: 'schedule', status: 'waiting' });
     // The logger writes its entries in batches, so the test reads the log until the entry is there.
     const request = await until(async () => (await send(owner, 'GET', `/v1/admin/logs?run=${runId}&kind=request`)).body.items[0]);
     expect(request.accountId).toBe(serviceAccount);

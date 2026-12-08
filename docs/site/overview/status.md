@@ -12,45 +12,39 @@ also states the main limits of this version, and the reason for each limit.
 | 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
-| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Planned. Some parts are available |
+| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
-milestones 1 to 4.
+milestones 1 to 5.
 
 ## Parts of later milestones that are available now
 
-Some parts of milestones 5 and 6 came early. You can use them now:
+Some parts of milestone 6 came early. You can use them now:
 
 - two or more instances on one database, with the recovery of the runs of a lost
   instance;
 - the health endpoints, a graceful shutdown and OpenTelemetry metrics;
-- `zelkova check`, and `zelkova keys rewrap` for a new master key;
-- Google Cloud KMS for the master key, with the package `@zelkovajs/key-gcp-kms`;
-- the HTTP API adapter;
-- the model adapter for OpenAI-compatible APIs, with the package
-  `@zelkovajs/model-openai`;
-- the Logs page of the console.
+- `zelkova check`.
 
-[Deploy an instance](../guides/deploy.md) and [The master key](../guides/master-key.md)
-state these parts. [Use an OpenAI-compatible model](../guides/openai-compatible.md)
-states the model adapter. Its automated tests use a fake API, and a check against
-OpenAI, Ollama and vLLM is still to do.
+[Deploy an instance](../guides/deploy.md) states these parts.
+
+The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
+milestone 5 check by hand uses Ollama. A check against OpenAI and vLLM is still to do.
+[Use an OpenAI-compatible model](../guides/openai-compatible.md) states the adapter.
 
 ## Planned features
 
-This version does not have these features. They come in later milestones.
+This version does not have these features.
 
 | Feature | Milestone |
 | --- | --- |
-| Restricted data contexts, which allow only approved models to see their data | 5 |
-| Budgets for model use, for each account, each workflow or each run | 5 |
-| More key services for the master key. They come when somebody asks for them | 5 |
-| Passkeys and a second factor for administrators | 5 |
-| An S3 storage adapter. It comes when somebody asks for it | 5 |
 | Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
+| A secret store outside Zelkova, such as 1Password | 7 |
+| More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
+| An S3 storage adapter | When somebody asks for it |
 
 ## Production use
 
@@ -59,8 +53,8 @@ keeps the master key beside the database, so an instance refuses it when `NODE_E
 `production`. Use the provider `gcp-kms` of Google Cloud KMS.
 [The master key](../guides/master-key.md#the-rules-for-production) states the rule.
 
-The automated tests of `gcp-kms` use a fake KMS. A check against a real Cloud KMS key
-is still to do.
+The automated tests of `gcp-kms` use a fake KMS. The milestone 5 check by hand uses a
+real Cloud KMS key.
 
 ## The limits of this version
 

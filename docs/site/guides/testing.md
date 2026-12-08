@@ -175,6 +175,7 @@ These are the options:
 | `consoleRoot` | The directory of the console files. A relative path starts at `cwd`. The directory must hold `index.html`, and startup does not check `console.root`. `null` serves no console. Without the option, the settings `console.enabled` and `console.root` decide |
 | `env` | The `ZELKOVA__` variables of the instance, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`. The instance does not read `process.env` |
 | `clientMetadataDocuments` | More Client ID Metadata Documents of OAuth clients. The section [Get an access token for an OAuth client](#get-an-access-token-for-an-oauth-client) states the rules |
+| `masterKeyProvider` | The key provider of the system store, for example the provider of `@zelkovajs/key-gcp-kms` on a fake KMS. The default is the `env` provider with a new random key |
 
 The instance sets `server.publicUrl` and `server.port` itself. The property `url`
 gives the public URL, for example `http://localhost:41234`.

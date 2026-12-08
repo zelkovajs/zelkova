@@ -12,6 +12,8 @@ the pages in this order:
    and give the model two tools. A person approves the action of the model.
 5. [Every night, and from Slack](./every-night-and-from-slack.md): run the report each
    night on a schedule, and start it from a Slack thread.
+6. [Safe with real data](./safe-with-real-data.md): keep the CRM data on a self-hosted
+   model, set model budgets, and keep the master key in Google Cloud KMS.
 
 ## What you need
 
@@ -24,6 +26,8 @@ the pages in this order:
 | `curl` | the storage of the two secrets |
 | Claude Code | the page From an AI assistant |
 | A Slack workspace that you own | the page Every night, and from Slack |
+| Ollama, or a different runtime with an OpenAI-compatible API | the page Safe with real data |
+| A Google Cloud project with Cloud KMS | the page Safe with real data |
 
 The test of the new project needs no database and no API key. The test uses an
 embedded PostgreSQL in memory.
