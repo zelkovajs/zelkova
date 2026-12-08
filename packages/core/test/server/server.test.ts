@@ -817,8 +817,15 @@ describe('the secrets endpoints', () => {
 });
 
 describe('GET /v1/admin/logs', () => {
-  /** Writes entries for this test only. Each one commits at once, so the query sees it. */
+  /**
+   * Writes entries for this test only. Each one commits at once, so the query sees it.
+   * Returns a `since` after each earlier entry of the shared harness.
+   */
   async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<string> {
+    // `since` includes its millisecond, and an earlier entry, such as the request entry
+    // of `startRun`, can have that millisecond. So wait for the next millisecond first.
+    const earlier = Date.now();
+    while (Date.now() <= earlier) await new Promise((resolve) => setTimeout(resolve, 1));
     const since = new Date().toISOString();
     for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
     return since;
