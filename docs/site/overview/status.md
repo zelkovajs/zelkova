@@ -12,7 +12,7 @@ also states the main limits of this version, and the reason for each limit.
 | 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
-| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
+| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Built. The check by hand against real services is still to do |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
