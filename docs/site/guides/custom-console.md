@@ -43,6 +43,8 @@ pages in the browser.
 The sign-in page sends the email and the password to `POST /auth/sign-in/email`. A
 `200` sets the session cookie. A `401` means a wrong email or a wrong password. A
 `429` with the code `rate_limited` means too many failed sign-ins for the email.
+Each password check in progress counts as a failure until it ends. So parallel
+sign-ins for one email can also get a `429`.
 
 <<< ../../../examples/custom-console/console/src/main.ts#sign-in
 

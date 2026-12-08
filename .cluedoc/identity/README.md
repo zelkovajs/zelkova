@@ -443,6 +443,8 @@ If an email has 10 failed sign-ins within 15 minutes, identity refuses each sign
 
 Three paths of a signed-in person also check the password: `/two-factor/enable`, `/two-factor/disable` and `/two-factor/generate-backup-codes`. Each wrong password on them counts in the same limit, with the email of the session. While the limit holds, identity refuses them with `429 rate_limited`. `/enroll/totp` calls `/two-factor/enable`, so the rule applies to it too. So a person with a stolen session cannot guess the password without a limit.
 
+Each path reserves its password check before the check starts (#539). `SignInLimit.reserve` takes a transaction advisory lock for the email, reads the failures and inserts the reservation row. So parallel requests, also on two instances, wait for each other and read each reservation. The row counts as a failure. The after hook keeps it for a wrong password and removes it for each other result.
+
 ### The sign-in secret
 
 The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.

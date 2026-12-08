@@ -16,7 +16,7 @@ import { CONSENT_PERMISSIONS_FIELD, dropConsent } from '../grants.js';
 import type { ConsentGrants } from '../grants.js';
 import { completeInvitation, findOpenInvitation } from '../invitations.js';
 import { PASSWORD_MAX_LENGTH } from '../settings.js';
-import type { SignInLimit } from '../sign-in-limit.js';
+import type { SignInAttempt, SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
 import { createAccessTokenCheck } from './access-token.js';
 import { checkFactor, factorPlugins, factorRuleApplies, needsFactor, startEnrollment } from './factors.js';
@@ -358,6 +358,30 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
     return typeof token === 'string' ? token : '';
   };
 
+  /**
+   * The attempt that the before hook reserved, for the after hook of the same request.
+   * Better Auth gives both hooks the same `ctx.context` object.
+   */
+  const attempts = new WeakMap<object, SignInAttempt>();
+
+  /** Reserves a password check for the email, or refuses the request with `429 rate_limited`. */
+  const reserveAttempt = async (ctx: HookContext, email: string, message: string): Promise<void> => {
+    const attempt = await signInLimit.reserve(email);
+    if (attempt === null) throw new APIError('TOO_MANY_REQUESTS', { code: 'rate_limited', message });
+    attempts.set(ctx.context, attempt);
+  };
+
+  /**
+   * Keeps the reservation as a failure, or releases it. If the endpoint stops with an
+   * error that is not an `APIError`, this hook does not run, and the reservation stays
+   * as a failure.
+   */
+  const endAttempt = async (ctx: HookContext, failed: boolean): Promise<void> => {
+    const attempt = attempts.get(ctx.context);
+    attempts.delete(ctx.context);
+    if (attempt !== undefined && !failed) await attempt.release();
+  };
+
   return {
     id: 'zelkova-identity',
     endpoints: {
@@ -437,13 +461,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           handler: createAuthMiddleware(async (ctx) => {
             const email = emailOf(ctx.body);
             if (email === null) return;
-            const until = await signInLimit.lockedUntil(email);
-            if (until !== null) {
-              throw new APIError('TOO_MANY_REQUESTS', {
-                code: 'rate_limited',
-                message: 'Too many failed sign-ins for this email. Try again later.',
-              });
-            }
+            await reserveAttempt(ctx, email, 'Too many failed sign-ins for this email. Try again later.');
           }),
         },
         {
@@ -453,12 +471,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           handler: createAuthMiddleware(async (ctx) => {
             const found = await clockSession(ctx, deps);
             if (found === null) return;
-            if ((await signInLimit.lockedUntil(normalizeEmail(found.user.email))) !== null) {
-              throw new APIError('TOO_MANY_REQUESTS', {
-                code: 'rate_limited',
-                message: 'Too many wrong passwords for this account. Try again later.',
-              });
-            }
+            await reserveAttempt(ctx, normalizeEmail(found.user.email), 'Too many wrong passwords for this account. Try again later.');
           }),
         },
         {
@@ -481,21 +494,18 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
       ],
       after: [
         {
+          // A `401` is a failed sign-in, so its reservation stays as the failure.
           matcher: (ctx) => ctx.path === '/sign-in/email',
           handler: createAuthMiddleware(async (ctx) => {
             const returned: unknown = ctx.context.returned;
-            if (!isAPIError(returned) || returned.statusCode !== 401) return;
-            const email = emailOf(ctx.body);
-            if (email !== null) await signInLimit.recordFailure(email);
+            await endAttempt(ctx, isAPIError(returned) && returned.statusCode === 401);
           }),
         },
         {
           matcher: (ctx) => PASSWORD_PATHS.has(ctx.path ?? ''),
           handler: createAuthMiddleware(async (ctx) => {
             const returned: unknown = ctx.context.returned;
-            const email = ctx.context.session?.user.email;
-            if (!isAPIError(returned) || returned.body?.code !== 'INVALID_PASSWORD' || email === undefined) return;
-            await signInLimit.recordFailure(normalizeEmail(email));
+            await endAttempt(ctx, isAPIError(returned) && returned.body?.code === 'INVALID_PASSWORD');
           }),
         },
         {

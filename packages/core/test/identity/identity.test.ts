@@ -580,6 +580,16 @@ describe('the limit of failed sign-ins', () => {
     expect((await signIn(h, 'wrong password 2')).status).toBe(401);
     expect((await signIn(h, PASSWORD)).status).toBe(429);
   });
+
+  it('checks no more than identity.signIn.maxFailures passwords of parallel sign-ins for one email (#539)', async () => {
+    const h = await open({ settings: { signIn: { maxFailures: 3 } } });
+    await activeAlice(h);
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => signIn(h, `wrong password ${i}`)));
+    const statuses = results.map((r) => r.status).sort();
+    // A `401` is a checked password. The limit refuses each other request before the check.
+    expect(statuses).toEqual([...Array<number>(3).fill(401), ...Array<number>(9).fill(429)]);
+    expect((await signIn(h, PASSWORD)).status).toBe(429);
+  });
 });
 
 describe('the auth secret', () => {
