@@ -491,6 +491,20 @@ describe('passkeys and two-factor', () => {
     expect((await signIn(h, 'alice@example.com')).status).toBe(429);
   });
 
+  it('checks no more than identity.signIn.maxFailures passwords of parallel requests at /two-factor/enable (#539)', async () => {
+    const h = await open({ settings: { signIn: { maxFailures: 3 } } });
+    const alice = await activeAlice(h);
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        send(h.identity, 'POST', '/auth/two-factor/enable', { cookie: alice.cookie, body: { password: `wrong password ${i}` } }),
+      ),
+    );
+    const codes = await Promise.all(results.map(async (r) => `${r.status} ${((await r.json()) as { code: string }).code}`));
+    // A `400 INVALID_PASSWORD` is a checked password. The limit refuses each other request before the check.
+    expect(codes.sort()).toEqual([...Array<string>(3).fill('400 INVALID_PASSWORD'), ...Array<string>(9).fill('429 rate_limited')]);
+    expect(await rows(h, 'select id from auth_two_factors')).toEqual([]);
+  });
+
   it('failed sign-ins for the email of the session refuse /two-factor/enable', async () => {
     const h = await open({ settings: { signIn: { maxFailures: 2 } } });
     const alice = await activeAlice(h);
