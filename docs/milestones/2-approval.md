@@ -30,6 +30,10 @@ one session cookie for each site, so two people in one window sign out each othe
 - A Google Cloud project, in which you can enable the Google Drive API.
 - `curl` and `jq`.
 
+Since milestone 5, the example drafts each report with the self-hosted model `private`.
+So start Ollama before the instance. Step 3 of `docs/milestones/5-safe-with-real-data.md`
+states the commands.
+
 ## 1. Build the workspace
 
 Run these commands at the root of the repository:

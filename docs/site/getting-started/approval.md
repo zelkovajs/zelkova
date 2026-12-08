@@ -15,6 +15,10 @@ One role starts the workflow, and a second role approves the result:
 
 <<< ../../../examples/monthly-sales-report/src/roles.ts
 
+The example roles also hold the permissions of later pages. Leave out `crm:remind` and
+`model:private` until you do those pages. A role that names an unknown
+permission stops the instance at startup.
+
 The run acts with the permissions of the person who started it. So the role
 `sales-analyst` also grants `reports:write`, the permission that saves the file. The
 approver needs only `reports:approve`.

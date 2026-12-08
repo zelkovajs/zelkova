@@ -36,6 +36,8 @@ so both roles hold it:
 
 <<< ../../../examples/monthly-sales-report/src/roles.ts
 
+Leave out `model:private` until you do [Safe with real data](./safe-with-real-data.md).
+
 ## 3. Test the schedule
 
 The testing module creates a schedule with `schedules.create`. `clock.advance` then

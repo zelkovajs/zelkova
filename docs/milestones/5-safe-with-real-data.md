@@ -175,8 +175,10 @@ model by itself.
 
 Do these steps as the owner, on the page **People**:
 
-1. Invite Alice with the role `sales-analyst`.
-2. Invite Bob with the role `report-approver`.
+1. Invite Alice with the system role `member`. In the row of Alice, assign
+   `sales-analyst`.
+2. Invite Bob with the system role `member`. In the row of Bob, assign
+   `report-approver`.
 3. Invite Dana with the system role `admin`.
 
 Alice and Bob each open their invitation URL and set a password. Then do these steps
@@ -226,11 +228,15 @@ Then Alice starts `monthly-sales-report` with the month `2026-11` and the region
 Keep the model `private`. Wait for the draft of Ollama. The run then waits for the
 report approver. Bob approves it in his **Inbox**.
 
-Alice starts the report again with the same input. Repeat until a run fails. A local
-model is slow, so each run can take some minutes.
+Alice starts the report again with the same input. Repeat until a run fails. One run of
+a local model costs about 0.001 to 0.002 USD at the internal price, so the limit needs
+some runs. Each run can take some minutes.
+
+The model can ask for an invoice reminder. The run then waits for the approval of Alice
+first. Approve the reminder as Alice on the run page.
 
 - [ ] The first run succeeds, and `.zelkova/reports/monthly/kr/2026-11.md` holds its draft.
-- [ ] A later run fails with the code `budget_exceeded` in the step `draft-report/turn-1`.
+- [ ] A later run fails with the code `budget_exceeded` in a step `draft-report/turn-<n>`.
 - [ ] The message of the error says that the `account` budget of `0.01` USD is spent.
 - [ ] **Models**, usage by account, shows a cost for Alice of `0.01` USD or more.
 - [ ] Write down the number of runs before the refusal.
