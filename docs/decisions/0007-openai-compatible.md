@@ -419,7 +419,7 @@ rule and the reasoning rule of SPECS. It shows these gaps:
     `tokenField`, an Ollama model has no output limit. #546 owns this gap.
 15. SPECS does not state that a small model on vLLM can give only whitespace for
     `json_schema`. The vLLM server then needs `disable_any_whitespace` with a named
-    backend.
+    backend. #548 owns this gap.
 16. The default `contextTokens` of 128,000 does not fit an Ollama model. Ollama 0.40.21
     used 4096 tokens for `qwen3:1.7b`. SPECS already tells the administrator to set
     `num_ctx` and `contextTokens`. Without them, the default is 31 times the real
@@ -567,6 +567,9 @@ RESULT vllm: 2 parts failed
 - A vLLM server without a tool parser, and a vLLM server with `--api-key`.
 - The package `@zelkovajs/model-openai`. The run used `chat.mjs`.
 
+#547 runs the package against the three runtimes, and checks the keywords of strict
+mode.
+
 ## Consequences
 
 - #488 builds `packages/model-openai` on the adapter kit, with `fetch` and Chat
@@ -574,3 +577,5 @@ RESULT vllm: 2 parts failed
 - #479 makes the SPECS changes of the list above.
 - The manual checklist of milestone 5 sets `num_ctx` for the self-hosted model.
 - `tokenField` stays. #546 decides the output limit of an Ollama model.
+- #547 runs the manual run with the package, and checks the keywords of strict mode.
+- #548 states the vLLM whitespace setting in SPECS and in the guide.

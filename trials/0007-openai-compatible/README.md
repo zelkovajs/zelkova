@@ -55,7 +55,8 @@ Use a different model ID if `gpt-5-mini` is not available to the project. On
 
 ### 2. Ollama
 
-Install Ollama from <https://ollama.com/download>, or run its Docker image:
+Install Ollama from <https://ollama.com/download>, or run its Docker image. For an
+NVIDIA GPU, add `--gpus all` after `docker run -d`:
 
     docker run -d --rm --name trial-0007-ollama -p 127.0.0.1:11434:11434 ollama/ollama
     docker exec trial-0007-ollama ollama pull qwen3:1.7b
