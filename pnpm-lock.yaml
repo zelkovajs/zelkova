@@ -119,9 +119,15 @@ importers:
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@zelkovajs/key-gcp-kms':
+        specifier: workspace:*
+        version: link:../../packages/key-gcp-kms
       '@zelkovajs/model-anthropic':
         specifier: workspace:*
         version: link:../../packages/model-anthropic
+      '@zelkovajs/model-openai':
+        specifier: workspace:*
+        version: link:../../packages/model-openai
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -135,6 +141,9 @@ importers:
       '@zelkovajs/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      kysely:
+        specifier: 0.29.9
+        version: 0.29.9
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))

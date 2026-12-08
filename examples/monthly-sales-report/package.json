@@ -2,25 +2,30 @@
   "name": "monthly-sales-report",
   "version": "0.1.0",
   "private": true,
-  "description": "The example project of milestones 1 to 4: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals, a saved report, a nightly schedule and chat.",
+  "description": "The example project of milestones 1 to 5: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals, a saved report, a nightly schedule, chat, a restricted CRM context with a self-hosted model, and budgets.",
   "type": "module",
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "dev": "zelkova dev",
     "dev:gdrive": "zelkova dev --entry src/main.gdrive.ts",
     "migrate": "zelkova migrate",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "zelkova start"
   },
   "dependencies": {
     "@zelkovajs/adapter-gdrive": "workspace:*",
     "@zelkovajs/adapter-postgres": "workspace:*",
     "@zelkovajs/core": "workspace:*",
+    "@zelkovajs/key-gcp-kms": "workspace:*",
     "@zelkovajs/model-anthropic": "workspace:*",
+    "@zelkovajs/model-openai": "workspace:*",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
     "@zelkovajs/adapter-kit": "workspace:*",
     "@zelkovajs/cli": "workspace:*",
+    "kysely": "0.29.9",
     "vitest": "5.1.2"
   }
 }

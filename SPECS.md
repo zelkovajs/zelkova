@@ -3677,6 +3677,7 @@ export interface TestInstanceOptions {
   cwd?: string;                         // the project root; the default is the current directory
   env?: Record<string, string>;         // the ZELKOVA__ variables; process.env has no effect
   consoleRoot?: string | null;          // the console files; null serves no console
+  masterKeyProvider?: MasterKeyProvider; // milestone 5: the key provider of the system store; the default is env with a new random key
 }
 export interface TestInstance {
   readonly url: string;                 // the public URL, for example http://localhost:41234
@@ -3758,7 +3759,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 - A passkey test uses the CDP virtual authenticator of Chromium: `WebAuthn.enable`, then `WebAuthn.addVirtualAuthenticator` with `protocol: 'ctap2'`, `transport: 'internal'`, `hasResidentKey`, `hasUserVerification`, `isUserVerified` and `automaticPresenceSimulation`.
 - A passkey test opens the instance at `localhost`, because a browser refuses the RP ID `localhost` on `127.0.0.1`.
 
-**Key providers (milestone 5).** A test of the system store gives `fakeKeyProvider()` of `@zelkovajs/adapter-kit/testing` with the option `masterKeyProvider` of `Zelkova.create`. The fake makes no network call. Section Adapter kit states it.
+**Key providers (milestone 5).** A test of the system store gives `fakeKeyProvider()` of `@zelkovajs/adapter-kit/testing` with the option `masterKeyProvider` of `Zelkova.create`. The fake makes no network call. Section Adapter kit states it. A test through HTTP gives a key provider with the option `masterKeyProvider` of `startTestInstance`. The milestone 5 scenario test of the example uses the `gcp-kms` provider on the fake KMS of the package. The fake shows each plain data key, so the test can look for it.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 

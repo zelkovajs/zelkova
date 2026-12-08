@@ -37,6 +37,7 @@ afterEach(async () => {
 /** A testing module with a fake crm context, a fake reports context and a scripted model. */
 async function testing(turns: ScriptedTurn[] = [{ text: DRAFT }]) {
   const reports = fakeFileContext({ permissions: { read: 'reports:read', write: 'reports:write' } });
+  const model = scriptedLlm(turns);
   t = await createTestingModule({
     workflows: [MonthlySalesReport],
     tools,
@@ -52,7 +53,8 @@ async function testing(turns: ScriptedTurn[] = [{ text: DRAFT }]) {
       }),
       reports,
     },
-    llm: scriptedLlm(turns),
+    // The workflow drafts with `private`. The model `default` is the default model of the LLM provider.
+    llm: { private: model, default: model },
     caller: ALICE,
   });
   return { t, reports };
@@ -159,7 +161,7 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
   it('refuses a caller without crm:read, and the model gets no call', async () => {
     const { t } = await testing();
 
-    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' }, { as: { permissions: ['reports:run', 'model:default'] } });
+    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' }, { as: { permissions: ['reports:run', 'model:private'] } });
 
     expect(run.status).toBe('failed');
     expect(run.error?.code).toBe('permission_denied');

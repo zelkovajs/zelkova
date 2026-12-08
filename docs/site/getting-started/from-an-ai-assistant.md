@@ -34,6 +34,10 @@ adds the account of the run and the idempotency key of the call to the row:
 
 <<< ../../../examples/monthly-sales-report/src/contexts/crm.context.ts#context
 
+Leave out the option `restricted` and the permission `model:private` until you do
+[Safe with real data](./safe-with-real-data.md). Your project does not register the
+model `private` yet, so the instance does not start with them.
+
 The adapter runs only named, reviewed SQL statements. The idempotency key is unique,
 so a repeat of the same call adds no second reminder:
 
@@ -65,8 +69,9 @@ The `tools` field of `llm.generate` names the tools that the model may call:
   the starter of the run approves. Only a person in the console can approve.
 - The wait `approve` of the report approver stays. So a run can wait twice.
 - The workflow had `version: 3`, because the model call now has tools. The example
-  now has `version: 4`, because [Every night, and from Slack](./every-night-and-from-slack.md)
-  makes the month optional.
+  now has `version: 5`. [Every night, and from Slack](./every-night-and-from-slack.md)
+  makes the month optional, and [Safe with real data](./safe-with-real-data.md) adds
+  the self-hosted model.
 
 [Offer tools to a model](../guides/model-tools.md) explains the tool loop and the
 `approval` field.

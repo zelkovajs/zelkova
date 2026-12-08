@@ -40,6 +40,10 @@ the browser: `ssh -N -L 8080:127.0.0.1:8080 <user>@<remote computer>`. If you ca
 SSH, serve port 8080 on a private network, for example with `tailscale serve`. Then set
 `ZELKOVA__SERVER__PUBLIC_URL` to that URL before you start the instance.
 
+Since milestone 5, the example drafts each report with the self-hosted model `private`.
+So start Ollama before the instance. Step 3 of `docs/milestones/5-safe-with-real-data.md`
+states the commands.
+
 ## 1. Do steps 1 to 6 of milestone 3
 
 Do steps 1 to 6 of `docs/milestones/3-from-an-ai-assistant.md`:

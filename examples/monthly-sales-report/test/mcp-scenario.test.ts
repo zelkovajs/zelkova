@@ -44,13 +44,15 @@ beforeAll(async () => {
   crmDb = await PGlite.create();
   await crmDb.exec(await readFile(new URL('../sql/sales.sql', import.meta.url), 'utf8'));
 
-  // The application module of the example, with the embedded crm database and the scripted model.
+  // The application module of the example, with the embedded crm database and scripted
+  // models. The run drafts with `private`. The scenario asks `default` nothing.
   const options = appModuleOptions(FileSystemAdapter.configure({ mount }));
   @ZelkovaModule({
     ...options,
     adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) },
     models: {
-      default: ScriptedModel.configure({
+      default: ScriptedModel.configure({ turns: [], onRequest: (request) => requests.push(request) }),
+      private: ScriptedModel.configure({
         turns: [
           { toolCalls: [{ name: 'lookup_customer', input: { email: 'billing@acme.example' } }] },
           { toolCalls: [{ name: 'send_invoice_reminder', input: REMINDER }] },
@@ -176,7 +178,7 @@ describe('milestone 3 scenario: from an AI assistant', () => {
   });
 
   it('a model that nobody allowed fails the run with model_not_allowed', async () => {
-    const disallowed = await send(owner, 'PUT', '/v1/admin/models/default', { allowed: false });
+    const disallowed = await send(owner, 'PUT', '/v1/admin/models/private', { allowed: false });
     expect(disallowed.status).toBe(204);
     try {
       const called = (await rpc('tools/call', { name: 'monthly-sales-report', arguments: INPUT }))['result'];
@@ -188,7 +190,7 @@ describe('milestone 3 scenario: from an AI assistant', () => {
       expect(JSON.stringify(outcome)).toContain('model_not_allowed');
       expect(requests).toHaveLength(3);
     } finally {
-      expect((await send(owner, 'PUT', '/v1/admin/models/default', { allowed: true })).status).toBe(204);
+      expect((await send(owner, 'PUT', '/v1/admin/models/private', { allowed: true })).status).toBe(204);
     }
   });
 

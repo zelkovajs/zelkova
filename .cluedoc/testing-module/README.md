@@ -189,6 +189,8 @@ The test instance does these steps:
 
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
+The master key is an `env` key with a new random value. A test can give a different key provider instead, for example the `gcp-kms` provider on a fake KMS. The milestone 5 scenario test of the example does that.
+
 ### OAuth clients of the test instance
 
 A test never fetches a Client ID Metadata Document from the network. The test instance gives the OAuth server an in-process transport in place of the real one.

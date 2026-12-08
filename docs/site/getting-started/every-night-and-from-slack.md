@@ -20,7 +20,9 @@ current month in the time zone of the region:
 - The step `month` saves the month. A replay of the run then uses the same month.
 - The new input `sendReminders` has the default `true`. With `false`, the model gets
   only `lookup_customer`.
-- The workflow has `version: 4`, because its steps changed.
+- The workflow had `version: 4`, because its steps changed. The example now has
+  `version: 5`, because [Safe with real data](./safe-with-real-data.md) adds the
+  self-hosted model.
 
 A nightly run must not offer `send_invoice_reminder` to the model. Only the starter
 of a run approves an action of the model, and a service account cannot answer. So the
@@ -33,6 +35,8 @@ model of `llm.defaultModel`, here `default`. A person needs `model:default` to c
 so both roles hold it:
 
 <<< ../../../examples/monthly-sales-report/src/roles.ts
+
+Leave out `model:private` until you do [Safe with real data](./safe-with-real-data.md).
 
 ## 3. Test the schedule
 

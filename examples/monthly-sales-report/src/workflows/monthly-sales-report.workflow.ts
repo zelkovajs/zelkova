@@ -30,6 +30,10 @@ export const ReportInput = z.object({
   month: Month.optional().describe('The month of the report, for example 2026-11. The default is the current month in the region.'),
   region: Region,
   sendReminders: z.boolean().default(true).describe('Let the model ask for invoice reminders.'),
+  model: z
+    .enum(['private', 'default'])
+    .default('private')
+    .describe('The model that drafts the report. The crm context approves only private.'),
 });
 export type ReportInput = z.output<typeof ReportInput>;
 
@@ -74,7 +78,7 @@ export function reportPath(input: SalesQuery): string {
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region and file the report',
   input: ReportInput,
-  version: 4,
+  version: 5,
   permissions: ['reports:run'],
   answerPermissions: ['reports:approve'],
   timeout: '2h',
@@ -95,6 +99,7 @@ export class MonthlySalesReport {
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
     const draft = await this.llm.generate('draft-report', {
+      model: input.model,
       instructions: input.sendReminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
       input: { month, region, sales: rows },
       tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,

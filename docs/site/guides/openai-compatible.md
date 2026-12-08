@@ -90,5 +90,5 @@ Completions.
 
 ## Status
 
-The automated tests use a fake of the API. A check against OpenAI, Ollama and vLLM is
-still to do.
+The automated tests use a fake of the API. The milestone 5 check by hand uses Ollama. A
+check against OpenAI and vLLM is still to do.

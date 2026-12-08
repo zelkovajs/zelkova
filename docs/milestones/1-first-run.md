@@ -19,6 +19,10 @@ now, use `docs/milestones/2-approval.md`.
   `examples/monthly-sales-report/zelkova.config.ts`.
 - `psql` and `curl`.
 
+Since milestone 5, the example drafts each report with the self-hosted model `private`.
+So start Ollama before the instance. Step 3 of `docs/milestones/5-safe-with-real-data.md`
+states the commands.
+
 ## 1. Build the workspace
 
 Run these commands at the root of the repository:

@@ -52,6 +52,7 @@ const SAVED = 'monthly/kr/2026-11.md';
 
 /** The testing module of the scenario: the real contexts, the real adapters and a scripted model. */
 async function scenario(turns: ScriptedTurn[] = [{ text: DRAFT }]): Promise<TestingModule> {
+  const model = scriptedLlm(turns);
   t = await createTestingModule({
     workflows: [MonthlySalesReport, ReadReport],
     tools,
@@ -61,7 +62,8 @@ async function scenario(turns: ScriptedTurn[] = [{ text: DRAFT }]): Promise<Test
       'crm-db': crmAdapter(crmDb),
       'reports-store': FileSystemAdapter.configure({ mount }),
     },
-    llm: scriptedLlm(turns),
+    // The workflow drafts with `private`. The model `default` is the default model of the LLM provider.
+    llm: { private: model, default: model },
     caller: ALICE,
   });
   return t;
