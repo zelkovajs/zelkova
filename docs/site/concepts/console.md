@@ -29,7 +29,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
-| Administrators | `/owner/admins` | Each person with their system role. An owner changes the system role of a person. Only for the permission `zelkova:admins`. The section [Administrators](#administrators) states the page |
+| Administrators | `/owner/admins` | Each person with their system role and their second factor. An owner changes the system role of a person. Only for the permission `zelkova:admins`. The section [Administrators](#administrators) states the page |
 
 The header starts with the name of the console. The name links to `/`. The header
 also shows your display name and your email, the link **My account** and **Sign out**.
@@ -701,10 +701,11 @@ and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
 
 ## Administrators
 
-The Administrators page lists each person of the instance with their status and their
-system role. Only an owner has the permission `zelkova:admins`, so only an owner sees
-the page. An administrator who is not an owner does not see it. If such a person opens
-`/owner/admins`, the page names the missing permission.
+The Administrators page lists each person of the instance with their status, their
+system role and their second factor. Only an owner has the permission
+`zelkova:admins`, so only an owner sees the page. An administrator who is not an owner
+does not see it. If such a person opens `/owner/admins`, the page names the missing
+permission.
 
 To change the system role of a person, follow these steps:
 
@@ -721,6 +722,18 @@ The page states these rules:
   again. When `identity.requireMfaForAdmins` is on, that sign-in needs a passkey or a
   TOTP code. A person with no factor adds one on `/enroll`.
 - A change to `member` ends no session. The new permissions apply at the next request.
+
+The **Second factor** column shows the factors of each person:
+
+- **Passkey (2)**: the person has two passkeys.
+- **Authenticator app**: the person has a verified TOTP.
+- Both names, when the person has both factors.
+- **None**: the person has no factor.
+
+When `identity.requireMfaForAdmins` is on, the column marks an owner or an administrator
+with no factor: **None: Must enroll at the next sign-in**. That person gets no session
+until they add a factor on `/enroll`. The column shows only counts and flags. It never
+shows a passkey ID or TOTP data.
 
 The page reads `GET /v1/admin/accounts?kind=person` and sends
 `PUT /v1/admin/accounts/<id>/system-role`.

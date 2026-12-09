@@ -530,7 +530,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const query = parse(listAccountsQuery, request.query, 'query');
     const page = await identity.admin.listAccounts(caller, query);
-    return { items: page.items.map(adminAccount), ...(page.next !== undefined ? { next: page.next } : {}) };
+    const items = page.items.map((account) => ({ ...adminAccount(account), factors: account.factors }));
+    return { items, ...(page.next !== undefined ? { next: page.next } : {}) };
   });
 
   route('POST /admin/accounts', async ({ request, reply, caller }) => {

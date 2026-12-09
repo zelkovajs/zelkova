@@ -251,7 +251,7 @@ the body type of each `/v1` route that a console reads:
 | `POST /v1/runs/<id>/answer` | `RunView` |
 | `POST /v1/runs/<id>/cancel` | `RunView` |
 | `GET /v1/admin/logs` | `LogPage` |
-| `GET /v1/admin/accounts` | `AdminAccountPage`, a list of `AdminAccount` |
+| `GET /v1/admin/accounts` | `AdminAccountPage`, a list of `ListedAdminAccount`: an `AdminAccount` with `factors` |
 | `POST /v1/admin/accounts` | `InvitedAccount` |
 | `POST /v1/admin/accounts/<id>/invitation` | `ReissuedInvitation` |
 | `GET /v1/admin/roles` | `RoleList`, a list of `RoleView` |

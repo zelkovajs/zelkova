@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { AccountStatus, AdminAccount, AdminAccountPage, SystemRole } from '../../../../src/contracts/views.js';
+import type { AccountFactors, AccountStatus, AdminAccount, AdminAccountPage, SystemRole } from '../../../../src/contracts/views.js';
 import { ADMINS_PERMISSION, SYSTEM_ROLES } from '../api.js';
 import { LIST_PAGE_SIZE, LIST_REFRESH_MS, accountPath, accountsPath, api, meQuery } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle } from '../components.js';
@@ -24,6 +24,32 @@ const STATUS_VARIANTS: Record<AccountStatus, BadgeVariant> = {
   active: 'secondary',
   suspended: 'destructive',
 };
+
+/**
+ * The second factors of a person: "Passkey (2)", "Authenticator app", both, or "None".
+ * When the factor rule applies to a person with none, a badge states that the person
+ * must enroll at the next sign-in.
+ */
+function FactorsCell({ factors }: { factors: AccountFactors | null }) {
+  if (factors === null) return <TableCell />;
+  const names = [
+    ...(factors.passkeys > 0 ? [t('admins.factors.passkeys', { count: factors.passkeys })] : []),
+    ...(factors.totp ? [t('admins.factors.totp')] : []),
+  ];
+  return (
+    <TableCell data-factors={names.length === 0 ? (factors.required ? 'missing' : 'none') : 'present'}>
+      {names.length > 0 ? (
+        names.join(', ')
+      ) : factors.required ? (
+        <Badge variant="destructive">
+          {t('admins.factors.none')}: {t('admins.factors.required')}
+        </Badge>
+      ) : (
+        t('admins.factors.none')
+      )}
+    </TableCell>
+  );
+}
 
 /** A change of a system role that waits for the confirmation. */
 interface Change {
@@ -177,6 +203,7 @@ function AdminsList() {
               <TableHead scope="col">{t('admins.column.name')}</TableHead>
               <TableHead scope="col">{t('admins.column.status')}</TableHead>
               <TableHead scope="col">{t('admins.column.systemRole')}</TableHead>
+              <TableHead scope="col">{t('admins.column.factors')}</TableHead>
               <TableHead scope="col">{t('admins.column.change')}</TableHead>
             </TableRow>
           </TableHeader>
@@ -193,6 +220,7 @@ function AdminsList() {
                   </Badge>
                 </TableCell>
                 <TableCell data-system-role={account.systemRole}>{account.systemRole}</TableCell>
+                <FactorsCell factors={account.factors} />
                 <TableCell>
                   {/* The key resets the selection when a refresh brings a new role. */}
                   <RoleControl
