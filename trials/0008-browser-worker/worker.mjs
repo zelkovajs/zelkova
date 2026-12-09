@@ -414,7 +414,10 @@ try {
       (url) => fetch(url).then((r) => r.status, (e) => `error ${e.message}`),
       `http://127.0.0.1:${port}/`,
     );
-    check('check 5: proxy with <-loopback>: a page cannot reach a port on 127.0.0.1 of the worker', loopback !== 200, { result: loopback });
+    // A cross-origin fetch fails in each case, so the page result alone proves nothing.
+    // The blocked line shows that the request went to the proxy, not straight to the port.
+    const loopbackLine = `blocked GET http://127.0.0.1:${port}`;
+    check('check 5: proxy with <-loopback>: the proxy blocks a request of a page to a port on 127.0.0.1 of the worker', (await blockedLines()).includes(loopbackLine), { result: loopback, expected: loopbackLine });
     await g.context.close();
 
     // A login through a second origin.
@@ -435,8 +438,18 @@ try {
     await g.page.goto(`${portal}/sw-page`);
     await g.page.waitForSelector('body[data-sw]', { state: 'attached' });
     const swState = await g.page.getAttribute('body', 'data-sw');
+    // The 403 of the proxy is an opaque reply to a no-cors fetch, so `swProbe` does not
+    // show the block. A new blocked line in the proxy log shows that the fetch went to it.
+    const otherBlocked = async () => (await blockedLines()).filter((l) => l === `blocked GET ${other}`).length;
+    const blockedBefore = await otherBlocked();
     const swProbe = swState === 'ready' ? await g.page.evaluate(() => fetch('/sw-probe').then((r) => r.text())) : null;
-    check('check 5: proxy: the fetch of a service worker gets no request through to a different origin', swState === 'ready' && !site.otherHits.includes('/sw-hit'), { swProbe });
+    await sleep(500); // docker logs can lag behind the process.
+    const blockedAfter = await otherBlocked();
+    check('check 5: proxy: the proxy blocks the fetch of a service worker to a different origin', swState === 'ready' && swProbe !== null && blockedAfter > blockedBefore && !site.otherHits.includes('/sw-hit'), {
+      swProbe,
+      blockedBefore,
+      blockedAfter,
+    });
     await g.context.close();
     g = await newGuarded([portal], { serviceWorkers: 'block' });
     await g.page.goto(`${portal}/sw-page`);

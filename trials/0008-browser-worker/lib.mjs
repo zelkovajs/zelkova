@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { chromium } from 'playwright-core';
@@ -101,16 +102,16 @@ export async function startWorker({
     command === 'npx'
       ? `npx -y playwright-core@${serverVersion} ${serverArgs.join(' ')}`
       : `exec node /opt/pw/cli.js ${serverArgs.join(' ')}`;
-  const mount = command === 'mount' ? ['-v', `${new URL('./node_modules/playwright-core', import.meta.url).pathname}:/opt/pw:ro`] : [];
+  const mount = command === 'mount' ? ['-v', `${fileURLToPath(new URL('./node_modules/playwright-core', import.meta.url))}:/opt/pw:ro`] : [];
   // The filter proxy of check 5 runs beside run-server, on 127.0.0.1 of the worker.
   const env = [];
   if (proxy !== undefined) {
-    mount.push('-v', `${new URL('./filter-proxy.mjs', import.meta.url).pathname}:/opt/filter-proxy.mjs:ro`);
+    mount.push('-v', `${fileURLToPath(new URL('./filter-proxy.mjs', import.meta.url))}:/opt/filter-proxy.mjs:ro`);
     env.push('-e', `FILTER_PROXY_SECRET=${proxy.secret}`);
     shell = `node /opt/filter-proxy.mjs ${proxy.port} & ${shell}`;
   }
   if (gate !== undefined) {
-    mount.push('-v', `${new URL('./gate.mjs', import.meta.url).pathname}:/opt/gate.mjs:ro`);
+    mount.push('-v', `${fileURLToPath(new URL('./gate.mjs', import.meta.url))}:/opt/gate.mjs:ro`);
     env.push('-e', `WORKER_SECRET=${gate.secret}`);
     shell = `node /opt/gate.mjs ${host} ${port} ${gate.innerPort} & ${shell}`;
   }

@@ -7,11 +7,12 @@
 //
 // Run: node checks.mjs. Each script prints PASS, FAIL and INFO lines and a RESULT line.
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 let failed = 0;
 for (const script of ['worker.mjs', 'screencast.mjs', 'relogin.mjs', 'steel.mjs']) {
   console.log(`== ${script}`);
-  const run = spawnSync(process.execPath, [new URL(script, import.meta.url).pathname], { stdio: 'inherit' });
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL(script, import.meta.url))], { stdio: 'inherit' });
   if (run.status !== 0) failed += 1;
 }
 console.log(failed === 0 ? 'RESULT: all scripts passed' : `RESULT: ${failed} script(s) failed`);

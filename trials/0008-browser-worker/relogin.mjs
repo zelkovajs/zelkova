@@ -191,6 +191,7 @@ for (const c of CASES) {
   const value = await replay;
   check(`check 8 [memory, case ${c.label}]: the step result is the result of the attempt after the login`, value === `report from attempt ${c.expectCalls.length}`, value);
   check(`check 8 [memory, case ${c.label}]: the replay during the wait runs no attempt again`, callsBeforeAnswer.length === 1, callsBeforeAnswer);
+  check(`check 8 [memory, case ${c.label}]: the run calls the operation once for each attempt`, state.calls.length === c.expectCalls.length, state.calls);
   const attemptNames = engine.names().filter((name) => name.startsWith('fetch-report'));
   check(`check 8 [memory, case ${c.label}]: the attempts after the wait continue the numbers, with attempts: ${c.attempts}`, JSON.stringify(attemptNames) === JSON.stringify(c.expectCalls.map((s) => `fetch-report${s}`)), engine.names());
 }
@@ -245,6 +246,7 @@ try {
     const value = await DBOS.retrieveWorkflow(id).getResult();
     check(`check 8 [DBOS, case ${c.label}]: the step result is the result of the attempt after the login`, value === `report from attempt ${c.expectCalls.length}`, value);
     check(`check 8 [DBOS, case ${c.label}]: the restart during the wait runs no attempt again`, callsBeforeAnswer.length === 1, callsBeforeAnswer);
+    check(`check 8 [DBOS, case ${c.label}]: the run calls the operation once for each attempt`, state.calls.length === c.expectCalls.length, state.calls);
     const names = (await DBOS.listWorkflowSteps(id)).map((s) => s.name);
     const attemptNames = names.filter((name) => name.startsWith('fetch-report'));
     check(`check 8 [DBOS, case ${c.label}]: the attempts after the wait continue the numbers, with attempts: ${c.attempts}`, JSON.stringify(attemptNames) === JSON.stringify(c.expectCalls.map((s) => `fetch-report${s}`)), names);

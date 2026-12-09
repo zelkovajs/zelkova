@@ -250,6 +250,21 @@ RESULT: all checks passed
 RESULT: all scripts passed
 ```
 
+The round 3 review changed three checks after this run. A second `node checks.mjs`
+on the same day passed each check but one. The service worker check then also asked
+for the text `sw blocked`, and the page got `sw reached other`. The cause is the opaque
+reply of the proxy. So the check now reads the proxy log. After that change,
+`node worker.mjs` passed each check. These are the new lines of the two runs:
+
+```text
+PASS check 5: proxy with <-loopback>: the proxy blocks a request of a page to a port on 127.0.0.1 of the worker
+PASS check 5: proxy: the proxy blocks the fetch of a service worker to a different origin
+PASS check 8 [memory, case A]: the run calls the operation once for each attempt
+PASS check 8 [memory, case B]: the run calls the operation once for each attempt
+PASS check 8 [DBOS, case A]: the run calls the operation once for each attempt
+PASS check 8 [DBOS, case B]: the run calls the operation once for each attempt
+```
+
 ## Check 1: the image, the versions, the start and the memory
 
 **The image.** The official image `mcr.microsoft.com/playwright:v1.65.1-noble` has
@@ -434,11 +449,15 @@ With the proxy, each of these passed:
 - A redirect, an image behind a redirect, an image, a `fetch` and a navigation to
   `other.localhost`: the site got no request.
 - A popup that opened a redirect to `other.localhost`: the site got no request.
-- A `fetch` from a page to the port of `run-server` on 127.0.0.1: it failed.
+- A `fetch` from a page to the port of `run-server` on 127.0.0.1: the proxy logged
+  `blocked GET http://127.0.0.1:<port>`. The page result alone does not show the
+  block, because a cross-origin `fetch` fails in each case.
 - A login through `sso.localhost`: it failed with only `portal.localhost` on the
   list. It worked with both origins on the list.
 - A service worker with the default `serviceWorkers: 'allow'`: its `fetch` to
-  `other.localhost` got no request through.
+  `other.localhost` got no request through, and the proxy logged one more blocked
+  line. The `no-cors` fetch got the 403 as an opaque reply, so the page result does
+  not show the block.
 - A WebSocket: the one to `portal.localhost` worked, and the one to `other.localhost`
   never connected.
 - A context with a wrong password: each request got `407`.
@@ -617,6 +636,25 @@ after the mark. A tool can also call two browser operations. So the core cannot 
 if an effect happened before the failed check. The prototype does not handle this
 case. #408 decides it. The safe default keeps the rule of v0: such a step fails with
 `non_retryable` and gets no re-login wait.
+
+**Not settled here: `onSourceFailure: 'partial'`.** In an operation with this
+setting, the adapter client in `packages/core/src/data/data.ts` catches a
+`source_unavailable` failure. The operation then gives a partial result. So the
+failure with `credential_rejected` does not get to the attempt loop, and the loop
+opens no re-login wait. The trial did not run
+this case. #408 states the order: the re-login wait first, or the partial result
+first.
+
+**Other parts of the attempt loop.** The prototype changes only the stop condition.
+In the core, `attempt()` sets `willRetry` from `n < attempts`. The `retry` field of the
+step log and the metric `stepRetried` come from it. `backoffMs()` uses `n` for the
+exponential delay. #413 gives each of them `n - relogins` in place of `n`. Otherwise,
+the log shows a wrong `retry` value after a re-login, and the delay grows.
+
+**A limit on re-login waits.** The prototype has no limit on the re-login waits of one
+step. A website that refuses each new session then gives a new wait after each login.
+The trial did not run this case. #413 sets a limit for each step and fails the step
+after it, or #408 states that no limit is necessary.
 
 ## Check 9: a download
 
