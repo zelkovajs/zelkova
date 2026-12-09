@@ -1212,6 +1212,7 @@ describe('console in the browser', () => {
     // A service account gets no invitation and shows no system role.
     expect(await row.getByRole('button', { name: 'New invitation' }).count()).toBe(0);
     expect(await page.getByRole('columnheader', { name: 'System role' }).count()).toBe(0);
+    expect(await page.getByRole('columnheader', { name: 'Second factor' }).count()).toBe(0);
 
     await row.getByRole('button', { name: 'Issue a credential to Nightly CI' }).click();
     const dialog = page.getByRole('dialog', { name: 'The new credential of Nightly CI' });
@@ -1365,6 +1366,27 @@ describe('console in the browser', () => {
     await page.getByText('This needs a permission that you do not have: zelkova:accounts.').waitFor();
     expect(await page.getByRole('form').count()).toBe(0);
     expect(await page.getByText('Chat accounts blocked from the link by email').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('people: the Second factor column shows the passkeys and the authenticator app of each person, or None', async () => {
+    const hugo = await invitePerson('hugo@example.com', 'Hugo');
+    await instance.activate(hugo);
+    await instance.pg.query(
+      `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ('pk-hugo-1', 'key', $1, 'pk-hugo-1', 0, 'singleDevice', false)`,
+      [hugo.id],
+    );
+    await instance.pg.query('update auth_users set two_factor_enabled = true where id = $1', [hugo.id]);
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/people');
+    await page.getByRole('columnheader', { name: 'Second factor' }).waitFor();
+    const factors = (person: Person) => page.locator(`[data-account-id="${person.id}"] [data-factors]`);
+    await factors(hugo).getByText('Passkey (1), Authenticator app').waitFor();
+    expect(await factors(hugo).getAttribute('data-factors')).toBe('present');
+    // The rule `identity.requireMfaForAdmins` is off on this instance, so the page marks no person.
+    expect(await factors(instance.bob).textContent()).toBe('None');
+    expect(await factors(instance.bob).getAttribute('data-factors')).toBe('none');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
   it('adapters: an owner sees the data and storage connections with their state, and a link to the Models page', async () => {
@@ -2623,6 +2645,9 @@ describe('console in the browser: the factor rule for administrators', () => {
     await ownerTab.page.getByRole('dialog').getByRole('button', { name: 'Make Mona admin' }).click();
     await row.locator('[data-system-role="admin"]').waitFor();
     // Now the rule applies to Mona, and she has no factor.
+    await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
+    // The People page shows the same mark.
+    await navLinks(ownerTab.page).getByText('People', { exact: true }).click();
     await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
     expect(ownerTab.problems).toEqual([]);
     // The promotion ended the session, so the next page goes to sign-in.

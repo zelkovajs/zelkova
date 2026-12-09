@@ -335,12 +335,16 @@ Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 
 ## People
 
-The People page lists the people of the instance with their status, their system role
-and their application roles. An owner and an administrator have the permission
+The People page lists the people of the instance with their status, their system role,
+their second factor and their application roles. An owner and an administrator have the permission
 `zelkova:accounts`, so they see the page. If a person without the permission opens
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+The **Second factor** column shows the same text as the column on the Administrators
+page. The section [Administrators](#administrators) states each text. The list of
+service accounts shows no such column.
 
 ### Chat accounts
 
