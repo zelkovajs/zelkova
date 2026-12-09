@@ -9,7 +9,7 @@ export {
   createBrowser,
   defineBrowserConnections,
 } from './browser.js';
-export type { BrowserDeclaration, BrowserOptions, RunningBrowser } from './browser.js';
+export type { BrowserDeclaration, BrowserOptions, Notify, RunningBrowser } from './browser.js';
 export { LEASES_CHANNEL, LEASE_RETRY_MS } from './leases.js';
 export type { LeaseHolder, LeasePurpose } from './leases.js';
 export { browserMigrations, browserRetention } from './migrations.js';

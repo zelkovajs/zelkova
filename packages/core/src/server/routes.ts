@@ -125,7 +125,12 @@ export const incomingMessageBody = z.discriminatedUnion('kind', [
 /** An outbox cursor: the `seq` of an item. */
 const outboxCursor = z.string().regex(/^\d{1,18}$/, 'Use the id of an outbox item.');
 /** The query of `GET /v1/adapter/outbox`. A `wait` above 30 seconds counts as 30. */
-export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.coerce.number().min(0).optional() });
+export const outboxQuery = z.object({
+  after: outboxCursor.optional(),
+  wait: z.coerce.number().min(0).optional(),
+  /** Milestone 7: a comma list of the extra item kinds. `notice` also gives the notice items. */
+  kinds: z.string().max(200).optional(),
+});
 /** The body of `POST /v1/adapter/outbox/ack`. */
 export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
@@ -340,7 +345,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/system': {
-    summary: 'Read the system information: the ID of the master key provider. Any administrator may read it.',
+    summary: 'Read the system information: the master key provider, the last migration, and the run counts and instances for zelkova:runs-all. Any administrator may read it.',
     session: true,
     administrator: true,
     status: 200,

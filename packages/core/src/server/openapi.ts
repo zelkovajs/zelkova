@@ -311,8 +311,59 @@ const SCHEMAS: Json = {
   },
   SystemInfo: {
     type: 'object',
-    required: ['masterKeyProvider'],
-    properties: { masterKeyProvider: { type: 'string', description: 'The ID of the master key provider, for example env or gcp-kms.' } },
+    required: ['masterKeyProvider', 'lastMigration', 'stats'],
+    description: 'The body never holds a key, a key reference or a data key.',
+    properties: {
+      masterKeyProvider: { type: 'string', description: 'The ID of the master key provider, for example env or gcp-kms.' },
+      lastMigration: {
+        type: ['object', 'null'],
+        required: ['id', 'appliedAt'],
+        description: 'The last migration that the store applied.',
+        properties: { id: { type: 'string' }, appliedAt: { type: 'string', format: 'date-time' } },
+      },
+      stats: {
+        type: ['object', 'null'],
+        required: ['byStatus', 'oldestQueuedSeconds', 'instances'],
+        description: 'The run counts and the instances. Null if the caller does not hold zelkova:runs-all.',
+        properties: {
+          byStatus: {
+            type: 'object',
+            required: [...RUN_STATUSES],
+            properties: Object.fromEntries(RUN_STATUSES.map((status) => [status, { type: 'integer' }])),
+          },
+          oldestQueuedSeconds: { type: ['number', 'null'], description: 'The age of the oldest queued run. Null if no run is queued.' },
+          instances: { type: 'array', items: { $ref: '#/components/schemas/InstanceView' } },
+        },
+      },
+    },
+  },
+  InstanceView: {
+    type: 'object',
+    required: ['id', 'host', 'version', 'startedAt', 'lastSeenAt', 'running', 'state', 'logger'],
+    properties: {
+      id: { type: 'string' },
+      host: { type: 'string' },
+      version: { type: 'string' },
+      startedAt: { type: 'string', format: 'date-time' },
+      lastSeenAt: { type: 'string', format: 'date-time', description: 'The last heartbeat.' },
+      running: { type: 'integer', description: 'The runs that the instance executed at its last heartbeat.' },
+      state: { type: 'string', enum: ['live', 'lost', 'stopped'], description: 'lost: no heartbeat for runtime.instanceTimeout.' },
+      logger: {
+        type: ['object', 'null'],
+        required: ['status', 'buffered', 'droppedLast5m', 'lastWriteError'],
+        description: 'The logger health at the last heartbeat.',
+        properties: {
+          status: { type: 'string', enum: ['ok', 'degraded'] },
+          buffered: { type: 'integer' },
+          droppedLast5m: { type: 'integer' },
+          lastWriteError: {
+            type: ['object', 'null'],
+            required: ['at', 'error'],
+            properties: { at: { type: 'string', format: 'date-time' }, error: { type: 'string' } },
+          },
+        },
+      },
+    },
   },
   AdminAccount: {
     allOf: [

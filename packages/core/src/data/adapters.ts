@@ -44,7 +44,7 @@ export interface AdapterRegistry {
 }
 
 /** Gives a new browser adapter instance its port and its worker: `bind` at startup step 6. */
-export type BindBrowser = (instance: BrowserConnectionAdapter) => void;
+export type BindBrowser = (connection: string, instance: BrowserConnectionAdapter) => void;
 
 /**
  * Runs the startup checks for the adapters of SPECS.md, section "Tools, data contexts,
@@ -89,7 +89,7 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
           if (typeof (instance as Partial<BrowserConnectionAdapter>).bind !== 'function') {
             throw new ZelkovaError('internal', `The browser adapter "${name}" has no method "bind".`, { adapter: name, method: 'bind' });
           }
-          bindBrowser?.(instance as BrowserConnectionAdapter);
+          bindBrowser?.(name, instance as BrowserConnectionAdapter);
         }
         await instance.open(credential);
         return instance;

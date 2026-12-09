@@ -1,4 +1,4 @@
-import type { AdapterRegistrationId, ChatSessionId, RunId, WaitId } from './ids.js';
+import type { AccountId, AdapterRegistrationId, ChatSessionId, RunId, WaitId } from './ids.js';
 
 // The wire types of the chat endpoint and the outbox, copied from SPECS.md, section "Chat session
 // manager", part "2. Public interface". The adapter kit checks its own copies against them.
@@ -19,12 +19,24 @@ export type Reply =
   | { kind: 'started'; text: string; runId: RunId }
   | { kind: 'link'; text: string; url: string };
 
-/** Something the adapter should post to a thread. */
-export interface OutboxItem {
+/** Something the adapter should post to a thread, or from milestone 7 a notice to one person. */
+export type OutboxItem = RunOutboxItem | NoticeOutboxItem;
+
+export interface RunOutboxItem {
   id: string;                          // the cursor value of this item
   thread: string;
   runId: RunId;
   kind: 'question' | 'result' | 'failed' | 'cancelled';
   text: string;
   question?: { waitId: WaitId; answerSchema: object; humanOnly: boolean; consoleUrl: string };
+}
+
+/** Milestone 7: a direct message to one linked person, outside a run thread, such as the re-login notice. */
+export interface NoticeOutboxItem {
+  id: string;
+  kind: 'notice';
+  account: AccountId;
+  platformUser: string;                // the external ID of the linked identity on this adapter
+  text: string;
+  url: string;                         // a console link, such as the login view
 }

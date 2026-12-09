@@ -1867,9 +1867,11 @@ export interface Runs {
   /** Each step's name, status, attempts, times, and saved result; for the starter and administrators only. */
   steps(caller: Caller, id: RunId): Promise<Array<{ name: string; status: 'retrying' | 'completed' | 'failed'; attempts: number;
                                                     startedAt: Timestamp; finishedAt: Timestamp | null; result?: unknown; errorCode?: ErrorCode }>>;
-  /** For the console's System page; needs zelkova:runs-all. */
+  /** For the console's System page; needs zelkova:runs-all. `state` uses runtime.instanceTimeout and the time of the database, as the sweeper does.
+   *  `logger` is the logger's health() at the last heartbeat (#598). */
   stats(caller: Caller): Promise<{ byStatus: Record<RunStatus, number>; oldestQueuedSeconds: number | null;
-                                   instances: Array<{ id: string; host: string; version: string; startedAt: Timestamp; lastSeenAt: Timestamp; running: number }> }>;
+                                   instances: Array<{ id: string; host: string; version: string; startedAt: Timestamp; lastSeenAt: Timestamp; running: number;
+                                                      state: 'live' | 'lost' | 'stopped'; logger: LoggerHealth | null }> }>;
   /** Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP quick runs.
    *  With `known`, the status that the client knows, resolves when the status differs from it,
    *  when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`. */
@@ -2843,7 +2845,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /system` | Session | Read-only views for the console, as its spec lists |
 | `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` from `access.requireAdministrator`, and an `access.denied` entry with the attempt `admin:contexts` |
-| `GET /v1/admin/system` (milestone 7, #593) | Session, any administrator | `store.info()`. The body is `{ "masterKeyProvider" }`, the ID of the master key provider, for example `env` or `gcp-kms`. It never holds a key or a key reference. The instances, the run counts and the last migration of the Console spec are still to come. A caller with no `zelkova:` permission gets `permission_denied` and an `access.denied` entry with the attempt `admin:system` |
+| `GET /v1/admin/system` (milestone 7, #593, #598) | Session, any administrator | `store.info()` and `runs.stats()`. The body is `{ "masterKeyProvider", "lastMigration", "stats" }`. `masterKeyProvider` is the ID of the master key provider, for example `env` or `gcp-kms`. `lastMigration` is `{ id, appliedAt }` or `null`. `stats` is the value of `runs.stats()`, or `null` if the caller does not hold `zelkova:runs-all`. That case writes no `access.denied` entry. The body never holds a key, a key reference or a data key. A caller with no `zelkova:` permission gets `permission_denied` and an `access.denied` entry with the attempt `admin:system` |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links, linkProviders }`: `links` from the `console.links` setting, and `linkProviders` from `links.providers()` |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller; `POST` needs a session | `links.list`, `links.startFromWeb` (body `{ "provider" }`, returns `{ "url", "expiresAt" }`), `links.remove` |
 | `POST /v1/me/links/callback` | Session | `links.completeFromWeb`; body `{ "state", "code" }`; returns the `LinkedIdentity` |
@@ -3194,14 +3196,15 @@ Items go to the thread the run started in, so everyone in that thread sees them.
 **The answer flow.**
 
 - A structured `answer` goes straight to `runs.answer`, which checks who may answer, including `humanOnly`.
+- From milestone 7, a `text` to a re-login wait gets a reply that points to the login link, with no model call. Only a login ends that wait.
 - A `text` answer is parsed with `llm.forChat(caller)` into the wait's answer schema. The manager then shows the parsed value and asks for a yes, as in the confirm flow; only the yes calls `runs.answer`. A model never turns a person's words into an answer without the person seeing it.
 - Anyone in the thread who may answer can, through their own account; the run still acts as its starter.
 
 **Unlinked people.** `handleUnlinked` makes no model call. Six digits alone are passed to `links.confirmFromChannel`, and the reply says whether the link was made. Anything else gets a `link` reply with the URL from `links.startFromChannel`.
 
-**Notices (milestone 7).** `notify` finds each linked identity of the account with `links.list`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
+**Notices (milestone 7).** `notify` reads each linked identity of the account from `linked_identities`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
 
-An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So the change needs no new major version of the kit or of an adapter, and no breaking change.
+An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So an older adapter keeps working at run time. The type `OutboxItem` changes to a union, so TypeScript code that reads `thread` must narrow it by `kind`. The release notes list that type change under "Breaking changes".
 
 **Outbox delivery.** `outbox` returns unacknowledged items for the adapter after the cursor, in `seq` order, at most 100, waiting up to the given time on a notification when there are none. `ack` marks every item up to the cursor. An adapter that crashes before acknowledging gets the same items again, so adapters must tolerate posting a message twice, or remember the last `seq` they posted.
 
@@ -3987,7 +3990,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Data contexts | `/admin/contexts` | Any administrator | `GET /v1/admin/contexts` |
 | Models | `/admin/models` | `zelkova:models` | `/v1/admin/models`, `/v1/admin/budgets`, `/v1/admin/usage` |
 | Logs | `/admin/logs` | `zelkova:logs` | `GET /v1/admin/logs`, with a workflow control for the `workflow` filter (milestone 5) |
-| System | `/admin/system` | Any administrator | `GET /v1/admin/system` |
+| System | `/admin/system` | Any administrator; the run counts and the instances need `zelkova:runs-all` (#598) | `GET /v1/admin/system` |
 | Administrators | `/owner/admins` | `zelkova:admins` | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role`. The column "Second factor" shows `factors`: "Passkey (2)", "Authenticator app", both, or "None". It marks "None" for a person with `required` |
 
 The console decides which pages to show from the permissions in `GET /v1/me`, so a deployment's administrators see exactly the pages their permissions allow.

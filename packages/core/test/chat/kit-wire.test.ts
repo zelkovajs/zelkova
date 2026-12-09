@@ -11,5 +11,7 @@ describe('the wire types of @zelkovajs/adapter-kit', () => {
     expectTypeOf<Kit.IncomingMessage>().toEqualTypeOf<Core.IncomingMessage>();
     expectTypeOf<Kit.Reply>().toEqualTypeOf<Core.Reply>();
     expectTypeOf<Kit.OutboxItem>().toEqualTypeOf<Core.OutboxItem>();
+    expectTypeOf<Kit.RunOutboxItem>().toEqualTypeOf<Core.RunOutboxItem>();
+    expectTypeOf<Kit.NoticeOutboxItem>().toEqualTypeOf<Core.NoticeOutboxItem>();
   });
 });

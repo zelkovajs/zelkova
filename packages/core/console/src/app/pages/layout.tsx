@@ -31,6 +31,7 @@ const ADMIN_PAGES = [
   { to: '/admin/contexts', label: 'nav.contexts', permission: null },
   { to: '/admin/models', label: 'nav.models', permission: MODELS_PERMISSION },
   { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
+  { to: '/admin/system', label: 'nav.system', permission: null },
   { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
 ] as const;
 

@@ -166,6 +166,26 @@ export class SlackAdapter extends ConversationalAdapter {
   }
 
   /**
+   * Sends a notice, such as the re-login notice, as a direct message to the Slack user. A
+   * user ID as the channel opens the direct message of the app with that user. The link is
+   * a button that opens the URL.
+   */
+  override async sendNotice(platformUser: string, message: OutgoingMessage): Promise<void> {
+    let text = escape(message.text);
+    const blocks = sections(text);
+    const link = message.link;
+    if (link !== undefined) {
+      text += `\n<${escape(link.url)}|${escape(link.label)}>`;
+      blocks.push({
+        type: 'actions',
+        // A press of a link button gives no event that the adapter reads: the block ID has no `zelkova:` prefix.
+        elements: [{ type: 'button', action_id: 'zelkova-notice', text: { type: 'plain_text', text: link.label.slice(0, BUTTON_LABEL_CHARS) }, url: link.url }],
+      });
+    }
+    await this.#web.chat.postMessage({ channel: platformUser, text, blocks });
+  }
+
+  /**
    * Disconnects from Slack, waits for the email lookups, and then stops the kit. Slack has an
    * acknowledgement for each event in a lookup already, so the kit must get it.
    */

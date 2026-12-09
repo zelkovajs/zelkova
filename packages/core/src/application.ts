@@ -602,17 +602,18 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           declarations: registries.browser,
           settings: values.browser,
           instanceId: parts.instanceId,
+          publicUrl: values.server.publicUrl,
           ...clockOption,
           ...quiet,
         });
         const { maxDownloadBytes } = resolveBrowserSettings(values.browser);
-        const bindBrowser = (instance: BrowserConnectionAdapter): void => {
+        const bindBrowser = (connection: string, instance: BrowserConnectionAdapter): void => {
           const url = values.browser.workerUrl;
           const secret = env[BROWSER_WORKER_SECRET];
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
           const driver = instance.bind(browser.sessions, { url, secret }, { maxDownloadBytes });
-          browser.drivers.set(instance.browser.connection, driver);
+          browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({
           roles: registries.roles,
@@ -771,6 +772,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         });
         // The server stops first and ends its long polls. Then the relays stop, before the runtime.
         stoppers.push({ name: 'chat', stop: async () => chat.close() });
+        // From now on, an expired browser session sends the re-login notice to its owner.
+        browser.useNotices(chat.notify);
         // The scheduler starts last, so it stops first after the server: no tick submits a run
         // while the runtime hands back its runs. Its ticks use `clock`, so `clock.advance` of
         // the testing module fires them.
