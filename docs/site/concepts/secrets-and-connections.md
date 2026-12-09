@@ -194,7 +194,7 @@ return a partial result for a failed session check.
 
 When a session expires, Zelkova sends one notice to the owner of the connection in
 each linked chat service. The Slack adapter sends it as a direct message:
-"Log in to <connection> again.", with a button that opens the login view.
+`Log in to <connection> again.`, with a button that opens the login view.
 
 - Zelkova sends one notice for each expiry. More runs that fail on the same expired
   session send no more notices.

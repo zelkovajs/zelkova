@@ -350,9 +350,10 @@ that holds #415:
 - Under "Added": the query value `kinds=notice` of `GET /v1/adapter/outbox`, the
   method `sendNotice` of `ConversationalAdapter`, and the types `RunOutboxItem` and
   `NoticeOutboxItem`. The Slack adapter sends the re-login notice as a direct message.
-- Under "Changed": `OutboxItem` is now the union `RunOutboxItem | NoticeOutboxItem`.
-  Code that reads `thread` or `runId` of an `OutboxItem` narrows it by `kind` first. An
-  adapter that does not send `kinds=notice` gets no notice item.
+- Under "Breaking changes": `OutboxItem` is now the union
+  `RunOutboxItem | NoticeOutboxItem`. TypeScript code that reads `thread` or `runId`
+  of an `OutboxItem` must narrow it by `kind` first, or it does not compile. At run
+  time, an adapter that does not send `kinds=notice` gets no notice item.
 - The limit of a rolling restart: an older instance cannot decrypt a notice row. Its
   outbox read for that adapter fails with `internal`. The kit tries the read again,
   and a new instance answers it.

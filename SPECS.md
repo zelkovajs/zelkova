@@ -3202,7 +3202,7 @@ Items go to the thread the run started in, so everyone in that thread sees them.
 
 **Notices (milestone 7).** `notify` reads each linked identity of the account from `linked_identities`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
 
-An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So the change needs no new major version of the kit or of an adapter, and no breaking change.
+An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So an older adapter keeps working at run time. The type `OutboxItem` changes to a union, so TypeScript code that reads `thread` must narrow it by `kind`. The release notes list that type change under "Breaking changes".
 
 **Outbox delivery.** `outbox` returns unacknowledged items for the adapter after the cursor, in `seq` order, at most 100, waiting up to the given time on a notification when there are none. `ack` marks every item up to the cursor. An adapter that crashes before acknowledging gets the same items again, so adapters must tolerate posting a message twice, or remember the last `seq` they posted.
 
