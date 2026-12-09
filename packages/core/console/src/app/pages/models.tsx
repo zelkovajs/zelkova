@@ -9,6 +9,7 @@ import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../c
 import { formatTime, formatUsd } from '../format.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
+import { Alert, AlertDescription, AlertTitle } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
@@ -77,8 +78,18 @@ function ModelsSection({ models }: { models: readonly ModelView[] }) {
       api.request<null>(`/v1/admin/models/${encodeURIComponent(name)}`, { method: 'PUT', body: { allowed } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: MODELS_KEY }),
   });
+  // A new instance allows no model, so each run fails until an administrator allows one.
+  const notAllowed = models.filter((model) => !model.allowed).map((model) => model.name);
   return (
     <section aria-labelledby="models-models">
+      {notAllowed.length > 0 && (
+        <Alert variant="destructive" className="mb-4" data-models-not-allowed={notAllowed.join(' ')}>
+          <AlertTitle>{t('models.notAllowedTitle')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('models.notAllowedNotice', { names: notAllowed.join(', ') })}</p>
+          </AlertDescription>
+        </Alert>
+      )}
       <SectionTitle id="models-models">{t('models.models')}</SectionTitle>
       <p className="mb-3 text-sm text-muted-foreground">{t('models.allowHelp')}</p>
       {setAllowed.isError && <ErrorMessage error={setAllowed.error} />}
@@ -117,7 +128,7 @@ function ModelsSection({ models }: { models: readonly ModelView[] }) {
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={model.allowed ? 'secondary' : 'outline'} data-model-allowed={String(model.allowed)}>
+                  <Badge variant={model.allowed ? 'secondary' : 'destructive'} data-model-allowed={String(model.allowed)}>
                     {model.allowed ? t('models.allowed') : t('models.notAllowed')}
                   </Badge>
                 </TableCell>

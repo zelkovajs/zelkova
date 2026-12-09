@@ -1568,15 +1568,28 @@ describe('console in the browser', () => {
     await navLinks(page).getByText('Models', { exact: true }).click();
     await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
 
-    // A new model is not allowed. The owner allows it, and the setting changes in the store.
+    // A new model is not allowed. The notice at the top names each model that is not allowed,
+    // and the badge of each one has the destructive style.
+    const notice = page.getByRole('alert').filter({ hasText: 'Runs cannot use some models' });
+    expect(await notice.textContent()).toContain('These models are not allowed: default, fast.');
+    expect(await notice.textContent()).toContain('fails with model_not_allowed');
     const model = page.locator('[data-model="default"]');
-    await model.locator('[data-model-allowed="false"]').waitFor();
+    const notAllowed = model.locator('[data-model-allowed="false"]');
+    await notAllowed.waitFor();
+    expect(await notAllowed.textContent()).toBe('Not allowed');
+    expect(await notAllowed.getAttribute('data-variant')).toBe('destructive');
     expect(await model.textContent()).toContain('Input $3.00, output $15.00');
+    expect(await model.locator('[data-model-status="available"]').textContent()).toBe('Connected');
+
+    // The owner allows the model, and the setting changes in the store. The notice then names only `fast`.
     await page.getByRole('button', { name: 'Allow default', exact: true }).click();
     await model.locator('[data-model-allowed="true"]').waitFor();
+    expect(await model.locator('[data-model-allowed="true"]').getAttribute('data-variant')).toBe('secondary');
     const { rows } = await instance.pg.query<{ allowed: boolean }>(`select allowed from model_settings where name = 'default'`);
     expect(rows).toEqual([{ allowed: true }]);
-    await page.locator('[data-model="fast"] [data-model-status="unavailable"]').waitFor();
+    await page.locator('[data-models-not-allowed="fast"]').waitFor();
+    expect(await notice.textContent()).toContain('These models are not allowed: fast.');
+    expect(await page.locator('[data-model="fast"] [data-model-status="unavailable"]').textContent()).toBe('Not connected');
 
     // A target that is not an account shows a message. Then the owner sets a budget for Bob.
     const form = page.getByRole('form', { name: 'Set a budget' });
