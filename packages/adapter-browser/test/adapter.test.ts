@@ -54,10 +54,21 @@ class PortalAdapter {
 }
 // #endregion browser-adapter
 
+/** When true, the session check of MoreAdapter waits 3 seconds and catches its own errors. */
+let slowCheck = false;
+
 /** More operations for the tests of the contexts, the errors and the conformance suite. */
 @BrowserAdapter({ kind: 'test-portal-more' })
 class MoreAdapter {
   async isLoggedIn(page: Page): Promise<boolean> {
+    if (slowCheck) {
+      try {
+        await page.locator('#never').waitFor({ timeout: 3_000 });
+        return true;
+      } catch {
+        return false;
+      }
+    }
     await page.goto(`${portal}/account`);
     return (await page.locator('#logout').count()) > 0;
   }
@@ -166,6 +177,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
   beforeEach(async () => {
     portal = site.origin;
     started = 0;
+    slowCheck = false;
     site.refresh = false;
     site.endOnOrders = false;
     for (const made of adapters.splice(0)) await made.close();
@@ -312,6 +324,20 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     controller.abort();
     expect((await failure(pending)).code).toBe('cancelled');
     expect(await openContexts()).toBe(0);
+  });
+
+  it('an abort during the session check changes no status', async () => {
+    const port = memoryPort(site.login());
+    const made = await adapter(port, {}, More);
+    slowCheck = true;
+    const controller = new AbortController();
+    const pending = failure(call(made, 'wait', { ms: 0 }, controller.signal));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    controller.abort();
+    expect((await pending).code).toBe('cancelled');
+    // The check of the closed context ends within its 3 seconds.
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(port.status).toBe('active');
   });
 
   it('acceptance 20: a download under browser.maxDownloadBytes gives the same bytes; a larger one fails; the worker holds no file', async () => {

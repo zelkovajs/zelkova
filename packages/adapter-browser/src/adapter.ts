@@ -134,8 +134,15 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
             throw credentialRejected(connection, session.version);
           }
           const { state, version } = session;
+          // An abort closes the context, and a session check that catches its own errors
+          // then returns false. So no status changes after an abort.
+          const stopIfAborted = (): void => {
+            if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
+          };
           const result = await withContext(this.browser, bound, state, ctx.signal, null, async (context, page, browser) => {
-            if (!(await checkSession(this.#site, page, browser, connection))) {
+            const valid = await checkSession(this.#site, page, browser, connection);
+            stopIfAborted();
+            if (!valid) {
               await bound.sessions.markExpired(connection, version);
               throw credentialRejected(connection, version);
             }
@@ -158,6 +165,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
                   (second) => this.#site.isLoggedIn(second),
                   () => null,
                 ).catch(() => null);
+                stopIfAborted();
                 if (again === false && browser.isConnected()) {
                   await bound.sessions.markExpired(connection, version);
                   throw credentialRejected(connection, version);
@@ -181,7 +189,9 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
           });
           return result;
         } finally {
-          await lease.release();
+          // A lease that does not release ends at browser.leaseTtl. So an error of the
+          // release does not replace the result or the error of the call.
+          await lease.release().catch(() => {});
         }
       }
     };
