@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 
 import { ZelkovaError, createIdGenerator, noMetrics, standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Caller, Clock, IdGenerator, LogEntry, LogPage, Metrics, OutputLine, RunId, Timer, Timestamp } from '../contracts/index.js';
+import type { Caller, Clock, IdGenerator, LogEntry, LogPage, LoggerHealth, LoggerWriteError, Metrics, OutputLine, RunId, Timer, Timestamp } from '../contracts/index.js';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 
 import { prepareEntry } from './entry.js';
@@ -44,21 +44,8 @@ export interface Logger {
   store: StoreContribution;
 }
 
-export interface LoggerHealth {
-  status: 'ok' | 'degraded';
-  buffered: number;
-  droppedLast5m: number;
-  /** The last failed batch insert. A later batch insert that succeeds sets it back to `null`. */
-  lastWriteError: LoggerWriteError | null;
-}
-
-/** A failed batch insert of best-effort entries. */
-export interface LoggerWriteError {
-  /** The time of the failure, from the clock of the logger. */
-  at: Timestamp;
-  /** The error code or the error name. The message can hold organization data, so health omits it. */
-  error: string;
-}
+// The core contracts own the health types, so the console can read them. The logger exports them again.
+export type { LoggerHealth, LoggerWriteError };
 
 /** A logger that `createLogger` started. */
 export interface RunningLogger extends Logger {

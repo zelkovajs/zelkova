@@ -441,7 +441,7 @@ describe('console in the browser', () => {
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
     // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'Administrators'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -823,7 +823,7 @@ describe('console in the browser', () => {
 
     const { page, problems } = await signedIn(instance.alice);
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-2)).toEqual(['Logs', 'Administrators']);
+    expect(items.slice(-3)).toEqual(['Logs', 'System', 'Administrators']);
     await navLinks(page).getByText('Logs').click();
     await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
     const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
@@ -1082,7 +1082,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-10)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'Administrators']);
+    expect(items.slice(-11)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1813,11 +1813,46 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('roles and data contexts: a member does not see the pages, and the API refuses them', async () => {
+  it('system: an owner sees the master key provider, the last migration, the run counts and each instance with its state and logger health', async () => {
+    const health = { status: 'degraded', buffered: 4, droppedLast5m: 9, lastWriteError: { at: '2026-12-01T00:00:00.000Z', error: 'timeout' } };
+    await instance.pg.query(
+      `insert into instances (id, host, version, started_at, last_seen_at, stopped_at, running, logger) values
+        ('sys-live', 'host-a', '1.2.0', now() - interval '1 hour', now(), null, 2, $1::jsonb),
+        ('sys-lost', 'host-b', '1.1.0', now() - interval '2 hours', now() - interval '10 minutes', null, 1, null)
+        on conflict (id) do nothing`,
+      [JSON.stringify(health)],
+    );
+    const { rows } = await instance.pg.query<{ id: string }>('select id from schema_migrations order by applied_at desc, id desc limit 1');
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('System', { exact: true }).click();
+    await page.getByRole('heading', { name: 'System', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/system');
+
+    // The page shows the ID of the provider and of the last migration, never a key.
+    expect(await page.locator('[data-master-key-provider]').textContent()).toBe('env');
+    expect(await page.locator('[data-last-migration]').getAttribute('data-last-migration')).toBe(rows[0]!.id);
+    const { rows: counts } = await instance.pg.query<{ n: number }>(`select count(*)::int as n from runs where status = 'succeeded'`);
+    await expect.poll(() => page.locator('[data-run-count="succeeded"]').textContent()).toBe(String(counts[0]!.n));
+    expect(await page.locator('[data-oldest-queued]').textContent()).not.toBe('');
+
+    const live = page.locator('[data-instance="sys-live"]');
+    expect(await live.locator('[data-instance-state]').getAttribute('data-instance-state')).toBe('live');
+    expect(await live.locator('[data-logger-status]').getAttribute('data-logger-status')).toBe('degraded');
+    expect(await live.textContent()).toContain('4 buffered, 9 dropped in 5 min');
+    expect(await live.textContent()).toContain('Last failed write: timeout');
+    expect(await page.locator('[data-instance="sys-lost"] [data-instance-state]').getAttribute('data-instance-state')).toBe('lost');
+    // The page only reads: it has no form and no button.
+    expect(await page.getByRole('main').getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('main').getByRole('button').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('roles, data contexts and system: a member does not see the pages, and the API refuses them', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const links = await navLinks(page).allTextContents();
     expect(links).not.toContain('Roles');
     expect(links).not.toContain('Data contexts');
+    expect(links).not.toContain('System');
     await page.goto('/admin/roles');
     await page.getByText('This needs a permission that you do not have: zelkova:roles.').waitFor();
     expect(await page.getByRole('table').count()).toBe(0);
@@ -1825,6 +1860,9 @@ describe('console in the browser', () => {
     await page.getByText('You do not have the permission for this action.').waitFor();
     expect(await page.getByRole('table').count()).toBe(0);
     expect(await page.locator('[data-context]').count()).toBe(0);
+    await page.goto('/admin/system');
+    await page.getByText('You do not have the permission for this action.').waitFor();
+    expect(await page.locator('[data-master-key-provider]').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

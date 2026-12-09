@@ -10,6 +10,7 @@ import type { InstanceInfo, InstanceRow } from './instances.js';
 import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { RUNS_CHANNEL, createRunRecords } from './records.js';
+import { readOldestQueuedSeconds } from './stats.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import { createRouter } from './router.js';
@@ -190,6 +191,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
     cancel: (runId) => executor?.cancel?.(runId) ?? Promise.resolve(),
     retentionMs: (run) => workflows.get(run.workflow)?.retentionMs ?? settings.defaultRetentionMs,
+    instanceTimeoutMs: settings.instanceTimeoutMs,
   });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.
@@ -284,18 +286,6 @@ async function readRunGauges(store: Pick<SystemStore, 'db'>, clock: Clock): Prom
     .execute();
   const gauges: RunGauges = { queued: 0, running: 0, waiting: 0, oldestQueuedSeconds: 0 };
   for (const row of counts) gauges[row.status as 'queued' | 'running' | 'waiting'] = Number(row.n);
-  if (gauges.queued > 0) {
-    // A run ID is a ULID, so the smallest queued ID is the oldest queued run.
-    const oldest = await store.db
-      .selectFrom('runs')
-      .select('created_at')
-      .where('status', '=', 'queued')
-      .orderBy('id')
-      .limit(1)
-      .executeTakeFirst();
-    if (oldest !== undefined) {
-      gauges.oldestQueuedSeconds = Math.max(0, (clock.now().getTime() - new Date(oldest.created_at).getTime()) / 1_000);
-    }
-  }
+  if (gauges.queued > 0) gauges.oldestQueuedSeconds = (await readOldestQueuedSeconds(store, clock)) ?? 0;
   return gauges;
 }

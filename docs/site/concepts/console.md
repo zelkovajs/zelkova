@@ -31,14 +31,17 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
+| System | `/admin/system` | The master key provider, the last migration, the run counts and each instance with its state and the health of its logger. The page only shows them. For each administrator. The section [System](#system) states the page |
 | Administrators | `/owner/admins` | Each person with their system role and their second factor. An owner changes the system role of a person. Only for the permission `zelkova:admins`. The section [Administrators](#administrators) states the page |
 
 The header starts with the name of the console. The name links to `/`. The header
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
-Inbox, Workflows and Runs. It also holds Connections when you see a browser connection. The group **Administration** holds People, Roles,
-Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs and Administrators. The sidebar marks the page that is open.
+Inbox, Workflows and Runs. It also holds Connections when you see a browser connection.
+The group **Administration** holds People, Roles, Schedules, Chat services, Adapters,
+Secrets, Data contexts, Models, Logs, System and Administrators. The sidebar marks the
+page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Roles only to a
@@ -762,6 +765,50 @@ A person who can only answer the question of the run does not see the logs.
 
 The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
 and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
+
+## System
+
+The System page shows the state of the Zelkova installation. Each administrator sees
+the page: a person with at least one `zelkova:` permission. The page only shows data.
+It refreshes every 15 seconds.
+
+The section **System store** shows two values:
+
+- the master key provider, for example `env` or `gcp-kms`;
+- the ID and the time of the last migration that Zelkova applied.
+
+The page shows only the ID of the provider. It never shows a key, a key reference or a
+data key. [The master key](../guides/master-key.md) states each provider.
+
+The section **Runs** shows the count of the runs in each status. It also shows the age
+of the oldest queued run. A large age tells you that the instances do not start the
+queued runs fast enough.
+
+The section **Instances** shows each instance in the database. Zelkova deletes an
+instance one day after another instance recovered its runs. Each row
+has these columns:
+
+| Column | What it shows |
+| --- | --- |
+| Instance | the instance ID |
+| Host | the host name of the process |
+| Version | the version of the application |
+| Started | the start time of the instance |
+| Last heartbeat | the time of the last heartbeat |
+| State | **Live**, **Lost** or **Stopped** |
+| Runs | the runs that the instance executed at its last heartbeat |
+| Logger | the health of the logger: **OK** or **Degraded**, the buffered entries, the entries that it dropped in the last 5 minutes, and the last failed write |
+
+An instance has the state **Lost** when its last heartbeat is older than
+`runtime.instanceTimeout`. Another instance then recovers its runs. An instance has the
+state **Stopped** after a clean shutdown. [Deploy an instance](../guides/deploy.md#recovery-of-the-runs-of-an-instance)
+states the heartbeat and the recovery.
+
+The sections **Runs** and **Instances** need the permission `zelkova:runs-all`. Each
+owner and each administrator has it. A person with a custom set of `zelkova:`
+permissions without `zelkova:runs-all` sees only the section **System store**.
+
+The page reads `GET /v1/admin/system`.
 
 ## Administrators
 
