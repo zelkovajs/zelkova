@@ -49,7 +49,7 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the re-login wait, the scheduled check, the notice and the login view come later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the scheduled check, the notice and the login view come later.
 
 ## Related Work
 
@@ -61,6 +61,7 @@ Many sites end the other sessions of one account. So the module lets only a set 
 - [Web server](../web-server/README.md) — the routes, and the header of the upload code.
 - [Logger](../logger/README.md) — the admin entries of each change.
 - [Application](../application/README.md) — the checks at startup and the order of the modules.
+- [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
 
 ## Description
 
@@ -129,6 +130,19 @@ A lease waits up to the queue timeout. While a login view of the connection is o
 ### The upload code
 
 The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
+
+### The re-login wait
+
+At startup step 7, the module gives its rule source to the runtime. When a session check fails in a step, the runtime asks the source, in the transaction of the insert of the wait. The source locks the row of the connection `for share` and gives one of these results:
+
+| Result | When |
+| --- | --- |
+| `null` | The name is not a declared connection. The error stays an ordinary error. |
+| `'retry'` | The stored version is newer than the version in the error: a person saved a session after the failed check. |
+| `{ account: <owner>, humanOnly: true }` | The connection has an owner, and the account of the owner is active. |
+| `{ permission: 'zelkova:adapters', humanOnly: true }` | The connection has no owner, or the owner is suspended. The `wait` entry holds `noOwner: true`. |
+
+Each save of a session from a person calls `relogins.answer` in its transaction. So the save and the answers of the open re-login waits of the connection commit together. After the commit, the module calls `relogins.wake`, and the runtime wakes each run. A write-back of a run never answers a wait.
 
 ### The secrecy of the session
 

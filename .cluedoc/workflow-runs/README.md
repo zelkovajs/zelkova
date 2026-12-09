@@ -6,6 +6,7 @@ sources:
   - packages/core/src/contracts/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
   - docs/decisions/0002-dbos-cancel-and-resume.md
+  - docs/decisions/0008-browser-worker-and-login-view.md  # check 8: a step that runs again after a re-login wait
   - trials/0001-dbos-on-pglite/
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
@@ -53,6 +54,7 @@ A workflow is a class with a name, a description, a version, an input schema and
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — supplies the tool caller of each run.
 - [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
 - [LLM provider](../llm-provider/README.md) — sends each model turn. The tool loop saves each turn as a sub-step of the run, through the run hooks.
+- [Browser connections](../browser-connections/README.md) — gives the rule of each re-login wait, and ends the waits when a person saves a session.
 
 ## Description
 
@@ -183,6 +185,34 @@ sequenceDiagram
 - **Zod check.** If the saved answer fails the zod schema when the run continues, the run fails with "invalid_input", and the error step is the wait name.
 - **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
 - **Real DBOS.** The unit tests run the wait on a fake DBOS. The opt-in test `waits-postgres.test.ts` runs it on the real DBOS and a local PostgreSQL server. It covers the place in `runtime.maxRunning`, the answer, a restart during a wait, and the upgrade cancel of `zelkova migrate`.
+
+### Re-login waits
+
+A browser adapter fails its session check with "source_unavailable", the reason `credential_rejected` and the name of the connection. That failure does not use a retry of the step. The step loop opens a re-login wait outside the attempt, and runs the step again after the login.
+
+```mermaid
+sequenceDiagram
+    participant W as Step loop
+    participant B as Rule source (browser module)
+    participant T as run_waits
+    participant P as Person
+    W->>W: attempt n fails: credential_rejected, connection
+    W->>T: step $wait:relogin:<connection>:<k>#open, in one transaction
+    T->>B: the rule, with the session version of the error
+    B-->>T: owner, administrators, 'retry' or null
+    P->>B: save a session
+    B->>T: relogins.answer in the transaction of the save
+    B->>W: relogins.wake after the commit
+    W->>W: attempt n + 1, not counted as a retry
+```
+
+- **Conditions.** The step opens the wait only under three conditions. The rule source gives a rule. The attempt started no `repeatSafe: false` tool. The step opened fewer than 3 such waits. A `'retry'` result runs the next attempt at once, and counts as a re-login too.
+- **Retry count.** The retry policy uses the attempt number minus the re-logins of the step. The backoff, the `retry` field of the step entry and the retry metric use it too.
+- **Name.** The wait has the name `relogin:<connection>:<k>`. `k` counts the re-login waits of the run in the order of the code, so a replay gives the same names. `ctx.waitForInput` refuses a name with the prefix `relogin:` with "invalid_input".
+- **Wait.** The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. The answer schema is an empty object. The timeout is `runtime.defaultWaitTimeout`, with no default answer, so a timeout fails the run with "timeout".
+- **Answer.** `runs.answer` refuses a re-login wait with "invalid_input" and the reason `login_required`. Only a saved session ends it.
+- **View.** `RunView.wait.relogin` holds the connection and the link of the login view.
+- **Replay.** The open step finds the row of an earlier execution before it asks the rule source again.
 
 ### Cancellation
 

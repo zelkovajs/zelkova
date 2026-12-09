@@ -192,6 +192,8 @@ flowchart LR
     call -->|"other error"| error2["The operation fails"]
 ```
 
+The partial policy does not catch a failed session check of a browser adapter: "source_unavailable" with the reason `credential_rejected` and a connection. The operation fails, so the step can open a re-login wait, and the run gets the full data after the login.
+
 For a storage adapter, a failed get gives no file, and a failed list gives no items. A failed put or delete still fails the operation. A partial operation returns its value with two more fields: whether the result is incomplete, and which adapters were unavailable. If access management marked an adapter unavailable at startup, a partial operation still runs, and it treats each call to that adapter as a failed call.
 
 ## Conclusion

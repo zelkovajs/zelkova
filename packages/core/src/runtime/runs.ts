@@ -12,6 +12,7 @@ import type { EngineStep } from './executor.js';
 import { readRunStats } from './stats.js';
 import { stepViews } from './steps.js';
 import type { RunView, Runs } from './types.js';
+import { loginViewUrl, reloginConnection } from './relogins.js';
 import { answerRuleOf, checkAnswer, waitEncContext, waitTopic } from './waits.js';
 import type { WaitRow } from './waits.js';
 
@@ -55,6 +56,8 @@ export interface RunServiceOptions {
   retentionMs(row: RunRow): number;
   /** `runtime.instanceTimeout` in milliseconds. `runs.stats` marks an instance lost after it. */
   instanceTimeoutMs: number;
+  /** `server.publicUrl` with no trailing slash, for the link of a re-login wait. */
+  publicUrl?: string;
   /** Writes the `wait` entry of each answer. The default writes nothing. */
   logger?: Pick<Logger, 'write'>;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -171,6 +174,8 @@ export function createRunService(options: RunServiceOptions): RunService {
         timeoutAt: wait.timeout_at?.toISOString() ?? null,
         mayAnswer: sight.mayAnswer,
       };
+      const connection = reloginConnection(wait.name);
+      if (connection !== undefined) view.wait.relogin = { connection, loginViewUrl: loginViewUrl(options.publicUrl ?? '', connection) };
     }
     return view;
   };
@@ -301,6 +306,14 @@ export function createRunService(options: RunServiceOptions): RunService {
       // Step 2: the rule of the wait.
       if (!(await mayAnswer(caller, row, wait))) {
         throw new ZelkovaError('permission_denied', 'The caller may not answer this wait.', { runId: id, waitId });
+      }
+      // Only a saved session ends a re-login wait, so a form or a chat answer cannot end it.
+      if (reloginConnection(wait.name) !== undefined) {
+        throw new ZelkovaError('invalid_input', 'This wait ends when a person logs in to the connection again.', {
+          runId: id,
+          waitId,
+          reason: 'login_required',
+        });
       }
       // Step 3: the stored JSON Schema.
       const value = answer.value;

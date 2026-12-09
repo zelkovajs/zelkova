@@ -7,6 +7,7 @@ import type { RunStatus } from './migrations.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import type { RuntimeSettings } from './settings.js';
+import type { ReloginRuleSource } from './types.js';
 
 /** A queued run that the router gives to the executor. */
 export interface QueuedRun {
@@ -107,6 +108,12 @@ export interface ExecutorHost {
    * function that removes the listener. Without it, a step in progress does not stop early.
    */
   subscribe?(listener: (id: RunId, status: RunStatus) => void): () => void;
+  /**
+   * Milestone 7: the re-login waits. `rule` gives the rule source that the browser module
+   * set, or null. `publicUrl` is `server.publicUrl` with no trailing slash, for the link to
+   * the login view. Without it, no re-login wait opens.
+   */
+  relogins?: { rule(): ReloginRuleSource | null; publicUrl: string };
 }
 
 /** Makes the executor. `createRuntime` calls it once, after the run record exists. */

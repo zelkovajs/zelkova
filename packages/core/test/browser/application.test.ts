@@ -11,8 +11,8 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 import { FakeBrowser, MARKER, OneConnection, TwoConnections, calls, port, sessionWith } from './support.js';
 
 // The acceptance tests of SPECS.md, section "Browser connections", that need a whole
-// instance: 1, 7, 10 (the run) and 12. A fake browser adapter calls the port, as the
-// adapter of #410 does.
+// instance: 1, 7, 10 (the run), 12, and 28, 29, 34 and 36 of the re-login wait (#413).
+// A fake browser adapter calls the port, as the adapter of #410 does.
 
 const ids = createIdGenerator(systemClock);
 
@@ -55,7 +55,7 @@ async function person(systemRole: 'admin' | 'member', role?: string): Promise<Ca
   return { accountId: id as AccountId, accountKind: 'person', via: { kind: 'session' } };
 }
 
-async function runVisit(app: StartedApplication, engine: TestEngine, caller: Caller) {
+async function runVisit(app: StartedApplication, engine: TestEngine, caller: Caller, workflow = 'visit-portal') {
   const modules = app.modules()!;
   const { run } = await modules.access.scope(() =>
     modules.runtime.router.submit({
@@ -63,7 +63,7 @@ async function runVisit(app: StartedApplication, engine: TestEngine, caller: Cal
       receivedAt: new Date().toISOString(),
       trigger: 'api',
       caller,
-      workflow: 'visit-portal',
+      workflow,
       input: {},
     }),
   );
@@ -174,5 +174,72 @@ describe('the browser module in an instance', () => {
     // The session stays until a person logs the connection out.
     expect(list[0]?.status).toBe('active');
     expect(list[0]?.session).not.toBeNull();
+  });
+
+  it('acceptance 28 and 29: a run waits for the owner, and the login of the owner ends the wait', async () => {
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await started(TwoConnections, engine);
+    const modules = app.modules()!;
+    const admin = await person('admin');
+    const owner = await person('member');
+    const member = await person('member', 'portal-user');
+    await modules.access.scope(() => modules.browser.connections.setOwner(admin, 'portal', owner.accountId));
+
+    const waiting = await runVisit(app, engine, member);
+    expect(waiting.status).toBe('waiting');
+    expect((await db.pg.query(`select status from browser_connections where name = 'portal'`)).rows).toEqual([{ status: 'needs-login' }]);
+    const mine = (caller: Caller) => modules.access.scope(() => modules.runtime.runs.list(caller, { waiting: 'mine' }));
+    const listed = await mine(owner);
+    expect(listed.items.map((run) => run.id)).toEqual([waiting.id]);
+    expect(listed.items[0]?.wait).toMatchObject({
+      name: 'relogin:portal:1',
+      question: 'Log in to portal again. http://localhost:8080/connections/portal/login',
+      relogin: { connection: 'portal', loginViewUrl: 'http://localhost:8080/connections/portal/login' },
+    });
+    expect((await mine(member)).items).toEqual([]);
+
+    await modules.browser.connections.upload(owner, 'portal', sessionWith('fresh'));
+    await engine.memory!.idle();
+    const done = await modules.access.scope(() => modules.runtime.runs.get(member, waiting.id));
+    expect(done.status).toBe('succeeded');
+    expect(done.result).toEqual({ hasSession: true, version: 1 });
+    expect(calls.leased).toBe(2);
+  });
+
+  it('acceptance 34: an operation with onSourceFailure: partial waits for a login, and gives no partial result', async () => {
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await started(TwoConnections, engine);
+    const modules = app.modules()!;
+    const admin = await person('admin');
+    const member = await person('member', 'portal-user');
+
+    const waiting = await runVisit(app, engine, member, 'visit-portal-partial');
+    expect(waiting.status).toBe('waiting');
+    await modules.browser.connections.upload(admin, 'portal', sessionWith('fresh'));
+    await engine.memory!.idle();
+    const done = await modules.access.scope(() => modules.runtime.runs.get(member, waiting.id));
+    expect(done.result).toEqual({ value: { hasSession: true, version: 1 }, incomplete: false, unavailable: [] });
+  });
+
+  it('acceptance 36: a connection with no owner gives the wait to the administrators, and a login of an administrator ends it', async () => {
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await started(TwoConnections, engine);
+    const modules = app.modules()!;
+    const admin = await person('admin');
+    const member = await person('member', 'portal-user');
+
+    const waiting = await runVisit(app, engine, member);
+    expect(waiting.status).toBe('waiting');
+    const { rows } = await db.pg.query<{ answerable_by: object }>('select answerable_by from run_waits where run_id = $1', [waiting.id]);
+    expect(rows).toEqual([{ answerable_by: { permission: 'zelkova:adapters', humanOnly: true } }]);
+    await modules.logger.flush();
+    const logged = await db.pg.query<{ meta: Record<string, unknown> }>(`select meta from logs where kind = 'wait' and run_id = $1`, [waiting.id]);
+    expect(logged.rows.map((row) => row.meta)).toEqual([{ event: 'opened', noOwner: true }]);
+    const listed = await modules.access.scope(() => modules.runtime.runs.list(admin, { waiting: 'mine' }));
+    expect(listed.items.map((run) => run.id)).toEqual([waiting.id]);
+
+    await modules.browser.connections.upload(admin, 'portal', sessionWith('fresh'));
+    await engine.memory!.idle();
+    expect((await modules.access.scope(() => modules.runtime.runs.get(member, waiting.id))).status).toBe('succeeded');
   });
 });
