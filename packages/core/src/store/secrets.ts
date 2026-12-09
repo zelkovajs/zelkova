@@ -363,11 +363,12 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       const logger = requireLogger();
       // A whole failure throws here. Then no NOTIFY goes out and no admin entry exists.
       const changed = await serial(() => readEvery());
+      // The memory holds the new values now, so the listeners get the names also when the transaction fails.
+      notify(changed);
       await db.transaction().execute(async (tx) => {
         await sql`select pg_notify(${SECRETS_CHANNEL}, ${RELOAD_PREFIX + options.instanceId})`.execute(tx);
         await logger.writeInTx(tx, adminEntry('secret.reload', actor, {}));
       });
-      notify(changed);
       return changed;
     },
 

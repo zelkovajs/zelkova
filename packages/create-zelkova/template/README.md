@@ -70,16 +70,20 @@ documentation states each step on a server.
        psql -d app -f sql/notes.sql
        psql -d app -c "grant select on notes to app_reader"
 
-3. Start the instance:
+3. Start the instance. `zelkova dev` uses the `env` secret store, so the two
+   credentials go in `ZELKOVA_SECRET__*` variables:
 
        export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
+       export ZELKOVA_SECRET__APP_DB=choose-a-password
+       export ZELKOVA_SECRET__ANTHROPIC='<Anthropic API key>'
        npm run dev
 
 4. Open the URL that the command prints, and set the password of the first owner.
 
-The instance needs two stored secrets: `connection.app-db` holds the password of
-`app_reader`, and `model.anthropic` holds the API key. Until you store them, the
+The instance needs two secrets: `connection.app-db` names `ZELKOVA_SECRET__APP_DB`,
+and `model.anthropic` names `ZELKOVA_SECRET__ANTHROPIC`. Until you set them, the
 instance starts without the adapter and the model.
 
-`docs/milestones/1-first-run.md` in the Zelkova repository states how to store the
-secrets and how to give the owner the `analyst` role.
+The page "The first run" of the Zelkova documentation states how to set the secrets
+and how to give the owner the `analyst` role:
+<https://zelkovajs.com/getting-started/first-run.html>.
