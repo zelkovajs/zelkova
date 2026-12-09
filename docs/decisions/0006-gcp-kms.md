@@ -2,8 +2,8 @@
 
 - Issue: #477
 - Date: 2026-12-07
-- Status: proposed. The automated checks passed. The manual run against a real Cloud
-  KMS key is still to do.
+- Status: decided. The automated checks passed on 2026-12-07. The manual run against a
+  real Cloud KMS key passed on 2026-12-09.
 
 ## Question
 
@@ -27,12 +27,12 @@ provider adapter on the kit keep the master key in Cloud KMS?
 | --- | --- |
 | 1. The contract | **The environment selects the provider.** The kit holds the `KeyProvider` contract and the `KeyProviderModule` contract. The core maps `gcp-kms` to `@zelkovajs/key-gcp-kms` and imports that package from the project root. The core keeps the `env` provider. |
 | 2. The client | **`google-auth-library` 11.3.4 and `fetch`.** It installs 23 packages and 11.0 MB. `@google-cloud/kms` 6.4.0 installs 71 packages and 32.5 MB. |
-| 3. ADC and the key reference | **Pass** for the metadata server path, with the fake. The key file path and the `gcloud` path need the manual run. `ZELKOVA_MASTER_KEY_REF` holds the resource name of the CryptoKey, with no key version. |
-| 4. Encrypt, decrypt and a new key version | **Pass** with the fake. A new primary version does not change `master_key_ref`. An old wrap still unwraps while its version stays enabled. |
+| 3. ADC and the key reference | **Pass** for the metadata server path, with the fake. **Pass** for the `gcloud` path, with a real key (part `8a`). No run covered the key file path. `ZELKOVA_MASTER_KEY_REF` holds the resource name of the CryptoKey, with no key version. |
+| 4. Encrypt, decrypt and a new key version | **Pass** with the fake and with a real key. A new primary version does not change `master_key_ref`. An old wrap still unwraps while its version stays enabled. KMS applies a new primary version and a disabled version some minutes after the change. |
 | 5. `zelkova keys rewrap` | **Pass** with the fake. `rewrapDataKeys` of the core needs no change. |
 | 6. Timeouts, retries, startup and health | **Pass** with the fake. 10 seconds for each attempt, 4 attempts, 30 seconds for all attempts of one call. Startup then exits. The health probe uses one attempt. |
 | 7. Tests | **An in-process fake provider** for the tests of the core, and a fake KMS over HTTP for the tests of the package. |
-| 8. The manual run against a real KMS key | **To do.** `manual.mjs` and `README.md` hold the steps. No person ran it yet. |
+| 8. The manual run against a real KMS key | **Pass** on 2026-12-09, with the sketch of the trial. Part `8i` passed after a wait of 2 minutes. Part `8h` found a defect in the check of the trial. The part "The manual run" below states the results. |
 
 ## Versions
 
@@ -46,6 +46,8 @@ provider adapter on the kit keep the master key in Cloud KMS?
 | `@grpc/grpc-js` | 1.14.7 (a dependency of `@google-cloud/kms`) | Apache-2.0 |
 | Cloud KMS REST API | v1 | |
 | Node.js | v24.23.0 | MIT |
+
+The manual run used the same versions. It installed the trial from its lockfile.
 
 The trial installs 23 packages: MIT (17), Apache-2.0 (5) and BSD-3-Clause (1). The
 BSD package is `buffer-equal-constant-time`. `@google-cloud/kms` installs 71 packages:
@@ -237,8 +239,9 @@ table of 256 entries and 4 lines of code.
 
 A new primary version in KMS, by hand or by automatic rotation, does not change
 `keyRef`. So `master_key_ref` still matches, and the instance starts. The ciphertext
-names its key version, so decrypt finds the old version. The decrypt response gives
-`usedPrimary: false` for an old version.
+names its key version, so decrypt finds the old version. For an old version, the
+decrypt response of real KMS has no `usedPrimary` field. The JSON form of KMS leaves
+out a field that is false.
 
 KMS does not encrypt the old data keys again with the new version. A data key stays
 on its old version until a rewrap. So an old key version must stay enabled while a
@@ -303,23 +306,136 @@ health check every few seconds, and each probe is a billed KMS call.
 
 ## The manual run
 
-No person ran `manual.mjs` yet. The run needs a Google Cloud project with a billing account.
-`README.md` of the trial states the steps. The run covers these parts:
+On 2026-12-09, one person ran `manual.mjs` against a real key. The run used:
 
-| Part | What it checks |
+- a Google Cloud project with a billing account;
+- the location `asia-southeast1`, the key ring `zelkova-trial`, and the software keys
+  `master-a` (key A) and `master-b` (key B);
+- ADC from `gcloud auth application-default login --no-launch-browser`. The ADC file
+  held user credentials, so `google-auth-library` made a `UserRefreshClient`;
+- `GOOGLE_CLOUD_QUOTA_PROJECT` set to the project of the keys. The ADC file named a
+  different project as its quota project.
+
+The run used the sketch `key-gcp-kms.mjs` of the trial, not the package
+`@zelkovajs/key-gcp-kms`. The checklist of #494 uses the package with a real key.
+
+| Part | Result |
 | --- | --- |
-| `8a` | ADC gives a token. The output names the kind of client. |
-| `8b` | Wrap and unwrap of a data key; the size of the ciphertext, the key version and the protection level |
-| `8c` | KMS refuses a different additional authenticated data. |
-| `8d` | KMS refuses a wrong `plaintextCrc32c`. |
-| `8e` | Rewrap from `env` to key A, and from key A to key B |
-| `8f` | The time of 12 unwraps one after the other, and the health probe |
-| `8g` | A key without permission fails at once. |
-| `8h` | After a new primary version: the old wrap unwraps with `usedPrimary: false`. |
-| `8i` | After a person disables the old version: the unwrap fails at once. |
+| `8a` ADC | `PASS`. `UserRefreshClient`, a token in 231 ms |
+| `8b` wrap and unwrap | `PASS`. 113 bytes of ciphertext, version 1, `SOFTWARE`. Wrap 1148 ms, unwrap 454 ms |
+| `8c` a different additional authenticated data | `PASS`. `400 INVALID_ARGUMENT`, "Decryption failed." |
+| `8d` a wrong `plaintextCrc32c` | `PASS`. `400 INVALID_ARGUMENT` |
+| `8e` rewrap `env` to key A, then key A to key B | `PASS`. 762 ms and 1492 ms for 3 data keys. A second run changed nothing |
+| `8f` 12 unwraps one after the other | 1096 ms. The health probe gave `ok` |
+| `8g` a key without permission | `PASS`. `403 PERMISSION_DENIED`, 1 attempt, the IAM role in the message |
+| `8h` after a new primary version | `PASS` for the new wrap: it used version 2. The check of `usedPrimary` failed on a missing field. The trial now reads a missing field as false |
+| `8i` after a person disabled version 1 | `FAIL` at once: the unwrap succeeded. `PASS` 2 minutes later: `400 FAILED_PRECONDITION`, 1 attempt |
 
-After the run, add its result to this record, and change the status to
-"decided".
+These are the lines of the runs, in the order of the runs. In these lines, `<project>`
+is the project of the keys, and `<quota project>` is the project of the ADC file. The
+other text is exact.
+
+The first main run gave a project that does not exist to part `8g`:
+
+```text
+PASS 8a: ADC gives an access token {"client":"UserRefreshClient","projectId":"<quota project>","credentialsFile":"well-known file or metadata server","tokenMs":232}
+PASS 8b: wrap and unwrap of a data key of 32 bytes {"ciphertextBytes":113,"version":"projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a/cryptoKeyVersions/1","protectionLevel":"SOFTWARE","usedPrimary":true,"wrapMs":1190,"unwrapMs":470}
+INFO 8b: the state file for 8h and 8i "/tmp/zelkova-trial-0006.json"
+PASS 8c: KMS refuses the wrapped key with a different additional authenticated data {"status":400,"code":"INVALID_ARGUMENT","message":"Decryption failed."}
+PASS 8d: KMS refuses a wrong plaintextCrc32c {"status":400,"code":"INVALID_ARGUMENT"}
+PASS 8e: rewrap env -> gcp-kms of 3 data keys {"ms":1025}
+PASS 8e: rewrap from key A to key B; a second run changes nothing {"ms":1674}
+INFO 8f: 12 unwraps one after the other, as loadDataKeys does them {"ms":1153}
+INFO 8f: the health probe "ok"
+FAIL 8g: a key without permission fails at once, with the IAM role in the message {"status":404,"attempts":1,"message":"Google Cloud KMS encrypt on projects/zelkova-denied-check-000/locations/asia-southeast1/keyRings/x/cryptoKeys/y failed: HTTP 404 NOT_FOUND: Project 'projects/zelkova-denied-check-000' not found."}
+RESULT: 1 check(s) failed
+```
+
+The second main run gave `projects/bigquery-public-data/...` to part `8g`. That
+project exists, and the credentials cannot use it:
+
+```text
+PASS 8a: ADC gives an access token {"client":"UserRefreshClient","projectId":"<quota project>","credentialsFile":"well-known file or metadata server","tokenMs":231}
+PASS 8b: wrap and unwrap of a data key of 32 bytes {"ciphertextBytes":113,"version":"projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a/cryptoKeyVersions/1","protectionLevel":"SOFTWARE","usedPrimary":true,"wrapMs":1148,"unwrapMs":454}
+INFO 8b: the state file for 8h and 8i "/tmp/zelkova-trial-0006.json"
+PASS 8c: KMS refuses the wrapped key with a different additional authenticated data {"status":400,"code":"INVALID_ARGUMENT","message":"Decryption failed."}
+PASS 8d: KMS refuses a wrong plaintextCrc32c {"status":400,"code":"INVALID_ARGUMENT"}
+PASS 8e: rewrap env -> gcp-kms of 3 data keys {"ms":762}
+PASS 8e: rewrap from key A to key B; a second run changes nothing {"ms":1492}
+INFO 8f: 12 unwraps one after the other, as loadDataKeys does them {"ms":1096}
+INFO 8f: the health probe "ok"
+PASS 8g: a key without permission fails at once, with the IAM role in the message {"status":403,"attempts":1,"message":"Google Cloud KMS encrypt on projects/bigquery-public-data/locations/asia-southeast1/keyRings/x/cryptoKeys/y failed: HTTP 403 PERMISSION_DENIED: Permission 'cloudkms.cryptoKeyVersions.useToEncrypt' denied on resource 'projects/bigquery-public-data/locations/asia-southeast1/keyRings/x/cryptoKeys/y' (or it may not exist). Give the service account the role roles/cloudkms.cryptoKeyEncrypterDecrypter on the key."}
+RESULT: all checks passed
+```
+
+`after-rotation` ran at once after `gcloud kms keys versions create --primary`:
+
+```text
+FAIL 8h: the old wrap still unwraps after a new primary version; usedPrimary is false {}
+PASS 8h: a new wrap uses the new primary version; keyRef stays the same {"before":"projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a/cryptoKeyVersions/1","after":"projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a/cryptoKeyVersions/2"}
+RESULT: 1 check(s) failed
+```
+
+`after-disable` ran at once after `gcloud kms keys versions disable 1`, and again 2
+minutes later:
+
+```text
+FAIL 8i: the wrap of a disabled version fails at once, with no retry {}
+RESULT: 1 check(s) failed
+```
+
+```text
+PASS 8i: the wrap of a disabled version fails at once, with no retry {"status":400,"attempts":1,"message":"Google Cloud KMS decrypt on projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a failed: HTTP 400 FAILED_PRECONDITION: projects/<project>/locations/asia-southeast1/keyRings/zelkova-trial/cryptoKeys/master-a/cryptoKeyVersions/1 is not enabled, current state is: DISABLED."}
+RESULT: all checks passed
+```
+
+### The answers of the run
+
+**Each check of the sketch passes on real KMS.** Wrap and unwrap, the additional
+authenticated data, the CRC32C fields, both rewraps and the health probe gave the
+same results as the fake. 12 unwraps took about 1.1 seconds. So a startup with one
+year of data keys waits about 1 second for KMS.
+
+**Real KMS leaves out `usedPrimary` when it is false.** The JSON form of the KMS API
+leaves out a boolean field that is false. The detail `{}` of the first `8h` line shows
+that the field was not in the answer. The trial check expected `usedPrimary === false`,
+so it failed. `manual.mjs` now reads a missing field as false. The package does not read
+`usedPrimary`. Only its fake, `packages/key-gcp-kms/test/support/fake-kms.ts`, sends
+the field, and the fake always sends a value.
+
+**KMS applies a change of a key version some minutes later.** After the new primary
+version, the next wrap used version 2 at once. A probe unwrapped the `8b` wrap about
+1 minute later. Its answer had `usedPrimary: true`. A second probe, about 1 more minute
+later, got no `usedPrimary` field. After the disable, the unwrap of version 1 still
+succeeded at once. 2 minutes later, it failed with `FAILED_PRECONDITION`. The README of
+the trial now tells the person to wait 3 minutes before `after-rotation` and
+`after-disable`.
+
+The package and the core do not need a change for this:
+
+- The package does not read `usedPrimary`, and it never asks KMS for the primary
+  version.
+- The data key rotation of #487 (`openDataKeyring` in
+  `packages/core/src/store/data-keys.ts`) rotates the data keys of Zelkova, not the
+  KMS key versions. It matches only `master_key_provider` and `master_key_ref`.
+- `rewrapDataKeys` unwraps each new wrap once as a check. If KMS refuses that unwrap,
+  the transaction rolls back, and no row changes. The run did not check an unwrap
+  of a version that is less than 1 minute old.
+
+An operator must know one effect. After a disable, an unwrap of the old version can
+still succeed for some minutes. So an instance can start, and fail at a later restart.
+A test of "disable the old version, then restart" gives a false pass during that time.
+
+**A key in a project that does not exist gives `404 NOT_FOUND`, not `403`.** Both
+failed at once, with 1 attempt. The package gives the code `not_found` for `404` and
+`permission_denied` for `403`. It adds the IAM role to the message only for `403`.
+The README of the trial now names `bigquery-public-data` for part `8g`.
+
+**The `gcloud` path of ADC works.** `google-auth-library` read the file of `gcloud auth
+application-default login`. The `projectId` of `8a` is the quota project of that file,
+not the project of the key. The library reads `GOOGLE_CLOUD_QUOTA_PROJECT`, and the
+run used it to bill the project of the keys. No run covered a key file of a service
+account.
 
 ## Gaps in SPECS
 
@@ -354,6 +470,19 @@ After the run, add its result to this record, and change the status to
    `packages/cli/src/commands.ts`. The last two also say "This version does not read
    it." For `gcp-kms`, the variable holds the CryptoKey resource name, and Zelkova
    reads it.
+
+**Gaps that the manual run shows.** The manual run confirms the rules of SPECS for the
+key reference, the IAM role, the additional authenticated data, CRC32C and the
+retryable failures. It shows these gaps:
+
+10. **Shipped adapters, part "Google Cloud KMS".** The warning about key versions does
+    not state that KMS applies a disabled version some minutes later. An instance can
+    then start after the disable, and fail at a later restart. #551 owns this gap.
+11. **Shipped adapters, part "Google Cloud KMS".** SPECS asks for the manual run of
+    this record before the package ships. The run used the sketch of the trial, not
+    the package. The checklist of #494 runs the package with a real key.
+12. **Shipped adapters, part "Google Cloud KMS".** SPECS states that the manual run is
+    still to do. The run is complete. This change corrects that sentence.
 
 ## Consequences
 

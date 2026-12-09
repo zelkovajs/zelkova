@@ -169,8 +169,9 @@ if (mode === 'main') {
   const wrapped = Buffer.from(state.wrapped, 'base64');
   if (mode === 'after-rotation') {
     const back = await a.unwrap(wrapped);
+    // The JSON answer of KMS leaves out a field that is false, so a missing usedPrimary is false.
     check('8h: the old wrap still unwraps after a new primary version; usedPrimary is false',
-      sha(back) === state.sha256 && a.last.usedPrimary === false, { usedPrimary: a.last.usedPrimary });
+      sha(back) === state.sha256 && a.last.usedPrimary !== true, { usedPrimary: a.last.usedPrimary ?? 'not in the answer' });
     await a.wrap(randomBytes(32));
     check('8h: a new wrap uses the new primary version; keyRef stays the same', a.last.version !== state.version && a.keyRef === state.keyRef,
       { before: state.version, after: a.last.version });

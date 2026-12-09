@@ -35,7 +35,8 @@ You need these things:
 1. Sign in to the CLI: `gcloud auth login`.
 2. Set your project: `gcloud config set project <project>`.
 3. Turn on the KMS API: `gcloud services enable cloudkms.googleapis.com`.
-4. Create a key ring:
+4. Create a key ring. The steps use `europe-west3`, but any KMS location is correct.
+   If you use a different location, change it in each command below.
 
        gcloud kms keyrings create zelkova-trial --location europe-west3
 
@@ -50,6 +51,15 @@ The script uses Application Default Credentials (ADC). Use your own account for 
 first run:
 
     gcloud auth application-default login
+
+On a remote machine with no browser, add `--no-launch-browser`. The command then
+prints a URL, and you paste the code from that URL back.
+
+The ADC file can name a quota project. Google bills the KMS calls to that project, and
+that project must have the KMS API turned on. If the quota project is a different
+project, set the key's project for the run:
+
+    export GOOGLE_CLOUD_QUOTA_PROJECT=<project>
 
 Your account needs the role `roles/cloudkms.cryptoKeyEncrypterDecrypter` on both keys.
 The owner of the project has it already. For a second run as a service account, give
@@ -70,19 +80,36 @@ Set the two key names. Replace `<project>` with your project ID.
     node manual.mjs
 
 For part `8g`, you can also set `ZELKOVA_TRIAL_DENIED_REF` to a key that your
-credentials cannot use. Any name in a project that you cannot see is correct.
+credentials cannot use. Use a project that exists, but that your credentials cannot
+use. For a project that does not exist, KMS gives `404 NOT_FOUND`, not `403`, and
+part `8g` fails. The key ring and the key in the name do not have to exist:
+
+    export ZELKOVA_TRIAL_DENIED_REF=projects/bigquery-public-data/locations/europe-west3/keyRings/x/cryptoKeys/y
 
 The script writes a state file to the temporary directory. Parts `8h` and `8i` read it.
+
+KMS applies a change of the primary version or of a version state some time after the
+`gcloud` command ends. In the run of 2026-12-09, a disabled version still decrypted
+at once, and failed 2 minutes later. So after each `gcloud` command in steps 4 and 5,
+wait 3 minutes. Then run the script.
 
 ### 4. Make a new key version
 
     gcloud kms keys versions create --key master-a --keyring zelkova-trial --location europe-west3 --primary
+
+Wait 3 minutes. Then run part `8h`:
+
     node manual.mjs after-rotation
 
 ### 5. Disable the old key version
 
     gcloud kms keys versions disable 1 --key master-a --keyring zelkova-trial --location europe-west3
+
+Wait 3 minutes. Then run part `8i`:
+
     node manual.mjs after-disable
+
+If a part fails, wait 3 more minutes, and run that part again.
 
 ### 6. Record the result
 
@@ -91,5 +118,11 @@ token and no key material. Then remove the keys:
 
     gcloud kms keys versions destroy 1 --key master-a --keyring zelkova-trial --location europe-west3
 
-Do the same for version 2 of `master-a` and version 1 of `master-b`. KMS cannot
-delete a key ring. A key ring with no key costs nothing.
+Do the same for version 2 of `master-a` and version 1 of `master-b`. KMS destroys a
+version after its scheduled time, 30 days by default. KMS does not bill a version
+that waits for its destruction. KMS cannot delete a key or a key ring. A key with no
+enabled and no disabled version costs nothing. A key ring costs nothing.
+
+If you gave the role to a service account, remove its binding with
+`gcloud kms keys remove-iam-policy-binding`. Use the same arguments as the binding
+in step 2.
