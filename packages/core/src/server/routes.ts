@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN, SECRETS_PERMISSION } from '../contracts/index.js';
 import type { Caller, Permission } from '../contracts/index.js';
 import { ADMINS_PERMISSION, ROLES_PERMISSION } from '../identity/index.js';
 import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS } from '../llm/index.js';
@@ -17,8 +17,8 @@ import type { ApiResponses } from './api.js';
 
 /** The largest `limit` of a `/v1` list. */
 export const API_LIST_LIMIT_MAX = 200;
-/** The permission of the secrets endpoints. */
-export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
+// The core contracts own the permission of the secrets endpoints, because the console reads it.
+export { SECRETS_PERMISSION };
 
 /** An `Idempotency-Key` holds 1 to 255 printable ASCII characters. */
 export const IDEMPOTENCY_KEY_PATTERN = /^[\x20-\x7e]{1,255}$/;

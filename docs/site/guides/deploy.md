@@ -12,6 +12,7 @@ production deployment keeps the master key in Google Cloud KMS, with the provide
 The `env` secret store also does not start when `NODE_ENV` is `production`. A
 production deployment reads each secret from 1Password, with the store `1password`.
 [Secrets and connections](../concepts/secrets-and-connections.md) explains the rule.
+[Read secrets from 1Password](./1password.md) shows how to set up the store.
 :::
 
 ## What you need

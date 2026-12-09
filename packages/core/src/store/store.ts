@@ -4,7 +4,7 @@ import type { SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { Kysely, sql } from 'kysely';
 
 import { ZelkovaError, standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Clock, ErrorCode, OutputLine } from '../contracts/index.js';
+import type { Clock, OutputLine, SecretStoreView } from '../contracts/index.js';
 
 import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
@@ -64,13 +64,8 @@ export interface OpenSystemStore extends SystemStore {
   close(): Promise<void>;
 }
 
-/** The ID of the secret store adapter and the result of its last call. `none` for a store with no adapter. */
-export interface SecretStoreStatus {
-  id: string;
-  state: 'ok' | 'unavailable' | 'unknown';
-  code: ErrorCode | null;
-  at: string | null;
-}
+/** The ID of the secret store adapter and the result of its last call. The core contracts own the shape. */
+export type SecretStoreStatus = SecretStoreView;
 
 /** Receives the name of a secret that changed. It must not throw. */
 export type SecretChangeListener = (name: string) => void;

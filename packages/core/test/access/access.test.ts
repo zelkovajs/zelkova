@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { Permission } from '../../src/contracts/index.js';
 
 import { accessContribution, defineRoles } from '../../src/access/index.js';
 import type { OperationRef } from '../../src/access/index.js';
+import { manualClock } from '../logger/support/clock.js';
 import {
   ALICE,
   BOB,
   FakeRoles,
+  changingSecrets,
   declared,
   fakeBinding,
   fakeSecrets,
@@ -17,6 +19,7 @@ import {
   sessionCaller,
   startAccess,
 } from './support/fakes.js';
+import type { FakeInstance } from './support/fakes.js';
 
 const roles = defineRoles({
   'sales-analyst': ['crm:read', 'reports:run', 'reports:read', 'reports:write', 'model:default'],
@@ -238,6 +241,147 @@ describe('access management acceptance tests', () => {
 
     const result = await f.access.scope(() => f.access.operation(bob, warehouseLoad, async () => 'rows'));
     expect(result).toBe('rows');
+  });
+});
+
+describe('connection credentials', () => {
+  /** Starts an operation on crm-db that waits until the test calls `finish`. */
+  function heldOperation(f: Awaited<ReturnType<typeof startAccess>>) {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let used: FakeInstance | undefined;
+    const done = f.access.scope(() =>
+      f.access.operation(sessionCaller(BOB), crmFind, async (adapters) => {
+        await gate;
+        used = adapters.get<FakeInstance>('crm-db');
+        return used.credential;
+      }),
+    );
+    return { finish, done, used: () => used };
+  }
+
+  async function crmCredential(f: Awaited<ReturnType<typeof startAccess>>): Promise<string | null> {
+    return f.access.scope(() =>
+      f.access.operation(sessionCaller(BOB), crmFind, async (adapters) => adapters.get<FakeInstance>('crm-db').credential),
+    );
+  }
+
+  it('acceptance 12: a running operation finishes on the old instance, a later one uses the new one, and the old one then closes', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    const held = heldOperation(f);
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    expect(await crmCredential(f)).toBe('pw-2');
+    expect(crm.closed).toEqual([]);
+
+    held.finish();
+    expect(await held.done).toBe('pw-1');
+    await vi.waitFor(() => expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' })]));
+    expect(f.access.connections()[0]).toMatchObject({ status: 'available', lastErrorCode: null });
+    expect(JSON.stringify(f.lines)).not.toContain('pw-');
+
+    await f.access.close();
+    expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' }), expect.objectContaining({ credential: 'pw-2' })]);
+    // After the close, a change opens no adapter.
+    secrets.change('connection.crm-db', 'pw-3');
+    await Promise.resolve();
+    expect(crm.opened).toEqual(['pw-1', 'pw-2']);
+  });
+
+  it('closes the old instance after access.credentialDrainTimeout, also while an operation runs on it', async () => {
+    const clock = manualClock();
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm],
+      secrets,
+      clock,
+      settings: { credentialDrainTimeout: '5s' },
+    });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    const held = heldOperation(f);
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    clock.advance(4_999);
+    expect(crm.closed).toEqual([]);
+    clock.advance(1);
+    await vi.waitFor(() => expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' })]));
+
+    held.finish();
+    await held.done;
+    expect(crm.closed).toHaveLength(1);
+    await f.access.close();
+  });
+
+  it('keeps the old instance when the new credential does not open, and logs an error without the credential', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    crm.failOpen = true;
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(f.access.connections()[0]?.lastErrorCode).toBe('source_unavailable'));
+
+    expect(crm.opened).toEqual(['pw-1', 'pw-2']);
+    expect(await crmCredential(f)).toBe('pw-1');
+    expect(crm.closed).toEqual([]);
+    expect(f.access.connections()[0]).toMatchObject({ status: 'available', lastErrorAt: expect.any(String) });
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        module: 'access',
+        msg: 'An adapter did not open with the new credential. The adapter keeps its current instance.',
+        adapter: 'crm-db',
+        errorCode: 'source_unavailable',
+      }),
+    );
+    expect(JSON.stringify(f.lines)).not.toContain('pw-');
+    await f.access.close();
+  });
+
+  it('opens an adapter with no restart when its secret gets its first value', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({});
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    expect(f.access.connections()[0]?.status).toBe('unavailable');
+
+    secrets.change('connection.crm-db', 'pw-1');
+    await vi.waitFor(() => expect(f.access.connections()[0]?.status).toBe('available'));
+    expect(await crmCredential(f)).toBe('pw-1');
+    await f.access.close();
+  });
+
+  it('opens the adapter again when its credential changes while startup opens it', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const open = crm.open.bind(crm);
+    crm.open = async (credential) => {
+      // The value changes after the first open read it, and before access management ends its startup.
+      if (credential === 'pw-1') secrets.change('connection.crm-db', 'pw-2');
+      return open(credential);
+    };
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    expect(await crmCredential(f)).toBe('pw-2');
+    await f.access.close();
+  });
+
+  it('refuses an access.credentialDrainTimeout that is not longer than 0ms', async () => {
+    const error = await rejection(startAccess({ roles, declared: declaredPermissions, settings: { credentialDrainTimeout: '0s' } }));
+    expect(error.code).toBe('invalid_input');
   });
 });
 

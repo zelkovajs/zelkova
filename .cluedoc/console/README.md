@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs, Administrators"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, Administrators"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Roles, Schedules, Chat services, Adapters, Data contexts, Models, Logs, Administrators and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account and the logs of a run. It also describes People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs and Administrators. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -81,6 +81,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
 | `/admin/adapters` | Adapters: the data and storage connections, and a link to the Models page | `GET /v1/admin/connections` |
+| `/admin/secrets` | Secrets: the secret store, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets` |
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
@@ -222,7 +223,7 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
  Adapters (/admin/adapters, pages/adapters.tsx)
  +-- Data and storage connections
  |   Adapter | Kind     | Secret           | Status      | Last error
- |   crm-db  | postgres | No credential    | Available   | None
+ |   crm-db  | postgres | connection.crm-db | Available  | None
  |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
  +-- Models
      The Models page shows each model with its state. Open the Models page
@@ -230,12 +231,34 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
 
 - A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
 - A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
-- The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page of a later milestone changes a connection credential.
+- The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page changes a connection credential.
 - The Models section of the Adapters page shows no models table. With `zelkova:models` in `GET /v1/me`, it links to `/admin/models`. Without that permission, it names `zelkova:models` and shows no link. The route still returns `models`, and the page does not read them.
 - A failed action on the Chat services page shows the message of the error above the page.
 - A failed refresh on either page keeps the last list and shows the error above it, as on the Models page. On the Chat services page, the form keeps its values.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
+
+### The Secrets page
+
+The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It comes after Adapters. Zelkova keeps only the reference of each secret, so the page never sends, receives or shows a value.
+
+```
+ Secrets (/admin/secrets, pages/secrets.tsx)
+ +-- Secret store: ID fake   Status OK   [Reload]
+ +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
+ +-- Secrets
+     Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
+     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [Change] [Delete]
+     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [Change] [Delete]
+```
+
+- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
+- "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
+- A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
+- A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.
+- The page does not show the master key provider. No route gives it yet.
+
+The console imports `SecretList`, `SecretReload` and `SecretView` from `contracts/views.ts`, and `zelkova:secrets` from `contracts/values.ts`. The server types its secret routes with the same types.
 
 ### The Models page
 
@@ -712,6 +735,8 @@ The service account tests create a service account, see the secret once, and che
 The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
 
 The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
+
+The instance of the browser tests binds `crm-db` to the secret `connection.crm-db` in the fake secret store. The Secrets tests change its reference on the page. Then an operation of `crm-db` uses the new password, with no restart, and no response or page holds a value. They also reload after a change in the fake store and show a failed read. Then they refuse to delete a secret in use, and delete a secret after the confirmation. A member who opens `/admin/secrets` gets the `403` message that names `zelkova:secrets`.
 
 A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 

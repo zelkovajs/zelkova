@@ -43,7 +43,7 @@ This version does not have these features.
 | --- | --- |
 | Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
-| The 1Password secret store. The contract of a secret store and the `env` store for development are complete | 7 |
+| A check of the 1Password secret store against a real vault. The store and its tests on a fake 1Password client are complete | 7 |
 | More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
 | An S3 storage adapter | When somebody asks for it |
 

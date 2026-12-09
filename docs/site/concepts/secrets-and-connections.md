@@ -46,7 +46,7 @@ A secret has one of three kinds: `connection`, `model` and `adapter`.
 | Store | Use | A reference |
 | --- | --- | --- |
 | `env` | `zelkova dev` and tests. The default. | The name of an environment variable that starts with `ZELKOVA_SECRET__`, such as `ZELKOVA_SECRET__CRM_DB` |
-| `1password` | Production. It needs the package `@zelkovajs/secrets-1password`. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
+| `1password` | Production. It needs the package `@zelkovajs/secrets-1password`. [Read secrets from 1Password](../guides/1password.md) shows the setup. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
 
 The `env` store reads the `ZELKOVA_SECRET__*` variables once, when the instance
 starts. It does not start when `NODE_ENV` is `production`, because it keeps each
@@ -57,8 +57,9 @@ itself, for example in the 1Password app.
 
 ## Set a secret
 
-An administrator sets the reference of a secret through the API. Each request needs a
-session and the permission `zelkova:secrets`.
+An administrator sets the reference of a secret on the
+[Secrets](./console.md#secrets) page of the console, or through the API. Each request
+needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |
@@ -90,9 +91,18 @@ The instance reads a value again at these events:
   `store.secretCheckInterval` sets the time between two checks. The default is
   `15m`.
 
-A new model key takes effect without a restart. The LLM provider opens a new model
-adapter with the new key. A new connection password takes effect at the next start of
-the instance.
+A new value takes effect without a restart. The LLM provider opens a new model
+adapter with a new model key. Access management opens a new data or storage adapter
+with a new connection credential. An adapter that had no value becomes available
+when its value arrives.
+
+The change does not stop the work in progress. Each operation that runs on the old
+adapter finishes on it, and each later operation uses the new adapter. The old adapter
+closes after its last operation, or after `access.credentialDrainTimeout`. The default
+is `30s`. For a model, `llm.credentialDrainTimeout` sets the same limit.
+
+If the new adapter does not open, the old adapter stays in use. The instance prints an
+error line, and `GET /v1/admin/connections` shows the code of the error.
 
 ## Browser connections
 

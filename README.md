@@ -74,6 +74,7 @@ All the packages share one version.
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
 | [`@zelkovajs/model-openai`](packages/model-openai) | The OpenAI-compatible model adapter: OpenAI, Ollama, vLLM and other runtimes that copy the API |
 | [`@zelkovajs/key-gcp-kms`](packages/key-gcp-kms) | The Google Cloud KMS key provider: it keeps the master key in a Cloud KMS key |
+| [`@zelkovajs/secrets-1password`](packages/secrets-1password) | The 1Password secret store: it reads each secret from a 1Password vault |
 | [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a chat service adapter |
 
 `@zelkovajs/core` has these entry points:

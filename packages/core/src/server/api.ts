@@ -51,6 +51,8 @@ import type {
   Schedule,
   ScheduleId,
   ScheduleInput,
+  SecretList,
+  SecretReload,
   ScheduleList,
   ServiceCredentialId,
   StartableWorkflowList,
@@ -64,7 +66,6 @@ import { descriptionOf, grantsOf } from '../access/index.js';
 import type { UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
-import type { SecretInfo, SecretStoreStatus } from '../store/index.js';
 
 import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
@@ -176,8 +177,8 @@ export interface ApiResponses {
   'POST /me/links/callback': LinkedIdentity;
   'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
-  'GET /admin/secrets': { items: SecretInfo[]; store: SecretStoreStatus };
-  'POST /admin/secrets/reload': { changed: string[] };
+  'GET /admin/secrets': SecretList;
+  'POST /admin/secrets/reload': SecretReload;
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
   'GET /admin/accounts': AdminAccountPage;

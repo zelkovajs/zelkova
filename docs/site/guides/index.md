@@ -8,6 +8,7 @@ migration or a key rotation.
 | [Configuration](./configuration.md) | The configuration file, the environment overrides, `zelkova check` and `zelkova config` |
 | [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown and the metrics |
 | [The master key](./master-key.md) | The `env` provider, the rules for production and `zelkova keys rewrap` |
+| [Read secrets from 1Password](./1password.md) | The `1password` secret store: the service account, the references, the checks, the rate limits and the errors |
 | [Build a custom console](./custom-console.md) | The sign-in flow, the Origin check, a Vite dev proxy, the errors, run polling, the CSP and the deployment |
 | [Write an action tool](./action-tools.md) | Class tools with `@Tool` and `@Context`, the effect check and `repeatSafe` |
 | [Offer tools to a model](./model-tools.md) | The tool loop of `llm.generate`, `maxTurns`, the approval of action tools and `autoApprove` |

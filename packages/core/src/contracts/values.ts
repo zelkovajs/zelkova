@@ -47,6 +47,9 @@ export const ADAPTERS_PERMISSION: Permission = 'zelkova:adapters';
 /** The permission of each method of `SchedulerAdmin`. The scheduler owns it. */
 export const SCHEDULES_PERMISSION: Permission = 'zelkova:schedules';
 
+/** The permission of `/v1/admin/secrets`. The system store owns it. */
+export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
+
 /** The permission of the model administration: `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage`. The LLM provider owns it. */
 export const MODELS_PERMISSION = 'zelkova:models' as const;
 
