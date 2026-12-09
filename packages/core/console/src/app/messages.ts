@@ -468,8 +468,9 @@ export const en = {
   'adapters.connection.status.available': 'Available',
   'adapters.connection.status.unavailable': 'Unavailable',
   'adapters.models': 'Models',
-  'adapters.modelsNone': 'The application has no model.',
-  'adapters.model.column.name': 'Model',
+  'adapters.modelsMoved': 'The Models page shows each model with its state.',
+  'adapters.modelsLink': 'Open the Models page',
+  'adapters.modelsForbidden': 'The Models page shows each model with its state. It needs the permission {permission}.',
 
   'contexts.title': 'Data contexts',
   'contexts.help': 'The application code defines the data contexts and the tools. A change to them needs a new deploy.',

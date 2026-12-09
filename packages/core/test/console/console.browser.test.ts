@@ -1348,7 +1348,7 @@ describe('console in the browser', () => {
     expect(await page.getByRole('form').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
-  it('adapters: an owner sees the data and storage connections and the models with their state', async () => {
+  it('adapters: an owner sees the data and storage connections with their state, and a link to the Models page', async () => {
     const { page, problems } = await signedIn(instance.alice);
     await navLinks(page).getByText('Adapters', { exact: true }).click();
     await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
@@ -1358,13 +1358,33 @@ describe('console in the browser', () => {
     const files = page.locator('[data-connection="files"]');
     await files.locator('[data-connection-status="unavailable"]').waitFor();
     expect(await files.textContent()).toContain('connection.files');
-    // The models of the LLM provider show with their state and their last error.
-    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
-    const fast = page.locator('[data-model="fast"]');
-    await fast.locator('[data-connection-status="unavailable"]').waitFor();
-    expect(await fast.textContent()).toContain('source_unavailable');
+    // The Models section has no models table. It links to the Models page.
+    const models = page.getByRole('region', { name: 'Models' });
+    expect(await models.getByRole('table').count()).toBe(0);
+    expect(await page.locator('[data-model]').count()).toBe(0);
     // The page has no chat service form.
     expect(await page.getByRole('form').count()).toBe(0);
+    await models.getByRole('link', { name: 'Open the Models page' }).click();
+    await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/models');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: a person with zelkova:adapters and without zelkova:models sees no link to the Models page', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // A route of the browser removes zelkova:models from `GET /v1/me`. No system role grants zelkova:adapters without it.
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { access: { permissions: string[] } };
+      const permissions = me.access.permissions.filter((permission) => permission !== 'zelkova:models');
+      await route.fulfill({ response, json: { ...me, access: { ...me.access, permissions } } });
+    });
+    await page.goto('/admin/adapters');
+    await page.locator('[data-connection="crm-db"]').waitFor();
+    expect(await navLinks(page).allTextContents()).not.toContain('Models');
+    const models = page.getByRole('region', { name: 'Models' });
+    await models.getByText('It needs the permission zelkova:models.', { exact: false }).waitFor();
+    expect(await models.getByRole('link').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
