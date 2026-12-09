@@ -127,6 +127,12 @@ const SCHEMAS: Json = {
           answerSchema: { type: 'object', description: 'The schema of the answer, as a JSON Schema.' },
           timeoutAt: nullableTimestamp,
           mayAnswer: { type: 'boolean' },
+          relogin: {
+            type: 'object',
+            required: ['connection', 'loginViewUrl'],
+            properties: { connection: { type: 'string' }, loginViewUrl: { type: 'string' } },
+            description: 'Only on a re-login wait of a browser connection. A saved session ends the wait, so the client shows this link and no answer form.',
+          },
         },
       },
     },
@@ -302,6 +308,11 @@ const SCHEMAS: Json = {
     type: 'object',
     required: ['changed'],
     properties: { changed: { type: 'array', items: { type: 'string' }, description: 'The names whose value changed on this instance.' } },
+  },
+  SystemInfo: {
+    type: 'object',
+    required: ['masterKeyProvider'],
+    properties: { masterKeyProvider: { type: 'string', description: 'The ID of the master key provider, for example env or gcp-kms.' } },
   },
   AdminAccount: {
     allOf: [

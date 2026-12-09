@@ -477,6 +477,7 @@ export const en = {
   'secrets.store.state.ok': 'OK',
   'secrets.store.state.unavailable': 'Unavailable',
   'secrets.store.state.unknown': 'Unknown',
+  'secrets.masterKey': 'Master key provider',
   'secrets.reloadText': 'After a change in the secret store, click Reload. Each instance then reads each reference again.',
   'secrets.reload': 'Reload',
   'secrets.reloadPending': 'Reloading…',

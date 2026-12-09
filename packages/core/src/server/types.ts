@@ -30,7 +30,7 @@ export interface ServerModules {
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
-  store: Pick<OpenSystemStore, 'db' | 'health' | 'secrets' | 'secretStoreStatus'>;
+  store: Pick<OpenSystemStore, 'db' | 'health' | 'info' | 'secrets' | 'secretStoreStatus'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
   /** The tools module, for `GET /v1/admin/contexts`. Without it, the route answers empty lists. */

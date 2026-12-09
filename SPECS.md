@@ -1885,11 +1885,13 @@ export interface RuntimeModule { router: Router; runs: Runs; store: StoreContrib
 export interface Relogins {
   /** The browser module sets it at startup. null: the name is not a browser connection. 'retry': a newer session exists, so no wait opens.
    *  The source locks the connection row in tx, so a save cannot pass between this call and the insert of the wait. */
-  setRuleSource(source: (connection: string, sessionVersion: number, tx: Transaction<Database>) =>
-    Promise<AnswerRule | 'retry' | null>): void;
-  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx.
-   *  After the commit, it wakes each run. */
+  setRuleSource(source: (connection: string, sessionVersion: number | null, tx: Transaction<Database>) =>
+    Promise<AnswerRule | 'retry' | null>): void;   // null: the error has no details.sessionVersion, so no version check
+  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx. */
   answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
+  /** Wakes each waiting run whose re-login wait of the connection has an answer and no delivered_at.
+   *  The caller of answer calls it after the commit of tx, because tx gives the runtime no signal at its commit. */
+  wake(connection: string): Promise<void>;
 }
 ```
 
@@ -2841,6 +2843,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/me/link-challenges/{token}` | Session | Identity's `links.challenge`: the chat account being linked, shown on the link page before the person confirms |
 | `GET /v1/admin/roles, /connections, /system` | Session | Read-only views for the console, as its spec lists |
 | `GET /v1/admin/contexts` (milestone 5) | Session, any administrator | `tools.describe()`. The body is its result as it is: `{ "contexts": [...], "tools": [...] }`. Each context holds `name`, `restrictedModels` (`null` when not restricted), `adapters` and `operations`; each operation holds `name`, `permissions`, `effect` and `onSourceFailure`. Each tool holds `name`, `description`, `effect`, `permissions` and `repeatSafe`. Both lists are ordered by name. A caller with no `zelkova:` permission gets `permission_denied` from `access.requireAdministrator`, and an `access.denied` entry with the attempt `admin:contexts` |
+| `GET /v1/admin/system` (milestone 7, #593) | Session, any administrator | `store.info()`. The body is `{ "masterKeyProvider" }`, the ID of the master key provider, for example `env` or `gcp-kms`. It never holds a key or a key reference. The instances, the run counts and the last migration of the Console spec are still to come. A caller with no `zelkova:` permission gets `permission_denied` and an `access.denied` entry with the attempt `admin:system` |
 | `GET /v1/me` | Any caller | `accounts.get` from identity, plus `access.explain`, plus `console: { links, linkProviders }`: `links` from the `console.links` setting, and `linkProviders` from `links.providers()` |
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller; `POST` needs a session | `links.list`, `links.startFromWeb` (body `{ "provider" }`, returns `{ "url", "expiresAt" }`), `links.remove` |
 | `POST /v1/me/links/callback` | Session | `links.completeFromWeb`; body `{ "state", "code" }`; returns the `LinkedIdentity` |
@@ -3762,7 +3765,7 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 - `{ account: <owner>, humanOnly: true }` when the connection has an owner whose account is active;
 - `{ permission: 'zelkova:adapters', humanOnly: true }` otherwise. The `wait` log entry then holds `meta.noOwner = true`.
 
-The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. A saved session from a person answers each open re-login wait of the connection. A CLI upload, a login view and `completeLogin` of the testing module save such a session. The module calls `runtime.relogins.answer(connection, account, tx)` in the transaction of the save, so the save and the answer commit together. After the commit, the runtime wakes each run. If the instance stops before that, sweeper task 3 wakes the runs.
+The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. A saved session from a person answers each open re-login wait of the connection. A CLI upload, a login view and `completeLogin` of the testing module save such a session. The module calls `runtime.relogins.answer(connection, account, tx)` in the transaction of the save, so the save and the answer commit together. After the commit, the module calls `runtime.relogins.wake(connection)`, and the runtime wakes each run. If the instance stops before that, sweeper task 3 wakes the runs.
 
 These three rules settle the open items of decision 0008:
 

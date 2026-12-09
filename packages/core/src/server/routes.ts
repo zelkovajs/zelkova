@@ -197,6 +197,7 @@ export type ResponseSchema =
   | 'LinkBlockPage'
   | 'SecretList'
   | 'SecretReload'
+  | 'SystemInfo'
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
@@ -337,6 +338,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: secretParams,
     status: 204,
     response: null,
+  },
+  'GET /admin/system': {
+    summary: 'Read the system information: the ID of the master key provider. Any administrator may read it.',
+    session: true,
+    administrator: true,
+    status: 200,
+    response: 'SystemInfo',
   },
   'GET /admin/accounts': {
     summary: 'List accounts.',

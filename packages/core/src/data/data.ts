@@ -1,4 +1,4 @@
-import { ZelkovaError } from '../contracts/index.js';
+import { ZelkovaError, isReloginFailure } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import { currentAdapterSet } from '../access/index.js';
 import type { AccessManagement } from '../access/index.js';
@@ -237,7 +237,9 @@ function dataClient(context: string, adapter: string): DataAdapterClient {
           idempotencyKey: frame.scope.idempotencyKey,
         });
       } catch (error) {
-        if (partial && error instanceof ZelkovaError && PARTIAL_CODES.includes(error.code)) {
+        // A failed session check of a browser adapter fails the operation, so the step can
+        // open a re-login wait. One login then gives the full data, not a partial result.
+        if (partial && error instanceof ZelkovaError && PARTIAL_CODES.includes(error.code) && !isReloginFailure(error.code, error.details)) {
           frame.unavailable.add(adapter);
           return null as T;
         }

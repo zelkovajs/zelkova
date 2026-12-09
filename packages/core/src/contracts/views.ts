@@ -25,7 +25,8 @@ export interface RunView {
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
-           timeoutAt: Timestamp | null; mayAnswer: boolean };
+           timeoutAt: Timestamp | null; mayAnswer: boolean;
+           relogin?: { connection: string; loginViewUrl: string } }; // milestone 7: a re-login wait; the console shows a link, not a form
 }
 
 /**
@@ -248,6 +249,14 @@ export interface SecretList {
 /** The body of `POST /v1/admin/secrets/reload`: the names whose value changed on this instance. */
 export interface SecretReload {
   changed: string[];
+}
+
+/**
+ * The body of `GET /v1/admin/system`. The system store owns it. `masterKeyProvider` is
+ * the ID of the provider, for example `env` or `gcp-kms`, and never a key or a key reference.
+ */
+export interface SystemInfo {
+  masterKeyProvider: string;
 }
 
 /**

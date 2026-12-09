@@ -4,6 +4,7 @@ import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser } from '../../src/browser/index.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
+import type { ReloginRuleSource } from '../../src/runtime/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
 import { PUBLIC_URL, newServerHarness } from '../server/support/harness.js';
@@ -383,13 +384,46 @@ describe('the context leases', () => {
     await first.release();
   });
 
-  it('a save of a session calls each listener in its transaction', async () => {
-    const seen: string[] = [];
-    browser.onSessionSaved(async (connection, account, tx) => {
-      const { rows } = await tx.selectFrom('browser_connections').select('status').where('name', '=', connection).execute().then((r) => ({ rows: r }));
-      seen.push(`${connection}:${account}:${rows[0]?.status}`);
+  it('a save of a session answers the re-login waits in its transaction, and wakes the runs after the commit', async () => {
+    const events: string[] = [];
+    browser.useRelogins({
+      setRuleSource: () => {},
+      async answer(connection, account, tx) {
+        const row = await tx.selectFrom('browser_connections').select('status').where('name', '=', connection).executeTakeFirstOrThrow();
+        events.push(`answer ${connection} ${account} ${row.status}`);
+        return 0;
+      },
+      async wake(connection) {
+        // Outside the transaction: the save committed already.
+        const row = await h.store.db.selectFrom('browser_connections').select('status').where('name', '=', connection).executeTakeFirstOrThrow();
+        events.push(`wake ${connection} ${row.status}`);
+      },
     });
     await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('x'));
-    expect(seen).toEqual([`portal:${h.alice.id}:active`]);
+    expect(events).toEqual([`answer portal ${h.alice.id} active`, 'wake portal active']);
+  });
+
+  it('the rule of a re-login wait: the owner, the administrators, retry for a newer session, or null', async () => {
+    let source: ReloginRuleSource | undefined;
+    browser.useRelogins({ setRuleSource: (given) => (source = given), answer: async () => 0, wake: async () => {} });
+    const rule = (name: string, version: number | null) => h.store.transaction((tx) => source!(name, version, tx));
+
+    expect(await rule('not-declared', 0)).toBeNull();
+    // Acceptance 36: a connection with no owner sends its wait to the administrators.
+    expect(await rule('portal', 0)).toEqual({ permission: 'zelkova:adapters', humanOnly: true });
+    await h.pg.query(`update browser_connections set owner_id = $1 where name = 'portal'`, [carol]);
+    expect(await rule('portal', 0)).toEqual({ account: carol, humanOnly: true });
+    expect(await rule('portal', null)).toEqual({ account: carol, humanOnly: true });
+    // A suspended owner cannot log in, so the administrators get the wait.
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [carol]);
+    try {
+      expect(await rule('portal', 0)).toEqual({ permission: 'zelkova:adapters', humanOnly: true });
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [carol]);
+    }
+    // Acceptance 37: a person saved version 1 after the check failed at version 0.
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('x'));
+    expect(await rule('portal', 0)).toBe('retry');
+    expect(await rule('portal', 1)).toEqual({ account: carol, humanOnly: true });
   });
 });

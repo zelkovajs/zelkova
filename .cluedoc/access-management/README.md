@@ -159,6 +159,7 @@ A wait has an answer rule. The rule tells who may answer the wait. `mayAnswer` c
 | the starter | the starter of the run, while the account is active |
 | a permission | each caller that holds the permission |
 | a permission that excludes the starter | each caller that holds the permission, except the starter |
+| an account (milestone 7) | that account, while it is active. The re-login wait of a browser connection uses it for the owner. |
 
 The permission "all runs" lets an administrator read and cancel each run. It does not let an administrator answer a wait for a different person.
 
