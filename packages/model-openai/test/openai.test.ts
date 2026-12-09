@@ -206,8 +206,13 @@ describe('the OpenAI-compatible adapter', () => {
       json_schema: { name: 'response', schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false }, strict: true },
     });
     expect(isStrictSchema({ type: 'object', properties: { a: { type: 'object', properties: {} } }, required: ['a'], additionalProperties: false })).toBe(false);
-    // z.object({ name: z.string().min(1) }) gives minLength, and strict mode refuses it.
-    expect(isStrictSchema({ type: 'object', properties: { name: { type: 'string', minLength: 1 } }, required: ['name'], additionalProperties: false })).toBe(false);
+    // OpenAI, Ollama and vLLM accepted minLength and default in strict mode (#562).
+    const named = (keywords: object) => ({ type: 'object', properties: { name: { type: 'string', ...keywords } }, required: ['name'], additionalProperties: false });
+    expect(isStrictSchema(named({ minLength: 1 }))).toBe(true);
+    expect(isStrictSchema(named({ default: 'Ada' }))).toBe(true);
+    expect(isStrictSchema(named({ minLength: 1, default: 'Ada' }))).toBe(true);
+    // The list keeps each keyword that no run tested, for example maxLength from z.string().max(10).
+    expect(isStrictSchema(named({ maxLength: 10 }))).toBe(false);
 
     const list = { type: 'array', items: { type: 'string' } };
     const adapter = await opened();

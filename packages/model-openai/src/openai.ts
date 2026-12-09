@@ -302,11 +302,13 @@ function unwrapText(text: string): string {
 }
 
 /**
- * The JSON Schema keywords that OpenAI refuses in strict mode. zod writes some of
- * them, for example `minLength` for `z.string().min(1)`.
+ * The JSON Schema keywords that OpenAI possibly refuses in strict mode. zod writes some
+ * of them, for example `maxLength` for `z.string().max(10)`. OpenAI, Ollama and vLLM
+ * accepted `minLength` and `default` in strict mode, so the list does not hold them
+ * (#562). No run tested the other keywords.
  */
 const NOT_STRICT_KEYWORDS = new Set([
-  'minLength', 'maxLength', 'default', 'patternProperties', 'unevaluatedProperties', 'propertyNames', 'minProperties',
+  'maxLength', 'patternProperties', 'unevaluatedProperties', 'propertyNames', 'minProperties',
   'maxProperties', 'unevaluatedItems', 'contains', 'minContains', 'maxContains', 'uniqueItems', 'allOf', 'not', 'if',
   'then', 'else', 'dependentRequired', 'dependentSchemas',
 ]);

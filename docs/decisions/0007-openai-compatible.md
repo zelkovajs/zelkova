@@ -440,8 +440,8 @@ rule and the reasoning rule of SPECS. It shows these gaps:
 
 17. The rule "Structured output" of the part "OpenAI-compatible" states that strict
     mode refuses `minLength` and `default`. OpenAI, Ollama and vLLM accepted each of
-    these keywords with `strict: true`. #562 decides the keyword list of the adapter
-    and corrects SPECS.
+    these keywords with `strict: true`. #562 removed `minLength` and `default` from the
+    keyword list of the adapter and corrected SPECS.
 
 ## The manual run
 
@@ -729,6 +729,9 @@ the first run.
   model gets `max_tokens`. Item 3 states the rule.
 - #547 ran the manual run with the package, and checked two keywords of strict mode.
   The tool call and the structured output passed through the package on each runtime.
-- #562 decides whether `minLength` and `default` leave `NOT_STRICT_KEYWORDS`, and
-  corrects SPECS (gap 17).
+- #562 removed `minLength` and `default` from `NOT_STRICT_KEYWORDS`, and corrected
+  SPECS (gap 17). The adapter now sends a schema with these keywords with
+  `strict: true`. If a runtime accepts `minLength` but does not obey it, the schema
+  check of the tool loop still refuses a bad reply. The other keywords of the list
+  stay, because no run tested them.
 - #548 states the vLLM whitespace setting in SPECS and in the guide.
