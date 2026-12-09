@@ -199,7 +199,7 @@ flowchart TB
 ```
 
 - **The RP ID.** The RP ID is the host name of `server.publicUrl`, and the only origin of a ceremony is its origin. `server.allowedOrigins` does not add an origin.
-- **Invitation.** A registration without a session needs the context `invite:<token>` of an open invitation. Without it, identity answers "unauthenticated". An unknown token gives "not found". After the verification, identity creates the user row and completes the invitation, as a password acceptance does. So a passkey can be the only credential of an account.
+- **Invitation.** A registration without a session needs the context `invite:<token>` of an open invitation. Without it, identity answers "unauthenticated". An unknown token gives "not found". After the verification, identity creates the user row and completes the invitation, as a password acceptance does. So a passkey can be the only credential of an account. Better Auth then writes the passkey outside that transaction. If the account then has no passkey, an after hook reopens the invitation and writes the entry `invitation.reopen`.
 - **A fresh session.** With a session, a new passkey needs a session younger than 10 minutes on the Clock of identity. An older session gets 403 `fresh_session_required`.
 - **TOTP.** The library makes the secret and 10 backup codes, and it keeps both encrypted with the sign-in secret. The library reads `Date.now()` for the code, not the Clock. `trustDevice` gets "invalid input", so each sign-in asks for the code. The second step accepts `oauth_query`, so an MCP sign-in continues to the consent page.
 - **Closed paths.** Identity serves only the paths that the console uses. The paths of email and SMS codes, `get-totp-uri` and `update-passkey` give "not found".
