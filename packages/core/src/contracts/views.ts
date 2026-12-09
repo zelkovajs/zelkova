@@ -164,6 +164,30 @@ export interface LinkedIdentityList {
   items: LinkedIdentity[];
 }
 
+/** An account that a block names, in `LinkBlock`. */
+export type LinkBlockAccount = Pick<Account, 'id' | 'displayName' | 'email'>;
+
+/**
+ * A chat account that the link by email does not link, because a person or an
+ * administrator removed its link. Identity owns it. `displayName` is the name of the
+ * chat account. `account` is the account of the removed link. Both are `null` for a
+ * block from before the migration of issue #510. `displayName` is also `null` when the
+ * link had no name.
+ */
+export interface LinkBlock {
+  provider: string; tenant: string; externalId: string;
+  displayName: string | null;
+  account: LinkBlockAccount | null;
+  blockedBy: LinkBlockAccount;
+  createdAt: Timestamp;
+}
+
+/** One page of blocks, the newest first: the body of `GET /v1/admin/link-blocks`. `next` is absent on the last page. */
+export interface LinkBlockPage {
+  items: LinkBlock[];
+  next?: string;
+}
+
 /**
  * The body of `POST /v1/me/links`: the URL of the sign-in page of the chat service. The
  * console opens it. The sign-in returns to `<publicUrl>/account/link-callback`.

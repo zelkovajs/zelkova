@@ -308,6 +308,17 @@ export const identityMigrations: Migration[] = [
       `create index "auth_two_factors_user_id_idx" on "auth_two_factors" ("user_id")`,
     ],
   },
+  {
+    // The names of a block for the list of the console (issue #510). A removal copies the
+    // display name of the chat account and the account of the removed link. Both columns
+    // allow null, so a block from before this migration keeps its row and shows the IDs only.
+    id: '202612090330_identity_link-block-names',
+    sql: [
+      `alter table link_blocks
+        add column display_name text,
+        add column account_id   text references accounts(id)`,
+    ],
+  },
 ];
 
 /**

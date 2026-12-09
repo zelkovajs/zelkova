@@ -21,6 +21,8 @@ import type {
   HttpRequestRecord,
   InvitedAccount,
   IssuedServiceCredential,
+  LinkBlock,
+  LinkBlockPage,
   LogPage,
   ReissuedInvitation,
   RoleList,
@@ -2407,16 +2409,61 @@ describe('chat service adapters on /v1', () => {
     const again = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(again.statusCode).toBe(404);
 
+    // The list names the account of the removed link and the administrator who removed it.
+    const blockList = async (): Promise<LinkBlock[]> => {
+      const response = await send(h, '/v1/admin/link-blocks?limit=200', { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LinkBlockPage>().items.filter((item) => item.tenant === 'slack-admin-links');
+    };
+    expect(await blockList()).toEqual([
+      {
+        provider: 'slack',
+        tenant: 'slack-admin-links',
+        externalId: 'U-admin-links',
+        displayName: null,
+        account: { id: h.bob.id, displayName: expect.any(String), email: expect.any(String) },
+        blockedBy: { id: h.alice.id, displayName: expect.any(String), email: expect.any(String) },
+        createdAt: expect.any(String),
+      },
+    ]);
+
     const url = '/v1/admin/link-blocks?provider=slack&tenant=slack-admin-links&externalId=U-admin-links';
     const unblocked = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
     expect(unblocked.statusCode).toBe(204);
     expect(await blocks(h, 'slack-admin-links')).toEqual([]);
+    expect(await blockList()).toEqual([]);
     // A chat account without a block does not change.
     expect((await send(h, url, { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(204);
 
     const noTenant = await send(h, '/v1/admin/link-blocks?provider=slack&externalId=U-admin-links', { method: 'DELETE', cookie: h.alice.cookie });
     expect(noTenant.statusCode).toBe(400);
     expect(noTenant.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'query' } } });
+  });
+
+  it('pages the blocks, the newest first, with the cursor of the page before', async () => {
+    const h = await open();
+    // A time in the future puts the blocks of this test before the blocks of the other tests.
+    const later = Date.now() + 24 * 60 * 60_000;
+    for (const [user, offset] of [['U-page-1', 0], ['U-page-2', 1], ['U-page-3', 1]] as const) {
+      await h.pg.query(`insert into link_blocks (provider, tenant, external_id, blocked_by, created_at) values ('slack', 'slack-page', $1, $2, $3)`, [
+        user,
+        h.alice.id,
+        new Date(later + offset),
+      ]);
+    }
+    const first = await send(h, '/v1/admin/link-blocks?limit=2', { cookie: h.alice.cookie });
+    expect(first.statusCode).toBe(200);
+    const page = first.json<LinkBlockPage>();
+    expect(page.items.map((item) => item.externalId)).toEqual(['U-page-3', 'U-page-2']);
+    const second = await send(h, `/v1/admin/link-blocks?limit=2&cursor=${page.next!}`, { cookie: h.alice.cookie });
+    expect(second.json<LinkBlockPage>().items[0]).toMatchObject({ externalId: 'U-page-1', account: null, displayName: null });
+
+    for (const query of ['limit=0', 'limit=201', 'cursor=x']) {
+      const bad = await send(h, `/v1/admin/link-blocks?${query}`, { cookie: h.alice.cookie });
+      expect(bad.statusCode, query).toBe(400);
+      expect(bad.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    }
+    await h.pg.query(`delete from link_blocks where tenant = 'slack-page'`);
   });
 
   it('refuses the link admin routes to a member, also for the own links, and to a caller without a session', async () => {
@@ -2428,6 +2475,7 @@ describe('chat service adapters on /v1', () => {
     const { rows } = await h.pg.query<{ id: string }>(`select id from linked_identities where tenant = 'slack-member-links'`);
     const routes: [NonNullable<Send['method']>, string][] = [
       ['GET', `/v1/admin/accounts/${h.bob.id}/links`],
+      ['GET', '/v1/admin/link-blocks'],
       ['DELETE', `/v1/admin/links/${rows[0]!.id}`],
       ['DELETE', '/v1/admin/link-blocks?provider=slack&tenant=slack-member-links&externalId=U-blocked'],
     ];

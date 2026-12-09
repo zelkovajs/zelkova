@@ -220,6 +220,28 @@ const SCHEMAS: Json = {
     },
   },
   LinkedIdentityList: list('LinkedIdentity'),
+  LinkBlockAccount: {
+    type: 'object',
+    required: ['id', 'displayName', 'email'],
+    properties: { id: { type: 'string' }, displayName: { type: 'string' }, email: { type: ['string', 'null'] } },
+  },
+  LinkBlock: {
+    type: 'object',
+    required: ['provider', 'tenant', 'externalId', 'displayName', 'account', 'blockedBy', 'createdAt'],
+    properties: {
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      externalId: { type: 'string', description: 'The user ID on the platform.' },
+      displayName: { type: ['string', 'null'], description: 'The name of the chat account. `null` when Zelkova does not know it.' },
+      account: {
+        oneOf: [{ $ref: '#/components/schemas/LinkBlockAccount' }, { type: 'null' }],
+        description: 'The account of the removed link. `null` for a block from before the migration of issue #510.',
+      },
+      blockedBy: { $ref: '#/components/schemas/LinkBlockAccount' },
+      createdAt: timestamp,
+    },
+  },
+  LinkBlockPage: page('LinkBlock'),
   LinkStart: {
     type: 'object',
     required: ['url', 'expiresAt'],

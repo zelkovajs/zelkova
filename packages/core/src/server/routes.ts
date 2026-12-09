@@ -101,6 +101,10 @@ export const linkBlockQuery = z.object({
   tenant: z.string().max(256),
   externalId: z.string().min(1).max(256),
 });
+export const listLinkBlocksQuery = z.object({
+  cursor: z.string().min(1).max(4096).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
+});
 export const adapterParams = z.object({ id: z.string().min(1).max(128) });
 export const registerAdapterBody = z
   .object({
@@ -179,6 +183,7 @@ export type ResponseSchema =
   | 'LinkStart'
   | 'LinkedIdentity'
   | 'LinkedIdentityList'
+  | 'LinkBlockPage'
   | 'SecretList'
   | 'AdminAccountPage'
   | 'InvitedAccount'
@@ -425,6 +430,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: linkParams,
     status: 204,
     response: null,
+  },
+  'GET /admin/link-blocks': {
+    summary: 'List the chat accounts that the link by email does not link, the newest first.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    query: listLinkBlocksQuery,
+    status: 200,
+    response: 'LinkBlockPage',
   },
   'DELETE /admin/link-blocks': {
     summary: 'Remove the block of the automatic link by email of a chat account. A chat account without a block does not change.',

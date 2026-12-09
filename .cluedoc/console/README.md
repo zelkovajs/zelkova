@@ -76,7 +76,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
-| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
+| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the list of the blocks of the link by email | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
@@ -140,12 +140,15 @@ The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova
      Name / email | Status | System role | Application roles         | Chat accounts           | Actions
      Carol        | Invited| member      | payroll [x]  retired (unknown) [x]                    |
                   |        |             | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
- +-- Allow the automatic link again: Provider  Tenant  External ID  [Remove the block]
+ +-- Chat accounts blocked from the link by email
+     Chat account          | Account of the removed link | Blocked by | Blocked at | Actions
+     carol.slack           | Carol                       | Alice      | ...        | [Remove the block]
+     provider slack, ...   | carol@example.com           | alice@...  |            |
 ```
 
 - A filter "Show" chooses the person accounts or the service accounts. The list reads `GET /v1/admin/accounts?kind=<kind>`, page by page.
-- Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the page shows the provider, the tenant and the external ID of the new block.
-- The form "Allow the automatic link again" sends `DELETE /v1/admin/link-blocks` with the three values. The form shows only for person accounts.
+- Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the new block shows in the list of blocks.
+- The list of blocks reads `GET /v1/admin/link-blocks`, page by page, the newest first. A block from before issue #510 shows "Not known" for the account of the link. "Remove the block" opens a confirmation that names the chat account. The confirmation sends `DELETE /v1/admin/link-blocks` with the provider, the tenant and the external ID of the row. The list shows only for person accounts.
 
 ```
  People

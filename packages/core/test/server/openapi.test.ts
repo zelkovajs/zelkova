@@ -199,6 +199,20 @@ describe('GET /v1/openapi.json', () => {
     expectSchema(document, 'AdminAccountPage', await get('/v1/admin/accounts'));
     expectSchema(document, 'ClientGrantList', await get('/v1/me/grants'));
   });
+
+  it('describes the body of GET /v1/admin/link-blocks, with and without the account of the link', async () => {
+    const h = await open();
+    const document = await documentOf(h.server, h.alice.cookie);
+    await h.pg.query(
+      `insert into link_blocks (provider, tenant, external_id, blocked_by, display_name, account_id)
+       values ('slack', 'openapi', 'U-named', $1, 'bob.slack', $2), ('slack', 'openapi', 'U-old', $1, null, null)`,
+      [h.alice.id, h.bob.id],
+    );
+    const response = await h.server.fastify.inject({ method: 'GET', url: '/v1/admin/link-blocks', headers: { cookie: h.alice.cookie } });
+    const body = response.json<{ items: { account: unknown }[] }>();
+    expect(body.items.map((item) => item.account === null).sort()).toEqual([false, true]);
+    expectSchema(document, 'LinkBlockPage', body);
+  });
 });
 
 describe('the OpenAPI cache', () => {

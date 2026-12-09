@@ -27,6 +27,7 @@ import type {
   LinkId,
   LinkStart,
   LinkedIdentity,
+  LinkBlockPage,
   LinkedIdentityList,
   LogKind,
   LogPage,
@@ -83,6 +84,7 @@ import {
   incomingMessageBody,
   inviteBody,
   linkBlockQuery,
+  listLinkBlocksQuery,
   linkParams,
   linkTokenParams,
   listAccountsQuery,
@@ -177,6 +179,7 @@ export interface ApiResponses {
   'DELETE /admin/credentials/:id': null;
   'GET /admin/accounts/:id/links': LinkedIdentityList;
   'DELETE /admin/links/:id': null;
+  'GET /admin/link-blocks': LinkBlockPage;
   'DELETE /admin/link-blocks': null;
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
@@ -609,6 +612,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await identity.links.remove(caller, id as LinkId);
     reply.code(204);
     return null;
+  });
+
+  route('GET /admin/link-blocks', async ({ request, caller }) => {
+    await linksAdmin(caller);
+    const query = parse(listLinkBlocksQuery, request.query, 'query');
+    return identity.links.listBlocks(caller, query);
   });
 
   route('DELETE /admin/link-blocks', async ({ request, reply, caller }) => {

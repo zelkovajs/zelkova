@@ -368,3 +368,86 @@ describe('list and remove', () => {
     expect(await h.identity.links.list(h.bob, h.bob.accountId)).toEqual([]);
   });
 });
+
+describe('the list of blocks', () => {
+  it('lists each block, the newest first, with the chat account name, the account of the link and who blocked it', async () => {
+    const h = await open();
+    const { code } = await confirmed(h, h.bob, 'U1');
+    await h.identity.links.confirmFromChannel(h.adapterId, 'U1', code);
+    const [link] = await h.identity.links.list(h.bob, h.bob.accountId);
+    await h.identity.links.remove(h.alice, link!.id);
+    // A block from before the migration of #510 has no name and no account.
+    h.clock.advance(MINUTE_MS);
+    await rows(h, `insert into link_blocks (provider, tenant, external_id, blocked_by, created_at) values ('slack', 'T1', 'U-old', $1, $2)`, [
+      h.bob.accountId,
+      h.clock.now(),
+    ]);
+
+    const page = await h.identity.links.listBlocks(h.alice);
+    expect(page).toEqual({
+      items: [
+        {
+          provider: 'slack',
+          tenant: 'T1',
+          externalId: 'U-old',
+          displayName: null,
+          account: null,
+          blockedBy: { id: h.bob.accountId, displayName: 'Bob', email: 'bob@example.com' },
+          createdAt: h.clock.now().toISOString(),
+        },
+        {
+          provider: 'slack',
+          tenant: 'T1',
+          externalId: 'U1',
+          displayName: 'alice.slack',
+          account: { id: h.bob.accountId, displayName: 'Bob', email: 'bob@example.com' },
+          blockedBy: { id: h.alice.accountId, displayName: 'Alice', email: 'alice@example.com' },
+          createdAt: new Date(h.clock.now().getTime() - MINUTE_MS).toISOString(),
+        },
+      ],
+    });
+  });
+
+  it('gives each block once across the pages, also for blocks with the same time', async () => {
+    const h = await open();
+    const same = h.clock.now();
+    for (const user of ['U1', 'U2', 'U3']) {
+      await rows(h, `insert into link_blocks (provider, tenant, external_id, blocked_by, created_at) values ('slack', 'T1', $1, $2, $3)`, [
+        user,
+        h.alice.accountId,
+        same,
+      ]);
+    }
+    await rows(h, `insert into link_blocks (provider, tenant, external_id, blocked_by, created_at) values ('slack', 'T1', 'U0', $1, $2)`, [
+      h.alice.accountId,
+      new Date(same.getTime() + MINUTE_MS),
+    ]);
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await h.identity.links.listBlocks(h.alice, { limit: 2, ...(cursor !== undefined ? { cursor } : {}) });
+      expect(page.items.length).toBeLessThanOrEqual(2);
+      seen.push(...page.items.map((item) => item.externalId));
+      cursor = page.next;
+    } while (cursor !== undefined);
+    expect(seen).toEqual(['U0', 'U3', 'U2', 'U1']);
+  });
+
+  it('needs zelkova:accounts, and refuses a bad cursor and a bad limit', async () => {
+    const h = await open();
+    await expect(h.identity.links.listBlocks(h.bob)).rejects.toMatchObject({ code: 'permission_denied' });
+    for (const cursor of ['x', Buffer.from('["a","b","c","d"]').toString('base64url'), Buffer.from('[1,2,3,4]').toString('base64url')]) {
+      await expect(h.identity.links.listBlocks(h.alice, { cursor }), cursor).rejects.toMatchObject({
+        code: 'invalid_input',
+        details: { field: 'cursor' },
+      });
+    }
+    for (const limit of [0, 201, 1.5]) {
+      await expect(h.identity.links.listBlocks(h.alice, { limit }), String(limit)).rejects.toMatchObject({
+        code: 'invalid_input',
+        details: { field: 'limit' },
+      });
+    }
+  });
+});
