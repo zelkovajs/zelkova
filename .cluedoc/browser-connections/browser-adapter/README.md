@@ -5,6 +5,8 @@ sources:
   - packages/adapter-browser/src/worker.ts  # the shared connection to the worker and the proxy credentials
   - packages/adapter-browser/src/errors.ts  # the map of the errors
   - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
+  - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
+  - packages/adapter-browser/src/local-worker.ts  # the worker script on the local Chromium
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
   - packages/core/src/application.ts  # the browser module before access management at step 6
   - SPECS.md  # section "Browser connections", parts 2 and 4
@@ -80,6 +82,10 @@ All adapters of one process share one connection for each worker address and sec
 ### Errors
 
 A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. A network error or a lost browser is `connection_failed`, so a step retries. No error holds the text of a Playwright error, because that text can quote the page.
+
+### Test helpers
+
+The entry point `testing` of the package gives a fake site and a local test worker. The test worker runs the same worker script as the container, with the local Chromium and free ports. The [testing module paper](../../testing-module/README.md) states how a test instance uses them.
 
 ### Downloads
 

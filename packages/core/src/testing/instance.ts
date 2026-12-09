@@ -7,7 +7,10 @@ import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
 import type { MasterKeyProvider } from '../store/index.js';
 import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
-import type { SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserWorker, SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
+
+import { testBrowserConnections } from './browser.js';
+import type { TestBrowserConnections } from './browser.js';
 
 import { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, requestAccessToken, testClientMetadataTransport } from './oauth.js';
 import type { AccessTokenOptions, ClientMetadataDocument, TestTokens } from './oauth.js';
@@ -46,6 +49,12 @@ export interface TestInstanceOptions {
    * `PUT /v1/admin/secrets/{name}`. Process variables have no effect on it.
    */
   secretStore?: SecretStoreAdapter;
+  /**
+   * Milestone 7 (#418): the browser worker of the browser adapters, for example
+   * `startTestWorker()` of `@zelkovajs/adapter-browser/testing`. The instance sets
+   * `browser.workerUrl` and the worker secret from it.
+   */
+  browserWorker?: BrowserWorker;
 }
 
 export interface TestInstance {
@@ -61,6 +70,8 @@ export interface TestInstance {
    * The flow reads no network outside the instance.
    */
   accessToken(options: AccessTokenOptions): Promise<TestTokens>;
+  /** Milestone 7 (#418): seeds and changes the sessions of the browser connections. */
+  readonly browser: TestBrowserConnections;
   /** Stops the application, which abandons each unfinished run, and closes the database. */
   close(): Promise<void>;
 }
@@ -76,7 +87,13 @@ export async function startTestInstance(appModule: object, options: TestInstance
   const clientMetadataFetch = testClientMetadataTransport([TEST_CLIENT_DOCUMENT, ...(options.clientMetadataDocuments ?? [])]);
   const port = await freePort();
   const url = `http://localhost:${port}`;
-  const env = { ...options.env, ZELKOVA__SERVER__PUBLIC_URL: url, ZELKOVA__SERVER__PORT: String(port) };
+  const worker = options.browserWorker;
+  const env = {
+    ...options.env,
+    ...(worker !== undefined ? { ZELKOVA__BROWSER__WORKER_URL: worker.url, ZELKOVA_BROWSER_WORKER_SECRET: worker.secret } : {}),
+    ZELKOVA__SERVER__PUBLIC_URL: url,
+    ZELKOVA__SERVER__PORT: String(port),
+  };
   const pg = await newPglite();
   const connection = pgliteConnection(pg);
   const masterKeyProvider = options.masterKeyProvider ?? envMasterKeyProvider(randomBytes(32));
@@ -95,6 +112,7 @@ export async function startTestInstance(appModule: object, options: TestInstance
       // The testing module allows each registered model, as `zelkova dev` does.
       allowNewModels: true,
       clientMetadataFetch,
+      ...(worker?.proxy !== undefined ? { browserWorkerProxy: worker.proxy } : {}),
       out: () => {},
     });
     await migrateApplication({
@@ -117,6 +135,7 @@ export async function startTestInstance(appModule: object, options: TestInstance
     app: started,
     clientId: TEST_CLIENT_ID,
     accessToken: (tokenOptions) => requestAccessToken(url, tokenOptions),
+    browser: testBrowserConnections(started.modules()!),
     async close() {
       if (closed) return;
       closed = true;

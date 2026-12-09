@@ -12,6 +12,8 @@ sources:
   - examples/custom-console/test/  # a browser test that uses the test instance
   - examples/custom-adapter/test/  # the three conformance suites against the database, storage and model adapters of the example
   - examples/api-client/test/  # an HTTP client test that uses the test instance
+  - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
+  - packages/adapter-browser/test/testing.test.ts  # acceptance test 54 of the browser connections
 ---
 
 # Testing module
@@ -67,6 +69,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 - [Identity](../identity/README.md) — the test instance gives the OAuth server an in-process transport for Client ID Metadata Documents.
+- [Browser adapter](../browser-connections/browser-adapter/README.md) — the test instance runs a browser adapter on a local worker against a fake site.
 
 ## Description
 
@@ -210,6 +213,24 @@ flowchart LR
 - The account must exist and have a password. The test invites it and accepts the invitation first.
 
 Node's fetch does not act as a browser navigation. So the authorization endpoint answers with a JSON body that holds the next URL, and the method reads both that body and a redirect.
+
+### Browser connections of the test instance
+
+A test of a browser adapter never reaches a real website. The adapter package gives two helpers, and the test instance gives the sessions. Issue #418 added them.
+
+```mermaid
+flowchart LR
+    test["Test"] -->|"seed, expireSession, completeLogin"| ti["Test instance"]
+    ti -->|"worker URL, secret, proxy"| adapter["Browser adapter"]
+    adapter --> worker["Test worker: run-server, local Chromium"]
+    worker -->|"filter proxy"| site["Fake site on 127.0.0.1"]
+```
+
+- The fake site has a login form, an optional one-time code, a cookie session, pages and files. The test can end each session of the site.
+- The test worker runs the worker script of the package with the local Chromium, on free ports of the loopback address. Its filter proxy is on a free port too. So the test instance gives the proxy to the bind of each adapter, through an option of the application.
+- A seed writes the owner and the session with no check on the worker. An expiry writes an empty session, so the next session check fails and the run opens a re-login wait.
+- A completed login saves the session through the same path as a login of a person. So it answers each re-login wait of the connection in its transaction, and wakes the runs.
+- The owner and the person of a login are account IDs. The test instance has no role for each permission, so a test caller cannot become such an account.
 
 ## Conclusion
 
