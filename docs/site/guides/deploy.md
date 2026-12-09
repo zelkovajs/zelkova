@@ -8,6 +8,10 @@ directory of the project.
 The `env` master key provider does not start when `NODE_ENV` is `production`. A
 production deployment keeps the master key in Google Cloud KMS, with the provider
 `gcp-kms`. [The master key](./master-key.md) explains the rule.
+
+The `env` secret store also does not start when `NODE_ENV` is `production`. A
+production deployment reads each secret from 1Password, with the store `1password`.
+[Secrets and connections](../concepts/secrets-and-connections.md) explains the rule.
 :::
 
 ## What you need
@@ -56,11 +60,15 @@ Each instance needs these variables:
 export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
 export ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms
 export ZELKOVA_MASTER_KEY_REF=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>
+export ZELKOVA_SECRET_STORE=1password
+export OP_SERVICE_ACCOUNT_TOKEN=<the token of the 1Password service account>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
 
 For a trial deployment without KMS, set `ZELKOVA_MASTER_KEY=<the master key>` in place
-of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`.
+of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`. For
+a trial deployment without 1Password, do not set `ZELKOVA_SECRET_STORE`. Then put
+each credential in a `ZELKOVA_SECRET__*` variable.
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
 The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
@@ -337,7 +345,42 @@ instances can run on the new schema for a short time. Upgrade in this order:
 2. Run `npx zelkova migrate` once.
 3. Restart the instances one at a time with the new build.
 
-### Upgrade from version 0.8 or earlier
+### Upgrade from version 0.8: the secret store
+
+Version 0.8 keeps each secret value encrypted in its own database, in the table
+`secrets`. Later versions keep no credential in the database. A secret store outside
+Zelkova holds each value, and Zelkova only reads it. So Zelkova cannot copy a value
+to the secret store. You copy each value.
+
+1. Before the upgrade, put each credential in the secret store. Take each value from
+   its source, or issue a new credential there. `GET /v1/admin/secrets` of version
+   0.8 lists the names.
+2. If you have no copy of a value, run `npx zelkova secrets export --out <file>`. The
+   command writes the stored values to a new file with the mode `0600`. Copy each
+   value to the secret store. Then delete the file.
+3. Remove the setting `store.secretCacheTtl` from each configuration file. Later
+   versions refuse it.
+4. Run `npx zelkova migrate` once. The migration adds the tables `secret_refs` and
+   `internal_keys`. It copies the two internal keys of version 0.8 with their values,
+   so each session stays valid.
+5. Restart the instances with the new build, `ZELKOVA_SECRET_STORE=1password` and
+   `OP_SERVICE_ACCOUNT_TOKEN`.
+6. Set the reference of each secret with `PUT /v1/admin/secrets/<name>` and the body
+   `{ "kind": "...", "ref": "op://..." }`. An instance of version 0.8 refuses this
+   body, so wait until the last old instance stops.
+7. Run `npx zelkova secrets purge`. The command deletes each credential from the
+   table `secrets`. It refuses while a credential has no reference.
+
+Between steps 5 and 6, each adapter and each model that needs a secret is
+unavailable. Each operation and each model call then fails with `source_unavailable`,
+and its step tries again. So plan a short window for the upgrade, and do step 6
+immediately after the restart.
+
+A backup from before step 7 still holds the credentials. Rotate each credential that
+such a backup can expose. The next version removes `zelkova secrets export`,
+`zelkova secrets purge` and the table `secrets`.
+
+### Upgrade from version 0.8 or earlier: the second factor
 
 Later versions require a passkey or an authenticator app (TOTP) for each owner and
 administrator. The setting `identity.requireMfaForAdmins` turns this rule on, and its

@@ -43,10 +43,14 @@ If your server is not on `localhost:5432`, set `ZELKOVA__APP__DB__HOST` and
 
 ## 2. Start the instance
 
-Set `ZELKOVA_DATABASE_URL` to the database of the instance. Then start the instance:
+Set `ZELKOVA_DATABASE_URL` to the database of the instance. `zelkova dev` uses the
+`env` secret store, so the two credentials also go in environment variables. Then
+start the instance:
 
 ```sh
 export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
+export ZELKOVA_SECRET__APP_DB=choose-a-password
+export ZELKOVA_SECRET__ANTHROPIC='<Anthropic API key>'
 npm run dev
 ```
 
@@ -60,9 +64,9 @@ steps:
 
 Do not open that URL yet. Step 3 replaces it.
 
-The adapter `app-db` and the model have no stored secret yet. So the instance starts
-without them. It prints one line that ends with "The adapter is unavailable." and one
-line that ends with "The model is unavailable." Step 5 stores the two secrets.
+The adapter `app-db` and the model have no secret reference yet. So the instance
+starts without them. It prints one line that ends with "The adapter is unavailable."
+and one line that ends with "The model is unavailable." Step 5 sets the two secrets.
 
 ## 3. Give the owner the role `analyst`
 
@@ -98,14 +102,14 @@ invitation URL. The URL of step 2 no longer works.
 The console shows its home page. The commands of step 5 need the code of the app. A
 passkey also works in the console, but `curl` cannot use a passkey.
 
-## 5. Store the two secrets
+## 5. Set the two secrets
 
-The instance needs two stored secrets:
+The instance needs two secrets. Each one names its environment variable from step 2:
 
-| Secret | Kind | Value |
+| Secret | Kind | Reference |
 | --- | --- | --- |
-| `connection.app-db` | `connection` | the password of `app_reader` from step 1 |
-| `model.anthropic` | `model` | your Anthropic API key |
+| `connection.app-db` | `connection` | `ZELKOVA_SECRET__APP_DB`, the password of `app_reader` from step 1 |
+| `model.anthropic` | `model` | `ZELKOVA_SECRET__ANTHROPIC`, your Anthropic API key |
 
 The console has no page for secrets. Use the API with the session cookie of the
 owner. Run these commands in the second terminal:
@@ -123,17 +127,17 @@ curl -s -b cookies.txt -c cookies.txt -H 'Origin: http://localhost:8080' \
 
 curl -s -b cookies.txt -X PUT -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"connection","value":"choose-a-password"}' \
+  -d '{"kind":"connection","ref":"ZELKOVA_SECRET__APP_DB"}' \
   http://localhost:8080/v1/admin/secrets/connection.app-db
 
 curl -s -b cookies.txt -X PUT -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"model","value":"<Anthropic API key>"}' \
+  -d '{"kind":"model","ref":"ZELKOVA_SECRET__ANTHROPIC"}' \
   http://localhost:8080/v1/admin/secrets/model.anthropic
 ```
 
 Each `PUT` answers with the status 204. Add `-w '%{http_code}\n'` to see the status.
-This command lists the names of the secrets, without their values:
+This command lists the names and the references of the secrets, without their values:
 
 ```sh
 curl -s -b cookies.txt http://localhost:8080/v1/admin/secrets
@@ -176,4 +180,4 @@ If the run fails, the run page shows the error code, the step and the message.
 - [Workflows and runs](../concepts/workflows-and-runs.md) explains steps, retries
   and the statuses of a run.
 - [Secrets and connections](../concepts/secrets-and-connections.md) explains the
-  stored secrets.
+  secret store and the secrets.

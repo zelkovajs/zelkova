@@ -757,13 +757,14 @@ describe('the grant endpoints of /v1/me', () => {
 });
 
 describe('the secrets endpoints', () => {
-  it('stores, lists and deletes a secret, and never returns a value', async () => {
+  it('stores the reference, lists, reloads and deletes a secret, and never returns a value', async () => {
     const h = await open();
     const cookie = h.alice.cookie;
+    h.secretStore.set('vault/crm', 'postgres-password-123');
     const put = await send(h, '/v1/admin/secrets/connection.crm-db', {
       method: 'PUT',
       cookie,
-      body: { kind: 'connection', value: 'postgres-password-123' },
+      body: { kind: 'connection', ref: 'vault/crm' },
     });
     expect(put.statusCode).toBe(204);
     expect(await h.store.secrets.use('connection.crm-db')).toBe('postgres-password-123');
@@ -771,13 +772,58 @@ describe('the secrets endpoints', () => {
     const list = await send(h, '/v1/admin/secrets', { cookie });
     expect(list.statusCode).toBe(200);
     expect(list.body).not.toContain('postgres-password-123');
-    const items = list.json<{ items: { name: string; kind: string; updatedBy: string }[] }>().items;
-    expect(items.find((item) => item.name === 'connection.crm-db')).toMatchObject({ kind: 'connection', updatedBy: h.alice.id });
+    const body = list.json<{ items: { name: string }[]; store: unknown }>();
+    expect(body.items.find((item) => item.name === 'connection.crm-db')).toMatchObject({
+      kind: 'connection',
+      ref: 'vault/crm',
+      updatedBy: h.alice.id,
+      hasValue: true,
+      lastRead: { code: null },
+    });
+    expect(body.store).toMatchObject({ id: 'fake', state: 'ok', code: null });
+
+    h.secretStore.set('vault/crm', 'postgres-password-456');
+    const reload = await send(h, '/v1/admin/secrets/reload', { method: 'POST', cookie });
+    expect(reload.statusCode).toBe(200);
+    expect(reload.json()).toEqual({ changed: ['connection.crm-db'] });
+    expect(reload.body).not.toContain('postgres-password');
 
     const removed = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
     expect(removed.statusCode).toBe(204);
     const again = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
     expect(again.statusCode).toBe(404);
+  });
+
+  it('refuses a body with a value, and says that the value goes in the secret store', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/secrets/connection.crm-db', {
+      method: 'PUT',
+      cookie: h.alice.cookie,
+      body: { kind: 'connection', value: 'postgres-password-123' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('secret store') } });
+    expect(response.body).not.toContain('postgres-password-123');
+    expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.crm-db');
+  });
+
+  it('answers the code of a reload that fails as a whole', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    h.secretStore.set('vault/billing', 'billing-password');
+    const put = await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'PUT', cookie, body: { kind: 'connection', ref: 'vault/billing' } });
+    expect(put.statusCode).toBe(204);
+    h.secretStore.reachable = false;
+    try {
+      const response = await send(h, '/v1/admin/secrets/reload', { method: 'POST', cookie });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ error: { code: 'source_unavailable' } });
+      // The old value stays in use.
+      expect(await h.store.secrets.use('connection.billing-db')).toBe('billing-password');
+    } finally {
+      h.secretStore.reachable = true;
+      await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'DELETE', cookie });
+    }
   });
 
   it('refuses a member without zelkova:secrets', async () => {
@@ -802,20 +848,15 @@ describe('the secrets endpoints', () => {
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 
-  it('refuses the kind internal, and refuses to change or delete an internal secret', async () => {
+  it('refuses the kind internal, and lists no internal key', async () => {
     const h = await open();
     const cookie = h.alice.cookie;
-    const kind = await send(h, '/v1/admin/secrets/model.default', { method: 'PUT', cookie, body: { kind: 'internal', value: 'x' } });
+    const kind = await send(h, '/v1/admin/secrets/model.default', { method: 'PUT', cookie, body: { kind: 'internal', ref: 'x' } });
     expect(kind.statusCode).toBe(400);
-    const replace = await send(h, '/v1/admin/secrets/identity.auth-secret', {
-      method: 'PUT',
-      cookie,
-      body: { kind: 'model', value: 'x' },
-    });
-    expect(replace.statusCode).toBe(403);
-    expect(replace.json()).toMatchObject({ error: { details: { reason: 'internal_secret' } } });
+    const list = await send(h, '/v1/admin/secrets', { cookie });
+    expect(list.body).not.toContain('identity.auth-secret');
     const remove = await send(h, '/v1/admin/secrets/identity.auth-secret', { method: 'DELETE', cookie });
-    expect(remove.statusCode).toBe(403);
+    expect(remove.statusCode).toBe(404);
   });
 });
 

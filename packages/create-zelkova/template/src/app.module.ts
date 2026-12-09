@@ -11,7 +11,7 @@ import { SummarizeNotes } from './workflows/summarize-notes.workflow.js';
 /**
  * The application module. The values that change between environments come from
  * `zelkova.config.ts` through `setting('app.*')`. The password and the API key are
- * stored secrets: `connection.app-db` and `model.anthropic`.
+ * secrets in the secret store: `connection.app-db` and `model.anthropic`.
  */
 @ZelkovaModule({
   workflows: [SummarizeNotes],

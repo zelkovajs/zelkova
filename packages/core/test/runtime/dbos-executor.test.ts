@@ -87,15 +87,14 @@ describe('dbosExecutor', () => {
     const dbos = new FakeDbos();
     const contribution = dbosRuntimeContribution({ databaseUrl: 'postgres://db/zelkova', dbos });
     expect(contribution.module).toBe(RUNTIME_MODULE);
-    const put: string[] = [];
-    const secrets = {
-      use: () => Promise.reject(new ZelkovaError('not_found', 'The secret does not exist.')),
-      put: async (name: string) => {
-        put.push(name);
+    const created: string[] = [];
+    const internalKeys = {
+      create: async (name: string) => {
+        created.push(name);
       },
     };
-    await contribution.upgrade!({ secrets } as never);
-    expect(put).toEqual([IDEMPOTENCY_SECRET]);
+    await contribution.upgrade!({ internalKeys } as never);
+    expect(created).toEqual([IDEMPOTENCY_SECRET]);
     expect(dbos.migrated).toEqual(['postgres://db/zelkova']);
   });
 });

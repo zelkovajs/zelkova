@@ -86,7 +86,7 @@ flowchart TD
 ```
 
 - The record stores the key and an HMAC-SHA256 of the workflow name and the parsed input. The order of the keys in the input has no effect on the HMAC.
-- The HMAC key is the stored secret `runtime.idempotency-key`, kind internal, 32 random bytes. The upgrade hook of the migrate command creates it once, and later migrates keep it.
+- The HMAC key is the internal key `runtime.idempotency-key`, 32 random bytes. The upgrade hook of the migrate command creates it once, and later migrates keep it.
 - A repeated key does not enqueue the run again, and it gives back its place in the start rate.
 - The scheduler, the chat manager and the console use the key to prevent a second run.
 

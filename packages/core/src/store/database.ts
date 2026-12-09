@@ -21,13 +21,35 @@ export interface DataKeysTable {
   retired_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
+/**
+ * The table of the database secret store of v0.8.0. Milestone 7 stops all use of it,
+ * except the upgrade hook of the store, `zelkova secrets export` and `zelkova secrets purge`.
+ * The release after milestone 7 drops it.
+ */
 export interface SecretsTable {
   name: string;
-  kind: SecretKind;
+  kind: SecretKind | 'internal';
   value_enc: Buffer;
   created_at: CreatedAt;
   updated_at: ColumnType<Date, Date, Date>;
   updated_by: string;
+}
+
+export interface SecretRefsTable {
+  name: string;
+  kind: SecretKind;
+  /** The reference in the secret store, never a value. */
+  ref: string;
+  created_at: CreatedAt;
+  updated_at: ColumnType<Date, Date, Date>;
+  updated_by: string;
+}
+
+export interface InternalKeysTable {
+  name: string;
+  /** 32 random bytes as base64, encrypted with the data keys. */
+  key_enc: Buffer;
+  created_at: CreatedAt;
 }
 
 /**
@@ -42,6 +64,8 @@ export interface Database {
   schema_migrations: SchemaMigrationsTable;
   data_keys: DataKeysTable;
   secrets: SecretsTable;
+  secret_refs: SecretRefsTable;
+  internal_keys: InternalKeysTable;
 }
 
 /** A transaction on the system store. */

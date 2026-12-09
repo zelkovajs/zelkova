@@ -13,6 +13,7 @@ import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
 import { DEV_DIR, compileProject, runDev } from './dev.js';
 import { keysCommand } from './keys.js';
+import { secretsCommand } from './secrets.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
 export { COMMANDS, COMMAND_VARIABLES, USAGE } from './commands.js';
@@ -48,6 +49,8 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await keysCommand(rest, context);
       case 'accounts':
         return await accounts(rest, context);
+      case 'secrets':
+        return await secretsCommand(rest, context);
       case undefined:
       case 'help':
       case '--help':

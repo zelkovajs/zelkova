@@ -166,7 +166,7 @@ The log endpoint of a run needs no session. The logger gives the entries to the 
 
 The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a wait that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
 
-The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
+The secret endpoints need a session and the secrets permission. A change takes a name, a kind and a reference, and the server refuses a body with a value. The reload endpoint reads each reference again on each instance, and it answers the names whose value changed. The list also gives the status of the secret store adapter.
 
 The account endpoints need a session. The server does not check the other permissions. Each admin method of [identity](../identity/README.md) checks them through access management, and writes its admin log entry in the transaction of the change.
 

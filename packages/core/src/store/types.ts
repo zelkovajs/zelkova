@@ -1,6 +1,6 @@
 import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts';
 import type { Kysely, Transaction } from 'kysely';
-import type { AccountId } from '../contracts/index.js';
+import type { AccountId, ErrorCode } from '../contracts/index.js';
 
 import type { Database } from './database.js';
 
@@ -13,9 +13,15 @@ export interface SystemStore {
   transaction<T>(fn: (tx: Transaction<Database>) => Promise<T>): Promise<T>;
   crypto: Crypto;
   secrets: SecretStore;
+  internalKeys: InternalKeys;
   health(): Promise<{ ok: boolean; checks: Record<string, 'ok' | string> }>;
   /** For the console's System and Secrets pages. */
-  info(): Promise<{ masterKeyProvider: string; lastMigration: { id: string; appliedAt: string } | null }>;
+  info(): Promise<{
+    masterKeyProvider: string;
+    /** The ID of the secret store adapter, for example `1password`. `none` for a store that a command opened without one. */
+    secretStore: string;
+    lastMigration: { id: string; appliedAt: string } | null;
+  }>;
 }
 
 /** Binds a blob to its row, so a blob copied to another row or column fails to decrypt. */
@@ -27,21 +33,37 @@ export interface Crypto {
   decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T>;
 }
 
-export type SecretKind = 'connection' | 'model' | 'adapter' | 'internal';
-// 'internal' secrets are created by modules for their own use. The API lists them but refuses to replace or delete them.
+// Milestone 7 removes the kind 'internal'. The keys that Zelkova makes for itself go to InternalKeys.
+export type SecretKind = 'connection' | 'model' | 'adapter';
 
 export interface SecretInfo {
   name: string; kind: SecretKind;
+  ref: string;                    // the reference in the secret store, e.g. 'op://Zelkova/crm-db/password'
   usedBy: string[];               // e.g. ['adapter:crm-db']
   updatedAt: string; updatedBy: AccountId;
+  hasValue: boolean;              // this instance holds a value for the name
+  lastRead: { at: string; code: ErrorCode | null } | null; // the last read on this instance; code null after a good read
 }
 
 export interface SecretStore {
-  put(name: string, kind: SecretKind, value: string, actor: AccountId): Promise<void>;
-  /** The plain value, for the module that needs it. Never logged, never returned by any API. */
+  /** Stores the reference of a secret, never its value. */
+  put(name: string, kind: SecretKind, ref: string, actor: AccountId): Promise<void>;
+  /** The last good value, from memory. It makes no call. Never logged, never returned by any API. */
   use(name: string): Promise<string>;
   list(): Promise<SecretInfo[]>;   // never includes values
   delete(name: string, actor: AccountId): Promise<void>;
+  /** Reads each reference again on every instance. Gives the names whose value changed on this instance. */
+  reload(actor: AccountId): Promise<string[]>;
+  /** Calls the listener with each name whose value changed on this instance. Returns a function that removes it. */
+  onChange(listener: (name: string) => void): () => void;
+}
+
+/** The keys that Zelkova makes for itself. Each is 32 random bytes, encrypted with the data keys. */
+export interface InternalKeys {
+  /** Creates the key if it does not exist. An upgrade hook calls it. */
+  create(name: string): Promise<void>;
+  /** The key as base64. Throws not_found if it does not exist. */
+  use(name: string): Promise<string>;
 }
 
 /**

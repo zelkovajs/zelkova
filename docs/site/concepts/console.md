@@ -573,7 +573,8 @@ The section **Data and storage connections** shows each data and storage adapter
 application. A row holds the adapter name, its kind and the name of its connection
 secret. It also holds the status, **Available** or **Unavailable**, and the last error
 code with its time. This section only shows the state. To change a connection
-credential, send `PUT /v1/admin/secrets/<name>` through the API.
+credential, change it in the secret store. Then send `POST /v1/admin/secrets/reload`, or
+set a new reference with `PUT /v1/admin/secrets/<name>`, through the API.
 
 ### Models
 

@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { z } from 'zod';
@@ -83,6 +85,8 @@ export class CrmReport {
 }
 
 export interface ServerHarness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   pg: PGlite;
   store: OpenSystemStore;
   logger: RunningLogger;
@@ -117,9 +121,11 @@ export async function newServerHarness(): Promise<ServerHarness> {
   const pg = await newPglite();
   // The LLM contribution adds `model_settings`, for the tests of `/v1/admin/models`.
   const contributions = [loggerContribution, identityContribution, runtimeContribution, llmContribution({})];
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions,
     nodeEnv: 'test',
     out: () => {},
@@ -201,6 +207,7 @@ export async function newServerHarness(): Promise<ServerHarness> {
   return {
     pg,
     store,
+    secretStore,
     logger,
     identity,
     access,

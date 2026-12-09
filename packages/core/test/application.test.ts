@@ -104,6 +104,18 @@ describe('the application', () => {
     expect(ready.statusCode).toBe(200);
   });
 
+  it('system store acceptance 23: with ZELKOVA_SECRET_STORE unset and NODE_ENV=production, the instance exits before it opens the store', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const failure = await Zelkova.create(AppModule, { ...testOptions({ ...db, masterKeyProvider: fakeKeyProvider() }, dir, { NODE_ENV: 'production' }) }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(StartupError);
+    expect((failure as StartupError).step).toBe(1);
+    expect((failure as Error).message).toContain('ZELKOVA_SECRET_STORE');
+    // The instance did not open the store, so the database has no table.
+    expect((await db.pg.query(`select to_regclass('schema_migrations') as t`)).rows).toEqual([{ t: null }]);
+  });
+
   it('system store acceptance 14 and 17: while the key service is down, a run completes, and /readyz answers 200', async () => {
     const { dir } = await project(BASE_CONFIG);
     const provider = fakeKeyProvider();

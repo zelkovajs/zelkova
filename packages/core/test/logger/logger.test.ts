@@ -1,6 +1,8 @@
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { putSecret } from '../support/secrets.js';
+
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { AccountId, RequestId, RunId } from '../../src/contracts/index.js';
 import type { AdminLogWriter, OpenSystemStore } from '../../src/store/index.js';
@@ -58,7 +60,7 @@ describe('Logger', () => {
     };
     store.attachLogger(failsAfterEntry);
 
-    await expect(store.secrets.put('model.openai', 'model', 'sk-value', admin)).rejects.toThrow('a later statement fails');
+    await expect(putSecret(harness, 'model.openai', 'model', 'sk-value', admin)).rejects.toThrow('a later statement fails');
 
     await expect(store.secrets.use('model.openai')).rejects.toMatchObject({ code: 'not_found' });
     expect(await countLogs(store)).toBe(0);
@@ -70,7 +72,7 @@ describe('Logger', () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 
-    await store.secrets.put('model.openai', 'model', 'sk-value', admin);
+    await putSecret(harness, 'model.openai', 'model', 'sk-value', admin);
 
     expect(await store.secrets.use('model.openai')).toBe('sk-value');
     const rows = await readLogs(store);
@@ -81,7 +83,7 @@ describe('Logger', () => {
       account_id: admin,
       outcome: 'ok',
       run_id: null,
-      meta: { action: 'secret.put', secret: 'model.openai', secretKind: 'model' },
+      meta: { action: 'secret.put', secret: 'model.openai', secretKind: 'model', ref: 'vault/model.openai' },
       data_enc: null,
     });
     expect(row.id).toMatch(/^log_[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -298,7 +300,7 @@ describe('Logger', () => {
     const { store, logger } = harness;
 
     logger.write(step(1));
-    await store.secrets.put('model.openai', 'model', 'sk-value', admin);
+    await putSecret(harness, 'model.openai', 'model', 'sk-value', admin);
     await logger.flush();
 
     expect(await countLogs(store)).toBe(2);

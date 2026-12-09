@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+
+import { putSecret } from '../support/secrets.js';
 import { z } from 'zod';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
@@ -172,7 +174,7 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     ...options.harness,
   });
   harness = h;
-  for (const [name, value] of Object.entries(options.secrets ?? {})) await h.store.secrets.put(name, 'model', value, h.carol);
+  for (const [name, value] of Object.entries(options.secrets ?? {})) await putSecret(h, name, 'model', value, h.carol);
   llm = await createLlm({
     models: options.models,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
@@ -595,7 +597,7 @@ describe('LLM provider', () => {
 
     const id = await submit(h);
     await waitUntil(() => config.calls.length === 1);
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     // The zelkova_secrets notification makes the provider open a fresh adapter with the new key.
     await waitUntil(() => config.opened?.length === 2);
     expect(config.opened).toEqual(['key-1', 'key-2']);
@@ -622,7 +624,7 @@ describe('LLM provider', () => {
 
     const id = await submit(h);
     await waitUntil(() => config.calls.length === 1);
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     // The call still waits for its timeout, but the drain timeout closes its adapter.
     await waitUntil(() => config.closed?.length === 1);
     expect(config.closed).toEqual(['key-1']);
@@ -637,7 +639,7 @@ describe('LLM provider', () => {
     const config = scripted([{ text: 'ok' }], { credentials: 'vendor' });
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
     config.failOpen = true;
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     await provider.secretChanged('model.vendor');
 
     expect(provider.available('default')).toBe(true);
@@ -654,7 +656,7 @@ describe('LLM provider', () => {
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
     expect(provider.available('default')).toBe(false);
 
-    await h.store.secrets.put('model.vendor', 'model', 'key-1', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-1', h.carol);
     await waitUntil(() => provider.available('default'));
     expect(config.opened).toEqual(['key-1']);
   });

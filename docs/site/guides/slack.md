@@ -118,9 +118,10 @@ Set up the sign-in once:
    `server.publicUrl`.
 3. Under **User Token Scopes**, add `openid` and `profile`.
 4. On the page **Basic Information**, copy the **Client ID** and the **Client Secret**.
-5. Store the client secret in Zelkova as a secret of kind `adapter`, for example
-   `identity.link.slack`. Use `PUT /v1/admin/secrets/identity.link.slack` with the
-   body `{ "kind": "adapter", "value": "<client secret>" }`.
+5. Put the client secret in the secret store. Then set it in Zelkova as a secret of
+   kind `adapter`, for example `identity.link.slack`. Use
+   `PUT /v1/admin/secrets/identity.link.slack` with the body
+   `{ "kind": "adapter", "ref": "<reference in the secret store>" }`.
 6. Add an entry to `identity.linkProviders` in `zelkova.config.ts`, as the table below
    states. Then restart Zelkova.
 

@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 
@@ -21,6 +23,8 @@ import type { ClientMetadataFetch, IdentityModule, IdentitySettingsInput } from 
 export const PUBLIC_URL = 'https://zelkova.test';
 
 export interface IdentityHarness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   pg: PGlite;
   store: OpenSystemStore;
   logger: RunningLogger;
@@ -44,9 +48,11 @@ export async function newIdentityHarness(
 ): Promise<IdentityHarness> {
   const pg = await newPglite();
   const lines: string[] = [];
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions: [loggerContribution, identityContribution],
     nodeEnv: 'test',
     out: () => {},
@@ -72,6 +78,7 @@ export async function newIdentityHarness(
   return {
     pg,
     store,
+    secretStore,
     logger,
     identity,
     lines,

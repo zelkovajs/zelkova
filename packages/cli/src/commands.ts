@@ -33,12 +33,13 @@ const CONFIG_VARIABLES = ['ZELKOVA_CONFIG', 'ZELKOVA__*'];
 /** The variables of `storeAccess`. A command that opens the store reads them. */
 const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'NODE_ENV'];
 /** The variables that the application reads at startup. */
-const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
+const APP_VARIABLES = ['ZELKOVA_SECRET_STORE', 'ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
 
 /** The variables that a command reads, other than the variables of `ENVIRONMENT_VARIABLES`. */
 export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
   'ZELKOVA__*': 'A variable that sets one setting of the configuration, such as `ZELKOVA__RUNTIME__MAX_RUNNING`.',
-  NODE_ENV: 'If it is `production`, the `env` master key provider does not start, and `zelkova dev` does not run.',
+  NODE_ENV:
+    'If it is `production`, the `env` master key provider and the `env` secret store do not start, and `zelkova dev` does not run.',
   ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'The provider of the new master key. The default is `env`.',
   ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
   ZELKOVA_NEW_MASTER_KEY_REF:
@@ -92,7 +93,7 @@ export const COMMANDS: readonly CommandInfo[] = [
         description: 'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`.',
       },
     ],
-    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', ...STORE_VARIABLES],
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', ...STORE_VARIABLES, 'ZELKOVA_SECRET_STORE'],
     exitCodes: { 0: 'The checks found no problem.' },
   },
   {
@@ -168,6 +169,24 @@ export const COMMANDS: readonly CommandInfo[] = [
     options: [{ name: '--email', value: '<e>', required: true, description: 'The email of the account.' }],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
     exitCodes: { 2: 'The command line or the configuration is not valid, or no active account has the email. The command then changes nothing.' },
+  },
+  {
+    name: 'secrets export',
+    usage: ['Write the stored secret values of v0.8.0 to a file', '(the upgrade from v0.8.0 only)'],
+    description:
+      'Decrypts each user credential in the table `secrets` of v0.8.0, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "kind", "value" }` on each line. The command writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store. The next release removes the command.',
+    options: [{ name: '--out', value: '<file>', required: true, description: 'The path of the new file.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, or the file exists.' },
+  },
+  {
+    name: 'secrets purge',
+    usage: ['Delete the stored secret values of v0.8.0', '(after the last v0.8.0 instance stops)'],
+    description:
+      'Deletes each user credential from the table `secrets` of v0.8.0, and writes one `secrets.purge` admin entry with the names. The internal keys stay. Run it after `zelkova migrate` and after the last v0.8.0 instance stops. The command refuses while a credential has no reference in the secret store. The next release removes the command.',
+    options: [{ name: '--force', description: 'Delete also each credential that has no reference in the secret store.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, the migrations are not applied, or a credential has no reference.' },
   },
 ];
 

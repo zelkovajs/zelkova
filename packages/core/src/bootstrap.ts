@@ -12,8 +12,10 @@ import { RUNS_RETENTION, dbosRuntimeContribution, runtimeContribution, withUpgra
 import type { RuntimeUpgrade } from './runtime/index.js';
 import { schedulerContribution } from './scheduler/index.js';
 import {
+  exportStoredSecrets,
   findPendingMigrations,
   migrate,
+  purgeStoredSecrets,
   pgConnection,
   readDatabaseUrl,
   readStoreEnvironment,
@@ -227,6 +229,61 @@ export async function rewrapApplication(options: RewrapApplicationOptions): Prom
       logger,
       contributions: [loggerContribution],
       nodeEnv: (options.env ?? process.env)['NODE_ENV'],
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    });
+  } finally {
+    await logger.close();
+    await db.destroy();
+  }
+}
+
+export interface LegacySecretsApplicationOptions {
+  config: Configuration;
+  access: StoreAccess;
+  env?: Environment;
+  clock?: Clock;
+  out?: OutputLine;
+}
+
+/**
+ * The logic of `zelkova secrets export`, for the upgrade from v0.8.0 only. It writes the
+ * user credentials of the table `secrets` to a new file with the mode `0600`, and one
+ * `secrets.export` admin entry. The entry and the standard output hold no value.
+ * @returns the names of the exported secrets.
+ */
+export async function exportSecretsApplication(options: LegacySecretsApplicationOptions & { file: string }): Promise<string[]> {
+  const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
+  const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
+  try {
+    return await exportStoredSecrets({
+      connection: options.access.connection,
+      masterKeyProvider: options.access.masterKeyProvider,
+      settings: options.config.values.store,
+      nodeEnv: (options.env ?? process.env)['NODE_ENV'],
+      logger,
+      file: options.file,
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      ...(options.out !== undefined ? { out: options.out } : {}),
+    });
+  } finally {
+    await logger.close();
+    await db.destroy();
+  }
+}
+
+/**
+ * The logic of `zelkova secrets purge`, for the upgrade from v0.8.0 only. It deletes the
+ * user credentials from the table `secrets`, and writes one `secrets.purge` admin entry.
+ * @returns the names of the deleted secrets.
+ */
+export async function purgeSecretsApplication(options: LegacySecretsApplicationOptions & { force?: boolean }): Promise<string[]> {
+  const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
+  const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
+  try {
+    return await purgeStoredSecrets({
+      connection: options.access.connection,
+      logger,
+      ...(options.force !== undefined ? { force: options.force } : {}),
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
     });
   } finally {

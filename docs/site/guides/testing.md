@@ -176,6 +176,7 @@ These are the options:
 | `env` | The `ZELKOVA__` variables of the instance, for example `ZELKOVA__SERVER__ALLOWED_ORIGINS`. The instance does not read `process.env` |
 | `clientMetadataDocuments` | More Client ID Metadata Documents of OAuth clients. The section [Get an access token for an OAuth client](#get-an-access-token-for-an-oauth-client) states the rules |
 | `masterKeyProvider` | The key provider of the system store, for example the provider of `@zelkovajs/key-gcp-kms` on a fake KMS. The default is the `env` provider with a new random key |
+| `secretStore` | The secret store of the instance. The default is `fakeSecretStore()` of `@zelkovajs/adapter-kit/testing` with no values. Put a value in the fake with `set`, and then set its reference with `PUT /v1/admin/secrets/<name>`. The instance does not read `process.env` for a secret |
 
 The instance sets `server.publicUrl` and `server.port` itself. The property `url`
 gives the public URL, for example `http://localhost:41234`.

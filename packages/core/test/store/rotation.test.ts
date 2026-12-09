@@ -132,21 +132,22 @@ describe('data key rotation', () => {
     expect(keyIdOf(await restarted.crypto.encrypt('x', ctx))).toBe(keyIdOf(after));
   });
 
-  it('writes a secret with the new key after the rotation time, and reads a secret of the old key', async () => {
+  it('writes an internal key with the new key after the rotation time, and reads an internal key of the old key', async () => {
     const store = await open();
     const [first] = await dataKeys(store);
-    await store.secrets.put('connection.old', 'connection', 'old value', admin);
+    await store.internalKeys.create('test.old');
+    const oldValue = await store.internalKeys.use('test.old');
     clock.advance(30 * DAY_MS + 1);
     await encryptWithNewKey(store, 'start the rotation', first!.id);
-    await store.secrets.put('connection.new', 'connection', 'new value', admin);
+    await store.internalKeys.create('test.new');
 
-    const { rows } = await sql<{ name: string; value_enc: Buffer }>`select name, value_enc from secrets order by name`.execute(store.db);
+    const { rows } = await sql<{ name: string; key_enc: Buffer }>`select name, key_enc from internal_keys order by name`.execute(store.db);
     const active = (await dataKeys(store)).find((key) => !key.retired)!.id;
-    expect(keyIdOf(rows.find((row) => row.name === 'connection.new')!.value_enc)).toBe(active);
-    expect(keyIdOf(rows.find((row) => row.name === 'connection.old')!.value_enc)).toBe(first!.id);
+    expect(keyIdOf(rows.find((row) => row.name === 'test.new')!.key_enc)).toBe(active);
+    expect(keyIdOf(rows.find((row) => row.name === 'test.old')!.key_enc)).toBe(first!.id);
 
-    expect(await store.secrets.use('connection.old')).toBe('old value');
-    expect(await store.secrets.use('connection.new')).toBe('new value');
+    expect(await store.internalKeys.use('test.old')).toBe(oldValue);
+    expect(Buffer.from(await store.internalKeys.use('test.new'), 'base64')).toHaveLength(32);
   });
 
   it('does not wait for the check when it encrypts inside a transaction', async () => {
@@ -289,7 +290,7 @@ describe('health of the key service', () => {
     try {
       provider.reachable = false;
       const calls = provider.calls();
-      expect(await store.health()).toEqual({ ok: true, checks: { database: 'ok', masterKey: 'unavailable', secretNotifications: 'ok' } });
+      expect(await store.health()).toEqual({ ok: true, checks: { database: 'ok', masterKey: 'unavailable', secretNotifications: 'ok', secretStore: 'ok' } });
       clock.advance(59_000);
       expect((await store.health()).checks['masterKey']).toBe('unavailable');
       expect(provider.calls()).toBe(calls + 1);
@@ -312,10 +313,12 @@ describe('health of the key service', () => {
     const store = await openSystemStore(options);
     store.attachLogger(fakeLogger);
     try {
-      await store.secrets.put('connection.crm-db', 'connection', 'value', admin);
+      harness.secretStore.set('vault/crm', 'value');
+      harness.secretStore.set('vault/other', 'other');
+      await store.secrets.put('connection.crm-db', 'connection', 'vault/crm', admin);
       provider.reachable = false;
       expect(await store.secrets.use('connection.crm-db')).toBe('value');
-      await store.secrets.put('connection.other', 'connection', 'other', admin);
+      await store.secrets.put('connection.other', 'connection', 'vault/other', admin);
       expect(await store.secrets.use('connection.other')).toBe('other');
       expect(await store.health()).toMatchObject({ ok: true, checks: { masterKey: 'unavailable' } });
     } finally {

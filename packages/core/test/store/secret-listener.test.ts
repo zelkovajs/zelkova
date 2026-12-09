@@ -1,4 +1,3 @@
-import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { AccountId } from '../../src/contracts/index.js';
@@ -6,7 +5,6 @@ import type { AccountId } from '../../src/contracts/index.js';
 import { manualClock } from '../logger/support/clock.js';
 import { openCredentialSwap, openSystemStore } from '../../src/store/index.js';
 import type { CredentialSwap, ListenHandlers, Listener, OpenSystemStore, StoreConnection } from '../../src/store/index.js';
-import { createSecretStore } from '../../src/store/secrets.js';
 import { fakeLogger, newHarness, openMigrated } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
@@ -91,9 +89,13 @@ describe('the secret listener after a loss', () => {
     await harness.pg.close();
   });
 
-  it('makes each credential swap read its secret again, and a later call uses the new key', async () => {
-    await writer.secrets.put('model.vendor', 'model', 'key-1', admin);
-    await writer.secrets.put('model.other', 'model', 'other-1', admin);
+  it('reads every reference after the listener connects again, and tells onChange only the changed names', async () => {
+    harness.secretStore.set('vault/vendor', 'key-1');
+    harness.secretStore.set('vault/vendor-2', 'key-2');
+    harness.secretStore.set('vault/other', 'other-1');
+    await writer.secrets.put('model.vendor', 'model', 'vault/vendor', admin);
+    await writer.secrets.put('model.other', 'model', 'vault/other', admin);
+    await settle();
     const made = { vendor: [] as Instance[], other: [] as Instance[] };
     const open = (name: 'vendor' | 'other'): Promise<CredentialSwap<Instance>> =>
       openCredentialSwap<Instance>({
@@ -119,7 +121,7 @@ describe('the secret listener after a loss', () => {
     const reconnect = await droppable.lose();
     expect((await store.health()).checks['secretNotifications']).toBe('not listening');
     // The store does not receive this notification.
-    await writer.secrets.put('model.vendor', 'model', 'key-2', admin);
+    await writer.secrets.put('model.vendor', 'model', 'vault/vendor-2', admin);
     await settle();
     expect(seen).toEqual([]);
     expect(vendor.current()?.credential).toBe('key-1');
@@ -128,80 +130,17 @@ describe('the secret listener after a loss', () => {
     await waitUntil(() => made.vendor.length === 2);
 
     expect(droppable.listens()).toBe(2);
-    expect([...seen].sort()).toEqual(['model.other', 'model.vendor']);
+    // The value of model.other did not change, so onChange does not get it.
+    expect(seen).toEqual(['model.vendor']);
     const lease = vendor.acquire()!;
     expect(lease.instance.credential).toBe('key-2');
     lease.release();
     await waitUntil(() => made.vendor[0]!.closed);
-    // The value of model.other did not change, so its swap opens no fresh instance.
-    await vendor.replace();
-    await other.replace();
     expect(made.other).toHaveLength(1);
     expect((await store.health()).checks['secretNotifications']).toBe('ok');
+    expect(harness.lines.join('\n')).toContain('The secret listener lost its connection.');
 
     await vendor.close();
     await other.close();
-  });
-
-  it('returns the new value from the secret cache after the listener connects again', async () => {
-    await writer.secrets.put('model.vendor', 'model', 'old', admin);
-    expect(await store.secrets.use('model.vendor')).toBe('old');
-
-    const reconnect = await droppable.lose();
-    // A change that sends no notification stands for a notification that the store missed.
-    const blob = await store.crypto.encrypt('new', { table: 'secrets', column: 'value_enc', rowId: 'model.vendor' });
-    await sql`update secrets set value_enc = ${blob} where name = 'model.vendor'`.execute(store.db);
-    const seen: string[] = [];
-    store.onSecretChange((name) => seen.push(name));
-
-    reconnect();
-    await waitUntil(() => seen.length > 0);
-
-    expect(await store.secrets.use('model.vendor')).toBe('new');
-    expect(harness.lines.join('\n')).toContain('The secret listener lost its connection.');
-  });
-});
-
-describe('SecretStoreInternals.forgetAll', () => {
-  it('stops a read that started before the call from a fill of the cache', async () => {
-    const harness = await newHarness();
-    const store = await openMigrated(harness);
-    try {
-      await store.secrets.put('model.vendor', 'model', 'old', admin);
-      let release!: () => void;
-      let gate: Promise<void> = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const secrets = createSecretStore({
-        db: store.db,
-        crypto: {
-          encrypt: (value, ctx) => store.crypto.encrypt(value, ctx),
-          async decrypt<T>(blob: Buffer, ctx: Parameters<OpenSystemStore['crypto']['decrypt']>[1]): Promise<T> {
-            await gate;
-            return store.crypto.decrypt<T>(blob, ctx);
-          },
-        },
-        clock: manualClock(),
-        cacheTtlMs: 60_000,
-        contributions: [],
-        logger: () => null,
-      });
-      secrets.setCacheEnabled(true);
-
-      // The read has the old row. Then the cache forgets each value, and the row changes.
-      const early = secrets.use('model.vendor');
-      await settle();
-      secrets.forgetAll();
-      release();
-      expect(await early).toBe('old');
-      gate = Promise.resolve();
-      const blob = await store.crypto.encrypt('new', { table: 'secrets', column: 'value_enc', rowId: 'model.vendor' });
-      await sql`update secrets set value_enc = ${blob} where name = 'model.vendor'`.execute(store.db);
-
-      expect(await secrets.use('model.vendor')).toBe('new');
-    } finally {
-      await store.close();
-      await harness.pg.close();
-    }
   });
 });

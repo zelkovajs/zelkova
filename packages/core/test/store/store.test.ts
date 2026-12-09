@@ -117,11 +117,12 @@ describe('health and info', () => {
       const store = await openMigrated(harness);
       expect(await store.health()).toEqual({
         ok: true,
-        checks: { database: 'ok', masterKey: 'ok', secretNotifications: 'ok' },
+        checks: { database: 'ok', masterKey: 'ok', secretNotifications: 'ok', secretStore: 'ok' },
       });
       expect(await store.info()).toEqual({
         masterKeyProvider: 'env',
-        lastMigration: { id: '202611260100_fakelog_init', appliedAt: expect.any(String) },
+        secretStore: 'fake',
+        lastMigration: { id: '202612100000_store_secret-refs', appliedAt: expect.any(String) },
       });
       await store.close();
     } finally {
@@ -231,17 +232,18 @@ describe('configuration', () => {
     expect(resolveStoreSettings()).toEqual({
       poolMax: 20,
       statementTimeoutMs: 30_000,
-      secretCacheTtlMs: 60_000,
+      secretCheckIntervalMs: 900_000,
       ...rotation,
       ...retentionDefaults,
     });
-    expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
+    expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCheckInterval: '5m' })).toEqual({
       poolMax: 5,
       statementTimeoutMs: 5_000,
-      secretCacheTtlMs: 60_000,
+      secretCheckIntervalMs: 300_000,
       ...rotation,
       ...retentionDefaults,
     });
+    expect(() => resolveStoreSettings({ secretCheckInterval: '4m' })).toThrow(/store.secretCheckInterval must be 5m or longer/);
     expect(resolveStoreSettings({ dataKeyRotation: '7d' })).toMatchObject({ dataKeyRotationMs: 7 * 86_400_000 });
     expect(() => resolveStoreSettings({ dataKeyRotation: '0s' })).toThrow(/store.dataKeyRotation/);
     expect(resolveStoreSettings({ retention: { interval: '1m', batchSize: 10, maxRuntime: '30s' } })).toMatchObject({

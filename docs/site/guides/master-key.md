@@ -1,6 +1,6 @@
 # The master key
 
-The instance encrypts its secrets and its other encrypted data with data keys. The
+The instance encrypts its internal keys and its other encrypted data with data keys. The
 master key encrypts each data key. This guide explains the master key settings and the change to a new master key.
 
 [Data security](../concepts/data-security.md) states which data the keys protect, and
@@ -8,7 +8,7 @@ what a stolen copy of the database shows.
 
 ## How the keys work
 
-- A data key is an AES-256 key. The store encrypts each secret and each other
+- A data key is an AES-256 key. The store encrypts each internal key and each other
   encrypted value with a data key.
 - The master key wraps each data key. The database holds only the wrapped data keys.
 - At startup, the instance unwraps each data key with the master key, and it keeps
@@ -20,8 +20,8 @@ If the master key does not match the data keys, the instance does not start:
 The data key dk_... uses the master key env sha256:..., but this instance has env sha256:.... Use the same master key.
 ```
 
-If you lose the master key, nobody can unwrap the data keys. The encrypted secrets
-are then lost. Keep a copy of the master key in a safe place outside the database.
+If you lose the master key, nobody can unwrap the data keys. The encrypted data and
+the internal keys are then lost. Each session then ends, and each TOTP secret becomes unreadable. Keep a copy of the master key in a safe place outside the database.
 
 ## The `env` provider
 

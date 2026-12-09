@@ -27,7 +27,7 @@ flowchart LR
     wait["Approval wait of a person"]
     runs["Workflow runs: sub-steps"]
     adapter["Model adapter"]
-    secrets["Secret store: model keys"]
+    secrets["Secrets: model keys"]
     logger["Logger: model.call entries"]
     settings[("model_settings: allowed")]
     usage[("Usage records: model_calls, model_spend")]
@@ -74,7 +74,7 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
-- [System store](../system-store/README.md) — the secret store holds the key of each model, and the retention job deletes old usage records.
+- [System store](../system-store/README.md) — the system store reads the key of each model from the secret store, and the retention job deletes old usage records.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
 - [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage` call the provider.
@@ -118,7 +118,7 @@ An administrator changes the setting with `PUT /v1/admin/models/{name}` and read
 
 ### A new key for a model
 
-An administrator can replace the key of a model while calls run. The secret store sends a notification, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
+An administrator can replace the key of a model while calls run. The system store reads the new key and calls its change listeners, and the provider then opens a fresh adapter with the new key. Each running call finishes with the old key, and each later call uses the new key. The old adapter closes after its last call, or after `llm.credentialDrainTimeout`. The default is 30 seconds.
 
 If the fresh adapter does not open, the model keeps its current adapter, and the provider writes an error line. A model with a missing key becomes available when the key arrives. If the secret listener loses its connection, the provider reads each key again when the listener returns. A key that did not change opens no fresh adapter. The provider uses the credential swap of the [System store](../system-store/README.md).
 

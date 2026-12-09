@@ -43,7 +43,7 @@ This version does not have these features.
 | --- | --- |
 | Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
-| A secret store outside Zelkova, such as 1Password | 7 |
+| The 1Password secret store. The contract of a secret store and the `env` store for development are complete | 7 |
 | More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
 | An S3 storage adapter | When somebody asks for it |
 
@@ -64,7 +64,7 @@ Zelkova makes some trade-offs on purpose, so that it stays small.
 | Area | Limit | Reason |
 | --- | --- | --- |
 | Data access | An adapter reaches each system with one connection secret. The permissions of Zelkova are the only check for each person | Identity stays small, and a run needs no sign-in of a person at its time of execution |
-| Secrets | Zelkova keeps the secrets encrypted in its own database | A small installation needs no extra infrastructure |
+| Secrets | A production deployment needs a secret store outside Zelkova, such as 1Password. Zelkova only reads it | Zelkova keeps no credential that an administrator sets, so a copy of the database gives none |
 | Tenancy | One deployment serves one organization | The data of each organization stays in a deployment of its own |
 | Execution | One process serves the requests and executes the runs. A long run keeps its place for its full time | You build, deploy and monitor one image |
 | System store | PostgreSQL only | The queue, the saved steps and the stored results need its features |

@@ -488,3 +488,50 @@ describe('zelkova keys rewrap', () => {
     expect(await rewrapEntries()).toEqual([]);
   });
 });
+
+describe('zelkova secrets', () => {
+  /** Writes a credential to the table `secrets`, as v0.8.0 did. */
+  async function legacySecret(key: Buffer, name: string, value: string): Promise<void> {
+    const store = await openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(key),
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+    const valueEnc = await store.crypto.encrypt(value, { table: 'secrets', column: 'value_enc', rowId: name });
+    await store.close();
+    await pg.query(`insert into secrets (name, kind, value_enc, updated_by) values ($1, 'connection', $2, $3)`, [name, valueEnc, MIGRATE_ACTOR]);
+  }
+
+  it('exports the old values to a new file, and purge refuses until each credential has a reference', async () => {
+    const key = randomBytes(32);
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@unused/zelkova', ZELKOVA_MASTER_KEY: key.toString('base64') };
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(key) }))).toBe(0);
+    await legacySecret(key, 'connection.crm-db', 'postgres-password-123');
+
+    const file = join(dir, 'secrets.jsonl');
+    printed = [];
+    expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(0);
+    expect(printed).toContain('  connection.crm-db');
+    expect(printed.join('\n')).not.toContain('postgres-password-123');
+    expect(JSON.parse((await readFile(file, 'utf8')).trim())).toEqual({ name: 'connection.crm-db', kind: 'connection', value: 'postgres-password-123' });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // A second export does not replace the file.
+    expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(2);
+
+    expect(await main(['secrets', 'purge'], context({ env }))).toBe(2);
+    expect(errors.join('\n')).toContain('connection.crm-db');
+    expect((await pg.query('select name from secrets')).rows).toHaveLength(1);
+
+    printed = [];
+    expect(await main(['secrets', 'purge', '--force'], context({ env }))).toBe(0);
+    expect(printed).toContain('  connection.crm-db');
+    expect((await pg.query('select name from secrets')).rows).toEqual([]);
+  });
+
+  it('exits with the code 2 for a bad command line', async () => {
+    expect(await main(['secrets', 'export'], context())).toBe(2);
+    expect(await main(['secrets', 'other'], context())).toBe(2);
+  });
+});
