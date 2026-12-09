@@ -233,7 +233,11 @@ function Grants() {
 }
 
 /** The message of the name of each chat service of `identity.linkProviders`. */
-const PROVIDER_NAMES: Readonly<Record<string, MessageKey>> = { slack: 'account.provider.slack' };
+const PROVIDER_NAMES: Readonly<Record<string, MessageKey>> = {
+  slack: 'account.provider.slack',
+  discord: 'account.provider.discord',
+  oidc: 'account.provider.oidc',
+};
 
 /** The name of a chat service on a button, such as `Slack`. An unknown service keeps its own name. */
 function providerName(provider: string): string {

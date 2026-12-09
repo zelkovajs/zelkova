@@ -449,7 +449,7 @@ sequenceDiagram
 - The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
 - The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
 - Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
-- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Slack for chat". Without a chat service, the section shows no button.
+- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Discord for chat". Without a chat service, the section shows no button.
 - The callback page sends the state and the code one time. After a success, it opens `/account`, which shows the new link. A wrong, used or expired state shows a message and a link back to My account.
 - `pages/account-security.tsx` holds the sections Passkeys and Two-factor sign-in. The QR code is an SVG element from the module matrix of `uqr`, because the CSP refuses a `data:` image. The page shows the backup codes one time, and keeps them only in the React state.
 - The page has no password change. No milestone builds it yet.

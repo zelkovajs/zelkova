@@ -20,13 +20,17 @@ export interface IdentitySettingsInput {
   requireMfaForAdmins?: boolean;
 }
 
-/** The chat services of `identity.linkProviders`. Discord and a generic OpenID Connect provider arrive later. */
-export type LinkProviderName = 'slack';
+/** The chat services of `identity.linkProviders`. `oidc` is a generic OpenID Connect provider. */
+export type LinkProviderName = 'slack' | 'discord' | 'oidc';
 
 /** One entry of `identity.linkProviders`. */
 export interface LinkProviderInput {
   provider: LinkProviderName;
-  /** The OpenID Connect issuer. The default for Slack is `https://slack.com`. */
+  /**
+   * The OpenID Connect issuer. The default for Slack is `https://slack.com`. `oidc` has
+   * no default. Discord is not an OpenID Connect provider: its `issuer` is the base URL
+   * of its sign-in page and its API, `https://discord.com` by default.
+   */
   issuer?: string;
   clientId: string;
   /** The name of a stored secret of kind `adapter` that holds the client secret, never the value itself. */
@@ -42,8 +46,12 @@ export interface LinkProviderSetting {
   clientSecret: string;
 }
 
-/** The default OpenID Connect issuer of each chat service. */
-export const LINK_PROVIDER_ISSUERS: { readonly [P in LinkProviderName]: string } = { slack: 'https://slack.com' };
+/** The default issuer of each chat service. `oidc` has no default, so its entry needs an issuer. */
+export const LINK_PROVIDER_ISSUERS: { readonly [P in LinkProviderName]: string | null } = {
+  slack: 'https://slack.com',
+  discord: 'https://discord.com',
+  oidc: null,
+};
 
 /** The identity settings after `resolveIdentitySettings` parsed them. */
 export interface IdentitySettings {
@@ -148,7 +156,9 @@ function linkProviders(input: readonly LinkProviderInput[]): LinkProviderSetting
     if (typeof entry.clientSecret !== 'string' || !isSecretName(entry.clientSecret)) {
       fail('each clientSecret must be the name of a stored secret, such as identity.link.slack.');
     }
-    return { provider: entry.provider, issuer: issuer(entry.issuer ?? LINK_PROVIDER_ISSUERS[entry.provider], fail), clientId: entry.clientId, clientSecret: entry.clientSecret };
+    const value = entry.issuer ?? LINK_PROVIDER_ISSUERS[entry.provider];
+    if (value === null) return fail(`the provider "${entry.provider}" needs an issuer.`);
+    return { provider: entry.provider, issuer: issuer(value, fail), clientId: entry.clientId, clientSecret: entry.clientSecret };
   });
 }
 

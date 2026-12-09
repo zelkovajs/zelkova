@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { LINK_CALLBACK_PATH, identityContributionFor, resolveIdentitySettings } from '../../src/identity/index.js';
-import type { LinkProviderInput } from '../../src/identity/index.js';
+import type { LinkProviderInput, LinkProviderName } from '../../src/identity/index.js';
 import { PUBLIC_URL, newIdentityHarness, send, stepClock, tokenOf } from './support/harness.js';
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { PASSWORD, attachAccess } from './support/oauth.js';
@@ -12,7 +12,8 @@ import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeOidcProvider } from './sup
 import type { FakeOidcProvider } from './support/oidc.js';
 
 // SPECS.md, section Identity, part 4: "Linking a channel account", flow 1. A fake
-// OpenID Connect provider answers as the Slack sign-in does.
+// provider answers as the Slack sign-in, the Discord sign-in or a generic OpenID
+// Connect provider does.
 
 const MINUTE_MS = 60_000;
 const SECRET_NAME = 'identity.link.slack';
@@ -20,6 +21,8 @@ const SECRET_NAME = 'identity.link.slack';
 interface Harness extends IdentityHarness {
   clock: StepClock;
   provider: FakeOidcProvider;
+  /** The chat service of the one entry of `identity.linkProviders`. */
+  service: LinkProviderName;
   alice: Caller;
   bob: Caller;
 }
@@ -36,10 +39,10 @@ function session(accountId: AccountId): Caller {
   return { accountId, accountKind: 'person', via: { kind: 'session' } };
 }
 
-async function open(): Promise<Harness> {
+async function open(service: LinkProviderName = 'slack'): Promise<Harness> {
   const clock = stepClock();
   const provider = await startFakeOidcProvider();
-  const linkProviders: LinkProviderInput[] = [{ provider: 'slack', issuer: provider.issuer, clientId: FAKE_CLIENT_ID, clientSecret: SECRET_NAME }];
+  const linkProviders: LinkProviderInput[] = [{ provider: service, issuer: provider.issuer, clientId: FAKE_CLIENT_ID, clientSecret: SECRET_NAME }];
   const h = await newIdentityHarness({ clock, settings: { linkProviders } });
   await attachAccess(h);
   const owner = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
@@ -48,7 +51,7 @@ async function open(): Promise<Harness> {
   const invited = await h.identity.admin.invite(alice, { email: 'bob@example.com', displayName: 'Bob' });
   expect((await send(h.identity, 'POST', `/auth/invite/${tokenOf(invited.inviteUrl)}`, { body: { password: PASSWORD } })).status).toBe(200);
   await h.store.secrets.put(SECRET_NAME, 'adapter', FAKE_CLIENT_SECRET, alice.accountId);
-  harness = { ...h, clock, provider, alice, bob: session(invited.account.id) };
+  harness = { ...h, clock, provider, service, alice, bob: session(invited.account.id) };
   return harness;
 }
 
@@ -59,7 +62,7 @@ async function rows(h: IdentityHarness, query: string, params: unknown[] = []): 
 
 /** Starts the sign-in, and lets the fake provider answer it as a browser does. */
 async function signIn(h: Harness, person: Caller): Promise<{ state: string; code: string }> {
-  const { url } = await h.identity.links.startFromWeb(person, 'slack');
+  const { url } = await h.identity.links.startFromWeb(person, h.service);
   const response = await fetch(url, { redirect: 'manual' });
   const back = new URL(response.headers.get('location') ?? '');
   expect(`${back.origin}${back.pathname}`).toBe(`${PUBLIC_URL}${LINK_CALLBACK_PATH}`);
@@ -201,12 +204,100 @@ describe('the link from Zelkova', () => {
   });
 });
 
+describe('the link from Discord', () => {
+  it('sends the person to the Discord sign-in with the scope identify and no nonce', async () => {
+    const h = await open('discord');
+    const parsed = new URL((await h.identity.links.startFromWeb(h.alice, 'discord')).url);
+    expect(`${parsed.origin}${parsed.pathname}`).toBe(`${h.provider.issuer}/oauth2/authorize`);
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({
+      response_type: 'code',
+      client_id: FAKE_CLIENT_ID,
+      scope: 'identify',
+      redirect_uri: `${PUBLIC_URL}/account/link-callback`,
+      state: expect.any(String),
+    });
+  });
+
+  it('links the Discord user ID with no tenant, and takes global_name or else username as the display name', async () => {
+    const h = await open('discord');
+    h.provider.user = { sub: '80351110224678912', team: 'unused', name: 'Alice Discord', username: 'alice' };
+    expect(await link(h, h.alice)).toMatchObject({
+      provider: 'discord',
+      tenant: '',
+      externalId: '80351110224678912',
+      displayName: 'Alice Discord',
+      verifiedVia: 'oauth',
+    });
+    expect(h.provider.tokenRequests[0]).toMatchObject({ client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET });
+    h.provider.user = { sub: '80351110224678913', team: 'unused', username: 'bob' };
+    expect(await link(h, h.bob)).toMatchObject({ externalId: '80351110224678913', tenant: '', displayName: 'bob' });
+  });
+
+  it('creates no link for a code that Discord refuses', async () => {
+    const h = await open('discord');
+    const { state } = await signIn(h, h.alice);
+    await expect(h.identity.links.completeFromWeb(h.alice, state, 'unknown-code')).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await rows(h, 'select id from linked_identities')).toEqual([]);
+  });
+
+  it('gives source_unavailable when Discord does not answer', async () => {
+    const h = await open('discord');
+    const { state, code } = await signIn(h, h.alice);
+    await h.provider.close();
+    await expect(h.identity.links.completeFromWeb(h.alice, state, code)).rejects.toMatchObject({ code: 'source_unavailable' });
+  });
+});
+
+describe('the link from a generic OpenID Connect provider', () => {
+  it('links the sub claim with the issuer as tenant, and asks for openid profile with a nonce', async () => {
+    const h = await open('oidc');
+    const parsed = new URL((await h.identity.links.startFromWeb(h.alice, 'oidc')).url);
+    expect(parsed.searchParams.get('scope')).toBe('openid profile');
+    expect(parsed.searchParams.get('nonce')).not.toBeNull();
+    expect(await link(h, h.alice)).toMatchObject({
+      provider: 'oidc',
+      tenant: h.provider.issuer,
+      externalId: 'U1',
+      displayName: 'Alice Slack',
+      verifiedVia: 'oauth',
+    });
+  });
+
+  it('keeps the trailing slash of an issuer such as https://example.auth0.com/ in the tenant', async () => {
+    const h = await open('oidc');
+    h.provider.documentIssuer = `${h.provider.issuer}/`;
+    expect(await link(h, h.alice)).toMatchObject({ provider: 'oidc', tenant: `${h.provider.issuer}/`, externalId: 'U1' });
+  });
+
+  it('creates no link for an ID token of a different issuer', async () => {
+    const h = await open('oidc');
+    h.provider.claims = { iss: 'https://other.example.com' };
+    await expect(link(h, h.alice)).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await rows(h, 'select id from linked_identities')).toEqual([]);
+  });
+
+  it('refuses a discovery document of a different issuer', async () => {
+    const h = await open('oidc');
+    h.provider.documentIssuer = 'https://other.example.com';
+    await expect(h.identity.links.startFromWeb(h.alice, 'oidc')).rejects.toMatchObject({ code: 'source_unavailable' });
+  });
+});
+
 describe('identity.linkProviders', () => {
   const entry: LinkProviderInput = { provider: 'slack', clientId: 'client', clientSecret: SECRET_NAME };
   const resolve = (linkProviders: LinkProviderInput[]) => resolveIdentitySettings({ publicUrl: PUBLIC_URL, linkProviders });
 
-  it('gives Slack the issuer https://slack.com', () => {
+  it('gives Slack the issuer https://slack.com and Discord https://discord.com', () => {
     expect(resolve([entry]).linkProviders).toEqual([{ ...entry, issuer: 'https://slack.com' }]);
+    expect(resolve([{ ...entry, provider: 'discord' }]).linkProviders[0]?.issuer).toBe('https://discord.com');
+  });
+
+  it('refuses an oidc entry without an issuer, and an unknown provider', () => {
+    expect(() => resolve([{ ...entry, provider: 'oidc' }])).toThrow(/"oidc" needs an issuer/);
+    expect(resolve([{ ...entry, provider: 'oidc', issuer: 'https://id.example.com/' }]).linkProviders[0]?.issuer).toBe(
+      'https://id.example.com',
+    );
+    expect(() => resolve([{ ...entry, provider: 'teams' as LinkProviderName }])).toThrow(/not known/);
   });
 
   it('refuses a second entry of a provider, an http issuer off the loopback host, and a clientSecret that is not a secret name', () => {

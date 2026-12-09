@@ -126,6 +126,8 @@ export const en = {
   'account.linkRemoved': 'You removed the link of {name}.',
   'account.connect': 'Connect {name} for chat',
   'account.provider.slack': 'Slack',
+  'account.provider.discord': 'Discord',
+  'account.provider.oidc': 'OpenID Connect',
 
   'security.passkeys': 'Passkeys',
   'security.passkeysIntro': 'A passkey signs you in with no password. Your device or your password manager keeps it.',

@@ -1272,11 +1272,11 @@ The grant or credential row is read on every request, so revoking it applies at 
 **Linking a channel account.** A link is created only after the person proves they hold both accounts.
 
 1. **From Zelkova.** `POST /v1/me/links { provider }` redirects to the provider's OAuth sign-in (Slack's OpenID Connect sign-in, Discord's `identify` scope, or a configured OpenID Connect provider), with `state` bound to the session. The callback reads the external ID and, for Slack, the team ID as `tenant`, and saves the link with `verified_via: 'oauth'`.
-   Issue #509 builds Slack only. Discord and a generic OpenID Connect provider arrive with issue #520.
+   Issue #509 builds Slack. Issue #520 adds Discord and a generic OpenID Connect provider.
 2. **From the channel.** An unlinked platform user messages the bot. The chat session manager calls `links.startFromChannel` and replies with the URL, valid for 15 minutes. The person opens it and signs in to Zelkova. The page names the chat account being linked and asks them to continue only if it is theirs. On confirm, the module records the account on the challenge and shows a six-digit code, which the person sends to the bot from the same chat account. The chat session manager passes any six-digit message from that platform user to `links.confirmFromChannel`; a matching code creates the link with `verified_via: 'channel-code'` and deletes the challenge. Five wrong codes delete the challenge.
 3. **By policy.** When a registration has `autoLinkByEmail` and the adapter passes a `verifiedEmail` it obtained from the platform, a platform user who matches exactly one active person account by email is linked with `verified_via: 'email-policy'` on their first request. No match, or more than one, is treated as not linked.
 
-**Flow 1 in detail (issue #509).** My account shows the button "Connect Slack for chat" for each chat service of `identity.linkProviders`, and no button without one. `GET /v1/me` lists those services in `console.linkProviders`.
+**Flow 1 in detail (issue #509).** My account shows a button for each chat service of `identity.linkProviders`, and no button without one. The buttons are "Connect Slack for chat", "Connect Discord for chat" and "Connect OpenID Connect for chat". `GET /v1/me` lists those services in `console.linkProviders`.
 
 - `POST /v1/me/links` with `{ "provider": "slack" }` needs a session. Identity reads the discovery document of the issuer, and stores the SHA-256 of a new `state` in `link_states` with the account of the session. The `state` expires after 10 minutes. The response is `{ "url", "expiresAt" }`, and the console opens `url`.
 - The URL asks for the scopes `openid profile`, with `state` and a `nonce` from the `state`. The redirect URL is `<publicUrl>/account/link-callback`.
@@ -1284,6 +1284,8 @@ The grant or credential row is read on every request, so revoking it applies at 
 - Identity deletes the `state` row of the account of the session. A wrong, used or expired `state`, or a `state` of a different account, answers `not_found` and creates no link. So `state` binds the sign-in to the account of the session. A new session of the same account after a sign-in can still end the link.
 - Identity exchanges the code at the token endpoint with `clientSecret`, which it reads from the secret store with `SecretStore.use`. It reads the ID token from that response over TLS, so it does not check the signature (OpenID Connect Core 1.0, 3.1.3.7). It checks `iss`, `aud`, `exp` and `nonce`.
 - For Slack, `sub` is the external ID and the claim `https://slack.com/team_id` is `tenant`. The claim `name` is the display name.
+- For a generic OpenID Connect provider (`oidc`, issue #520), `sub` is the external ID and the `iss` claim, the issuer URL, is `tenant`. The `sub` claim is unique only inside one issuer, so the key needs the issuer. The claim `name` is the display name. The discovery document can give the issuer with a trailing slash, and the setting has none. Identity accepts that one difference.
+- Discord (`discord`, issue #520) is not an OpenID Connect provider and has no discovery document. Identity uses fixed paths under `issuer`: `/oauth2/authorize`, `/api/oauth2/token` and `/api/users/@me`. The URL asks for the scope `identify` and has no `nonce`. Identity exchanges the code for an access token, and reads the user with `GET /api/users/@me`. The user `id` is the external ID, and the tenant is `''`, because Discord user IDs are global. `global_name`, or else `username`, is the display name.
 - A chat account with a link to a different account answers `conflict` with `details.reason = 'linked_elsewhere'`, and the link stays. A link of the same chat account to the same account does not change. A new link deletes the block of the chat account, as flow 2 does, and writes the `link.create` entry.
 - A provider that refuses the code answers `invalid_input`. A provider that does not answer gives `source_unavailable`. After a success, the console opens `/account`, which shows the new link.
 
@@ -1368,9 +1370,9 @@ A revoke sets `revoked_at` and deletes the OAuth client, so the token endpoint g
 | `identity.oauth.accessTokenTtl` | duration | `1h` |
 | `identity.oauth.refreshTokenTtl` | duration | `30d` |
 | `identity.signInProviders` | list of `{ name, kind: 'google' \| 'microsoft' \| 'oidc', issuer?, clientId, clientSecret }` | none |
-| `identity.linkProviders` | list of `{ provider: 'slack', issuer?, clientId, clientSecret }`. Issue #520 adds `'discord'` and `'oidc'` | none |
+| `identity.linkProviders` | list of `{ provider: 'slack' \| 'discord' \| 'oidc', issuer?, clientId, clientSecret }` | none |
 
-`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself. The `issuer` of Slack is `https://slack.com` by default. An `issuer` is an `https` URL, or an `http` URL on `localhost` or `127.0.0.1` for a test. Each provider occurs one time. The store refuses to delete a `clientSecret` that an entry names.
+`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`, never the value itself. The `issuer` of Slack is `https://slack.com` by default, and the `issuer` of Discord is `https://discord.com`. For Discord, `issuer` is the base URL of the sign-in page and the API. An `oidc` entry needs an `issuer`. An `issuer` is an `https` URL, or an `http` URL on `localhost` or `127.0.0.1` for a test. Each provider occurs one time. The store refuses to delete a `clientSecret` that an entry names.
 
 **The RP ID and the allowed origin of passkeys.** Identity sets the option `rpID` of the passkey plugin to the host name of `server.publicUrl`, and `origin` to its origin. With the `publicUrl` of the starter template, the RP ID is `localhost`.
 
