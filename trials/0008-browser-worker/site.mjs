@@ -189,10 +189,12 @@ self.addEventListener('fetch', (e) => {
     reply.type('text/html').send(
       page(
         'typing',
-        `<style>body{font:32px sans-serif;margin:20px} #box{width:600px;height:60px;font-size:32px} #spin{width:80px;height:80px;background:#c33;margin-top:20px}</style>
-        <input id="box" autofocus><p id="echo"></p><div id="spin"></div>
+        `<style>body{font:32px sans-serif;margin:20px} #box{width:600px;height:60px;font-size:32px} #spin{width:80px;height:80px;background:#c33;margin-top:20px} #tall{height:3000px}</style>
+        <form id="form"><input id="box" autofocus></form><p id="echo"></p><div id="spin"></div><div id="tall"></div>
         <script>
         const box = document.getElementById('box');
+        window.submits = 0;
+        document.getElementById('form').addEventListener('submit', (e) => { e.preventDefault(); window.submits += 1; });
         box.addEventListener('input', () => { document.getElementById('echo').textContent = box.value; });
         let angle = 0, animate = false;
         window.setAnimate = (on) => { animate = on; };

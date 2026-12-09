@@ -11,7 +11,7 @@
 // Run: node screencast.mjs. It needs Docker, the image in lib.mjs and the Chromium of
 // playwright-core 1.65.1 on this computer (`npx playwright-core install chromium`).
 // With `--manual`, it keeps the relay open and prints the URL of the viewer.
-/* global document, window -- the functions of page.evaluate run in the browser. */
+/* global document, window, DataTransfer, ClipboardEvent -- the functions of page.evaluate run in the browser. */
 import { request } from 'node:http';
 import { writeFileSync } from 'node:fs';
 
@@ -41,12 +41,16 @@ const stats = (values) => {
  */
 const CONSOLE_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 const VIEWER_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>login view</title></head>
-<body><canvas id="screen" tabindex="0" width="${VIEWPORT.width}" height="${VIEWPORT.height}"></canvas>
+<body><canvas id="screen" width="${VIEWPORT.width}" height="${VIEWPORT.height}"></canvas><textarea id="keys" autocomplete="off"></textarea>
 <script src="/viewer.js"></script></body></html>`;
 const VIEWER_JS = `
 const transport = new URLSearchParams(location.search).get('t');
 const screen = document.getElementById('screen');
 const g = screen.getContext('2d');
+// The keys go to a hidden textarea, not to the canvas. An input method composes text
+// only in an editable element. The policy blocks a style attribute, but not CSSOM.
+const keys = document.getElementById('keys');
+Object.assign(keys.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', border: '0', padding: '0', resize: 'none' });
 window.frames_ = 0; window.bytes = 0; window.delays = []; const sentAt = new Map(); let next = 1;
 async function show(meta, blob) {
   window.frames_ += 1; window.bytes += blob.size;
@@ -79,42 +83,74 @@ if (transport === 'ws') {
 }
 function input(event) { const id = next++; sentAt.set(id, performance.now()); send({ ...event, id }); }
 window.sendText = (text) => input({ type: 'text', text });
-// A key with text goes as one key event. During an IME composition, the viewer sends
-// nothing. At compositionend, it sends the committed text with Input.insertText.
+// The CDP modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8.
+const modifiers = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+// A key goes as one key event, with its modifiers. Enter carries the text "\\r", so it
+// submits a form. During an input method composition, the view sends nothing. At
+// compositionend, it sends the committed text with Input.insertText.
 let composing = false;
-screen.addEventListener('compositionstart', () => { composing = true; });
-screen.addEventListener('compositionend', (e) => { composing = false; window.sendText(e.data); });
-screen.addEventListener('keydown', (e) => {
+keys.addEventListener('compositionstart', () => { composing = true; });
+keys.addEventListener('compositionend', (e) => { composing = false; keys.value = ''; window.sendText(e.data); });
+keys.addEventListener('keydown', (e) => {
+  if (composing || e.isComposing || e.keyCode === 229) return;
+  // Ctrl+V or Cmd+V: the browser of the person fires paste, and the handler below sends the text.
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return;
+  e.preventDefault();
+  const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+  const text = e.key === 'Enter' ? '\\r' : plain && e.key.length === 1 ? e.key : '';
+  input({ type: 'key', key: e.key, code: e.code, keyCode: e.keyCode, text, modifiers: modifiers(e) });
+});
+keys.addEventListener('keyup', (e) => {
   if (composing || e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
-  input({ type: 'key', key: e.key, code: e.code, keyCode: e.keyCode, text: e.key.length === 1 ? e.key : '' });
 });
-for (const kind of ['mousedown', 'mouseup']) {
+keys.addEventListener('paste', (e) => {
+  e.preventDefault();
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  if (text !== '') window.sendText(text);
+});
+const at = (e) => {
+  const r = screen.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * ${VIEWPORT.width} / r.width, y: (e.clientY - r.top) * ${VIEWPORT.height} / r.height };
+};
+for (const kind of ['mousedown', 'mouseup', 'mousemove']) {
   screen.addEventListener(kind, (e) => {
-    screen.focus();
-    const r = screen.getBoundingClientRect();
-    input({ type: kind, x: (e.clientX - r.left) * ${VIEWPORT.width} / r.width, y: (e.clientY - r.top) * ${VIEWPORT.height} / r.height });
+    if (kind === 'mousedown') { e.preventDefault(); keys.focus(); }
+    input({ type: kind, ...at(e), button: e.button, buttons: e.buttons, clickCount: e.detail, modifiers: modifiers(e) });
   });
 }
+screen.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  input({ type: 'wheel', ...at(e), deltaX: e.deltaX, deltaY: e.deltaY, modifiers: modifiers(e) });
+}, { passive: false });
+screen.addEventListener('contextmenu', (e) => e.preventDefault());
 `;
+
+const BUTTONS = ['left', 'middle', 'right'];
 
 /** Maps one input event of the viewer to CDP `Input` calls on the page. */
 async function dispatch(cdp, event) {
+  const modifiers = Number(event.modifiers) || 0;
   if (event.type === 'text') return cdp.send('Input.insertText', { text: String(event.text).slice(0, 1000) });
   if (event.type === 'key') {
-    const base = { key: event.key, code: event.code, windowsVirtualKeyCode: event.keyCode };
+    const base = { key: event.key, code: event.code, windowsVirtualKeyCode: event.keyCode, modifiers };
     await cdp.send('Input.dispatchKeyEvent', { type: event.text ? 'keyDown' : 'rawKeyDown', ...base, ...(event.text ? { text: event.text } : {}) });
     return cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
-  if (event.type === 'mousedown' || event.type === 'mouseup') {
-    return cdp.send('Input.dispatchMouseEvent', {
-      type: event.type === 'mousedown' ? 'mousePressed' : 'mouseReleased',
-      x: Number(event.x),
-      y: Number(event.y),
-      button: 'left',
-      clickCount: 1,
-    });
+  const point = { x: Number(event.x), y: Number(event.y), modifiers };
+  if (event.type === 'wheel') {
+    return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: Number(event.deltaX) || 0, deltaY: Number(event.deltaY) || 0 });
   }
+  const type = { mousedown: 'mousePressed', mouseup: 'mouseReleased', mousemove: 'mouseMoved' }[event.type];
+  if (type === undefined) return;
+  const pressed = event.type === 'mousemove' ? (Number(event.buttons) & 1 ? 'left' : 'none') : (BUTTONS[Number(event.button)] ?? 'left');
+  return cdp.send('Input.dispatchMouseEvent', {
+    type,
+    ...point,
+    button: pressed,
+    buttons: Number(event.buttons) || 0,
+    clickCount: event.type === 'mousemove' ? 0 : Math.max(1, Number(event.clickCount) || 1),
+  });
 }
 
 /** The relay: the part of the core between the worker and the console. */
@@ -239,7 +275,7 @@ try {
       await sleep(500);
 
       // Keys: three letters and a Backspace.
-      await viewer.focus('#screen');
+      await viewer.focus('#keys');
       for (const key of ['a', 'b', 'c', 'Backspace']) {
         await viewer.keyboard.press(key);
         await sleep(100);
@@ -256,6 +292,77 @@ try {
         const frame = Buffer.from(relay.lastFrame(), 'base64');
         writeFileSync(new URL('./korean-frame.jpg', import.meta.url), frame);
         info('check 6: the last frame after the Korean text is in korean-frame.jpg', { bytes: frame.length });
+      }
+
+      // The other input that a login needs. Each transport does it once.
+      if (i < 2) {
+        const reset = (text) =>
+          page.evaluate((t) => {
+            const box = document.getElementById('box');
+            box.value = t;
+            box.focus();
+            box.setSelectionRange(t.length, t.length);
+          }, text);
+        const selected = () => page.evaluate(() => {
+          const box = document.getElementById('box');
+          return box.value.slice(box.selectionStart, box.selectionEnd);
+        });
+
+        // An input method composition in the view, as CDP of the view browser emulates it.
+        await reset('');
+        await viewer.focus('#keys');
+        const vcdp = await viewer.context().newCDPSession(viewer);
+        await vcdp.send('Input.imeSetComposition', { text: '안', selectionStart: 1, selectionEnd: 1 });
+        await vcdp.send('Input.imeSetComposition', { text: '안녕', selectionStart: 2, selectionEnd: 2 });
+        await vcdp.send('Input.insertText', { text: '안녕' });
+        await sleep(400);
+        check(`check 6 [${label}]: an input method composition in the hidden textarea of the view gives its text on the page`, (await page.inputValue('#box')) === '안녕', await page.inputValue('#box'));
+
+        // A paste in the view sends the text of the clipboard of the person.
+        await viewer.evaluate(() => {
+          const data = new DataTransfer();
+          data.setData('text/plain', ' 붙여넣기');
+          document.getElementById('keys').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        });
+        await sleep(400);
+        check(`check 6 [${label}]: a paste in the view reaches the page as text`, (await page.inputValue('#box')) === '안녕 붙여넣기', await page.inputValue('#box'));
+
+        // Ctrl+A with its modifier selects the whole field.
+        await viewer.keyboard.press('Control+a');
+        await sleep(300);
+        check(`check 6 [${label}]: Ctrl+A with the modifier bit selects the whole field`, (await selected()) === '안녕 붙여넣기', await selected());
+
+        // Enter with the text "\r" submits the form.
+        const submits = await page.evaluate(() => window.submits);
+        await viewer.keyboard.press('Enter');
+        await sleep(300);
+        check(`check 6 [${label}]: Enter submits the form`, (await page.evaluate(() => window.submits)) === submits + 1);
+
+        // A double click selects a word, and a drag selects text.
+        await reset('hello world');
+        await page.evaluate(() => document.getElementById('box').blur());
+        const r = await page.evaluate(() => document.getElementById('box').getBoundingClientRect().toJSON());
+        const y = r.y + r.height / 2;
+        await viewer.mouse.dblclick(r.x + 30, y);
+        await sleep(400);
+        check(`check 6 [${label}]: a double click with clickCount 2 selects a word`, (await selected()).trim() === 'hello', await selected());
+        await viewer.mouse.move(r.x + 5, y);
+        await viewer.mouse.down();
+        await viewer.mouse.move(r.x + 250, y, { steps: 5 });
+        await viewer.mouse.up();
+        await sleep(400);
+        check(`check 6 [${label}]: a drag with mouseMoved selects text`, (await selected()).length >= 5, await selected());
+
+        // The wheel scrolls the page.
+        await viewer.mouse.move(640, 400);
+        await viewer.mouse.wheel(0, 600);
+        await sleep(500);
+        const scrolled = await page.evaluate(() => window.scrollY);
+        check(`check 6 [${label}]: the wheel with mouseWheel scrolls the page`, scrolled > 0, { scrollY: scrolled });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await reset('');
+        await viewer.focus('#keys');
+        await sleep(300);
       }
 
       // The delay: 30 key presses, and 20 clicks, each 150 ms apart.
@@ -279,7 +386,7 @@ try {
       }
       await sleep(500);
       const clickDelays = await viewer.evaluate(() => window.delays);
-      info(`check 6 [${label}]: the time from a mouse down or a mouse up in the viewer to the next frame on its screen, ms`, stats(clickDelays));
+      info(`check 6 [${label}]: the time from a mouse event (move, down or up) in the viewer to the next frame on its screen, ms`, stats(clickDelays));
       check(`check 6 [${label}]: each click with Input.dispatchMouseEvent reaches the page`, (await page.evaluate(() => window.clicks)) - clicksBefore === 20);
 
       // The frame rate: with an animation, and without a change.

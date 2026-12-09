@@ -55,11 +55,12 @@ Korean input method. A person does these steps once.
 2. Open the URL with `t=ws` in Chrome or Firefox on the same computer.
 3. Click the screen. Type `hello` with the keyboard.
 4. Switch to a Korean input method. Type `안녕하세요` with it.
-5. Click the input field of the page in the view. Select the text with the mouse.
+5. Select the text in the field with the mouse. Paste a text with Ctrl+V.
 6. Write down if the delay was easy to work with, and if the Korean text was right.
 7. Do steps 2 to 6 again with the URL with `t=sse`.
 8. Press Ctrl+C in the terminal.
 
-The view relays a key with text as one key event. During an input method composition,
-the view sends nothing. At the end of the composition, it sends the text with
-`Input.insertText`.
+The view takes the keys in a hidden textarea. During an input method composition, the
+view sends no key. At the end of the composition, it sends the text with
+`Input.insertText`. A paste in the view also goes as text, because the worker has its
+own clipboard.
