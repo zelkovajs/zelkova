@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`.
+Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`. Milestone 7 adds a twelfth package, `@zelkovajs/secrets-1password` (#500).
 
 | Package | Holds |
 | --- | --- |
@@ -61,6 +61,7 @@ Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 | `@zelkovajs/model-openai` | The OpenAI-compatible model adapter |
 | `@zelkovajs/key-gcp-kms` | The Google Cloud KMS key provider |
+| `@zelkovajs/secrets-1password` | The 1Password secret store adapter (milestone 7) |
 | `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a chat service adapter |
 | `@zelkovajs/adapter-slack` | The Slack chat service adapter |
 
@@ -462,7 +463,9 @@ Tests in this table that need several instances at the same moment are not autom
 
 ### 1. Responsibility
 
-The system store module owns Zelkova's connection to PostgreSQL and four services every other module uses: transactions, schema migrations, encryption of `_enc` columns, and stored secrets. It also runs the retention job that deletes expired rows.
+The system store module owns Zelkova's connection to PostgreSQL and four services every other module uses: transactions, schema migrations, encryption of `_enc` columns, and secrets. It also runs the retention job that deletes expired rows.
+
+From milestone 7, Zelkova stores no credential that an administrator sets. A secret store adapter outside Zelkova, such as 1Password, holds the value of each secret. The system store keeps only the name and the reference of each secret, and the last good value in memory. It also keeps the internal keys that Zelkova makes for itself, encrypted with the data keys. The sessions of the browser module are not in this rule: Zelkova writes them itself. Part 4, "Upgrade from v0.8.0", states how an installation moves out of the database secret store of milestone 5.
 
 It does not own any other module's tables. Each module contributes its own migrations and retention targets, and the system store runs them.
 
@@ -480,9 +483,11 @@ export interface SystemStore {
   transaction<T>(fn: (tx: Transaction<Database>) => Promise<T>): Promise<T>;
   crypto: Crypto;
   secrets: SecretStore;
+  internalKeys: InternalKeys;       // milestone 7
   health(): Promise<{ ok: boolean; checks: Record<string, 'ok' | string> }>;
   /** For the console's System and Secrets pages. */
-  info(): Promise<{ masterKeyProvider: string; lastMigration: { id: string; appliedAt: string } | null }>;
+  info(): Promise<{ masterKeyProvider: string; secretStore: string; // the ID of the secret store adapter, e.g. '1password'
+                    lastMigration: { id: string; appliedAt: string } | null }>;
 }
 
 /** Binds a blob to its row, so a blob copied to another row or column fails to decrypt. */
@@ -494,25 +499,43 @@ export interface Crypto {
   decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T>;
 }
 
-export type SecretKind = 'connection' | 'model' | 'adapter' | 'internal';
-// 'internal' secrets are created by modules for their own use. The API lists them but refuses to replace or delete them.
+// Milestone 7 removes the kind 'internal'. The keys that Zelkova makes for itself go to InternalKeys.
+export type SecretKind = 'connection' | 'model' | 'adapter';
 
 export interface SecretInfo {
   name: string; kind: SecretKind;
+  ref: string;                    // milestone 7: the reference in the secret store, e.g. 'op://Zelkova/crm-db/password'
   usedBy: string[];               // e.g. ['adapter:crm-db']
   updatedAt: string; updatedBy: AccountId;
+  hasValue: boolean;              // milestone 7: this instance holds a value for the name
+  lastRead: { at: string; code: ErrorCode | null } | null; // milestone 7: the last read on this instance; code null after a good read
 }
 
 export interface SecretStore {
-  put(name: string, kind: SecretKind, value: string, actor: AccountId): Promise<void>;
-  /** The plain value, for the module that needs it. Never logged, never returned by any API. */
+  /** Milestone 7: stores the reference of a secret, never its value. Before milestone 7, the value. */
+  put(name: string, kind: SecretKind, ref: string, actor: AccountId): Promise<void>;
+  /** The last good value, from memory. It makes no call. Never logged, never returned by any API. */
   use(name: string): Promise<string>;
   list(): Promise<SecretInfo[]>;   // never includes values
   delete(name: string, actor: AccountId): Promise<void>;
+  /** Milestone 7: reads each reference again on every instance. Gives the names whose value changed on this instance. */
+  reload(actor: AccountId): Promise<string[]>;
+  /** Calls the listener with each name whose value changed on this instance. Returns a function that removes it. */
+  onChange(listener: (name: string) => void): () => void;
+}
+
+/** Milestone 7: the keys that Zelkova makes for itself. Each is 32 random bytes, encrypted with the data keys. */
+export interface InternalKeys {
+  /** Creates the key if it does not exist. An upgrade hook calls it. */
+  create(name: string): Promise<void>;
+  /** The key as base64. Throws not_found if it does not exist. */
+  use(name: string): Promise<string>;
 }
 
 /** The key provider of section Adapter kit. The core keeps the `env` provider; a package gives each other one. */
 export type MasterKeyProvider = KeyProvider; // import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts'
+// Milestone 7: the secret store adapter of section Adapter kit. The core keeps the `env` store; a package gives each other one.
+// import type { SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts'
 
 /** What each module contributes at startup. */
 export interface StoreContribution {
@@ -554,15 +577,27 @@ create table data_keys (
 );
 create unique index data_keys_one_active on data_keys ((true)) where retired_at is null;
 
-create table secrets (
+-- milestone 7
+create table secret_refs (
   name        text primary key,                  -- e.g. 'connection.crm-db'
-  kind        text not null check (kind in ('connection','model','adapter','internal')),
-  value_enc   bytea not null,
+  kind        text not null check (kind in ('connection','model','adapter')),
+  ref         text not null,                     -- e.g. 'op://Zelkova/crm-db/password'; never a value
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   updated_by  text not null references accounts(id)
 );
+
+-- milestone 7
+create table internal_keys (
+  name        text primary key,                  -- 'identity.auth-secret' or 'runtime.idempotency-key'
+  key_enc     bytea not null,                    -- 32 random bytes as base64, encrypted with the data keys
+  created_at  timestamptz not null default now()
+);
 ```
+
+`internal_keys.key_enc` uses the `EncContext` `{ table: 'internal_keys', column: 'key_enc', rowId: name }`.
+
+The table `secrets` of v0.8.0 holds the encrypted values of milestone 5 in `value_enc`. Milestone 7 stops all use of it. The release after milestone 7 drops the table, as the rule "Migrations stay compatible for one version" asks. Part 4, "Upgrade from v0.8.0", states the steps.
 
 **Encrypted blob format.** Every `_enc` column holds bytes in this layout:
 
@@ -586,7 +621,8 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 1. Opens the connection pool. If PostgreSQL is unreachable after 30 seconds, it exits with an error.
 2. Compares the migrations in its code with `schema_migrations`. If any migration in its code is not applied, it exits and asks for `zelkova migrate`. Applied migrations that its code does not know, written by a newer version, are allowed.
 3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise it unwraps every data key into memory with the key provider. If the provider fails, it exits. After the start, the instance calls the key service only for a new data key and for the health check. So a key service outage stops restarts and rotation. Running work continues, as "Key rotation" states.
-4. Reports healthy only after these steps succeed.
+4. Milestone 7: reads the value of each secret reference with the secret store adapter, as part "Secrets" states. A failed read does not stop the instance.
+5. Reports healthy only after steps 1 to 3 succeed and step 4 ends.
 
 **The key provider.** `ZELKOVA_MASTER_KEY_PROVIDER` selects the key provider: `env` or `gcp-kms`. The environment selects it, not the application module. The store also opens in `zelkova migrate`, `zelkova migrate --status`, `zelkova keys rewrap`, `zelkova accounts create-owner` and `zelkova accounts reset-factors`, and these commands do not read the application module.
 
@@ -601,6 +637,19 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 - The option `masterKeyProvider` of `Zelkova.create` stays. A test gives a fake provider with it, and the core then loads no package.
 
 A key provider from a third party, in a package that the core does not name, is future work.
+
+**The secret store (milestone 7).** `ZELKOVA_SECRET_STORE` selects the secret store adapter: `env` or `1password`. The environment selects it, as it selects the key provider. The loader of the key provider also loads the secret store, with these differences:
+
+- The core keeps the `env` store for `zelkova dev` and the tests. `1password` is `@zelkovajs/secrets-1password`.
+- The package exports `secretStore`, a `SecretStoreModule` (section Adapter kit). The core calls `create({ env: process.env })`. `create` connects to nothing.
+- An unknown ID stops startup with `invalid_input`. The message names the known IDs: "Use env or 1password." A project without the package stops startup, and the message names `pnpm add @zelkovajs/secrets-1password`.
+- An instance refuses the `env` store when `NODE_ENV` is `production`, before it opens the store. The message names `ZELKOVA_SECRET_STORE`. An unset `ZELKOVA_SECRET_STORE` means `env`.
+- Only an instance loads the secret store: `zelkova start`, `zelkova dev` and a test instance. `zelkova migrate`, `zelkova keys rewrap` and the `zelkova accounts` commands read no user credential, so they do not load it.
+- The option `secretStore` of `Zelkova.create` gives a `SecretStoreAdapter`. A test gives a fake store with it, and the core then loads no package.
+
+**The `env` secret store (milestone 7).** Its ID is `env`. A reference is the name of an environment variable that matches `^ZELKOVA_SECRET__[A-Z0-9_]+$`, for example `ZELKOVA_SECRET__CRM_DB`. `validate` refuses each other name with `invalid_input`. So an administrator cannot point a secret at a different variable, such as `ZELKOVA_MASTER_KEY`. The store reads `process.env` once at `create`. An unset variable gives `not_found` for its reference. `revision()` always gives the same text, and `status()` is always `ok`.
+
+Production refuses the `env` store for the same reason that it refuses the `env` key provider. The `env` store keeps each credential beside the process, in plain text. A production deployment keeps only the bootstrap secrets in the environment, and the token of the secret store is one of them.
 
 **Migrations stay compatible for one version.** During a rolling restart, old instances run against the new schema. A migration may therefore only add tables, add nullable columns, or add indexes. Renaming or dropping something takes two releases: the first stops using it, and the second removes it.
 
@@ -625,16 +674,58 @@ A key provider from a third party, in a package that the core does not name, is 
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
   The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
 
-**Secrets.** Milestone 7 replaces this secret store with a secret store adapter outside Zelkova (#498). Milestone 5 does not change it.
+**Secrets.** Milestone 5 keeps each value encrypted in the table `secrets`. Milestone 7 replaces that store with a secret store adapter outside Zelkova (#499). This part states the store of milestone 7. An administrator writes each value in the secret store, for example in 1Password. Zelkova only reads it.
 
-- `put` encrypts the value with `EncContext` `{ table: 'secrets', column: 'value_enc', rowId: name }`, writes the row, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name.
+- `put` stores the name, the kind and the reference in `secret_refs`, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name. It never takes a value.
 - `put` refuses with `invalid_input` a name that does not match `SECRET_NAME_PATTERN`, the rule that the configuration check uses. A name has one or more parts with a dot between them, and each part matches `NAME_PATTERN`. `use`, `list` and `delete` do not apply the rule. So a row from before the rule stays readable, and an administrator can delete it.
-- `use` decrypts and caches the value in memory for 60 seconds. A `NOTIFY` clears that name from every instance's cache at once, so a replaced credential is used everywhere within moments.
-- `list` returns names, kinds, and who uses each secret, from the modules' `secretReferences`; it never decrypts.
-- `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`.
-- Every `put` and `delete` writes an `admin` log entry with the secret's name and the actor, never the value.
+- `put` calls `validate(ref)` of the adapter first. A reference of a wrong form fails with `invalid_input`, and the store writes nothing. `validate` connects to nothing.
+- `use` gives the last good value from memory, and makes no call to the secret store. A name with no row gives `not_found`. A name with a row but no good read gives `source_unavailable`, with the code of its last read in `details.reason`, for example `not_found` or `unauthenticated`. So a failure of the secret store never reaches a caller as `401` or `403`.
+- `list` returns names, kinds, references, who uses each secret, from the modules' `secretReferences`, and the last read on this instance. It never returns a value.
+- `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`. Otherwise it deletes the row and sends the `NOTIFY`. Each instance then removes the value from memory.
+- Every `put`, `delete` and `reload` writes an `admin` log entry with the actor. `secret.put` and `secret.delete` hold the name, the kind and the reference. `secret.reload` holds no name. No entry holds a value.
+
+**The watch of the secrets (milestone 7).** Each instance keeps the last good value of each name in memory, and the SHA-256 of that value. These events read the values:
+
+- *Startup.* Step 4 asks the adapter for its `revision()`, then reads every reference of `secret_refs` in one `read` call.
+- *The check.* Every `store.secretCheckInterval` (default `15m`), the instance asks for `revision()`. Only a new revision reads every reference again. Each instance checks on its own, so the interval sets the load on the secret store. The decision record 0009 states the rate limits of 1Password.
+- *A changed row.* A `NOTIFY zelkova_secrets` with a name reads the reference of that name only. The instance starts `LISTEN zelkova_secrets` before its startup read, so it loses no change between the two. A name with no row any more removes its value from memory.
+- *A reload.* `reload` reads every reference at once on this instance. It then sends `NOTIFY zelkova_secrets` with `*:<instance ID>`, and each other instance reads every reference too. The instance ID is that of Router and runs. An instance ignores a notification with its own ID, so it reads only once. An administrator starts a reload after a change in the secret store. If the read of this instance fails as a whole, the reload fails with its code, for example `rate_limited`. The instance then sends no `NOTIFY` and writes no admin entry, and the console shows the code.
+- *A new listener connection.* PostgreSQL drops each notification while the listener has no connection. So after the listener connects again, the instance reads every reference.
+
+After each read, the instance compares the SHA-256 of each new value with the old one. It calls the `onChange` listeners only for a name whose value changed, or that got its first value. A listener that throws does not stop the notice to the other listeners and names. The instance runs one read at a time. Otherwise the late answer of an earlier read can put an old value back.
+
+A failed read keeps the old value in use. Only a failure of the whole call keeps the old revision, so the next check reads again. A read in which only some references fail keeps the new revision, and `list` shows the code of each failed reference. So a reference with a typo does not make each check read again. A reload and a startup read keep the new revision too. A whole failure of a different read clears the kept revision, such as the read of a changed row or a reload. The next check then reads every reference. If `revision()` fails, the instance keeps no revision, so the next check reads every reference. Startup calls `read` also after a failed `revision()`. One failed reference does not fail the other references of the same call. An item that a person deletes in the secret store gives `not_found`. An instance that read the value before keeps it until it stops, and the Secrets page shows `not_found`. An instance that starts after the delete has no value. To stop the use of a credential at once, an administrator revokes it at the system that issued it.
+
+An instance starts while the secret store is not reachable. Each adapter whose secret has no value is then unavailable, as step 5 of access management states. The next check, reload or changed row reads again.
+
+**Internal keys (milestone 7).** Zelkova makes two keys for itself: `identity.auth-secret` and `runtime.idempotency-key`. They are not user credentials, and the read-only secret store cannot hold them. So the table `internal_keys` keeps each one, encrypted with the data keys.
+
+- If no row exists, `create(name)` writes 32 random bytes as base64. The upgrade hooks of identity and the runtime call it at each `zelkova migrate`.
+- `use(name)` decrypts the key. A module reads its key once at startup.
+- No API lists, replaces or deletes an internal key. So the kind `internal` and its refusal in the API go away.
+- A lost master key loses the internal keys, as it loses each other encrypted value. Each session then ends, and each TOTP secret becomes unreadable.
+
+**Upgrade from v0.8.0 (milestone 7).** An installation of v0.8.0 keeps its secrets encrypted in `secrets.value_enc`. The secret store adapter only reads, so Zelkova cannot copy a value into it. The operator copies each value. The upgrade has these steps:
+
+1. Before the upgrade, the operator puts each credential in the secret store. The operator takes each value from its source, or issues a new credential there. `GET /v1/admin/secrets` of v0.8.0 lists the names.
+2. If the operator has no copy of a value, `zelkova secrets export --out <file>` writes the stored values to a file. Part "`zelkova secrets export`" below states the command.
+3. `zelkova migrate` adds `secret_refs` and `internal_keys`. The upgrade hook of the system store runs first. It copies each row of kind `internal` from `secrets` to `internal_keys`, with the same value. So each session, each TOTP secret and each idempotency hash stays valid.
+4. The operator rolls out the new version with `ZELKOVA_SECRET_STORE=1password` and `OP_SERVICE_ACCOUNT_TOKEN`. An adapter whose secret has no reference yet is unavailable. The instance still starts.
+5. After the rollout, the administrator sets the reference of each secret with `PUT /v1/admin/secrets/{name}`. A v0.8.0 instance refuses this body, so the administrator waits for the end of the rollout. Each new instance reads the reference at once and opens the adapter, as access management states.
+6. Between steps 4 and 5, each operation and model call that needs a secret fails with `source_unavailable`, and its step retries. So the operator plans a short window for the upgrade, and the release notes state it.
+7. After the last v0.8.0 instance stops, the operator runs `zelkova secrets purge`. It deletes each row of kind `connection`, `model` or `adapter` from `secrets`, and writes one `secrets.purge` admin entry with the names. Then the database holds no copy of these credentials. A backup from before the purge still holds them, so the operator rotates each credential that a backup can expose.
+
+The migration does not copy a row of kind `connection`, `model` or `adapter`, and it does not delete it. During a rolling restart, old instances still read the table `secrets`. The release after milestone 7 drops the table `secrets` and removes `zelkova secrets export` and `zelkova secrets purge`. The release notes of each of the two releases list the change under "Breaking changes". The notes of milestone 7 also list the removal of `store.secretCacheTtl`. The configuration check refuses an unknown key, so the operator removes that setting before the upgrade.
+
+**`zelkova secrets export` (milestone 7).** The command exists only for the upgrade from v0.8.0. It opens the store as `zelkova migrate` does, so it runs before or after the migrations of milestone 7. It decrypts each row of `secrets` of kind `connection`, `model` or `adapter`.
+
+- It writes one JSON object for each row to `<file>`: `{ "name", "kind", "value" }`. It creates the file with mode `0600`, and refuses a path that exists. It never writes a value to standard output.
+- It writes one `secrets.export` admin entry with the actor `MIGRATE_ACTOR`. The entry holds the names and the count, never a value.
+- The operator deletes the file after the copy. The command needs the database and the master key, which already means full trust, as for `zelkova accounts create-owner`.
 
 **Health of the key service.** `health()` holds the check `masterKey`. The store calls `KeyProvider.check()` with one attempt and keeps the result for 60 seconds, because each probe is a billed call. A provider without `check`, such as `env`, is always `ok`. The value `unavailable` does not set `ok` to false. So `/readyz` still answers `200`, and a load balancer keeps each instance while the key service is down.
+
+**Health of the secret store (milestone 7).** `health()` holds the check `secretStore`. It gives `status()` of the adapter, the result of its last call, and makes no call. A load balancer can probe each few seconds, and each call to 1Password counts against its rate limits. The value `unavailable` does not set `ok` to false, as for `masterKey`.
 
 **Retention.** Every 10 minutes, each instance tries the advisory lock `zelkova.retention`; only the instance that gets it runs the job. For each registered retention target, it deletes rows with `purge_after < now()` in batches of 1,000, committing after each batch, until none remain or 5 minutes pass. A target may carry a before-delete hook, which the job calls with each batch's IDs before it deletes the batch; if the hook fails, the batch is kept and tried again on the next run. Deleting a run removes its waits and unsafe-call records through `on delete cascade`.
 
@@ -656,7 +747,16 @@ A key provider from a third party, in a package that the core does not name, is 
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |
+| `use` on a secret with a reference but no good read (milestone 7) | `source_unavailable`, with the code of the last read in `details.reason` |
 | `delete` on a secret still referenced | `conflict`, with `details.usedBy` |
+| `put` with a reference that the adapter refuses (milestone 7) | `invalid_input`; nothing is written |
+| `PUT /v1/admin/secrets/{name}` with a `value` (milestone 7) | `invalid_input`; the message says that the value goes in the secret store |
+| `ZELKOVA_SECRET_STORE` names an unknown store, or the project lacks its package (milestone 7) | Startup stops, as for the key provider |
+| The `env` secret store with `NODE_ENV=production` (milestone 7) | The instance exits before it opens the store, and names `ZELKOVA_SECRET_STORE` |
+| The secret store is not reachable at startup (milestone 7) | The instance starts. Each adapter whose secret has no value is unavailable; the check `secretStore` is `unavailable` |
+| A read fails while an instance runs (milestone 7) | The old value stays in use, and the next check reads again |
+| A reload fails as a whole (milestone 7) | `POST /v1/admin/secrets/reload` answers the code of the failure, such as `429 rate_limited`; no `NOTIFY`, no admin entry; the old values stay in use |
+| A person deletes an item in the secret store (milestone 7) | Each instance keeps its old value until it stops; the list shows `not_found` |
 | The retention job is interrupted | Committed batches stay deleted; the next run continues |
 
 Advisory locks take numeric keys: each lock name is hashed to a 64-bit integer with a fixed function, so every instance computes the same key.
@@ -667,16 +767,21 @@ Only the two bootstrap secrets come from the environment, because they are neede
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`. Startup refuses each other form, for example a key-value string or a bare socket path. The URL must also hold a user name, a host name and a database name of 1 to 63 characters. The DBOS executor gives the URL to DBOS, and DBOS refuses a URL that breaks this rule. So startup step 1 and `zelkova check` refuse it with `invalid_input`, and the instance does not stop later at step 7. The rule applies to each URL, also with a custom executor. A Unix socket goes in the `host` parameter of the URL: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`. The `host` parameter replaces the host name of the URL. The short form `postgresql:///db?host=/var/run/postgresql` has no user name and no host name, so startup refuses it. The message gives the socket form.
 
+From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOKEN`, is a third bootstrap secret. The store needs it before it reads any other secret.
+
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
 | `ZELKOVA_DATABASE_URL` | PostgreSQL URL | required | Environment |
 | `ZELKOVA_MASTER_KEY_PROVIDER` | `env` or `gcp-kms` | `env` | Environment |
 | `ZELKOVA_MASTER_KEY` | Base64, 32 bytes | required when the provider is `env` | Environment |
 | `ZELKOVA_MASTER_KEY_REF` | For `gcp-kms`, the resource name of the CryptoKey, without a key version | required for other providers | Environment |
+| `ZELKOVA_SECRET_STORE` (milestone 7) | `env` or `1password`; a bootstrap variable | `env` | Environment |
+| `OP_SERVICE_ACCOUNT_TOKEN` (milestone 7) | The token of a 1Password service account | required when the store is `1password` | Environment |
 | `store.pool.max` | integer | 20 | Config file |
 | `store.statementTimeout` | duration | `30s` | Config file |
 | `store.dataKeyRotation` | duration | `30d` | Config file |
-| `store.secretCacheTtl` | duration | `60s` | Config file |
+| `store.secretCacheTtl` | duration; milestone 5 only, milestone 7 removes it | `60s` | Config file |
+| `store.secretCheckInterval` (milestone 7) | duration, at least `5m` | `15m` | Config file |
 | `store.retention.interval` | duration | `10m` | Config file |
 | `store.retention.batchSize` | integer | 1000 | Config file |
 | `store.retention.maxRuntime` | duration | `5m` | Config file |
@@ -692,11 +797,11 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | 5 | A value encrypted for row A | Its blob is copied into row B and decrypted with row B's context | Decryption fails with `internal` |
 | 6 | Rows written before and after a data key rotation | Both are read | Both decrypt correctly |
 | 7 | A master key change | `zelkova keys rewrap` runs | All old rows still decrypt, and no `_enc` column was rewritten |
-| 8 | A secret in use by two instances | It is replaced through one instance | The other instance uses the new value on its next `use`, without waiting for the cache to expire |
+| 8 | A secret in use by two instances | Milestone 7: its value changes in the secret store, and an administrator starts a reload through one instance | The other instance uses the new value on its next `use`, with no wait for the check |
 | 9 | A secret referenced by `adapter:crm-db` | An administrator deletes it | The delete fails with `conflict` and names the adapter |
 | 10 | 2,500 expired runs, with waits | The retention job runs | All are deleted in three batches, and their waits are gone |
 | 11 | Three instances | The retention interval passes | Exactly one instance runs the job |
-| 12 | Any secret value | It is stored, used, listed, and deleted | The value appears in no log entry, API response, or plain column |
+| 12 | Any secret value | Milestone 7: its reference is stored, used, listed, and deleted | The value appears in no log entry, no API response and no column of any table |
 | 13 | `ZELKOVA_MASTER_KEY_PROVIDER=env` and `NODE_ENV=production` | The instance starts | It exits before opening the store, naming the setting |
 | 14 | A running instance | The key service becomes unreachable | Runs and secret reads continue; the health check reports the key service unavailable |
 | 15 | `ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms` and a project without `@zelkovajs/key-gcp-kms` | The instance starts | It exits before it opens the store, and the message names the package and `pnpm add @zelkovajs/key-gcp-kms` |
@@ -704,8 +809,17 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | 17 | A fake key provider whose key service is unreachable | The health check runs twice within 60 seconds | The provider gets one probe, `checks.masterKey` is `unavailable`, `ok` is true, and `/readyz` answers `200` |
 | 18 | An active data key older than `store.dataKeyRotation` | An instance encrypts a value | After the check of that encryption, a new data key encrypts each value, the old key is retired, and one `keys.rotate` admin entry exists |
 | 19 | A fake key provider whose key service is unreachable, and a data key that the instance did not load | A step reads a blob of that data key | The read fails with `source_unavailable`, and the step retries |
+| 20 | A fake secret store with `connection.crm-db` | The value changes and the revision changes, then the check interval passes | `onChange` gets `connection.crm-db` once; a second check with no new revision makes no `read` call |
+| 21 | A fake secret store that read a value, then becomes unreachable | A check runs, then the store becomes reachable and the next check runs | The old value stays in use during the failure; `revision()` failed, so the next check reads every reference |
+| 22 | A fake secret store that is unreachable | The instance starts | It starts; the adapter of `connection.crm-db` is unavailable; `checks.secretStore` is `unavailable`, `ok` is true, and the health check made no call to the store |
+| 23 | `ZELKOVA_SECRET_STORE` unset and `NODE_ENV=production` | The instance starts | It exits before it opens the store, and names `ZELKOVA_SECRET_STORE` |
+| 24 | The `env` store | An administrator puts the reference `ZELKOVA_MASTER_KEY` | `invalid_input`, and no row is written |
+| 25 | A v0.8.0 database with `identity.auth-secret`, `runtime.idempotency-key` and `connection.crm-db` in `secrets` | `zelkova migrate` runs | `internal_keys` holds both internal keys with the same values; a session and an idempotency key from before still work; `secrets` still holds `connection.crm-db` |
+| 26 | The same v0.8.0 database | `zelkova secrets export --out <file>` runs | The file has mode `0600` and holds `connection.crm-db` with its value; standard output and the admin entry hold no value |
+| 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
+| 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28.
 
 Tests 3, 8, and 11 need several instances or connections at once, so they are not automated in v0; see the Testing module.
 
@@ -1195,6 +1309,8 @@ Each `--role <name>` also gives the owner an application role; the option can oc
 
 **Auth secret.** On the first `zelkova migrate`, the module's upgrade hook creates the stored secret `identity.auth-secret` (kind `internal`, 32 random bytes) and declares it as referenced, so it cannot be deleted. Better Auth reads it at startup as its `secret`. It is never rotated in v0: replacing it would end every session and make two-factor secrets unreadable.
 
+From milestone 7, `identity.auth-secret` is an internal key of the system store, not a secret. The upgrade hook calls `internalKeys.create`, and identity reads the key with `internalKeys.use`. The upgrade from v0.8.0 keeps its value (System store, part 4).
+
 **Better Auth settings that are not optional.** Public sign-up is disabled. The cookie cache is disabled, so every request reads the session row and a suspension applies at once. IDs come from Zelkova's generator, so `auth_users.id` equals the account ID. Dynamic client registration is off; MCP clients identify themselves with Client ID Metadata Documents, as the MCP 2026-07-28 profile requires. `cimd()` uses the profile `mcp-2026-07-28` and the fetch transport `fetchClientMetadataResource` of `@better-auth/cimd/node`, which accepts only a public HTTPS client ID. The client management endpoints of `@better-auth/oauth-provider`, such as `/auth/oauth2/create-client`, are disabled, because a signed-in person could otherwise create a client. The testing module replaces the fetch transport; section Testing module states how.
 
 **Invitations.** Zelkova sends no email in v0: an invitation is a URL that the administrator passes on.
@@ -1534,6 +1650,8 @@ Access management has no tables. Role assignments belong to identity, and the ro
 4. Roles assigned in the store but missing from the roles file are logged as one warning each, with the number of accounts holding them, and ignored.
 5. Each `ConnectionBinding` reads its secret and opens its adapter. A missing secret or a failed open marks that adapter unavailable and logs an error; the instance still starts, because administrators set credentials through the console of a running instance.
 
+   From milestone 7, an administrator sets the reference of the credential, and the value comes from the secret store.
+
 **Effective permissions.**
 
 ```ts
@@ -1569,6 +1687,8 @@ Adapter instances exist only inside access management. What a data context recei
 
 **Connection credentials.** When a `connection.*` secret changes, the system store's notification reaches every instance. Access management opens a new adapter instance with the new credential and routes new operations to it; the old instance closes once its operations finish, or after 30 seconds. If the new instance fails to open, the old one stays in use and an error is logged. Credentials never leave access management except as the argument to `open`.
 
+From milestone 7, the `onChange` listener of the secret store starts this swap (System store, "The watch of the secrets"). The secret store calls it after a check, a reload or a changed reference, and only for a changed value. A secret that gets its first value opens its adapter, and the adapter becomes available with no restart.
+
 **Answering waits.**
 
 - `{ starter: true }`: the caller is the run's starter and the account is active.
@@ -1600,6 +1720,8 @@ Adapter instances exist only inside access management. What a data context recei
 
 Connection credentials are set as stored secrets through the console, never in configuration files.
 
+From milestone 7, the secret store holds each value, and the console sets only its reference.
+
 ### 7. Acceptance tests
 
 | # | Given | When | Then |
@@ -1620,6 +1742,9 @@ Connection credentials are set as stored secrets through the console, never in c
 | 14 | A wait with `{ permission: 'reports:approve', excludeStarter: true }` started by Carol, who holds that permission | Carol, then Dave (who holds it), then an administrator without it, try to answer | Only Dave may |
 | 15 | A data context class | It calls its @DataSource client from a method that is not an operation | The call throws internal, and no adapter is touched |
 | 16 | An approval wait with `humanOnly` that Bob may answer | Bob answers through his MCP client, then through the console | The MCP answer is refused; the console answer is accepted |
+| 17 | Milestone 7: a fake secret store with no value for `connection.crm-db` | The instance starts, then the value appears and an administrator starts a reload | The adapter is unavailable at first; the next `crm` operation after the reload succeeds with no restart |
+
+#482 builds tests 12 and 17 on the secret store of milestone 7. It also builds the swap of a storage connection.
 
 ## Router and runs
 
@@ -1765,7 +1890,7 @@ create table instances (
 
 - `input_enc`, `result_enc`, questions, answers, default answers, and error messages are JSON, encrypted with the system store's `Crypto`. A step's result is encrypted the same way before DBOS saves it, with the context `dbos|step|<run id>/<step name>`.
 - A step result must survive `JSON.stringify` and `JSON.parse` unchanged. Values that do not, such as a `Date`, a `Map`, or `undefined`, are rejected with `internal` when the step completes, so a resume never sees a value different from the first execution.
-- One stored secret, `runtime.idempotency-key` (kind `internal`, 32 random bytes), created on the first migrate, is the HMAC key for `runs.idempotency_hash`.
+- One stored secret, `runtime.idempotency-key` (kind `internal`, 32 random bytes), created on the first migrate, is the HMAC key for `runs.idempotency_hash`. From milestone 7, it is an internal key of the system store, and the upgrade from v0.8.0 keeps its value.
 - Retention: `runs` is a target of the system store's retention job, which is the only thing that deletes runs. The runtime gives it a before-delete hook that calls `DBOS.deleteWorkflow` for each run in the batch, so DBOS's saved state goes with the run. Waits and unsafe-call records go by cascade. Sweeper task 6 deletes an instance row a day after the instance stops or is recovered.
 - One notification channel, `zelkova_runs_changed`, carries `<run id>:<status>` after every committed status change.
 
@@ -2516,6 +2641,8 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 **Model secrets.** A model's API key is the stored secret `model.<credentials>`, of kind `model`. The provider declares every one in `secretReferences` and swaps instances on replacement the way access management does for connection credentials: a fresh instance is opened with the new key, and the old one closes when its calls finish or after 30 seconds.
 
+From milestone 7, the `onChange` listener of the secret store starts this swap, as for a connection credential (System store, "The watch of the secrets"). A model key that gets its first value opens its model adapter, and the model becomes available with no restart.
+
 **Retention.** The retention job deletes `model_calls` rows 13 months after their creation, and `model_spend` rows 13 months after their last update, so a full year can be compared. Each row holds this time in `purge_after`. The job deletes a `model_spend` row by its `key`. The provider never reads the runs table to decide this.
 
 ### 4. Behavior
@@ -2686,7 +2813,8 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET /v1/admin/models`; `PUT /v1/admin/models/{name}` | Session | `llm.models`, `llm.admin.setAllowed` |
 | `GET /v1/admin/budgets`; `GET`, `PUT`, `DELETE /v1/admin/budgets/{scope}/{target}` | Session, `zelkova:models` | `llm.admin.budgets`, `llm.admin.setBudget`. LLM provider, part 4, "Budgets and usage", states the bodies, the statuses and the encoding of `*` |
 | `GET /v1/admin/usage` | Session, `zelkova:models` | `llm.admin.usage`; query `month`, `groupBy`. The body is `{ "month", "groupBy", "items": UsageRow[] }`, as LLM provider, part 4, states |
-| `GET /v1/admin/secrets`; `PUT`, `DELETE /v1/admin/secrets/{name}` | Session | The system store's `SecretStore`: `list`, `put` with body `{ "kind", "value" }`, `delete`. Values are never returned |
+| `GET /v1/admin/secrets`; `PUT`, `DELETE /v1/admin/secrets/{name}` | Session, `zelkova:secrets` | The system store's `SecretStore`: `list`, `put` with body `{ "kind", "value" }`, `delete`. Values are never returned. From milestone 7, the `PUT` body is `{ "kind", "ref" }`, and a body with `value` is `400 invalid_input`. The list is `{ items: SecretInfo[], store: { id, state, code, at } }`, with the ID and the `status()` of the secret store adapter |
+| `POST /v1/admin/secrets/reload` (milestone 7) | Session, `zelkova:secrets` | `secrets.reload`: reads each reference on every instance. Answers `200` with `{ "changed": string[] }`, the names whose value changed on this instance |
 | `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `workflow` (milestone 5), `since`, `until` |
 | `/v1/admin/schedules` | Session | Specified with scheduled tasks |
 | `GET /v1/openapi.json` | Any caller | The OpenAPI description, listing only the workflows the caller may start |
@@ -3289,7 +3417,7 @@ The console decides which pages to show from the permissions in `GET /v1/me`, so
 | LLM provider | `llm.models()` also returns each model's availability, the same way | `GET /v1/admin/connections` |
 | Access management and identity | Roles from the roles file with their permissions, and per role the accounts holding it (`listAccounts` gains a `role` filter) | `GET /v1/admin/roles` |
 | Tools and data contexts | `describe()`: every context with its operations, each operation's permissions, effect, and failure policy, the context's model restriction, and every tool with its effect and permissions | `GET /v1/admin/contexts` |
-| System store | Secret info includes who last changed each secret and which modules reference it; the system endpoint reports the master key provider and the last applied migration | `GET /v1/admin/secrets`, `GET /v1/admin/system` |
+| System store | Secret info includes who last changed each secret and which modules reference it; the system endpoint reports the master key provider and the last applied migration. From milestone 7, also the reference of each secret, its last read on the instance, and the ID and status of the secret store | `GET /v1/admin/secrets`, `GET /v1/admin/system` |
 
 The `instances` rows also carry each instance's logger health, so the System page shows dropped log entries.
 
@@ -3367,6 +3495,14 @@ Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
 
 **Secrets.** The secret form has a write-only value field. The value is sent once with `PUT`, cleared from the form and from memory after the response, and never shown again; the list shows names, kinds, references, and who changed each and when.
 
+From milestone 7 (#490), the Secrets page never sees a value. These rules replace the rule above:
+
+- The form has a name, a kind and a reference, for example `op://Zelkova/crm-db/password`. A reference is not a secret, so the page shows it.
+- The list shows each secret with its kind, its reference and the modules that use it. It also shows who changed it last and when, and its last read on this instance. A failed read shows its code, such as `not_found`, and says whether the old value stays in use.
+- The page shows the ID of the secret store and its status, and the master key provider.
+- A Reload button calls `POST /v1/admin/secrets/reload`. The page says to use it after a change in the secret store, and shows the changed names.
+- A delete needs a confirmation that names the secret. The store refuses to delete a secret in use, and the page names its users.
+
 **Credentials shown once.** Invitation URLs, adapter credentials, and service account secrets are shown once in a dialog with a copy button and a warning, and are not kept after the dialog closes.
 
 **Destructive actions.** Suspending an account, revoking a grant, credential, or adapter, deleting a secret or schedule, changing a system role, and cancelling a run each need a confirmation that names the thing affected.
@@ -3442,7 +3578,7 @@ These run in a browser against an instance that the testing module starts on its
 | 3 | A member on a workflow's form | They double-click Start | One run |
 | 4 | A run that waits for approval by `reports:approve` | An approver opens the inbox and approves | The run continues, recorded as answered by them |
 | 5 | A model call paused on a `humanOnly` approval started from Claude | The starter follows the console link and approves | The run continues |
-| 6 | An administrator replacing a secret | They save it | The value is not visible anywhere afterwards, including the network responses |
+| 6 | An administrator replacing a secret | They save it | The value is not visible anywhere afterwards, including the network responses. From milestone 7: they change the reference of a secret, and no network response and no page holds a value of the secret store |
 | 7 | A new adapter registration | It is created | The credential appears once and cannot be shown again |
 | 8 | A run whose result is `<script>alert(1)</script>` | The starter opens it | The text is shown and no script runs |
 | 9 | Bob | He opens Alice's run by URL | "Not found or not yours" |
@@ -3518,13 +3654,15 @@ export interface ZelkovaApplication {
 | Command | Does |
 | --- | --- |
 | `zelkova start` | Runs the built application; the same as running `main` |
-| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production` |
+| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production`. From milestone 7, it uses the `env` secret store unless `ZELKOVA_SECRET_STORE` names a different one |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
 | `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
+| `zelkova secrets purge` | Milestone 7, for the upgrade from v0.8.0 only: deletes the user credentials from the table `secrets` after the last v0.8.0 instance stops, as the system store specifies. The next release removes it |
+| `zelkova secrets export --out <file>` | Milestone 7, for the upgrade from v0.8.0 only: writes the stored values of the table `secrets` to a new file with mode `0600`, as the system store specifies. The next release removes it |
 | `zelkova accounts reset-factors --email` | Issues a new invitation for an active account and prints its URL. The acceptance deletes the passkeys and the TOTP factor of the account. It is the recovery of a sole owner who lost each factor (milestone 5, #485) |
-| `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret |
+| `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret. From milestone 7, it prints `ZELKOVA_SECRET_STORE`, and `<secret>` in place of `OP_SERVICE_ACCOUNT_TOKEN` |
 
 ### 3. Data
 
@@ -3539,6 +3677,8 @@ None. The module owns no tables. It fixes the order in which `zelkova migrate` a
 3. Environment variables named `ZELKOVA__` plus the setting's path, upper-cased, with `__` between parts: `runtime.maxRunning` is `ZELKOVA__RUNTIME__MAX_RUNNING`. Values are parsed by the setting's type.
 
 The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are read from the environment only. Every module contributes a zod schema for its section; the merged result is validated once. An unknown key, a wrong type, or an invalid duration stops startup with every problem listed. Configuration is fixed for the life of the process, and it never holds a secret: a value that looks like one, by the rule that keys named `password`, `secret`, `token`, or `key` must be secret names, is rejected.
+
+From milestone 7, `ZELKOVA_SECRET_STORE` and the variables of the secret store package, such as `OP_SERVICE_ACCOUNT_TOKEN`, are bootstrap variables too. Zelkova reads them only from the environment.
 
 **Dependency injection.** The container creates one instance of each class and fills each constructor parameter by its type, which it reads from TypeScript's decorator metadata. An application therefore compiles with the TypeScript settings experimentalDecorators and emitDecoratorMetadata turned on, using tsc or SWC, and every dependency it injects by type is a class: an interface leaves no type behind at runtime, which is why LlmClient is an abstract class. A class may receive only what its kind allows, and anything else stops startup:
 
@@ -3555,7 +3695,7 @@ The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are r
 1. Load and validate configuration.
 2. Read the application module and build the registries: adapters, models, contexts, tools, workflows, and roles. Each owning module runs its own checks, and all problems are collected.
 3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
-4. Open the system store: connect, refuse pending migrations, unwrap data keys. Then take the lock of the instance ID.
+4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.
@@ -3695,6 +3835,7 @@ export interface TestInstanceOptions {
   env?: Record<string, string>;         // the ZELKOVA__ variables; process.env has no effect
   consoleRoot?: string | null;          // the console files; null serves no console
   masterKeyProvider?: MasterKeyProvider; // milestone 5: the key provider of the system store; the default is env with a new random key
+  secretStore?: SecretStoreAdapter;     // milestone 7: the secret store; the default is fakeSecretStore() with no values
 }
 export interface TestInstance {
   readonly url: string;                 // the public URL, for example http://localhost:41234
@@ -3778,6 +3919,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Key providers (milestone 5).** A test of the system store gives `fakeKeyProvider()` of `@zelkovajs/adapter-kit/testing` with the option `masterKeyProvider` of `Zelkova.create`. The fake makes no network call. Section Adapter kit states it. A test through HTTP gives a key provider with the option `masterKeyProvider` of `startTestInstance`. The milestone 5 scenario test of the example uses the `gcp-kms` provider on the fake KMS of the package. The fake shows each plain data key, so the test can look for it.
 
+**Secret stores (milestone 7).** A test gives `fakeSecretStore()` of `@zelkovajs/adapter-kit/testing` with the option `secretStore` of `startTestInstance` or `Zelkova.create`. The test puts a value in the fake, and puts the reference with `PUT /v1/admin/secrets/{name}`. The fake makes no network call, and process variables have no effect on it. A test changes a value with `set`, and makes the store unreachable with `reachable = false`. Section Adapter kit states the fake.
+
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
@@ -3835,7 +3978,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 The kit keeps no state on disk. Everything durable lives in Zelkova.
 
-The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A chat service adapter does not load that entry point.
+The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). Milestone 7 adds the secret store adapter, which reads each secret from a store outside Zelkova (decision 0009). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A chat service adapter does not load that entry point.
 
 The core imports the decorators, `modelAdapterKindOf` and `ZelkovaError` from the kit. So the core reads the kind that the decorator of an adapter records. An error that an adapter throws is a `ZelkovaError` in the core too. The kit does not depend on the core. The core keeps the conformance suites in `@zelkovajs/core/testing`, so only the tests of an adapter use the core.
 
@@ -3906,9 +4049,31 @@ export interface KeyProviderModule {
   create(settings: { keyRef: string | undefined; setting: string }): KeyProvider; // connects to nothing
 }
 
+// milestone 7: the secret store adapter. The system store reads each secret with it.
+/** It only reads. An administrator writes each value in the store itself. */
+export interface SecretStoreAdapter {
+  readonly id: string;              // the value of ZELKOVA_SECRET_STORE, e.g. '1password'
+  /** Throws invalid_input for a reference of a wrong form. It connects to nothing. */
+  validate(ref: string): void;
+  /** Reads each reference in one call. One failed reference does not fail the others. Throws for a failure of the whole call. */
+  read(refs: readonly string[]): Promise<Map<string, { value: string } | { error: ZelkovaError }>>;
+  /** A text that changes when a value can have changed. It holds no secret value. */
+  revision(): Promise<string>;
+  /** The result of the last call. It makes no call. */
+  status(): { state: 'ok' | 'unavailable' | 'unknown'; code: ErrorCode | null; at: string | null };
+}
+/** What a secret store package exports as `secretStore`. */
+export interface SecretStoreModule {
+  readonly kind: string;            // e.g. '1password'
+  create(settings: { env: Readonly<Record<string, string | undefined>> }): SecretStoreAdapter; // connects to nothing
+}
+
 // @zelkovajs/adapter-kit/testing
 /** milestone 5: wraps with AES-256-GCM in the process. With reachable false, each call fails with source_unavailable. */
 export function fakeKeyProvider(options?: { id?: string; keyRef?: string }): KeyProvider & { reachable: boolean; calls(): number };
+/** milestone 7: reads from a map; a reference is a key of the map. set and delete change the revision. With reachable false, each call fails with source_unavailable. */
+export function fakeSecretStore(values?: Record<string, string>): SecretStoreAdapter & {
+  reachable: boolean; set(ref: string, value: string): void; delete(ref: string): void; calls(): string[] };
 /** A local stand-in for Zelkova: scripted replies and outbox items, and a record of what the adapter sent. */
 export function fakeZelkova(): Promise<{ url: string; credential: string; reply(r: Reply): void; push(item: OutboxItem): void;
                                  received(): Array<{ thread: string; platformUser: string; message: IncomingMessage }>; acked(): string[]; close(): Promise<void> }>;
@@ -3941,6 +4106,15 @@ After an item is posted, the kit acknowledges up to it. If posting fails, the ki
 
 **Shutdown.** `stop()` stops accepting events, finishes the ones in progress, acknowledges what was posted, and returns.
 
+**A secret store adapter (milestone 7).** These rules apply to each secret store adapter. Decision 0009 states their reasons.
+
+- The adapter only reads. It has no method that creates, replaces or deletes a value.
+- `read` gives an error for each reference that fails alone. A missing item or field gives `not_found`. Two items that match a name give `conflict`. A refused item gives `permission_denied`.
+- `read` and `revision` throw for a failure of the whole call: `unauthenticated` for a wrong or revoked credential, `permission_denied`, `rate_limited`, `source_unavailable` and `timeout`.
+- The adapter retries only `source_unavailable` and `timeout` inside one call, with a deadline for all attempts. It does not retry `rate_limited`.
+- No message and no `details` hold a value or the credential of the store.
+- `status()` makes no call, so a health check costs nothing against the rate limits of the store.
+
 ### 5. Errors and edge cases
 
 | Situation | Result |
@@ -3963,7 +4137,7 @@ After an item is posted, the kit acknowledges up to it. If posting fails, the ki
 
 ### 7. Acceptance tests
 
-These use `fakeZelkova`.
+Tests 1 to 8 use `fakeZelkova`.
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
@@ -3975,6 +4149,7 @@ These use `fakeZelkova`.
 | 6 | Three outbox items, the second failing to post | The loop runs | The first is acknowledged, the second is retried, and after five failures it is acknowledged and logged |
 | 7 | An adapter killed after posting but before acknowledging | It restarts | The item arrives again and is posted again |
 | 8 | Zelkova returns `401` | Any call is made | The kit exits with a non-zero code |
+| 9 | Milestone 7: `fakeSecretStore({ a: '1' })` | `read(['a', 'b'])` runs, then `set('a', '2')`, then `reachable = false` | `a` gives `1` and `b` gives `not_found`; the revision changes after `set`; each later call fails with `source_unavailable` (#499) |
 
 ## Shipped adapters
 
@@ -3990,6 +4165,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
 | Google Cloud KMS (milestone 5) | `@zelkovajs/key-gcp-kms` | Key provider | None: Application Default Credentials of Google Cloud |
+| 1Password (milestone 7) | `@zelkovajs/secrets-1password` | Secret store | The token of a 1Password service account, in `OP_SERVICE_ACCOUNT_TOKEN` |
 | Slack | `@zelkovajs/adapter-slack` | Chat service adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
 
 **PostgreSQL.** Config: `host`, `port`, `database`, `user`, `ssl`, `credentials`, `poolMax` (default 5), `statementTimeout` (default `30s`), and `operations`.
@@ -4119,5 +4295,37 @@ The tests of the package use a fake KMS over HTTP, so they need no network. The 
 | 5 | `ZELKOVA_MASTER_KEY_REF` with `/cryptoKeyVersions/1` | `create` runs | `invalid_input`, and no call goes to KMS (#486) |
 | 6 | A key without the IAM role | The provider wraps | The call fails at once, and the message names `roles/cloudkms.cryptoKeyEncrypterDecrypter` (#486) |
 | 7 | Data keys under `env` | `zelkova keys rewrap` runs to `gcp-kms` on the fake KMS | Each data key moves, and a second run changes nothing (#486) |
+
+**1Password (milestone 7).** The package `@zelkovajs/secrets-1password` reads each secret from 1Password (#500). Its store ID is `1password`. It exports `secretStore`, a `SecretStoreModule`, with a `default` export condition. Decision record 0009 states the trial. No person has run its manual check against a real vault yet. The rules below that need that run say so.
+
+- *The client.* The package uses `@1password/sdk` with a service account. It pins the exact version 0.6.0, because a new minor version of a version 0 SDK can break the interface. It does not use a 1Password Connect server. A Connect mode can come later, when a user asks for it.
+- *The credential.* `create` reads `OP_SERVICE_ACCOUNT_TOKEN` from `env`. A missing token fails `create` with `invalid_input`, and the message names the variable. `create` connects to nothing. The first call signs in, and the package keeps one client for the life of the process.
+- *The service account.* It gets the read permission on one vault, and no other permission. 1Password cannot change the permissions of a service account later.
+- *The reference.* The form is `op://<vault>/<item>/[section/]<field>`, with names or IDs. `validate` uses the parser of the SDK, which makes no network call. It refuses a reference with a query, such as `?attribute=otp`, because such a value changes on each read. Names match without case. Two items with the same title give `conflict`, and the message asks for the ID.
+- *The calls.* `read` makes one `secrets.resolveAll` call for all references. `revision` makes one `vaults.list` call, and builds its text from the ID and the `contentVersion` of each vault. The package calls no method that writes.
+- *Errors.* A wrong token gives `unauthenticated`. An expired session signs in again once, and the call tries again. A missing permission gives `permission_denied`. A rate limit gives `rate_limited`. A network failure and an unavailable service give `source_unavailable`. The package removes the token from each message.
+- *Timeouts and retries.* Each attempt has 10 seconds. A call tries up to 3 times, with exponential backoff from 250 ms and jitter. All attempts of one call end within 30 seconds. A rate limit gets no retry, because the hourly window of 1Password resets only after one hour.
+- *The rate limits.* 1Password counts each request of a service account. The smallest daily limit is 1,000 requests for each account, on the Families and Individual plans. All service accounts of the account share it. Startup makes a sign-in, one `vaults.list` and one `resolveAll`. Each check makes one `vaults.list`, and one `resolveAll` after a change. So the default check interval is `15m`, and the minimum is `5m`. One instance at `5m` makes 288 checks each day.
+- *A proxy.* The SDK sends each request with the global `fetch` of Node.js. So behind a proxy, the deployment sets `NODE_USE_ENV_PROXY=1`, as for Google Cloud KMS.
+- *The terms of use.* The 1Password API and SDK Terms of Service govern the use of the API. Each deployment uses its own service account.
+
+The manual run of decision 0009 still has to show these points. Until then, they are estimates:
+
+- the number of HTTP requests of a sign-in, a `vaults.list` and a `resolveAll`;
+- the error text of a revoked token, and of a network failure after the sign-in;
+- how fast `contentVersion` increases after a change of a value in 1Password.
+
+Section 7.2(b) of the terms forbids the 1Password marks in a product name without written consent. The user decides whether the package name needs that consent.
+
+The tests of the package use a fake SDK client, which the package takes as an option. The SDK signs in with SRP and decrypts the vault data itself, so a fake server over HTTP cannot answer it. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0009 against a real vault.
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| 1 | The fake SDK client and five secret names | The store starts and reads | One sign-in, one `vaults.list` and one `resolveAll` (#500) |
+| 2 | The fake SDK client with no change | A check runs | One `vaults.list` and no `resolveAll` (#500) |
+| 3 | A reference with `?attribute=otp` | `validate` runs | `invalid_input`, and no call (#500) |
+| 4 | A fake client that answers with a rate limit | `read` runs | `rate_limited` after one attempt (#500) |
+| 5 | A fake client that does not answer | `read` runs | Each attempt times out, and the call fails within 30 seconds (#500) |
+| 6 | A fake client whose error message holds the token | `read` fails | The message holds no token (#500) |
 
 **Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.
