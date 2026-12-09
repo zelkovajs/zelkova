@@ -258,6 +258,8 @@ export const en = {
   'run.finished': 'Finished',
   'run.duration': 'Duration',
   'run.cancelReason': 'Cancel reason',
+  'run.restrictedModels': 'Restricted to models',
+  'run.noModel': 'The run can use no model',
   'run.result': 'Result',
   'run.error': 'Error',
   'run.errorStep': 'Step {step}',

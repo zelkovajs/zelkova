@@ -97,6 +97,29 @@ function cancelReasonText(reason: string): string {
     : reason;
 }
 
+/**
+ * The models that the run can use after it read a restricted data context. SPECS.md,
+ * section "Console", part 4. An empty list states that the run can use no model.
+ */
+function RestrictedModels({ models }: { models: readonly string[] }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{t('run.restrictedModels')}</dt>
+      <dd data-run-restriction={models.join(',')}>
+        {models.length === 0 ? (
+          <Badge variant="destructive">{t('run.noModel')}</Badge>
+        ) : (
+          models.map((model) => (
+            <Badge key={model} variant="secondary" className="mr-1 font-mono">
+              {model}
+            </Badge>
+          ))
+        )}
+      </dd>
+    </>
+  );
+}
+
 const STEP_VARIANTS: Record<StepView['status'], BadgeVariant> = {
   completed: 'default',
   retrying: 'secondary',
@@ -384,6 +407,7 @@ export function RunPage({ id }: { id: string }) {
             <dd data-cancel-reason={view.cancelReason}>{cancelReasonText(view.cancelReason)}</dd>
           </>
         )}
+        {view.restrictedModels !== null && <RestrictedModels models={view.restrictedModels} />}
       </dl>
       {mayCancel && !isFinished(view.status) && (
         <Button type="button" variant="destructive" className="mt-4" disabled={cancel.isPending} onClick={() => setConfirming(true)}>

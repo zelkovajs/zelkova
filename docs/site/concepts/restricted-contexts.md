@@ -76,6 +76,8 @@ A chat call has no run, so this rule does not apply to it.
 - `GET /v1/runs/{id}` shows the restricted contexts that the run read as
   `restrictedContexts`. Each entry holds `name` and `models`, the list of models after
   the first read of that context. The value is `null` before the first restricted read.
+- The page of the run in the console shows the list in the field **Restricted to
+  models**.
 - In a test, `TestRun.restrictedModels` and `TestRun.restrictedContexts` show the same
   values.
 - The console page **Data contexts** at `/admin/contexts` shows the models of each

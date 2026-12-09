@@ -19,7 +19,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
@@ -734,6 +734,17 @@ answer the question of the run does not see them.
 The page reads the steps again when the status of the run changes. While the run is
 unfinished, it also reads them every 15 seconds, because a retry does not change the
 status. The page reads `GET /v1/runs/<id>/steps`.
+
+## The restricted models of a run
+
+A run that reads a restricted data context can then use only the models that the
+context approves. The page of such a run shows these models in the field **Restricted
+to models**. The field comes from `restrictedModels` of `GET /v1/runs/<id>`. Each
+person who can see the run sees the field.
+
+If the contexts that the run read approve no common model, the field states **The run
+can use no model**. A run that read no restricted context does not show the field.
+[Restricted contexts](restricted-contexts.md) states the rule.
 
 ## Cancel a run
 
