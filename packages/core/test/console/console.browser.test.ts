@@ -2049,6 +2049,30 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('my account: Bob connects Discord and a generic OpenID Connect account, each with its own button', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    for (const [button, sub] of [
+      ['Connect Discord for chat', 'D-connect'],
+      ['Connect OpenID Connect for chat', 'O-connect'],
+    ] as const) {
+      instance.oidc.user = { sub, team: 'T-unused', name: `bob.${sub}` };
+      await links.getByRole('button', { name: button }).click();
+      await links.locator('tr', { hasText: sub }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/account');
+    }
+    const { rows } = await instance.pg.query(
+      `select provider, tenant, display_name from linked_identities where external_id in ('D-connect', 'O-connect') order by provider`,
+    );
+    expect(rows).toEqual([
+      { provider: 'discord', tenant: '', display_name: 'bob.D-connect' },
+      { provider: 'oidc', tenant: instance.oidc.issuer, display_name: 'bob.O-connect' },
+    ]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('my account: the Chat accounts section shows no connect button when identity.linkProviders is empty', async () => {
     const { page, problems } = await signedIn(instance.bob);
     await page.route('**/v1/me', async (route) => {

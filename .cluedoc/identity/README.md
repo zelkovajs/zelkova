@@ -24,7 +24,7 @@ flowchart TB
     bearer["Access token check: signature, resource, grant, account"]
     adapters["Adapter registrations: zka_ credential, hash only"]
     adaptercheck["Adapter check: registration, link, account"]
-    links["Links: URL from the bot, six-digit code, verified email, or Slack sign-in"]
+    links["Links: URL from the bot, six-digit code, verified email, or the sign-in of Slack, Discord or OpenID Connect"]
     services["Service accounts: up to two client credentials each"]
 
     owner --> invite --> accept --> session
@@ -63,7 +63,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes. Issue #485 adds the rule that an owner or an administrator needs a second factor, and the reset of the factors.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. Issue #520 adds Discord and a generic OpenID Connect provider. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes. Issue #485 adds the rule that an owner or an administrator needs a second factor, and the reset of the factors.
 
 ## Related Work
 
@@ -73,7 +73,7 @@ The fourth milestone adds the chat service adapter registrations: a chat adapter
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
 - [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links`, `/v1/me/links/callback` and `/v1/me/link-challenges` routes onto the methods of identity.
-- [Console](../console/README.md) — shows the button "Connect Slack for chat" on My account, and serves the callback page of the Slack sign-in.
+- [Console](../console/README.md) — shows a button such as "Connect Slack for chat" on My account, and serves the callback page of the sign-in.
 
 ## Description
 
@@ -390,7 +390,7 @@ sequenceDiagram
     I-->>B: linked, verified via channel-code
 ```
 
-The person can also start the link in the console, with the sign-in of the chat service. The setting of the link providers lists each chat service. Only Slack is available now.
+The person can also start the link in the console, with the sign-in of the chat service. The setting of the link providers lists each chat service: Slack, Discord or a generic OpenID Connect provider. The diagram shows Slack.
 
 ```mermaid
 sequenceDiagram
@@ -415,6 +415,8 @@ sequenceDiagram
 - **The state.** The state works one time, for 10 minutes, and only for the account that started it. A wrong, used or expired state gives "not found" and makes no link.
 - **The ID token.** Identity gets the ID token straight from the token endpoint over TLS, so it does not check the signature. It checks the issuer, the audience, the expiry and the nonce. The nonce comes from the state.
 - **The chat account.** The Slack user ID is the external ID, and the team ID is the tenant. So the link matches the registration of the Slack adapter.
+- **Discord.** Discord is not an OpenID Connect provider. Identity asks for the scope `identify`, exchanges the code for an access token and reads the user from the Discord API. The Discord user ID is the external ID, and the tenant is empty, because Discord user IDs are global.
+- **A generic OpenID Connect provider.** The provider is `oidc`. The `sub` claim is the external ID, and the `iss` claim is the tenant, because `sub` is unique only inside one issuer.
 - **The client secret.** Identity reads it from the secret store at each callback. The store refuses to delete a secret that a link provider names.
 
 - **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.

@@ -159,9 +159,15 @@ export const CONFIG_SCHEMA = z.strictObject({
       .optional(),
     linkProviders: optional(
       z.array(
-        z.strictObject({ provider: z.enum(['slack']), issuer: z.string().optional(), clientId: z.string(), clientSecret: z.string() }),
+        z.strictObject({
+          provider: z.enum(['slack', 'discord', 'oidc']),
+          issuer: z.string().optional(),
+          clientId: z.string(),
+          clientSecret: z.string(),
+        }),
       ),
-      'The chat services that a person can link from My account, each with the client of its OpenID Connect sign-in. ' +
+      'The chat services that a person can link from My account, each with the client of its sign-in. ' +
+        '`oidc` is a generic OpenID Connect provider and needs `issuer`. ' +
         '`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`. ' +
         'The redirect URL of the client is `<publicUrl>/account/link-callback`.',
     ),

@@ -176,7 +176,7 @@ export interface Instance {
   pg: PGlite;
   identity: IdentityModule;
   server: RunningServer;
-  /** The fake Slack sign-in of `identity.linkProviders`. */
+  /** The fake sign-in of each chat service of `identity.linkProviders`. */
   oidc: FakeOidcProvider;
   executor: TestExecutor;
   /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
@@ -279,7 +279,13 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
       publicUrl: url,
       // Most tests sign the owner in with a password. The tests of the factor rule turn it on.
       requireMfaForAdmins: options.requireMfaForAdmins ?? false,
-      linkProviders: [{ provider: 'slack', issuer: oidc.issuer, clientId: FAKE_CLIENT_ID, clientSecret: 'identity.link.slack' }],
+      // The fake provider answers for each chat service.
+      linkProviders: (['slack', 'discord', 'oidc'] as const).map((provider) => ({
+        provider,
+        issuer: oidc.issuer,
+        clientId: FAKE_CLIENT_ID,
+        clientSecret: `identity.link.${provider}`,
+      })),
     },
     clientMetadataFetch: testClientMetadataTransport(OAUTH_DOCUMENTS),
   });
@@ -398,7 +404,9 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
-  await store.secrets.put('identity.link.slack', 'adapter', FAKE_CLIENT_SECRET, alice.id);
+  for (const provider of ['slack', 'discord', 'oidc']) {
+    await store.secrets.put(`identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET, alice.id);
+  }
 
   const queued = (id: RunId | string): QueuedRun => {
     const run = executor.enqueued.find((item) => item.runId === id);

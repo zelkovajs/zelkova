@@ -9,7 +9,7 @@ import type { Transaction } from '../store/index.js';
 import { ADAPTER_TEXT_MAX } from './adapters.js';
 import type { LinkChallengesTable, LinkedIdentitiesTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
-import { discover, exchange } from './link-oidc.js';
+import { authorizationUrl, discover, exchange } from './link-oidc.js';
 import type { ProviderEndpoints } from './link-oidc.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdminAccess, LinkedIdentity, Links } from './types.js';
@@ -232,16 +232,8 @@ export function createLinks(context: LinksContext): Links {
           created_at: deps.clock.now(),
         })
         .execute();
-      const url = new URL(endpoints.authorizationEndpoint);
-      url.search = new URLSearchParams({
-        response_type: 'code',
-        client_id: setting.clientId,
-        scope: 'openid profile',
-        redirect_uri: redirectUri,
-        state,
-        nonce: nonceOf(state),
-      }).toString();
-      return { url: url.toString(), expiresAt: expiresAt.toISOString() };
+      const url = authorizationUrl(setting, endpoints, { redirectUri, state, nonce: nonceOf(state) });
+      return { url, expiresAt: expiresAt.toISOString() };
     },
 
     async completeFromWeb(actor, state, code) {

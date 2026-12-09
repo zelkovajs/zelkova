@@ -380,7 +380,7 @@ the token and of the code.
 A person can also link a chat account from the console. The section **Chat accounts**
 of **My account** shows a button for each chat service of the setting
 `identity.linkProviders`, such as **Connect Slack for chat**. Without the setting, the
-section shows no button. Only Slack is available now.
+section shows no button.
 
 1. Select the button. The console opens the sign-in page of the chat service.
 2. Sign in to the chat service.
@@ -390,6 +390,29 @@ section shows no button. Only Slack is available now.
 This link has `verifiedVia: 'oauth'`. The sign-in stays valid for 10 minutes, and the
 console can use it only one time. Only the same Zelkova account can end it.
 [Connect Slack](../guides/slack.md#connect-slack-from-my-account) states the setup.
+
+#### Chat services for the link from My account
+
+Each entry of `identity.linkProviders` has the keys `provider`, `issuer`, `clientId`
+and `clientSecret`. `clientSecret` names a stored secret of kind `adapter`, such as
+`identity.link.discord`. Never put the client secret itself in the configuration. In
+each service, add the redirect URL `<publicUrl>/account/link-callback`.
+
+| `provider` | Sign-in | `issuer` | The link that the sign-in gives |
+| --- | --- | --- | --- |
+| `slack` | Sign in with Slack, scopes `openid profile` | Optional. The default is `https://slack.com` | The Slack user ID, and the team ID as tenant |
+| `discord` | Discord OAuth2, scope `identify` | Optional. The default is `https://discord.com` | The Discord user ID, and no tenant |
+| `oidc` | A generic OpenID Connect provider, scopes `openid profile` | Required. The issuer URL of the provider | The `sub` claim, and the `iss` claim, the issuer URL, as tenant |
+
+Each provider occurs one time in the list. An adapter registration matches a link
+only with the same provider and tenant. So register a Discord adapter with the
+provider `discord` and no tenant. Register the adapter of a chat service with a
+generic OpenID Connect sign-in with the provider `oidc` and the `iss` value as tenant.
+The `sub` claim is unique only inside one issuer, so the link keeps the issuer.
+
+For an `oidc` entry, set the client authentication method of the provider to
+`client_secret_basic`. Zelkova sends the client ID and the client secret in an HTTP
+Basic header.
 
 A registration with `autoLinkByEmail` links a platform user without these steps. The
 adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
