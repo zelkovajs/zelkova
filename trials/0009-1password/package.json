@@ -1,0 +1,15 @@
+{
+  "name": "trial-0009-1password",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trial": "node checks.mjs",
+    "manual": "node manual.mjs"
+  },
+  "dependencies": {
+    "@1password/sdk": "0.6.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

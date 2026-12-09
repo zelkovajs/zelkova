@@ -1,0 +1,435 @@
+# 0009. 1Password as a secret store adapter
+
+- Issue: #497
+- Date: 2026-12-10
+- Status: proposed. The automated checks passed on 2026-12-10. No person ran the
+  manual check against a real 1Password vault yet. The part "The manual run" below
+  states what is still to do.
+
+The issue names the number `0008`. The browser worker trial (#407) has that number,
+so this record and its trial use `0009`.
+
+## Question
+
+The user decided these points on 2026-12-07. Zelkova stores no user credentials. Each
+secret stays in a secret store outside Zelkova, and the Zelkova database holds only a
+reference to it. The contract of the secret store is in `@zelkovajs/adapter-kit`.
+1Password is the first secret store. How does a secret store adapter read secrets from
+1Password?
+
+1. The client: `@1password/sdk` with a service account, or a 1Password Connect server.
+   The licence, the install size and the terms of use.
+2. The reference form, for example `op://<vault>/<item>/<field>`. Vault and item IDs or
+   names.
+3. Read only, or also create and replace.
+4. The rate limits of a service account, and what a Connect server changes. How many
+   reads an instance makes at startup and after that.
+5. How Zelkova sees a change in 1Password.
+6. Errors: a wrong token, a missing item, a rate limit, a network failure.
+7. Tests: a fake secret store for the automated tests, and the manual check.
+
+## Result
+
+| Check | Result |
+| --- | --- |
+| 1. The client | **`@1password/sdk` 0.6.0 with a service account.** It installs 2 packages and 15.4 MB, both MIT. 15.2 MB of that is one WebAssembly file. A Connect server needs two containers and a volume in each deployment. |
+| 2. The reference form | **`op://<vault>/<item>/[section/]<field>`, with names or IDs.** The parser of the SDK checks the form with no network. Names match without case. The adapter refuses a query, such as `?attribute=otp`. |
+| 3. Read only | **Read only.** The adapter calls only `secrets.resolveAll` and `vaults.list`. The service account gets the read permission on one vault. |
+| 4. Rate limits and reads | **One call reads all references.** Startup makes a sign-in, one `vaults.list` and one `resolveAll`. After that, each check makes one `vaults.list`. The manual run measures the HTTP requests of each call. |
+| 5. A change in 1Password | **A check of the vault content version, and a manual reload.** Only a new content version reads the references again. Only a changed value calls `onChange`. |
+| 6. Errors | **Pass** with the fake. Each failure has a code. Only a network failure, a timeout and an unavailable service get a retry. No message holds the token. |
+| 7. Tests | **A fake secret store from a map** for the tests of the core, and **a fake SDK client** for the tests of the package. A fake server over HTTP cannot answer the SDK. |
+| 8. The manual run against a real vault | **Not done.** No person ran `manual.mjs` against a real vault yet. |
+
+## Versions
+
+| Part | Version | Licence |
+| --- | --- | --- |
+| `@1password/sdk` | 0.6.0 (installed) | MIT |
+| `@1password/sdk-core` | 0.6.0 (installed, a dependency) | MIT |
+| `@1password/connect` | 1.4.3 (measured only, not used) | MIT |
+| 1Password Connect API | 1.8.1 (the OpenAPI file of 1Password) | |
+| Node.js | v24.23.0 | MIT |
+
+`@1password/sdk` installs 2 packages and 15,413,966 bytes. `core_bg.wasm` of
+`@1password/sdk-core` is 15,240,546 bytes of that. `@1password/connect` installs 30
+packages and 3.4 MB. It pulls in `axios`, `lodash.clonedeep`, `slugify` and `uuid`. The
+sizes count the files in `node_modules/.pnpm` of a clean install with pnpm 11.28.5.
+
+## The trial
+
+The trial is in `trials/0009-1password/`. It has its own `package.json` and its own
+lockfile, outside the pnpm workspace.
+
+- `secret-1password.mjs` is a sketch of a secret store adapter package.
+- `secret-watch.mjs` is a sketch of the code in the core that reads the secrets and
+  sees a change.
+- `fake-1password.mjs` is a fake SDK client. Its error texts come from the strings in
+  `core_bg.wasm` of `@1password/sdk-core` 0.6.0.
+- `checks.mjs` does checks 1 to 8. It needs no network, no account and no token.
+  Check 8 runs `manual.mjs` against the fake.
+- `manual.mjs` does check 8 against a real vault. A person runs it.
+- `README.md` states the steps of the manual run.
+
+The trial had no 1Password account. Checks 1 and 2 use the real SDK, because the SDK
+checks a token and a reference with no network. Checks 3 to 7 use the fake SDK client.
+
+## Evidence
+
+`node checks.mjs` gave 41 `PASS` lines, 4 `INFO` lines and `RESULT: all checks
+passed`. These are the lines, with the long lists of messages cut:
+
+```text
+INFO check 1: @1password/sdk {"version":"0.6.0","packages":2,"licences":["MIT","MIT"],"bytes":15413966}
+INFO check 1: the import of the SDK in a fresh process {"importMs":137,"rssMb":29}
+PASS check 1: the real SDK refuses a token of a wrong form with no HTTP request {"sent":0,"messages":[...]}
+PASS check 1: a missing OP_SERVICE_ACCOUNT_TOKEN fails before any call, and names the variable "OP_SERVICE_ACCOUNT_TOKEN is missing. Give the token of a 1Password service account."
+PASS check 1: create() connects to nothing; the first call signs in
+PASS check 1: the adapter imports only @1password/sdk ["@1password/sdk"]
+PASS check 2: the parser of the SDK accepts names with spaces, a section and IDs
+PASS check 2: the SDK accepts ?attribute=otp, but the adapter refuses each query "The 1Password secret reference \"op://Zelkova/crm-db/one-time password?attribute=otp\" has a query. Give the reference of a field with no query."
+PASS check 2: the parser refuses a reference with 2 or 5 parts, a "$", an upper-case "OP://" and a different scheme, with invalid_input [...]
+PASS check 2: names match without case
+PASS check 2: two items with the same title fail with conflict, and the message asks for the ID "1Password cannot read \"op://Zelkova/twin/password\" (tooManyItems). Two or more matched. Use the ID in place of the name."
+PASS check 2: the ID form reads one of the two items
+PASS check 2: a read gives the vault ID and the item ID
+PASS check 3: the adapter calls only the sign-in, secrets.resolveAll and vaults.list ["signIn","resolveAll","vaults.list"]
+PASS check 3: the adapter has no method that writes ["id","validate","read","revision","status"]
+PASS check 4: startup with 5 names makes a sign-in, one vaults.list and one resolveAll ["signIn","vaults.list","resolveAll"]
+PASS check 4: use() makes no call
+PASS check 4: a check with no change makes one vaults.list ["vaults.list"]
+PASS check 4: a check after a change makes one vaults.list and one resolveAll ["vaults.list","resolveAll"]
+INFO check 4: the checks for each day of one instance, for each interval {"1 min":1440,"5 min":288,"15 min":96,"60 min":24}
+INFO check 4: the read limits of a service account {"hourlyPerToken":{"business":10000,"teams, families, individual":1000},"dailyPerAccountReadAndWrite":{"business":50000,"teams":5000,"families, individual":1000}}
+PASS check 5: startup reads each name
+PASS check 5: a check after a new value gives each name of that reference, and no other name ["connection.crm-db","connection.crm-db-copy","connection.reports"]
+PASS check 5: use() then gives the new value
+PASS check 5: a change of a different field in the vault calls onChange for no name
+PASS check 5: while the read fails, the old value stays in use [[null,"source_unavailable"]]
+PASS check 5: the next check reads again, because the revision stayed old ["model.anthropic"]
+PASS check 5: a reload reads at once and gives the changed names
+PASS check 5: an instance that starts after the delete has no value for the name
+PASS check 5: an instance that read the value before the delete keeps the old value
+PASS check 6: a wrong token fails with unauthenticated, with no retry {"attempts":1,"message":"1Password read failed: invalid service account token, please make sure you provide a valid service account token as parameter:  service account deserialization failed, please create another token"}
+PASS check 6: "you are not authenticated" fails with unauthenticated, with no retry
+PASS check 6: an expired session signs in again once, and the read succeeds
+PASS check 6: a rate limit fails with rate_limited, with no retry "1Password read failed: rate limit exceeded"
+PASS check 6: status() then gives unavailable and the code, with no call
+PASS check 6: a permission failure fails with permission_denied
+PASS check 6: a missing item fails with not_found for that reference only; a wrong form is not sent
+PASS check 6: two network failures, then a success on the third attempt
+PASS check 6: a service that stays unavailable fails with source_unavailable after 3 attempts
+PASS check 6: a failed sign-in is not kept; the next attempt signs in again
+PASS check 6: a call with no answer times out, and all attempts end within the deadline {"ms":251,"attempts":3}
+PASS check 6: a message never holds the token "1Password read failed: bad request with <token> in it"
+PASS check 7: the fake store gives a change, and an unreachable store keeps the old value
+PASS check 8: manual.mjs main passes against the fake {"lines":20,"last":"RESULT: all checks passed"}
+PASS check 8: manual.mjs after-change passes against the fake {"lines":4,"last":"RESULT: all checks passed"}
+RESULT: all checks passed
+```
+
+## Check 1: the client
+
+**The SDK with a service account.** A service account needs no infrastructure. The
+deployment gives its token in `OP_SERVICE_ACCOUNT_TOKEN`, the variable that the
+1Password documents use. `createClient` signs in, and the client then reads with the
+same session. So the adapter keeps one client for the life of the process.
+
+The SDK has these properties:
+
+- The core of the SDK is Rust, compiled to WebAssembly. The import compiles it. In a
+  fresh process, the import took 137 ms and added 29 MB of resident memory.
+- The SDK sends each HTTP request with the global `fetch` of Node.js. So behind a
+  proxy, the deployment needs `NODE_USE_ENV_PROXY=1`, as decision 0006 states.
+- `createClient` has no option for a timeout or an `AbortSignal`. The adapter puts its
+  own timeout around each call. A call that times out still runs in the core.
+- The SDK checks the form of a token before it sends a request. A token of a wrong form
+  fails with no HTTP request.
+- The SDK is at version 0. The 1Password documents say that version 0 is ready for
+  production. A new minor version, for example 0.7.0, can break the interface. Each
+  version gets three months of support. So the package pins the exact version.
+- `createClient` also takes `oidcFetcher`, for workload identity. 1Password calls it a
+  public preview. It needs no long-lived token. The trial did not test it.
+
+**A Connect server.** A Connect server is two containers, `1password/connect-api` and
+`1password/connect-sync`, with a shared volume. It keeps an encrypted copy of the
+vaults, and it has no rate limits after the first fetch. It needs a credentials file
+and an access token. Its REST API is small: `GET /v1/vaults`, `GET
+/v1/vaults/{vault}/items` with a `title eq` filter, and `GET
+/v1/vaults/{vault}/items/{item}`. `fetch` can send these calls, so a Connect mode needs
+no dependency. The Connect API does not read an `op://` reference, so the adapter must
+parse it.
+
+**The choice.** The package uses the SDK with a service account. A Connect mode can
+come later, when a user asks for it. The user asked for 1Password as the first secret
+store, and a service account works on each plan with no added infrastructure.
+
+**The terms of use.** The SDK code is MIT. The 1Password API and SDK Terms of Service
+govern the use of the API and the credentials. The page showed "June 16, 2026" as the
+last update. These points apply to Zelkova:
+
+- Do not put a credential in an open-source project. Use a separate credential for
+  each application.
+- Keep within the rate limits. 1Password can throttle or block requests.
+- Keep 1Password data only to the minimum extent that the function needs.
+- Section 7.2(b): do not use the 1Password marks in a product name without written
+  consent. The name of the package, for example `@zelkovajs/secret-1password`,
+  possibly needs a check. The part "Open questions" states it.
+
+## Check 2: the reference form
+
+A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a name
+or an ID. An ID has 26 lowercase letters and digits. The parser of the SDK,
+`Secrets.validateSecretReference`, checks the form with no network:
+
+- A name can hold letters, digits, `-`, `_`, `.` and spaces. A part with a different
+  character, for example `$`, needs the ID.
+- Names match without case. `OP://` in upper case fails.
+- The parser throws a JSON string, not an `Error`. The adapter reads its `message`.
+
+`resolveAll` gives the vault ID and the item ID of each reference. So the console can
+show the IDs after the first good read.
+
+A name causes two problems that an ID does not have:
+
+- Two items with the same title give `tooManyItems`. The adapter gives `conflict`, and
+  its message asks for the ID.
+- A new title in 1Password breaks a reference by name. The next read gives
+  `itemNotFound`.
+
+**The adapter refuses a query.** The SDK accepts `?attribute=otp`, which gives a
+one-time password. That value changes on each read, so each check would see a change.
+Zelkova reads the value of a field only.
+
+The Zelkova database holds the name, the kind and the reference of each secret. A
+reference is not a secret, but it names a vault and an item.
+
+## Check 3: read only
+
+The SDK can create, replace and delete an item, with the `write_items` permission. The
+adapter does not use these methods. It calls only `secrets.resolveAll` and
+`vaults.list`, and it has no method that writes. An administrator writes each secret in
+1Password, as the user prefers.
+
+The service account gets the read permission on one vault. 1Password cannot change
+the permissions of a service account later.
+
+A read-only store has two effects on the rest of Zelkova:
+
+- `PUT /v1/admin/secrets/{name}` takes a reference, not a value.
+- Zelkova cannot create its internal secrets, `identity.auth-secret` and
+  `runtime.idempotency-key`, in 1Password. #498 item 5 decides where they go.
+
+## Check 4: rate limits and the reads of an instance
+
+These are the limits on 2026-12-10, from the 1Password documents:
+
+| Limit | 1Password Business | Teams | 1Password and Families |
+| --- | --- | --- | --- |
+| Reads for each hour, for each token | 10,000 | 1,000 | 1,000 |
+| Writes for each hour, for each token | 1,000 | 100 | 100 |
+| Reads and writes for each day, for the account | 50,000 | 5,000 | 1,000 |
+
+The daily limit applies to all service accounts of the account together. Each request
+to 1Password counts. A limit gives HTTP 429. The hourly window starts at the first
+request. `op service-account ratelimit` shows the use of each limit.
+
+A Connect server has no rate limits and no request quotas. The limits apply only when
+it fetches the vaults from 1Password.
+
+An instance makes these calls:
+
+- **Startup:** one sign-in, one `vaults.list` and one `resolveAll` for all references.
+  The references are the `connection.*`, `model.*` and `adapter.*` secrets.
+- **Each check:** one `vaults.list`. After a change, one `resolveAll` too.
+- **`use(name)`:** no call. The watch keeps the last good value in memory.
+- **The health check:** no call. `status()` gives the result of the last call.
+
+The manual run measures the HTTP requests of each call. The trial cannot count them
+without an account.
+
+Each instance checks on its own. So the number of checks for each day is the number of
+instances, multiplied by 1,440 divided by the interval in minutes. With three instances
+and an interval of 5 minutes, the checks alone use 864 calls each day. That is near the
+daily limit of 1,000 of the 1Password and Families plans. With 15 minutes, three
+instances use 288 calls each day. So the default interval is 15 minutes.
+
+A process that restarts again and again signs in at each start. A loop of one start in
+10 seconds makes 360 sign-ins each hour, and possibly hits the hourly limit.
+
+## Check 5: a change in 1Password
+
+1Password sends no notice of a change to Zelkova. The trial did not test the 1Password
+Events API.
+
+**The check.** `vaults.list` gives `contentVersion` for each vault. The SDK documents
+that it increases when an item in the vault changes. The adapter makes a revision text
+from the ID and the content version of each vault. The watch compares the revision with
+the last one. A new revision reads all references in one call. The watch then compares
+the SHA-256 of each value, and calls `onChange` only for a changed value.
+
+**The manual reload.** An administrator changes a value in 1Password and starts a
+reload. The reload reads at once. Each instance must reload, so the core sends the
+reload to the other instances with `NOTIFY zelkova_secrets`, the channel that the
+store uses now.
+
+**A failure.** A failed read keeps the old value in use. The watch keeps the old
+revision, so the next check reads again. This is the rule of the credential swap now.
+
+**A deleted item.** An instance that read the value before the delete keeps the old
+value until it restarts. An instance that starts after the delete has no value. The
+part "Gaps in SPECS" states it.
+
+The manual run (part `8k`) checks the content version with a real change. The trial
+does not know how fast `contentVersion` increases after a change.
+
+## Check 6: errors
+
+| Case | What the SDK gives | Code | Retry |
+| --- | --- | --- | --- |
+| A token of a wrong form | `invalid service account token, ...`, before any request | `unauthenticated` | no |
+| A wrong or deleted token | probably `you are not authenticated` (manual run `8f`) | `unauthenticated` | no |
+| An expired session | `AuthExpiredError` | none: a new sign-in, then one more try | once |
+| No permission | `you don't have the right permissions to access this resource` | `permission_denied` | no |
+| A rate limit | `RateLimitExceededError`, `rate limit exceeded` | `rate_limited` | no |
+| A missing vault, item, section or field | `vaultNotFound`, `itemNotFound`, `noMatchingSections`, `fieldNotFound` for that reference | `not_found` | no |
+| Two vaults, items or fields match | `tooManyVaults`, `tooManyItems`, `tooManyMatchingFields` | `conflict` | no |
+| A network failure | `TypeError: fetch failed` from `fetch` (manual run `8g`) | `source_unavailable` | yes |
+| The service is unavailable | `the service is temporarily unavailable` | `source_unavailable` | yes |
+| No answer | none: the adapter stops the wait | `timeout` | yes |
+
+The texts in the table come from the strings of `@1password/sdk-core` 0.6.0. The
+manual run shows the texts of a real run.
+
+Each call of the adapter follows these rules. They are the rules of decision 0006, with 3
+attempts in place of 4:
+
+- Each attempt has a timeout of 10 seconds.
+- The call tries up to 3 times, with exponential backoff from 250 ms and jitter. A
+  sign-in again after an expired session does not count.
+- All attempts of one call end within 30 seconds.
+- The adapter does not keep a failed sign-in. The next attempt signs in again.
+
+A rate limit gets no retry, because the hourly window resets only after one hour. One
+missing reference does not fail the other references of the same call. The adapter
+removes the token from each message.
+
+## Check 7: the tests
+
+- **The tests of the core** use a fake secret store that reads from a map, as check 7
+  does. `reachable = false` makes each call fail. It belongs in
+  `@zelkovajs/adapter-kit/testing`.
+- **The tests of the package** use a fake SDK client, as `fake-1password.mjs` does.
+  The package takes `createClient` as an option. The SDK signs in with SRP and decrypts
+  the vault data itself. So a fake server over HTTP cannot answer it.
+- **The manual check** runs `manual.mjs` against a real vault.
+
+## The manual run
+
+No person ran `manual.mjs` against a real vault yet. The run needs a 1Password account,
+a test vault and a service account with read access to that vault. `README.md` of the
+trial states the steps. The run covers these parts:
+
+| Part | What it checks |
+| --- | --- |
+| `8a` | The sign-in and one `vaults.list`; the HTTP requests of both |
+| `8b` | One read of the test reference; the vault ID and the item ID; the HTTP requests |
+| `8c` | The ID form and an upper-case vault name give the same value; the requests of one read of three references |
+| `8d` | A missing vault, item and field fail with `not_found` one by one, and the good reference still reads. |
+| `8e` | Two revisions with no change are equal; the requests of each revision |
+| `8f` | A wrong token fails with `unauthenticated`. A deleted service account also fails, if the person gives its token. |
+| `8g` | A network failure after the sign-in: three attempts, then `source_unavailable`; the error of the SDK |
+| `8h` | HTTP 401, 429 and 503 answers from the script: the code of the adapter and the error of the SDK |
+| `8i` | A request with no answer: the timeout of the adapter, and whether the SDK stops the request within 65 seconds |
+| `8j` | After the failures, the same client reads again. |
+| `8k` | After a person changes the value: a new revision and the new value |
+
+Parts `8g` to `8j` replace the `fetch` of Node.js after the sign-in. So the answers in
+part `8h` come from the script, not from 1Password.
+
+After the run, add its output to this record, and change the status to "decided".
+
+## Gaps in SPECS
+
+#498 adds these to SPECS.md.
+
+1. **Adapter kit, part 2.** The kit adds the `SecretStoreAdapter` contract and the
+   `SecretStoreModule` contract. The block after this list states a proposal.
+2. **Configuration.** `ZELKOVA_SECRET_STORE` selects the adapter, for example
+   `1password`. The core finds the package from the project root, as decision 0006
+   states for a key provider. `OP_SERVICE_ACCOUNT_TOKEN` comes from the environment
+   only. `zelkova config` prints `<secret>` in place of the token.
+3. **System store, part "Secrets".** The `secrets` table holds `name`, `kind` and
+   `ref`, and no value. The store refuses a reference that the adapter refuses.
+4. **System store, part "Secrets".** `use(name)` reads the value from memory. The watch
+   fills it at startup, at each check and at each reload. `store.secretCacheTtl` goes
+   away. Acceptance test 8 changes: the other instance gets the new value after the
+   next check or reload.
+5. **System store, part "Secrets".** A new setting gives the interval of the check, for
+   example `store.secretCheckInterval`, with the default `15m`. SPECS must state the
+   reload endpoint, its permission and its `admin` log entry.
+6. **System store, part "Secrets".** A failed read keeps the old value. SPECS must
+   state what Zelkova does after an administrator deletes an item in 1Password. The proposal: keep the
+   old value, and show `not_found` on the Secrets page. An administrator revokes a
+   credential at the system that issued it.
+7. **System store, parts 4 and 5.** The health check reads `status()` of the adapter,
+   and makes no call to 1Password. A load balancer can probe each few seconds, and each
+   call counts against the limits.
+8. **Startup.** An instance starts while 1Password is not reachable. Each adapter whose
+   secret has no value is unavailable, as step 5 of access management states now. The
+   watch reads again at the next check.
+9. **Internal secrets.** The adapter only reads, so `identity.auth-secret` and
+   `runtime.idempotency-key` cannot go to 1Password. #498 item 5 decides their place.
+10. **Shipped adapters.** A part for the 1Password package: the exact version of the
+    SDK, the service account and its read permission, the limits, the timeouts and
+    retries, the proxy and the terms of use.
+
+```ts
+/** A secret store: it reads each secret from a store outside Zelkova. */
+export interface SecretStoreAdapter {
+  readonly id: string;                         // e.g. '1password'
+  /** Throws `invalid_input` for a reference of a wrong form. It connects to nothing. */
+  validate(ref: string): void;
+  /** Reads each reference in one call. One failed reference does not fail the others. */
+  read(refs: readonly string[]): Promise<Map<string, { value: string } | { error: ZelkovaError }>>;
+  /** A text that changes when a value can have changed. It holds no secret value. */
+  revision(): Promise<string>;
+  /** The result of the last call. It makes no call. */
+  status(): { state: 'ok' | 'unavailable' | 'unknown'; code: ErrorCode | null; at: string | null };
+}
+
+/** What a secret store package exports as `secretStore`. */
+export interface SecretStoreModule {
+  readonly kind: string;                       // the value of ZELKOVA_SECRET_STORE
+  create(settings: { env: Readonly<Record<string, string | undefined>> }): SecretStoreAdapter;
+}
+```
+
+## Choices made by the agent
+
+The user was away during the trial. The agent made these choices. Each one is the
+smallest option that fits SPECS.md and WHITEPAPER.md.
+
+- The SDK with a service account, not a Connect server. A Connect mode can come later.
+- Read only. The service account gets the read permission on one vault.
+- The adapter refuses a reference with a query.
+- A check of the content version every 15 minutes, and a manual reload.
+- A failed read and a deleted item keep the old value in use.
+
+## Open questions
+
+- **The name of the package.** Section 7.2(b) of the 1Password API and SDK Terms of
+  Service forbids the 1Password marks in a product name without written consent. Does
+  a package name such as `@zelkovajs/secret-1password` need that consent? The user
+  decides, possibly with a question to 1Password.
+
+## Consequences
+
+- #498 states the contract, the configuration, the references, the watch and the
+  health check in SPECS.md from this record.
+- A later issue builds the package with `@1password/sdk` 0.6.0. It can copy the
+  adapter, the watch and the fake of the trial.
+- The core does not depend on `@1password/sdk`.
+- A deployment needs a 1Password account and a service account with the read
+  permission on the vault of Zelkova.
+- Item 7 of #497 stays open until a person runs `manual.mjs` against a real vault.
