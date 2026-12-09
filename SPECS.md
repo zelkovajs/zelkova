@@ -1687,6 +1687,8 @@ The cache lives in an `AsyncLocalStorage` scope opened by `scope()`, so a role c
 
 **Browser operations (milestone 7).** The browser module declares the permission `connections:<name>` for each browser connection. Before each browser operation, the browser module calls `require(caller, ['connections:<name>'])` itself, with the caller of the current operation. Access management does not wrap the browser module. Section Browser connections, part 4, states the call.
 
+Adapter instances stay inside access management, with one exception for a browser adapter. At startup step 6, access management calls `bind` of the adapter with the port of the browser module and the worker settings, just before `open(null)`. It gives the `BrowserDriver` that `bind` returns to the browser module, never the instance.
+
 Adapter instances exist only inside access management. What a data context receives through `@DataSource` is a client that holds no adapter: each call looks up the current operation's `AdapterSet`, so a call made outside an operation, or to an adapter the context did not declare, throws `internal`. Tools and workflows cannot receive adapter clients at all. The tools and data contexts spec defines these clients.
 
 **Connection credentials.** When a `connection.*` secret changes, the system store's notification reaches every instance. Access management opens a new adapter instance with the new credential and routes new operations to it; the old instance closes once its operations finish, or after 30 seconds. If the new instance fails to open, the old one stays in use and an error is logged. Credentials never leave access management except as the argument to `open`.
@@ -1879,7 +1881,10 @@ export interface RuntimeModule { router: Router; runs: Runs; store: StoreContrib
 /** Milestone 7: the browser module uses it for the re-login wait. */
 export interface Relogins {
   /** The browser module sets it at startup. null: the name is not a browser connection. */
-  setRuleSource(source: (connection: string) => Promise<AnswerRule | null>): void;
+  /** null: the name is not a browser connection. 'retry': a newer session exists, so no wait opens.
+   *  The source locks the connection row in tx, so a save cannot pass between this call and the insert of the wait. */
+  setRuleSource(source: (connection: string, sessionVersion: number, tx: Transaction<Database>) =>
+    Promise<AnswerRule | 'retry' | null>): void;
   /** Marks each open re-login wait of the connection answered by the account, in the transaction tx.
    *  After the commit, it wakes each run. */
   answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
@@ -2004,6 +2009,8 @@ If the instance stops between steps 4 and 5, the sweeper sends the message later
 - The error is `source_unavailable` with `details.reason = 'credential_rejected'` and a `details.connection` for which the rule source gives a rule.
 - No `run_unsafe_calls` row exists for the step. A step that started a `repeatSafe: false` tool fails as the paragraph above states.
 - The step opened fewer than 3 re-login waits. After the third one, the error is an ordinary retryable error.
+
+The step `$wait:<name>#open` asks the rule source with the transaction of the insert and `details.sessionVersion`. The browser module locks the connection row with `for share` and compares the version. If a newer session exists, the source gives `'retry'`. The runtime then opens no wait, and runs the next attempt at once, which still counts as a re-login. A save of a session updates the same row, so it waits for the insert of the wait and then answers the new wait.
 
 The wait has the name `relogin:<connection>:<k>`. `k` counts the re-login waits of the run, from 1, in the order of the code, so a replay gives each wait the same name. The question is "Log in to <connection> again.", with the link to the login view. The answer schema is an empty object, and `answerable_by` is the rule of the browser module, with `humanOnly`. The timeout is `runtime.defaultWaitTimeout`, with no default answer. The wait has the engine steps of each other wait: `$wait:<name>#open`, `#read-<n>` and `#close`.
 
@@ -3279,7 +3286,7 @@ export interface Schedule extends Required<Omit<ScheduleInput, 'when'>> {
 /** Milestone 7: the records that a module keeps, such as the session check of a browser connection.
  *  No admin check and no admin entry: the module writes its own admin entry for the change that caused it. */
 export interface ManagedSchedules {
-  /** Creates or replaces the record with this name; enabled, with paused_reason cleared. */
+  /** Creates or replaces the record with this name. It is enabled, except while the runAs account is suspended: then it stays disabled with paused_reason 'account-suspended'. */
   put(module: 'browser', input: ScheduleInput, tx?: Transaction<Database>): Promise<Schedule>;
   remove(module: 'browser', name: string, tx?: Transaction<Database>): Promise<void>;
 }
@@ -3495,7 +3502,8 @@ export interface BrowserSessions {
   read(name: string): Promise<{ state: StorageState; version: number } | null>;
   /** Stores the state only if the stored version is still `version`; otherwise throws conflict. */
   write(name: string, state: StorageState, version: number): Promise<{ version: number }>;
-  markExpired(name: string): Promise<void>;   // from 'active'; 'needs-login' stays
+  /** From 'active', only while the stored version is still `version`; 'needs-login' stays. */
+  markExpired(name: string, version: number): Promise<void>;
   markActive(name: string): Promise<void>;
 }
 export interface BrowserLease { release(): Promise<void> }
@@ -3520,7 +3528,7 @@ export interface LoginViewPage {
 /** Each browser adapter instance is a DataAdapter with these additions. */
 export interface BrowserConnectionAdapter extends DataAdapter {
   readonly browser: { connection: string; origins: readonly string[]; loginUrl: string; maxContexts: number };
-  /** The core calls it once at startup, before open(null). */
+  /** Access management calls it once at startup step 6, just before open(null), and gives the driver to the browser module. */
   bind(sessions: BrowserSessions, worker: { url: string; secret: string }): BrowserDriver;
 }
 ```
@@ -3609,7 +3617,7 @@ export interface BrowserModule {
 | `POST /v1/browser-connections/{name}/upload-codes` | The owner or `zelkova:adapters`, in a session | `createUploadCode`. Answers `201` with `{ "code", "expiresAt" }` |
 | `GET /v1/browser-connections/{name}/login-view` | The owner or `zelkova:adapters`, in a session | A WebSocket upgrade for the login view |
 
-A route that names a connection that the caller may not see answers `404`, the same as for a connection that does not exist. No reply holds the session.
+A route for a caller who is not the owner and has no `zelkova:adapters` answers `403 permission_denied`. The code declares the names of the connections, so a name is not a secret. An unknown name answers `404`. No reply holds the session.
 
 ### 3. Data
 
@@ -3676,7 +3684,7 @@ The module also owns one schedule record for each connection with a check settin
 
 The module declares the permission `connections:<name>` for each connection in `DeclaredPermissions`. So a role can grant it, and the startup checks of access management apply to it. The module also registers the built-in workflow `zelkova.browser.check-session` with the runtime.
 
-At step 7, the module adds a row with the status `needs-login` for each new connection. For each other declared connection, it writes the origins, the `loginUrl` and the adapter from the code, and sets `in_use`. It sets `in_use` to false on each other row. It calls `bind` of each browser adapter with the port and the worker settings. Then it makes the check schedule records agree with the rows.
+At step 7, the module adds a row with the status `needs-login` for each new connection. For each other declared connection, it writes the origins, the `loginUrl` and the adapter from the code, and sets `in_use`. It sets `in_use` to false on each other row. Then it makes the check schedule records agree with the rows.
 
 **A run through a browser operation.** A workflow calls a tool, the tool calls a data context, and the data context calls the browser adapter through `@DataSource`. Section "Tools, data contexts, and adapters" states this part. The adapter then does these steps:
 
@@ -3685,12 +3693,12 @@ At step 7, the module adds a row with the status `needs-login` for each new conn
 3. It reads the session. With no session, it does steps 6 and 9 with no context.
 4. It opens a new browser context on the worker with the session as `storageState`. The context uses the filter proxy of the allowed origins.
 5. It runs the session check `isLoggedIn(page)`.
-6. If the check fails, it calls `markExpired` and fails with `source_unavailable`, `details.reason = 'credential_rejected'` and `details.connection = <name>`. The operation script does not start.
+6. If the check fails, it calls `markExpired` with the version that it read. It then fails with `source_unavailable`, `details.reason = 'credential_rejected'`, `details.connection = <name>` and `details.sessionVersion`. The operation script does not start. With no session, the version is the current `session_version`.
 7. If the check passes, it calls `markActive` when the status is `expired`. It then runs the operation script with the page, the input and a `BrowserOperationContext`.
 8. After a script that succeeds, it reads `storageState({ indexedDB: true })` and keeps only the allowed origins. If the state differs from the session that it read, it writes the state back with the version that it read.
 9. It closes the context and releases the lease. It does this also after an error and after an abort of the signal.
 
-The adapter runs the session check once, before the script. It does not look for an expiry inside the script. If the session ends during the script, the script fails at its next step, and the next attempt of the step fails the session check.
+The adapter runs the session check before the script. After a script error, it runs the session check again on a new page of the same context. If that check fails, the error is `credential_rejected`, as in step 6. Otherwise, a Playwright `TimeoutError` is `timeout`, a closed page or browser is `source_unavailable` with `connection_failed`, and a `ZelkovaError` of the script stays as it is. Each other error is `internal`.
 
 Each run gets its own browser context, so runs never share live browser state. No operation sees the page of a different run.
 
@@ -3724,6 +3732,7 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 
 **The re-login wait.** When an attempt of a step fails with `source_unavailable`, `credential_rejected` and the `details.connection` of a browser connection, the runtime opens a re-login wait. Section Router and runs, "Re-login waits", states the steps in the runtime. The browser module gives the runtime the answer rule:
 
+- `'retry'` when `session_version` is newer than the version in the error, because a person saved a session after the failed check;
 - `{ account: <owner>, humanOnly: true }` when the connection has an owner whose account is active;
 - `{ permission: 'zelkova:adapters', humanOnly: true }` otherwise. The `wait` log entry then holds `meta.noOwner = true`.
 
@@ -3737,7 +3746,7 @@ These three rules settle the open items of decision 0008:
 
 A browser operation has no flag of its own for an unsafe write. The tool that calls such an operation declares `repeatSafe: false`, as for each other adapter.
 
-**The re-login notice.** At the change of a connection from `active` to `expired`, `markExpired` sets `expired_at`. After the commit, the module calls `chat.notify` for the owner (section Chat session manager). The text is "Log in to <connection> again.", with the link to the login view. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs. The console Inbox shows each re-login wait of the owner too.
+**The re-login notice.** At the change of a connection from `active` to `expired`, `markExpired` sets `expired_at`. A `markExpired` with an old version changes nothing, so a session that a person saved after the failed check stays `active`. After the commit, the module calls `chat.notify` for the owner (section Chat session manager). The text is "Log in to <connection> again.", with the link to the login view. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs. The console Inbox shows each re-login wait of the owner too.
 
 - A connection with no owner, or with a suspended owner, gets no notice. Its re-login waits go to the administrators.
 - A connection with the status `needs-login` gets no notice, because it never had a session.
@@ -3754,7 +3763,7 @@ The built-in workflow `zelkova.browser.check-session` has one step, `check`. The
 1. It takes a context lease with the purpose `check` and reads the session.
 2. It calls `BrowserDriver.check(state)`.
 3. If the check passes, it writes the filtered state back with the version check, and ignores a `conflict`. It sets `last_check_at` and `last_check_ok = true`, and calls `markActive`.
-4. If the check fails, it sets `last_check_at` and `last_check_ok = false`, and calls `markExpired`. It then fails with `source_unavailable`, `credential_rejected` and `details.connection`. So the run opens a re-login wait for the owner, and the next login ends the run.
+4. If the check fails, it sets `last_check_at` and `last_check_ok = false`, and calls `markExpired` with the version that it read. It then fails with `source_unavailable`, `credential_rejected` and `details.connection`. So the run opens a re-login wait for the owner, and the next login ends the run.
 
 The check run is not a browser operation of a data context, so it needs no `connections:<name>`. It runs only the session check of the adapter.
 
@@ -3862,12 +3871,13 @@ The upload code is valid for 10 minutes. No setting changes this value, as the u
 | 9 | A session with a marker value | The connection is listed, read, uploaded, logged out and used by a run | The marker is in no log entry, no API reply, no run result and no error (#409) |
 | 10 | An administrator | The administrator sends `PATCH` with `origins` | `invalid_input`, and the origins do not change (#409) |
 | 11 | A connection that the code no longer declares | The instance starts | The row stays with `inUse: false`, and its schedule record is gone (#409) |
-| 12 | The browser adapter on a local `run-server` | The database adapter conformance suite runs | It passes (#410) |
+| 12 | The browser adapter on a local `run-server` and the fake site | The database adapter conformance suite runs | It passes. For a browser adapter, the suite replaces the check of `open` with a bad credential: `open(null)` succeeds, and a bad session through the port gives `credential_rejected` (#410) |
 | 13 | A page with a redirect, an image and a WebSocket to an origin that is not on the list | An operation opens it | That origin gets no request (#410) |
 | 14 | A site that refreshes its cookie on each page | An operation runs | The stored session holds the new cookie, and the version grew by 1 (#410) |
 | 15 | A site that ended the session | An operation runs | `source_unavailable` with `credential_rejected` and `details.connection`; the script never started; the status is `expired` (#410) |
 | 16 | A worker that stops during an operation | The operation runs, then the worker starts again and a second call runs | The first call fails with `connection_failed`; the second one succeeds; the process kept running (#410) |
 | 17 | An operation script that throws | It runs | The worker has no open context after the error (#410) |
+| 18a | A site that ends the session while the script runs | The script fails at a locator | `source_unavailable` with `credential_rejected`, not `internal`; the step opens a re-login wait (#410) |
 | 18 | `browser.maxDownloadBytes` of 1 MiB | An operation downloads 512 KiB, then 4 MiB | The first gives the same bytes; the second fails with `download_too_large`; the worker holds no file (#410) |
 | 19 | The worker image with its gate | A client connects without the secret, then with it | The first connect fails with `401`; the second one gets a browser (#411) |
 | 20 | An application with a browser adapter and no `browser.workerUrl` | `zelkova start` runs, then `zelkova dev` runs | `zelkova start` exits with code 2 and names the setting; `zelkova dev` starts a worker and stops it at its end (#411) |
@@ -4245,7 +4255,7 @@ From milestone 7, `ZELKOVA_BROWSER_WORKER_SECRET` is a bootstrap secret too. Sec
 4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
-7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module last: it syncs its rows, binds each browser adapter and syncs its schedule records. Its checks of the application module run at step 2.
+7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module last: it syncs its rows and its schedule records. Access management binds each browser adapter at step 6. Its checks of the application module run at step 2.
 8. Start the entry points. `/readyz` answers `200` only now.
 
 `zelkova check` runs steps 1 to 3 and exits. It connects to no database and to no key service. If no bootstrap variable is set, it does not read the bootstrap variables, so CI needs none. If one bootstrap variable is set, it reads all of them with the rules of step 1. Then each problem stops the check at step 1, as it stops startup. A missing variable is a problem.
