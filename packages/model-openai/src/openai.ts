@@ -30,12 +30,18 @@ export interface OpenAIConfig extends ModelConfig {
   structuredOutput?: boolean;
   /** The context size in tokens. Default: `max_model_len` of `GET /models`, else 128,000. */
   contextTokens?: number;
-  /** The name of the field of the output limit. Default `max_completion_tokens`. */
+  /**
+   * The name of the field of the output limit. The default is `max_completion_tokens` for
+   * the OpenAI API, and `max_tokens` for each other `baseUrl`.
+   */
   tokenField?: 'max_completion_tokens' | 'max_tokens';
 }
 
 /** The base URL of the OpenAI API. */
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+
+/** The origin of the OpenAI API. */
+const OPENAI_ORIGIN = 'https://api.openai.com';
 
 /** The context size when the configuration and the runtime give none. */
 export const DEFAULT_CONTEXT_TOKENS = 128_000;
@@ -71,6 +77,7 @@ export class OpenAIModel implements ModelAdapter {
 
   capabilities: ModelAdapter['capabilities'];
   private readonly baseUrl: string;
+  private readonly tokenField: 'max_completion_tokens' | 'max_tokens';
   private credential: string | null = null;
   private opened = false;
 
@@ -79,6 +86,8 @@ export class OpenAIModel implements ModelAdapter {
       throw new ZelkovaError('invalid_input', 'The OpenAI-compatible model has no model ID in its configuration.');
     }
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+    // OpenAI refuses `max_tokens` for a reasoning model. Ollama ignores `max_completion_tokens`.
+    this.tokenField = config.tokenField ?? (originOf(this.baseUrl) === OPENAI_ORIGIN ? 'max_completion_tokens' : 'max_tokens');
     this.capabilities = {
       tools: config.tools ?? true,
       structuredOutput: config.structuredOutput ?? true,
@@ -134,7 +143,7 @@ export class OpenAIModel implements ModelAdapter {
     if (ctx.signal.aborted) throw abortReason(ctx.signal);
     const body = toBody(this.config.model, request, {
       structuredOutput: this.capabilities.structuredOutput,
-      tokenField: this.config.tokenField ?? 'max_completion_tokens',
+      tokenField: this.tokenField,
     });
     const wrapped = body.response_format !== undefined && stripMeta(request.responseSchema ?? {}).type !== 'object';
     try {
@@ -148,6 +157,15 @@ export class OpenAIModel implements ModelAdapter {
     } catch (error) {
       throw mapError(error, ctx.signal);
     }
+  }
+}
+
+/** The origin of a URL, or null for a URL that is not valid. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
   }
 }
 
