@@ -1,5 +1,6 @@
 import type {
   Account,
+  AccountFactors,
   AccountId,
   AccountStatus,
   AdapterRegistration,
@@ -341,9 +342,12 @@ export interface IdentityAdmin {
    * `GET /v1/admin/adapters`.
    */
   listAdapters(actor: Caller): Promise<AdapterRegistration[]>;
-  /** Needs `zelkova:accounts`. The accounts come in the order of their IDs. */
+  /**
+   * Needs `zelkova:accounts`. The accounts come in the order of their IDs. Each one has
+   * its second factors as counts and flags, and `null` for a service account.
+   */
   listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
-    Promise<{ items: Account[]; next?: string }>;
+    Promise<{ items: (Account & { factors: AccountFactors | null })[]; next?: string }>;
 }
 
 /**

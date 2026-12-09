@@ -1001,7 +1001,7 @@ export interface IdentityAdmin {
   rotateAdapterCredential(actor: Caller, id: AdapterRegistrationId): Promise<{ credential: string }>;
   revokeAdapter(actor: Caller, id: AdapterRegistrationId): Promise<void>;
   listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
-    Promise<{ items: Account[]; next?: string }>;
+    Promise<{ items: (Account & { factors: AccountFactors | null })[]; next?: string }>; // "The factors in the account list"
 }
 
 export interface IdentityModule {
@@ -1269,6 +1269,8 @@ Both endpoints belong to the identity plugin. Each one calls `enableTwoFactor` o
 **My account.** A signed-in person lists, adds and removes passkeys with the passkey plugin: `GET /auth/passkey/list-user-passkeys`, the registration of step 2 without `context`, and `POST /auth/passkey/delete-passkey`. `POST /auth/two-factor/enable` with `{ password }` and the first code at `POST /auth/two-factor/verify-totp` enroll TOTP. `POST /auth/two-factor/disable` with `{ password }` removes it. "Sign-in" above states the limit of wrong passwords on these paths. With `identity.requireMfaForAdmins` on, identity refuses with `409 conflict` the removal of the last factor of an owner or an administrator.
 
 Each added or removed factor writes an `admin` log entry. Better Auth runs its own transactions, so identity writes the entry in the next transaction. Logger part 2 states this rule. A crash between the two transactions can lose the entry. The entry is `factor.add` or `factor.remove`, and `meta.factor` holds `passkey` or `totp`. A new set of backup codes writes `factor.renew-backup-codes`. No entry holds a secret, a code or a public key.
+
+**The factors in the account list** (#542). `listAccounts` gives each person a `factors` field: `{ passkeys: number; totp: boolean; required: boolean }`. A service account has `factors: null`. `passkeys` is the count of the `auth_passkeys` rows of the person. `totp` is `two_factor_enabled`, so an unverified TOTP row does not count. `required` is true when `identity.requireMfaForAdmins` is on and the person is an owner or an administrator. Only a caller with `zelkova:accounts` reads the list, as before. The field never holds a secret, a passkey ID, a credential ID, a public key or TOTP data.
 
 **Authenticating a request.** Each `Authenticator` method returns a `Caller` or throws.
 
@@ -2671,7 +2673,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `GET`, `POST /v1/me/links`; `DELETE /v1/me/links/{id}` | Any caller; `POST` needs a session | `links.list`, `links.startFromWeb` (body `{ "provider" }`, returns `{ "url", "expiresAt" }`), `links.remove` |
 | `POST /v1/me/links/callback` | Session | `links.completeFromWeb`; body `{ "state", "code" }`; returns the `LinkedIdentity` |
 | `GET /v1/me/grants`; `DELETE /v1/me/grants/{id}` | Session | `grants.list`, `grants.revoke`. The list is `{ items: ClientGrant[] }`; the revoke answers 204. A grant of a different account is `not_found` |
-| `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite` |
+| `GET`, `POST /v1/admin/accounts` | Session | `admin.listAccounts`, `admin.invite`. The list is `AdminAccountPage`: each item is a `ListedAdminAccount`, an `AdminAccount` with `factors` from `listAccounts`. The answer of `POST` has no `factors` |
 | `POST /v1/admin/service-accounts` | Session | `admin.createServiceAccount` |
 | `POST /v1/admin/accounts/{id}/suspend`, `/reactivate`, `/invitation` | Session | `admin.suspend`, `admin.reactivate`, `admin.reissueInvite` |
 | `PUT /v1/admin/accounts/{id}/system-role` | Session, `zelkova:admins` | `admin.setSystemRole`; body `{ "role": "owner" \| "admin" \| "member" }`; answers `204`. An unknown account is `404`, a service account with `admin` or `owner` is `400 invalid_input`, and the last active owner is `409 conflict` |
@@ -3268,7 +3270,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Models | `/admin/models` | `zelkova:models` | `/v1/admin/models`, `/v1/admin/budgets`, `/v1/admin/usage` |
 | Logs | `/admin/logs` | `zelkova:logs` | `GET /v1/admin/logs`, with a workflow control for the `workflow` filter (milestone 5) |
 | System | `/admin/system` | Any administrator | `GET /v1/admin/system` |
-| Administrators | `/owner/admins` | `zelkova:admins` | `PUT /v1/admin/accounts/<id>/system-role` |
+| Administrators | `/owner/admins` | `zelkova:admins` | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role`. The column "Second factor" shows `factors`: "Passkey (2)", "Authenticator app", both, or "None". It marks "None" for a person with `required` |
 
 The console decides which pages to show from the permissions in `GET /v1/me`, so a deployment's administrators see exactly the pages their permissions allow.
 

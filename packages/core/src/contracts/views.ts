@@ -293,9 +293,28 @@ export interface AdminAccount extends Account {
   unknownRoles: string[];
 }
 
+/** An account in `GET /v1/admin/accounts`: an `AdminAccount` with its second factors. */
+export interface ListedAdminAccount extends AdminAccount {
+  /** The second factors of a person. `null` for a service account. */
+  factors: AccountFactors | null;
+}
+
+/**
+ * The second factors of a person, as counts and flags only (SPECS.md, Identity, "The
+ * factors in the account list"). It holds no secret, no passkey ID and no TOTP data.
+ */
+export interface AccountFactors {
+  /** The count of the passkeys of the person. */
+  passkeys: number;
+  /** True after the first right TOTP code of the person. */
+  totp: boolean;
+  /** True if `identity.requireMfaForAdmins` is on and the person is an owner or an administrator. */
+  required: boolean;
+}
+
 /** One page of accounts: the body of `GET /v1/admin/accounts`. `next` is absent on the last page. */
 export interface AdminAccountPage {
-  items: AdminAccount[];
+  items: ListedAdminAccount[];
   next?: string;
 }
 

@@ -23,6 +23,7 @@ import type {
   IssuedServiceCredential,
   LinkBlock,
   LinkBlockPage,
+  ListedAdminAccount,
   LogPage,
   ReissuedInvitation,
   RoleList,
@@ -1338,8 +1339,8 @@ describe('the account administration endpoints', () => {
   }
 
   /** The account as `GET /v1/admin/accounts` gives it to Alice. */
-  async function listed(h: ServerHarness, id: string): Promise<AdminAccount | undefined> {
-    const items: AdminAccount[] = [];
+  async function listed(h: ServerHarness, id: string): Promise<ListedAdminAccount | undefined> {
+    const items: ListedAdminAccount[] = [];
     let cursor: string | undefined;
     do {
       const response = await send(h, `/v1/admin/accounts?limit=200${cursor !== undefined ? `&cursor=${cursor}` : ''}`, {
@@ -1386,6 +1387,45 @@ describe('the account administration endpoints', () => {
     const removed = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(removed.statusCode).toBe(204);
     expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'], unknownRoles: [] });
+  });
+
+  it('GET /v1/admin/accounts gives the second factors of each person as counts and flags, and null for a service account', async () => {
+    const h = await open();
+    // The harness is shared, so the test adds the factors to new people, not to Alice or Bob.
+    const { account: keys } = await invite(h);
+    const { account: app } = await invite(h);
+    const { account: invited } = await invite(h);
+    for (const [account, totp] of [[keys, false], [app, true]] as const) {
+      await h.pg.query('insert into auth_users (id, name, email, email_verified, two_factor_enabled) values ($1, $2, $3, true, $4)', [
+        account.id,
+        account.displayName,
+        account.email,
+        totp,
+      ]);
+    }
+    for (const id of ['pk-one', 'pk-two']) {
+      await h.pg.query(
+        `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ($1, 'key', $2, $3, 0, 'singleDevice', false)`,
+        [id, keys.id, `credential-${id}`],
+      );
+    }
+    const created = await send(h, '/v1/admin/service-accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { serviceName: 'factor-job', displayName: 'Factor job' },
+    });
+    expect(created.statusCode).toBe(201);
+    const service = created.json<AdminAccount>();
+
+    // The rule `identity.requireMfaForAdmins` is off in this harness, so no factor is required.
+    expect((await listed(h, keys.id))?.factors).toEqual({ passkeys: 2, totp: false, required: false });
+    expect((await listed(h, app.id))?.factors).toEqual({ passkeys: 0, totp: true, required: false });
+    expect((await listed(h, invited.id))?.factors).toEqual({ passkeys: 0, totp: false, required: false });
+    expect((await listed(h, service.id))?.factors).toBeNull();
+
+    const body = (await send(h, '/v1/admin/accounts?limit=200', { cookie: h.alice.cookie })).body;
+    expect(body).not.toContain('pk-one');
+    expect(body).not.toContain('credential-pk-one');
   });
 
   it('POST /v1/admin/accounts invites a person, and only its response holds the URL', async () => {

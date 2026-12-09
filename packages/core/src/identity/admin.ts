@@ -42,6 +42,26 @@ function elevated(role: SystemRole): boolean {
   return role === 'admin' || role === 'owner';
 }
 
+/**
+ * The passkey count and the TOTP flag of each account with a factor, for one page of the
+ * account list. An account with no factor has no entry.
+ * Only counts and flags leave this function: no passkey ID, credential ID or TOTP data.
+ */
+async function factorCounts(deps: IdentityDeps, ids: string[]): Promise<Map<string, { passkeys: number; totp: boolean }>> {
+  const found = new Map<string, { passkeys: number; totp: boolean }>();
+  if (ids.length === 0) return found;
+  const passkeys = await deps.store.db
+    .selectFrom('auth_passkeys')
+    .select((eb) => ['user_id', eb.fn.countAll<string>().as('count')])
+    .where('user_id', 'in', ids)
+    .groupBy('user_id')
+    .execute();
+  const totp = await deps.store.db.selectFrom('auth_users').select('id').where('id', 'in', ids).where('two_factor_enabled', '=', true).execute();
+  for (const row of passkeys) found.set(row.user_id, { passkeys: Number(row.count), totp: false });
+  for (const row of totp) found.set(row.id, { passkeys: found.get(row.id)?.passkeys ?? 0, totp: true });
+  return found;
+}
+
 /** Checks the permissions of the actor in a fresh scope, so the check reads the current roles. */
 export async function requireOf(context: AdminContext, actor: Caller, permissions: readonly Permission[], attempt: string): Promise<void> {
   const access = context.access();
@@ -411,7 +431,14 @@ export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, 
               .execute();
       const rolesOf = new Map<string, string[]>();
       for (const a of assignments) (rolesOf.get(a.account_id) ?? rolesOf.set(a.account_id, []).get(a.account_id))?.push(a.role);
-      const items = page.map((row) => toAccount(row, rolesOf.get(row.id) ?? []));
+      const factorsOf = await factorCounts(deps, page.filter((row) => row.kind === 'person').map((row) => row.id));
+      const items = page.map((row) => ({
+        ...toAccount(row, rolesOf.get(row.id) ?? []),
+        factors:
+          row.kind === 'person'
+            ? { ...(factorsOf.get(row.id) ?? { passkeys: 0, totp: false }), required: deps.settings.requireMfaForAdmins && elevated(row.system_role) }
+            : null,
+      }));
       const last = page[page.length - 1];
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
     },

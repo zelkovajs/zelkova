@@ -145,7 +145,7 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
 | `setSystemRole` | `zelkova:admins` | The system role. A change to admin or owner deletes the sessions of the account |
-| `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
+| `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor. Each person has `factors`, a service account `null`. The section "The factor rule for administrators" states the field |
 | `createServiceAccount`, `issueServiceCredential`, `listServiceCredentials`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
 
 - A target with the system role admin or owner also needs `zelkova:admins`. An invitation of an admin or an owner needs it too. Only an owner holds it.
@@ -225,6 +225,7 @@ flowchart TB
 - **A promotion.** The change of a system role ends the sessions of the account. The next sign-in then follows the rule.
 - **An old session.** The hook checks only a new session, so a session from before the rule stays. At step 5 of each start, `endSessionsWithoutFactor` in `engine/factors.ts` deletes each session of an owner or an administrator with no factor. One transaction also writes an `account.end-sessions` entry for each account, with the actor `MIGRATE_ACTOR`.
 - **The last factor.** An owner or an administrator cannot remove the last factor. Identity answers 409 `conflict`.
+- **The factors in the account list (#542).** `listAccounts` gives each person `factors: { passkeys, totp, required }`. `passkeys` counts the `auth_passkeys` rows, and `totp` is `two_factor_enabled`. `required` is true when the rule applies to the role of the person. One query for each table reads the factors of a whole page. The field holds only counts and flags, never an ID, a key or TOTP data. The Administrators page of the console shows it.
 - **A reset.** The acceptance of a reissued invitation deletes the sessions, the passkeys and the TOTP of the account, for a member too. The entry `invitation.accept` counts the deleted factors. `resetFactors(email)` issues such an invitation for a sole owner. The command `zelkova accounts reset-factors --email <email>` calls it, and it writes the entry `account.reset-factors`.
 
 ### The OAuth authorization server

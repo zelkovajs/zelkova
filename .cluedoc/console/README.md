@@ -84,7 +84,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
-| `/owner/admins` | Administrators: each person with the system role, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
+| `/owner/admins` | Administrators: each person with the system role and the second factor, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
 
@@ -294,15 +294,17 @@ The sidebar shows Administrators only when the permissions of `GET /v1/me` hold 
 ```
  Administrators (/owner/admins, pages/admins.tsx)
    the rule of the last active owner; the end of the sessions after a promotion
-   Name                  | Status | System role | Change
-   Vera vera@example.com | Active | member      | [admin v] [Change]
-                                                        |
-                                                        v
+   Name                  | Status | System role | Second factor | Change
+   Vera vera@example.com | Active | member      | Passkey (1)   | [admin v] [Change]
+   Wade wade@example.com | Active | admin       | [None: Must enroll at the next sign-in]
+                                                                        |
+                                                                        v
    Change the system role of Vera?  member -> admin, each session ends
    [Cancel] [Make Vera admin]  --> PUT /v1/admin/accounts/<id>/system-role
 ```
 
 - The page reads the person accounts with the query key of the People page. So a change on one page also refreshes the other.
+- The column "Second factor" (#542) shows `factors` of each item of `GET /v1/admin/accounts`: "Passkey (2)", "Authenticator app", both, or "None". With `factors.required` and no factor, a red badge states that the person must enroll at the next sign-in. The cell has `data-factors`: `present`, `none` or `missing`. The People page does not show the column yet.
 - If `GET /v1/me` lacks `zelkova:admins`, the page reads no account. It shows the message that names `zelkova:admins`. An administrator holds `zelkova:accounts`, so the list route alone does not stop that person.
 - The confirmation names the person and the roles before and after. For `admin` or `owner`, it states that each session of the person ends. For `member`, it states that the sessions stay.
 - After a change, the page refreshes the accounts and `GET /v1/me`, so a change of the own role also changes the sidebar.

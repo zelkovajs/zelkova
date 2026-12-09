@@ -492,6 +492,21 @@ describe('identity admin: system roles', () => {
 });
 
 describe('identity admin: listAccounts', () => {
+  it('marks the factors of an owner and an administrator as required only while identity.requireMfaForAdmins is on', async () => {
+    const required = async (h: Harness): Promise<Record<string, boolean | undefined>> =>
+      Object.fromEntries((await h.identity.admin.listAccounts(h.alice, {})).items.map((a) => [a.displayName, a.factors?.required]));
+    const ruled = await open({ settings: { requireMfaForAdmins: true } });
+    await ruled.identity.admin.invite(ruled.alice, { email: 'ada@example.com', displayName: 'Ada', systemRole: 'admin' });
+    await ruled.identity.admin.invite(ruled.alice, { email: 'mo@example.com', displayName: 'Mo' });
+    expect(await required(ruled)).toEqual({ Alice: true, Ada: true, Mo: false });
+    // `open` keeps one harness for `afterEach`, so the test closes this one first.
+    await ruled.close();
+
+    const free = await open();
+    await free.identity.admin.invite(free.alice, { email: 'ada@example.com', displayName: 'Ada', systemRole: 'admin' });
+    expect(await required(free)).toEqual({ Alice: false, Ada: false });
+  });
+
   it('filters by status, kind and role, and pages with a cursor', async () => {
     const h = await open();
     const { caller: bob } = await activePerson(h, 'bob');

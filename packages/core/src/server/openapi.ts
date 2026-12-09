@@ -277,7 +277,24 @@ const SCHEMAS: Json = {
       { type: 'object', required: ['unknownRoles'], properties: { unknownRoles: { type: 'array', items: { type: 'string' } } } },
     ],
   },
-  AdminAccountPage: page('AdminAccount'),
+  ListedAdminAccount: {
+    allOf: [
+      { $ref: '#/components/schemas/AdminAccount' },
+      {
+        type: 'object',
+        required: ['factors'],
+        properties: {
+          factors: {
+            type: ['object', 'null'],
+            required: ['passkeys', 'totp', 'required'],
+            properties: { passkeys: { type: 'integer' }, totp: { type: 'boolean' }, required: { type: 'boolean' } },
+            description: 'The second factors of a person, as counts and flags only. null for a service account.',
+          },
+        },
+      },
+    ],
+  },
+  AdminAccountPage: page('ListedAdminAccount'),
   InvitedAccount: {
     type: 'object',
     required: ['account', 'inviteUrl'],

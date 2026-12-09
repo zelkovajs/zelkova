@@ -2311,6 +2311,31 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('administrators: the Second factor column shows the passkeys and the authenticator app of each person, or None', async () => {
+    const faye = await invitePerson('faye@example.com', 'Faye');
+    await instance.activate(faye);
+    const gus = await invitePerson('gus@example.com', 'Gus');
+    await instance.activate(gus);
+    for (const id of ['pk-faye-1', 'pk-faye-2']) {
+      await instance.pg.query(
+        `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ($1, 'key', $2, $1, 0, 'singleDevice', false)`,
+        [id, faye.id],
+      );
+    }
+    for (const person of [faye, gus]) await instance.pg.query('update auth_users set two_factor_enabled = true where id = $1', [person.id]);
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/owner/admins');
+    await page.getByRole('columnheader', { name: 'Second factor' }).waitFor();
+    const factors = (person: Person) => page.locator(`[data-account-id="${person.id}"] [data-factors]`);
+    await factors(faye).getByText('Passkey (2), Authenticator app').waitFor();
+    expect(await factors(gus).textContent()).toBe('Authenticator app');
+    // The rule `identity.requireMfaForAdmins` is off on this instance, so the page marks no person.
+    expect(await factors(instance.bob).textContent()).toBe('None');
+    expect(await factors(instance.bob).getAttribute('data-factors')).toBe('none');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('administrators: an admin who is not an owner does not see the page, and the API refuses the change', async () => {
     const wade = await invitePerson('wade@example.com', 'Wade', 'admin');
     await instance.activate(wade);
@@ -2521,10 +2546,15 @@ describe('console in the browser: the factor rule for administrators', () => {
     await landingHeading(ownerTab.page).waitFor();
     await navLinks(ownerTab.page).getByText('Administrators', { exact: true }).click();
     const row = ownerTab.page.locator(`[data-account-id="${mona.id}"]`);
+    // Alice has the new passkey. Mona is a member, so the rule does not mark her "None".
+    expect(await ownerTab.page.locator(`[data-account-id="${ruled.alice.id}"] [data-factors]`).textContent()).toBe('Passkey (1)');
+    await row.locator('[data-factors="none"]').getByText('None', { exact: true }).waitFor();
     await row.getByLabel('New system role for Mona').selectOption('admin');
     await row.getByRole('button', { name: 'Change the system role of Mona' }).click();
     await ownerTab.page.getByRole('dialog').getByRole('button', { name: 'Make Mona admin' }).click();
     await row.locator('[data-system-role="admin"]').waitFor();
+    // Now the rule applies to Mona, and she has no factor.
+    await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
     expect(ownerTab.problems).toEqual([]);
     // The promotion ended the session, so the next page goes to sign-in.
     await navLinks(page).getByText('Runs').click();
