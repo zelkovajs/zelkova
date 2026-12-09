@@ -70,6 +70,13 @@ The LLM provider then refuses a request with tools before the call.
 - Ollama supports tools only for a model with the capability `tools`.
 - vLLM supports tools only with `--enable-auto-tool-choice` and a `--tool-call-parser`.
 
+A small model on vLLM can write only whitespace for structured output, until the
+output limit. vLLM 0.35.0 with `Qwen/Qwen3-1.7B` did this. The schema check then fails.
+For such a model, start the vLLM server with
+`--structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'`.
+vLLM refuses `disable_any_whitespace` without a named backend. Use `xgrammar` or
+`guidance`.
+
 With `structuredOutput: false`, the adapter does not send the schema. The LLM provider
 still checks the reply against the schema, and asks the model once more after a
 failure.
