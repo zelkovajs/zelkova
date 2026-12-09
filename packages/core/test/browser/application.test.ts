@@ -19,7 +19,7 @@ const ids = createIdGenerator(systemClock);
 let db: Database;
 let project: Project;
 // FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
-const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/' } };
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048 } };
 const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
 const apps: StartedApplication[] = [];
 
@@ -96,8 +96,8 @@ describe('the browser module in an instance', () => {
     const app = await started(TwoConnections);
     const modules = app.modules()!;
     expect(binds.map(({ connection, worker, settings, opened }) => ({ connection, worker, settings, opened })).sort((a, b) => a.connection.localeCompare(b.connection))).toEqual([
-      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 100 * 1024 * 1024 }, opened: false },
-      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 100 * 1024 * 1024 }, opened: false },
+      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
+      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
     ]);
     for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
     expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);

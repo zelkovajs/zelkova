@@ -92,9 +92,10 @@ calls the operation writes the bytes to a file context.
 | A `ZelkovaError` that the script throws | Its own code | |
 | Each other error of the script | `internal` | |
 
-After `credential_rejected`, the status of the connection becomes `expired`, and the
-operation script does not start. An error of `isLoggedIn` itself does not change the
-status. A step retries `source_unavailable` with `connection_failed`.
+After `credential_rejected`, an `active` connection becomes `expired`. A connection
+with no session stays `needs-login`. If the first `isLoggedIn` fails, the operation
+script does not start. If the second check fails, the script ran already. An error of
+`isLoggedIn` itself does not change the status. A step retries `source_unavailable` with `connection_failed`.
 
 No error and no log entry holds a cookie, a storage value or the text of the page. So
 the message of an `internal` error names only the kind of the error.

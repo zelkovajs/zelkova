@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller } from '../../src/contracts/index.js';
-import { browserMigrations, createBrowser } from '../../src/browser/index.js';
+import { browserMigrations, createBrowser, resolveBrowserSettings } from '../../src/browser/index.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { ReloginRuleSource } from '../../src/runtime/index.js';
 import type { RunningServer } from '../../src/server/index.js';
@@ -276,6 +276,12 @@ describe('the session at rest and the port', () => {
     await browser.connections.logOut(session(h.alice.id), 'portal');
     await browser.sessions.markActive('portal', 1);
     expect(await status()).toEqual({ status: 'needs-login' });
+  });
+
+  it('browser.maxDownloadBytes is 100 MiB by default and refuses a value below 1', () => {
+    expect(resolveBrowserSettings().maxDownloadBytes).toBe(100 * 1024 * 1024);
+    expect(resolveBrowserSettings({ maxDownloadBytes: 5 }).maxDownloadBytes).toBe(5);
+    expect(() => resolveBrowserSettings({ maxDownloadBytes: 0 })).toThrow(/browser.maxDownloadBytes/);
   });
 
   it('a lease outside an operation is an internal error', async () => {
