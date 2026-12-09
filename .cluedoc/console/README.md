@@ -137,9 +137,9 @@ The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova
  +-- Show: [People v]
  +-- Invite a person: Email  Name  System role  [Invite]
  +-- Accounts
-     Name / email | Status | System role | Application roles         | Chat accounts           | Actions
-     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]                    |
-                  |        |             | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
+     Name / email | Status | System role | Second factor | Application roles         | Chat accounts           | Actions
+     Carol        | Invited| member      | None          | payroll [x]  retired (unknown) [x]                    |
+                  |        |             |               | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
  +-- Chat accounts blocked from the link by email
      Chat account          | Account of the removed link | Blocked by | Blocked at | Actions
      carol.slack           | Carol                       | Alice      | ...        | [Remove the block]
@@ -147,6 +147,7 @@ The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova
 ```
 
 - A filter "Show" chooses the person accounts or the service accounts. The list reads `GET /v1/admin/accounts?kind=<kind>`, page by page.
+- The column "Second factor" (#580) shows `factors` of each person, with the same text and the same red badge as the Administrators page. Both pages use `FactorsCell`. The list of service accounts shows no such column.
 - Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the new block shows in the list of blocks.
 - The list of blocks reads `GET /v1/admin/link-blocks`, page by page, the newest first. A block from before issue #510 shows "Not known" for the account of the link. "Remove the block" opens a confirmation that names the chat account. The confirmation sends `DELETE /v1/admin/link-blocks` with the provider, the tenant and the external ID of the row. The list shows only for person accounts.
 
@@ -162,7 +163,7 @@ The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova
                          |        |                   | [Issue a credential]               |
 ```
 
-- For a service account, the page offers no invitation and no system role. Roles, suspension and reactivation work as for a person.
+- For a service account, the page offers no invitation, no system role and no second factor. Roles, suspension and reactivation work as for a person.
 - Each service account row reads `GET /v1/admin/accounts/<id>/credentials`: the active credentials with the client ID, the creation time and the time of the last use. No item holds a secret.
 - "Issue a credential" sends `POST /v1/admin/accounts/<id>/credentials`. A dialog shows the client ID and the secret once, each with a copy button, and a warning. A close resets the mutation, so the page keeps no secret. A third active credential gets `409 conflict`, and the page shows the message of the error: "Revoke one first."
 - "Revoke" opens a confirmation that names the client ID and the service account. The confirmation sends `DELETE /v1/admin/credentials/<id>`.
@@ -307,7 +308,7 @@ The sidebar shows Administrators only when the permissions of `GET /v1/me` hold 
 ```
 
 - The page reads the person accounts with the query key of the People page. So a change on one page also refreshes the other.
-- The column "Second factor" (#542) shows `factors` of each item of `GET /v1/admin/accounts`: "Passkey (2)", "Authenticator app", both, or "None". With `factors.required` and no factor, a red badge states that the person must enroll at the next sign-in. The cell has `data-factors`: `present`, `none` or `missing`. The People page does not show the column yet.
+- The column "Second factor" (#542) shows `factors` of each item of `GET /v1/admin/accounts`: "Passkey (2)", "Authenticator app", both, or "None". With `factors.required` and no factor, a red badge states that the person must enroll at the next sign-in. The cell has `data-factors`: `present`, `none` or `missing`. The component `FactorsCell` of `components.tsx` draws the cell. The People page uses the same component (#580).
 - If `GET /v1/me` lacks `zelkova:admins`, the page reads no account. It shows the message that names `zelkova:admins`. An administrator holds `zelkova:accounts`, so the list route alone does not stop that person.
 - The confirmation names the person and the roles before and after. For `admin` or `owner`, it states that each session of the person ends. For `member`, it states that the sessions stay.
 - After a change, the page refreshes the accounts and `GET /v1/me`, so a change of the own role also changes the sidebar.

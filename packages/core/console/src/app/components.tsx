@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import type { AccountFactors } from '../../../src/contracts/views.js';
 import { ApiError } from './api.js';
 import type { RunStatus, RunView } from './api.js';
 import { describeError, inputIssues } from './errors.js';
@@ -130,5 +131,31 @@ export function RunTable({ runs }: { runs: readonly RunView[] }) {
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/**
+ * The second factors of a person: "Passkey (2)", "Authenticator app", both, or "None".
+ * When the factor rule applies to a person with none, a badge states that the person
+ * must enroll at the next sign-in. The Administrators page and the People page show it.
+ */
+export function FactorsCell({ factors }: { factors: AccountFactors | null }) {
+  if (factors === null) return <TableCell />;
+  const names = [
+    ...(factors.passkeys > 0 ? [t('factors.passkeys', { count: factors.passkeys })] : []),
+    ...(factors.totp ? [t('factors.totp')] : []),
+  ];
+  return (
+    <TableCell data-factors={names.length === 0 ? (factors.required ? 'missing' : 'none') : 'present'}>
+      {names.length > 0 ? (
+        names.join(', ')
+      ) : factors.required ? (
+        <Badge variant="destructive">
+          {t('factors.none')}: {t('factors.required')}
+        </Badge>
+      ) : (
+        t('factors.none')
+      )}
+    </TableCell>
   );
 }

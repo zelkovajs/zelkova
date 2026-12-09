@@ -32,7 +32,7 @@ import {
   linkBlockPagePath,
   linkBlocksPath,
 } from '../client.js';
-import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
+import { ErrorMessage, FactorsCell, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
@@ -967,6 +967,7 @@ export function PeoplePage() {
                 <TableHead scope="col">{t('people.column.name')}</TableHead>
                 <TableHead scope="col">{t('people.column.status')}</TableHead>
                 {!service && <TableHead scope="col">{t('people.column.systemRole')}</TableHead>}
+                {!service && <TableHead scope="col">{t('factors.column')}</TableHead>}
                 <TableHead scope="col">{t('people.column.roles')}</TableHead>
                 {service ? (
                   <TableHead scope="col">{t('people.column.credentials')}</TableHead>
@@ -989,6 +990,7 @@ export function PeoplePage() {
                     </Badge>
                   </TableCell>
                   {!service && <TableCell>{account.systemRole}</TableCell>}
+                  {!service && <FactorsCell factors={account.factors} />}
                   <TableCell className="whitespace-normal">
                     <div className="grid gap-2">
                       <AccountRoles
