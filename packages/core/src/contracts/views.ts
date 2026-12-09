@@ -250,12 +250,60 @@ export interface SecretReload {
   changed: string[];
 }
 
+/** The `health()` of the logger. The logger owns it. */
+export interface LoggerHealth {
+  status: 'ok' | 'degraded';
+  buffered: number;
+  droppedLast5m: number;
+  /** The last failed batch insert. A later batch insert that succeeds sets it back to `null`. */
+  lastWriteError: LoggerWriteError | null;
+}
+
+/** A failed batch insert of best-effort entries. The logger owns it. */
+export interface LoggerWriteError {
+  /** The time of the failure, from the clock of the logger. */
+  at: Timestamp;
+  /** The error code or the error name. The message can hold organization data, so health omits it. */
+  error: string;
+}
+
+/**
+ * One row of the `instances` table, in `runs.stats()`. The runtime owns it. `state` is
+ * `stopped` after a clean shutdown, and `lost` when the instance has no heartbeat for
+ * `runtime.instanceTimeout`.
+ */
+export interface InstanceView {
+  id: string;
+  host: string;
+  version: string;
+  startedAt: Timestamp;
+  lastSeenAt: Timestamp;
+  /** The runs that the instance executed at its last heartbeat. */
+  running: number;
+  state: 'live' | 'lost' | 'stopped';
+  /** The logger health at the last heartbeat, or `null` if the row holds none. */
+  logger: LoggerHealth | null;
+}
+
+/** The value of `runs.stats()`. The runtime owns it. */
+export interface RunStats {
+  byStatus: Record<RunStatus, number>;
+  /** The age of the oldest queued run in seconds, or `null` if no run is queued. */
+  oldestQueuedSeconds: number | null;
+  instances: InstanceView[];
+}
+
 /**
  * The body of `GET /v1/admin/system`. The system store owns it. `masterKeyProvider` is
- * the ID of the provider, for example `env` or `gcp-kms`, and never a key or a key reference.
+ * the ID of the provider, for example `env` or `gcp-kms`, and never a key or a key
+ * reference. The body never holds a key, a key reference or a data key.
  */
 export interface SystemInfo {
   masterKeyProvider: string;
+  /** The last migration that the store applied, or `null` before the first one. */
+  lastMigration: { id: string; appliedAt: Timestamp } | null;
+  /** `runs.stats()`, or `null` if the caller does not hold `zelkova:runs-all`. */
+  stats: RunStats | null;
 }
 
 /**

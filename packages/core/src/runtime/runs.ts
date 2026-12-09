@@ -9,6 +9,7 @@ import type { RunStatus } from './migrations.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
 import type { EngineStep } from './executor.js';
+import { readRunStats } from './stats.js';
 import { stepViews } from './steps.js';
 import type { RunView, Runs } from './types.js';
 import { answerRuleOf, checkAnswer, waitEncContext, waitTopic } from './waits.js';
@@ -52,6 +53,8 @@ export interface RunServiceOptions {
   cancel?(runId: RunId): Promise<void>;
   /** How long a run stays after it ends, in milliseconds. A cancel sets `purge_after` from it. */
   retentionMs(row: RunRow): number;
+  /** `runtime.instanceTimeout` in milliseconds. `runs.stats` marks an instance lost after it. */
+  instanceTimeoutMs: number;
   /** Writes the `wait` entry of each answer. The default writes nothing. */
   logger?: Pick<Logger, 'write'>;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -420,6 +423,11 @@ export function createRunService(options: RunServiceOptions): RunService {
       }
       const engineSteps = (await options.steps?.(row.id as RunId)) ?? [];
       return stepViews(crypto, row, engineSteps);
+    },
+
+    async stats(caller) {
+      await access.require(caller, [RUNS_ALL], { attempt: 'runs.stats' });
+      return readRunStats(store, clock, options.instanceTimeoutMs);
     },
 
     onChange(listener) {

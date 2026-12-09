@@ -1,11 +1,11 @@
-import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
+import type { Caller, InstanceView, InternalRequest, RunId, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
-export type { RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
+export type { InstanceView, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`. `Runs` lacks one method: `stats` (milestone 6).
+// "2. Public interface", file `index.ts`.
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -50,6 +50,12 @@ export interface Runs {
    * differs from it, when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`.
    */
   settle(caller: Caller, id: RunId, ms: number, known?: RunStatus): Promise<RunView>;
+  /**
+   * For the console's System page: the run counts by status, the age of the oldest
+   * queued run and each row of the `instances` table.
+   * @throws {ZelkovaError} `permission_denied` without `zelkova:runs-all` in a session.
+   */
+  stats(caller: Caller): Promise<RunStats>;
   /** Called after every committed status change, on every instance; for chat relays and MCP. */
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }

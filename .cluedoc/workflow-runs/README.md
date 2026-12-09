@@ -271,7 +271,7 @@ sequenceDiagram
     D->>B: a live instance runs each run from its saved steps
 ```
 
-- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page will read these two columns.
+- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page reads these two columns through `runs.stats()`.
 - **Lost.** An instance without `stopped_at` is lost when its last heartbeat is older than `runtime.instanceTimeout` (60 seconds by default). This value must be at least three heartbeats.
 - **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then DBOS gets `runtime.shutdownGrace` (30 seconds by default) for its runs. After that, the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.

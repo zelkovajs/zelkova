@@ -30,6 +30,7 @@ import type {
   RunId,
   RunPage,
   StepList,
+  SystemInfo,
   ToolsDescription,
   WaitId,
 } from '../../src/contracts/index.js';
@@ -2742,12 +2743,42 @@ describe('GET /v1/admin/contexts', () => {
 });
 
 describe('GET /v1/admin/system', () => {
-  it('gives an administrator the ID of the master key provider and nothing more, and refuses a member', async () => {
+  it('gives the provider, the last migration, the run counts and the instances, and refuses a member', async () => {
     const h = await open();
+    // The harness is shared, so the test reads the counts before its own runs.
+    const before = (await send(h, '/v1/admin/system', { cookie: h.alice.cookie })).json<SystemInfo>().stats!.byStatus;
+    await startRun(h);
+    await startRun(h);
+    // Three rows of the instances table: a live one, a lost one and a stopped one.
+    const prefix = ids('req');
+    const health = { status: 'degraded', buffered: 3, droppedLast5m: 7, lastWriteError: { at: '2026-12-01T00:00:00.000Z', error: 'timeout' } };
+    await h.pg.query(
+      `insert into instances (id, host, version, started_at, last_seen_at, stopped_at, running, logger) values
+        ($1 || '-a', 'host-a', '1.2.0', now() - interval '1 hour', now(), null, 2, $2::jsonb),
+        ($1 || '-b', 'host-b', '1.1.0', now() - interval '2 hours', now() - interval '10 minutes', null, 1, null),
+        ($1 || '-c', 'host-c', '1.0.0', now() - interval '3 hours', now() - interval '2 hours', now() - interval '2 hours', 0, null)`,
+      [prefix, JSON.stringify(health)],
+    );
+    const { rows } = await h.pg.query<{ id: string; applied_at: Date }>('select id, applied_at from schema_migrations order by applied_at desc, id desc limit 1');
+
     const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
-    // The harness opens the store with the env provider. The body holds no key and no key reference.
-    expect(response.json()).toEqual({ masterKeyProvider: 'env' });
+    // The harness opens the store with the env provider. The body holds no key, no key reference and no data key.
+    const body = response.json<SystemInfo>();
+    expect(Object.keys(body).sort()).toEqual(['lastMigration', 'masterKeyProvider', 'stats']);
+    expect(body.masterKeyProvider).toBe('env');
+    expect(body.lastMigration).toEqual({ id: rows[0]!.id, appliedAt: new Date(rows[0]!.applied_at).toISOString() });
+    expect(body.stats?.byStatus).toEqual({ ...before, queued: before.queued + 2 });
+    expect(body.stats?.oldestQueuedSeconds).toBeGreaterThanOrEqual(0);
+    const mine = body.stats!.instances.filter((i) => i.id.startsWith(prefix));
+    expect(mine.map((i) => [i.id, i.host, i.version, i.running, i.state])).toEqual([
+      [`${prefix}-a`, 'host-a', '1.2.0', 2, 'live'],
+      [`${prefix}-b`, 'host-b', '1.1.0', 1, 'lost'],
+      [`${prefix}-c`, 'host-c', '1.0.0', 0, 'stopped'],
+    ]);
+    expect(mine[0]!.logger).toEqual(health);
+    expect(Date.parse(mine[0]!.lastSeenAt)).toBeGreaterThan(Date.parse(mine[0]!.startedAt));
+    expect(mine[1]!.logger).toBeNull();
 
     const since = new Date().toISOString();
     const member = await send(h, '/v1/admin/system', { cookie: h.bob.cookie });
@@ -2758,6 +2789,31 @@ describe('GET /v1/admin/system', () => {
       cookie: h.alice.cookie,
     });
     expect(denied.json<LogPage>().items).toEqual([expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id, name: 'admin:system' })]);
+  });
+
+  it('gives an administrator without zelkova:runs-all no run counts and no instances, and writes no access.denied entry', async () => {
+    const h = await open();
+    await startRun(h);
+    // An administrator with zelkova:logs only. The built-in roles give each administrator zelkova:runs-all.
+    const server = h.serverWith({
+      access: { ...h.access, effectivePermissions: async () => new Set(['zelkova:logs']), requireAdministrator: async () => {} },
+    });
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie, server });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<SystemInfo>()).toMatchObject({ masterKeyProvider: 'env', stats: null });
+    expect(response.json<SystemInfo>().lastMigration).not.toBeNull();
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&since=${encodeURIComponent(since)}`, { cookie: h.alice.cookie });
+    expect(denied.json<LogPage>().items).toEqual([]);
+  });
+
+  it('refuses runs.stats without zelkova:runs-all', async () => {
+    const h = await open();
+    const bob: Caller = { accountId: h.bob.id, accountKind: 'person', via: { kind: 'session' } };
+    await expect(h.access.scope(() => h.runtime.runs.stats(bob))).rejects.toMatchObject({ code: 'permission_denied' });
+    const alice: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    await expect(h.access.scope(() => h.runtime.runs.stats(alice))).resolves.toHaveProperty('byStatus');
   });
 });
 

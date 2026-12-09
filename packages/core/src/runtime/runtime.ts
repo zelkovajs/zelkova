@@ -177,6 +177,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
     cancel: (runId) => executor?.cancel?.(runId) ?? Promise.resolve(),
     retentionMs: (run) => workflows.get(run.workflow)?.retentionMs ?? settings.defaultRetentionMs,
+    instanceTimeoutMs: settings.instanceTimeoutMs,
   });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.

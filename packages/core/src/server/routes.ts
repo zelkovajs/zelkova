@@ -340,7 +340,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/system': {
-    summary: 'Read the system information: the ID of the master key provider. Any administrator may read it.',
+    summary: 'Read the system information: the master key provider, the last migration, and the run counts and instances for zelkova:runs-all. Any administrator may read it.',
     session: true,
     administrator: true,
     status: 200,

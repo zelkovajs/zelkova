@@ -85,6 +85,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
+| `/admin/system` | System: the master key provider, the last migration, the run counts and each instance with its state and logger health. Read only | `GET /v1/admin/system` |
 | `/owner/admins` | Administrators: each person with the system role and the second factor, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
@@ -109,12 +110,13 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 |   Data contexts|                                               |
 |   Models       |                                               |
 |   Logs         |                                               |
+|   System       |                                               |
 |   Administrators|                                              |
 +----------------+-----------------------------------------------+
 ```
 
 - `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
-- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts shows to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
+- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
 - The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
 - The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
 - Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
@@ -313,6 +315,24 @@ The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:
 - `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else access management writes an `access.denied` entry and answers `permission_denied` with no `missing`. The page then shows "You do not have the permission for this action."
 - The OpenAPI description lists the route only for an administrator: `RouteDoc.administrator`.
 - `ToolsDescription` and `zelkova:roles` moved to the core contracts, so the console imports them. The tools module and identity export them again.
+
+### The System page
+
+The sidebar shows System to each person with a `zelkova:` permission, after Logs. The page reads `GET /v1/admin/system` every 15 seconds and only shows its answer.
+
+```
+ System (/admin/system, pages/system.tsx)
+ +-- System store: Master key provider env   Last migration 202612..._x  (time)
+ +-- Runs: [Queued] 2  [Running] 0  ...  Oldest queued run 12 s
+ +-- Instances
+     Instance | Host | Version | Started | Last heartbeat | State  | Runs | Logger
+     i-1      | h-a  | 1.2.0   | ...     | ...            | [Live] | 2    | [Degraded] 3 buffered, 7 dropped in 5 min
+```
+
+- The route reads `store.info()` and `runs.stats()`. `runs.stats()` needs `zelkova:runs-all`. Without it, the route gives `stats: null` and writes no `access.denied` entry. The page then shows only the section System store and a note that names the permission.
+- `runs.stats()` lives in `runtime/stats.ts`. It counts the runs by status and reads each row of `instances`. An instance with a `stopped_at` has the state `stopped`. An instance has the state `lost` when its `last_seen_at` is older than `runtime.instanceTimeout`. The check uses the time of the database, as the sweeper does.
+- The `logger` column holds the logger `health()` of the last heartbeat. `LoggerHealth` moved to the core contracts, so the console imports it. The logger exports it again.
+- The body never holds a key, a key reference or a data key.
 
 ### The Administrators page
 
