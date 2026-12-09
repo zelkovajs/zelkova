@@ -10,6 +10,7 @@ import { AccountPage } from './pages/account.js';
 import { AdaptersPage } from './pages/adapters.js';
 import { AdminsPage } from './pages/admins.js';
 import { ChatServicesPage } from './pages/chat-services.js';
+import { ConnectionPage, ConnectionsPage } from './pages/connections.js';
 import { ConsentPage } from './pages/consent.js';
 import { ContextsPage } from './pages/contexts.js';
 import { EnrollPage } from './pages/enroll.js';
@@ -158,6 +159,17 @@ const runRoute = createRoute({
 
 const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: '/inbox', component: InboxPage });
 
+const connectionsRoute = createRoute({ getParentRoute: () => appRoute, path: '/connections', component: ConnectionsPage });
+
+const connectionRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/connections/$name',
+  component: function Connection() {
+    const { name } = connectionRoute.useParams();
+    return <ConnectionPage key={name} name={name} />;
+  },
+});
+
 const accountRoute = createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage });
 
 /** The redirect URL of the sign-in of a chat service: `identity.linkProviders`. */
@@ -208,7 +220,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

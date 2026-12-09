@@ -9,6 +9,7 @@ import {
   LIST_REFRESH_MS,
   api,
   handleUnauthenticated,
+  loginViewPath,
   runCancelPath,
   runLogsPath,
   runPath,
@@ -262,7 +263,8 @@ function AnswerNoticeAlert({ notice, hidden }: { notice: AnswerNotice; hidden: b
 
 /**
  * The open wait of the run: the question as Markdown, and the answer form if
- * `mayAnswer` is true. The question can hold text from a model or from the data of an
+ * `mayAnswer` is true. A re-login wait shows a "Log in" link to the login view in
+ * place of the form. The question can hold text from a model or from the data of an
  * organization. So the render removes raw HTML and script, and keeps only a safe link.
  */
 function OpenWait({
@@ -281,7 +283,16 @@ function OpenWait({
       <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
         {renderQuestion(wait.question)}
       </div>
-      {wait.mayAnswer ? (
+      {wait.relogin !== undefined ? (
+        // Only a saved session ends a re-login wait. The server refuses a form answer with `login_required`.
+        wait.mayAnswer ? (
+          <Button asChild data-relogin-link>
+            <a href={loginViewPath(wait.relogin.connection)}>{t('relogin.logIn')}</a>
+          </Button>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('relogin.notYours', { name: wait.relogin.connection })}</p>
+        )
+      ) : wait.mayAnswer ? (
         <AnswerForm key={wait.id} runId={view.id} wait={wait} onAnswered={onAnswered} onConflict={onConflict} />
       ) : (
         <p className="text-sm text-muted-foreground">{t('answer.notYours')}</p>

@@ -19,6 +19,8 @@ import { putSecret } from '../../support/secrets.js';
 import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
 import { accessContribution, createAccess, defineRoles } from '../../../src/access/index.js';
+import { browserContribution, createBrowser } from '../../../src/browser/index.js';
+import type { BrowserDeclaration, RunningBrowser } from '../../../src/browser/index.js';
 import { DataContext, Operation, createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
 import { createTools, defineTools, fromOperation } from '../../../src/tools/index.js';
 import type { ConnectionBinding, RunningAccess } from '../../../src/access/index.js';
@@ -31,6 +33,7 @@ import type { RunningLogger } from '../../../src/logger/index.js';
 import { createRuntime, defineWorkflows, runHooks, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
+import { reloginQuestion, loginViewUrl } from '../../../src/runtime/relogins.js';
 import { createScheduler, schedulerContribution } from '../../../src/scheduler/index.js';
 import type { RunningScheduler } from '../../../src/scheduler/index.js';
 import { createServer } from '../../../src/server/index.js';
@@ -114,6 +117,15 @@ const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as
   token_endpoint_auth_method: 'none',
 }));
 
+/**
+ * The browser connections of the instance, for the Connections page. No browser adapter
+ * runs, so the tests set each status through the browser module.
+ */
+export const BROWSER_CONNECTIONS: BrowserDeclaration[] = [
+  { name: 'crm-web', adapter: 'crm-site', origins: ['https://crm.example.test'], loginUrl: 'https://crm.example.test/', maxContexts: 1 },
+  { name: 'portal', adapter: 'portal-site', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 },
+];
+
 /** A model adapter that opens. The tests call no model. */
 @ModelAdapterKind({ kind: 'anthropic' })
 class OpenModel {
@@ -189,6 +201,8 @@ export interface Instance {
   /** The fake sign-in of each chat service of `identity.linkProviders`. */
   oidc: FakeOidcProvider;
   executor: TestExecutor;
+  /** The browser module with `BROWSER_CONNECTIONS`. */
+  browser: RunningBrowser;
   /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
   scheduler: RunningScheduler;
   /** The owner Alice, with the role `reporter`. She accepted her invitation. */
@@ -207,6 +221,8 @@ export interface Instance {
   succeed(id: RunId | string, result: unknown): Promise<void>;
   /** Opens a wait on a running run. The run moves to `waiting`. Returns the ID of the wait. */
   openWait(id: RunId | string, wait: TestWait): Promise<WaitId>;
+  /** Opens a re-login wait of the connection on a running run, with the rule of the browser module. */
+  openRelogin(id: RunId | string, connection: string): Promise<WaitId>;
   /**
    * Does what the workflow does when it wakes after an answer: closes the wait, and
    * moves the run from `waiting` back to `running`.
@@ -268,6 +284,8 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   const bindings: ConnectionBinding[] = [
     { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', open: async (credential) => ({ credential }), close: async () => {} },
     { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+    // A browser adapter, so that the Adapters page links it to its connection.
+    { adapter: 'portal-site', kind: 'browser', secret: null, open: async () => ({}), close: async () => {} },
   ];
   const contributions = [
     loggerContribution,
@@ -276,6 +294,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     schedulerContribution,
     llmContribution(MODELS),
     accessContribution(bindings),
+    browserContribution,
   ];
   const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
@@ -325,6 +344,8 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   });
   // The admin methods of identity, for the People page, check each permission through access management.
   identity.attachAccess(access);
+  const browser = createBrowser({ store, logger, access, declarations: BROWSER_CONNECTIONS, instanceId: 'console-test', out: () => {} });
+  await browser.start();
   const test = testExecutor();
   const runtime: RunningRuntime = await createRuntime({
     store,
@@ -333,8 +354,11 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     access,
     workflows,
     executor: test.factory,
+    publicUrl: url,
+    reloginRule: browser.reloginRule,
     out: () => {},
   });
+  browser.useRelogins(runtime.relogins);
   logger.attachReader({ access, runStarters: (ids) => runStarters(store, ids) });
   const executor = test.executor();
   const scheduler = createScheduler({
@@ -379,6 +403,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     tools,
     settings: { publicUrl: url, port },
     schedules: scheduler.admin,
+    browser: browser.connections,
     console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },
     contributions,
     consoleRoot,
@@ -456,6 +481,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     server,
     oidc,
     executor,
+    browser,
     scheduler,
     alice,
     bob,
@@ -480,6 +506,20 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
         answerableBy: { permission: (wait.permission ?? APPROVE_PERMISSION) as `${string}:${string}`, excludeStarter: true },
       });
     },
+    async openRelogin(id, connection) {
+      const opened = await waits.openRelogin(
+        {
+          id: ids('wait'),
+          runId: queued(id).runId,
+          name: `relogin:${connection}:1`,
+          question: reloginQuestion(connection, loginViewUrl(url, connection)),
+          answerSchema: { type: 'object', additionalProperties: false },
+        },
+        async (tx) => (await browser.reloginRule(connection, null, tx)) ?? null,
+      );
+      if (opened === null || opened === 'retry') throw new Error(`The browser module opened no re-login wait for ${connection}.`);
+      return opened;
+    },
     async resume(id, waitId) {
       const run = queued(id);
       const retentionMs = executor.host.workflows.get(run.workflow)?.retentionMs ?? executor.host.settings.defaultRetentionMs;
@@ -493,6 +533,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
       await llm.close();
       await scheduler.close();
       await runtime.close();
+      await browser.close();
       await access.close();
       await logger.close();
       await store.close();
