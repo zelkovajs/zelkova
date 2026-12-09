@@ -631,7 +631,7 @@ A list field is a fieldset with its title as the legend. Each item is a row with
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
-The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it.
+The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it. React removes the `<dialog>` before the cleanup of its effect, so `close()` does not give the focus back. So the cleanup gives the focus back to the element that opened the dialog.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
