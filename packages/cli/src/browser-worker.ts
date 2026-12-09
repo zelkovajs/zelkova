@@ -75,7 +75,9 @@ export async function startDevWorker(context: CliContext, config: Configuration)
   const child = spawn(
     'docker',
     ['run', '--rm', '--init', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
-    { env, stdio: ['ignore', 'pipe', 'pipe'] },
+    // Its own process group, as the application has: a Ctrl-C at the terminal reaches
+    // only zelkova dev, and stop() then ends the worker.
+    { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
   );
   await whenReady(child);
   let stopping = false;

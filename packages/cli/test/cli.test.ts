@@ -192,6 +192,12 @@ describe('zelkova dev with a browser adapter', () => {
     expect(await calls()).toEqual([]);
   });
 
+  it('stops the worker when the command fails after the worker start', async () => {
+    await browserProject();
+    await expect(runDev(context({ env: dockerEnv() }), { src: 'missing' })).rejects.toThrow(/ENOENT/);
+    expect((await calls()).at(-1)).toBe('stopped');
+  });
+
   it('says what to install when Docker is missing', async () => {
     await browserProject();
     const config = (await devSetup(context())).config;

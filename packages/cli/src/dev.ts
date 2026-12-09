@@ -216,15 +216,22 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
     clearTimeout(timer);
     timer = setTimeout(restart, 100);
   };
-  watchers.push(watch(resolve(context.cwd, src), { recursive: true }, onChange));
-  // The directory watch also sees a configuration file that appears after startup.
-  const configFile = resolve(context.cwd, context.env['ZELKOVA_CONFIG'] || 'zelkova.config.ts');
-  if (existsSync(dirname(configFile))) {
-    watchers.push(
-      watch(dirname(configFile), (_event, name) => {
-        if (name !== null && resolve(dirname(configFile), name) === configFile) onChange();
-      }),
-    );
+  try {
+    watchers.push(watch(resolve(context.cwd, src), { recursive: true }, onChange));
+    // The directory watch also sees a configuration file that appears after startup.
+    const configFile = resolve(context.cwd, context.env['ZELKOVA_CONFIG'] || 'zelkova.config.ts');
+    if (existsSync(dirname(configFile))) {
+      watchers.push(
+        watch(dirname(configFile), (_event, name) => {
+          if (name !== null && resolve(dirname(configFile), name) === configFile) onChange();
+        }),
+      );
+    }
+  } catch (error) {
+    // For example, a source directory that does not exist. The worker container must not stay.
+    for (const watcher of watchers) watcher.close();
+    await worker?.stop();
+    throw error;
   }
   restart();
 

@@ -7,6 +7,9 @@
 #   export POSTGRES_PASSWORD=<a password> ZELKOVA_MASTER_KEY=<32 random bytes in Base64>
 #   docker compose up -d
 #
+# The sample workflow reads the database `app` as the role `app_reader`. Create both
+# with steps 1 and 2 of README.md, through `docker compose exec db psql -U postgres`.
+#
 # The three services share the network `private`. Only the instance publishes a port,
 # on 127.0.0.1. PostgreSQL and the browser worker publish no port.
 name: zelkova-app

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import type { Server } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
+import { connect as netConnect, createServer as createNetServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -152,6 +152,26 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the gate and the filter
       });
     expect(await ask(workerProxy([origin(allowed)], secret, proxyServer))).toBe(200);
     expect(await ask(workerProxy([origin(allowed)], 'ff'.repeat(32), proxyServer))).toBe(407);
+  });
+
+  it('checks the list of origins for a CONNECT request too, as HTTPS and WebSocket traffic uses', async () => {
+    const connectTo = (target: string, proxy: { username: string; password: string }): Promise<string> =>
+      new Promise((done, fail) => {
+        const socket = netConnect(Number(new URL(proxyServer).port), '127.0.0.1', () => {
+          const credentials = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
+          socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${credentials}\r\n\r\n`);
+        });
+        socket.once('data', (chunk) => {
+          done(chunk.toString().split('\r\n')[0]!);
+          socket.destroy();
+        });
+        socket.on('error', fail);
+      });
+    const allowedHost = new URL(origin(allowed)).host;
+    const blockedHost = new URL(origin(blocked)).host;
+    expect(await connectTo(allowedHost, workerProxy([origin(allowed)], secret, proxyServer))).toMatch(/ 200 /);
+    expect(await connectTo(blockedHost, workerProxy([origin(allowed)], secret, proxyServer))).toMatch(/ 403 /);
+    expect(await connectTo(allowedHost, workerProxy([origin(allowed)], 'ff'.repeat(32), proxyServer))).toMatch(/ 407 /);
   });
 
   it('prints no secret', () => {
