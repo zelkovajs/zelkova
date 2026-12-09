@@ -11,10 +11,12 @@ import type {
   ErrorCode,
   IdGenerator,
   IncomingMessage,
+  NoticeOutboxItem,
   OutboxItem,
   OutputLine,
   Reply,
   RunId,
+  RunOutboxItem,
   RunView,
   StartableWorkflow,
   ThreadRef,
@@ -25,7 +27,7 @@ import type { AnswerRule } from '../access/index.js';
 import type { Links } from '../identity/index.js';
 import type { ChatClient } from '../llm/index.js';
 import type { Message } from '@zelkovajs/adapter-kit/contracts';
-import { INTERNAL_MESSAGE, waitEncContext } from '../runtime/index.js';
+import { INTERNAL_MESSAGE, reloginConnection, waitEncContext } from '../runtime/index.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
 import { advisoryLockKey } from '../store/index.js';
 import type { StoreContribution, SystemStore } from '../store/index.js';
@@ -81,9 +83,24 @@ export interface ChatSessionManager {
   handle(caller: Caller, thread: ThreadRef, message: IncomingMessage): Promise<Reply>;
   /** For a platform user identity reports as not linked. */
   handleUnlinked(thread: ThreadRef, platformUserId: string, message: IncomingMessage): Promise<Reply>;
-  /** Relays waiting for one adapter, oldest first, for the outbox endpoint. */
-  outbox(adapterId: AdapterRegistrationId, after: string | null, waitMs: number): Promise<{ items: OutboxItem[]; cursor: string | null }>;
+  /**
+   * Relays waiting for one adapter, oldest first, for the outbox endpoint. Milestone 7:
+   * `notices` true also gives the notice items. Without it, the outbox skips them, and the
+   * cursor still moves past each skipped item.
+   */
+  outbox(
+    adapterId: AdapterRegistrationId,
+    after: string | null,
+    waitMs: number,
+    options?: { notices?: boolean },
+  ): Promise<{ items: OutboxItem[]; cursor: string | null }>;
   ack(adapterId: AdapterRegistrationId, upTo: string): Promise<void>;
+  /**
+   * Milestone 7: one notice for the account on each adapter where it has a linked identity.
+   * A second call with the key adds nothing. An account with no linked identity, or an
+   * account that is not active, gets no item.
+   */
+  notify(accountId: AccountId, notice: { text: string; url: string; key: string }): Promise<void>;
   store: StoreContribution;
   /**
    * Compares each `chat_runs` row of an unfinished run with the run, and adds each
@@ -162,6 +179,7 @@ const TEXT = {
   mayNotAnswer: 'You cannot answer this question.',
   threadWaits: 'You cannot answer the open question of this thread. Write in a different thread to start a workflow.',
   waitClosed: 'This question is not open any more.',
+  loginRequired: 'This run waits for a new login. Open the link in the question, and log in there. A chat reply cannot end this wait.',
   answerUnclear: 'I did not understand your answer. Write it again, or answer in the Zelkova console.',
 };
 
@@ -485,10 +503,15 @@ export function createChat(options: ChatOptions): ChatSessionManager {
   // The relays and the outbox.
 
   const consoleUrlOf = (runId: string): string => `${publicUrl}/runs/${encodeURIComponent(runId)}`;
-  const itemContext = (runId: string, event: string) => ({ table: 'chat_outbox', column: 'item_enc', rowId: `${runId}:${event}` });
+  /** The context of `item_enc`: `<run_id>:<event>` for a run row, and `<adapter_id>:<event>` for a notice row. */
+  const itemContext = (row: { adapter_id: string; run_id: string | null; event: string }) => ({
+    table: 'chat_outbox',
+    column: 'item_enc',
+    rowId: `${row.run_id ?? row.adapter_id}:${row.event}`,
+  });
 
   /** The outbox item for the current state of the run, or null if the state has none. */
-  const itemOf = async (row: RunRow, thread: string): Promise<{ event: string; item: Omit<OutboxItem, 'id'> } | null> => {
+  const itemOf = async (row: RunRow, thread: string): Promise<{ event: string; item: Omit<RunOutboxItem, 'id'> } | null> => {
     const runId = row.id as RunId;
     const link = consoleUrlOf(row.id);
     const base = { thread, runId };
@@ -496,12 +519,15 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       case 'waiting': {
         const wait = await store.db
           .selectFrom('run_waits')
-          .select(['id', 'question_enc', 'answer_schema', 'answerable_by'])
+          .select(['id', 'name', 'question_enc', 'answer_schema', 'answerable_by'])
           .where('run_id', '=', row.id)
           .where('status', '=', 'open')
           .executeTakeFirst();
         if (wait === undefined) return null;
         const question = await store.crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id));
+        // Only a login ends a re-login wait. The question holds the login view link, and the
+        // item has no `question` field, so an adapter shows no answer form for it.
+        if (reloginConnection(wait.name) !== undefined) return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text: question } };
         const humanOnly = (wait.answerable_by as AnswerRule).humanOnly === true;
         const text = humanOnly ? `${question}\nYou can also answer in the Zelkova console: ${link}` : question;
         return {
@@ -563,7 +589,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       if (next !== null) {
         const now = clock.now();
         const adapterId = link.adapter_id;
-        const itemEnc = await store.crypto.encrypt(next.item, itemContext(runId, next.event));
+        const itemEnc = await store.crypto.encrypt(next.item, itemContext({ adapter_id: adapterId, run_id: runId, event: next.event }));
         await store.transaction(async (tx) => {
           // PostgreSQL gives `seq` at the insert, not at the commit. Without this lock, two
           // inserts for one adapter can commit in the wrong order, and a cursor then skips
@@ -630,10 +656,14 @@ export function createChat(options: ChatOptions): ChatSessionManager {
   };
   scheduleSweep();
 
-  const readOutbox = async (adapterId: string, after: string | null): Promise<OutboxItem[]> => {
+  /**
+   * One page of the outbox after the cursor. Without `notices`, it skips each notice row.
+   * `last` is the `seq` of the last row of the page, also of a skipped row.
+   */
+  const readOutbox = async (adapterId: string, after: string | null, notices: boolean): Promise<{ items: OutboxItem[]; last: string | null }> => {
     let query = store.db
       .selectFrom('chat_outbox')
-      .select(['seq', 'run_id', 'event', 'item_enc'])
+      .select(['seq', 'adapter_id', 'run_id', 'event', 'item_enc'])
       .where('adapter_id', '=', adapterId)
       .where('acked_at', 'is', null)
       .where('purge_after', '>', clock.now())
@@ -641,12 +671,39 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       .limit(OUTBOX_LIMIT);
     if (after !== null) query = query.where('seq', '>', after);
     const rows = await query.execute();
-    return Promise.all(
-      rows.map(async (row) => ({
-        id: String(row.seq),
-        ...(await store.crypto.decrypt<Omit<OutboxItem, 'id'>>(row.item_enc, itemContext(row.run_id, row.event))),
-      })),
+    // An older adapter does not ask for the notices, so it never gets an item with no thread.
+    const kept = notices ? rows : rows.filter((row) => row.run_id !== null);
+    const items = await Promise.all(
+      kept.map(async (row) => ({ id: String(row.seq), ...(await store.crypto.decrypt<Omit<OutboxItem, 'id'>>(row.item_enc, itemContext(row))) }) as OutboxItem),
     );
+    return { items, last: rows.length > 0 ? String(rows.at(-1)!.seq) : null };
+  };
+
+  /**
+   * Adds one notice item for the linked identity on one adapter, `on conflict do nothing`.
+   * The row has no thread and no run, and its `event` is `notice:<key>`.
+   */
+  const addNotice = async (adapterId: string, item: Omit<NoticeOutboxItem, 'id'>, key: string): Promise<void> => {
+    const event = `notice:${key}`;
+    const itemEnc = await store.crypto.encrypt(item, itemContext({ adapter_id: adapterId, run_id: null, event }));
+    const now = clock.now();
+    await store.transaction(async (tx) => {
+      // The same lock as the relays: the items of one adapter commit in the order of their `seq`.
+      await sql`select pg_advisory_xact_lock(${advisoryLockKey(`zelkova.chat_outbox.${adapterId}`)}::bigint)`.execute(tx);
+      await tx
+        .insertInto('chat_outbox')
+        .values({
+          adapter_id: adapterId,
+          thread: null,
+          run_id: null,
+          event,
+          item_enc: itemEnc,
+          purge_after: new Date(now.getTime() + OUTBOX_RETENTION_MS),
+        })
+        .onConflict((conflict) => conflict.columns(['adapter_id', 'event']).where('run_id', 'is', null).doNothing())
+        .execute();
+    });
+    wake(adapterId);
   };
 
   return {
@@ -659,10 +716,12 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       for (const adapterId of [...waiters.keys()]) wake(adapterId);
     },
 
-    async outbox(adapterId, after, waitMs) {
+    async outbox(adapterId, after, waitMs, options) {
       if (after !== null && !CURSOR_PATTERN.test(after)) {
         throw new ZelkovaError('invalid_input', 'The cursor is not valid.', { field: 'after' });
       }
+      const notices = options?.notices === true;
+      let cursor = after;
       let expired = !(waitMs > 0);
       let current: () => void = () => {};
       // The timer ends the wait. It does not read the clock, so a test clock that stands still does not hold it.
@@ -683,8 +742,13 @@ export function createChat(options: ChatOptions): ChatSessionManager {
           set.add(resolve);
           waiters.set(adapterId, set);
           try {
-            const items = await readOutbox(adapterId, after);
-            if (items.length > 0 || expired || closed) return { items, cursor: items.at(-1)?.id ?? after };
+            const page = await readOutbox(adapterId, cursor, notices);
+            // The cursor moves past each skipped notice too.
+            cursor = page.last ?? cursor;
+            if (page.items.length > 0) return { items: page.items, cursor };
+            // A page of skipped notices only: read the next page at once. The pages end.
+            if (page.last !== null) continue;
+            if (expired || closed) return { items: [], cursor };
             await woken;
           } finally {
             set.delete(resolve);
@@ -693,6 +757,28 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         }
       } finally {
         timer?.cancel();
+      }
+    },
+
+    async notify(accountId, notice) {
+      // Each active registration of the provider and the tenant of a linked identity of the account.
+      const targets = await store.db
+        .selectFrom('linked_identities')
+        .innerJoin('accounts', 'accounts.id', 'linked_identities.account_id')
+        .innerJoin('adapter_registrations', (join) =>
+          join
+            .onRef('adapter_registrations.provider', '=', 'linked_identities.provider')
+            .onRef('adapter_registrations.tenant', '=', 'linked_identities.tenant'),
+        )
+        .select(['adapter_registrations.id as adapter_id', 'linked_identities.external_id'])
+        .where('linked_identities.account_id', '=', accountId)
+        .where('accounts.status', '=', 'active')
+        .where('adapter_registrations.status', '=', 'active')
+        .orderBy('adapter_registrations.id')
+        .execute();
+      for (const target of targets) {
+        const item: Omit<NoticeOutboxItem, 'id'> = { kind: 'notice', account: accountId, platformUser: target.external_id, text: notice.text, url: notice.url };
+        await addNotice(target.adapter_id, item, notice.key);
       }
     },
 
@@ -736,6 +822,8 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       // A text in a thread with a waiting run is an answer. A person who may not answer gets no model call.
       const target = await openWaitOf(caller, threadKey);
       if (target === 'refused') return { kind: 'message', text: TEXT.threadWaits };
+      // Only a login ends a re-login wait, so a text gets no model call.
+      if (target !== null && target.wait.relogin !== undefined) return { kind: 'message', text: TEXT.loginRequired };
       if (target !== null) return parseAnswer(caller, threadKey, session, target, message.text);
       // Step 3: the confirm flow of a proposed run.
       if (confirming !== null && confirming.answer === null) {

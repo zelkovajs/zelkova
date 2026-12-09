@@ -172,7 +172,9 @@ export async function fakeZelkova(): Promise<FakeZelkova> {
     for await (const chunk of req) text += String(chunk);
     return JSON.parse(text) as unknown;
   };
-  const pending = (after: bigint): OutboxItem[] => outbox.filter((item) => BigInt(item.id) > after && BigInt(item.id) > ackedUpTo);
+  /** As Zelkova does, the fake gives a notice item only to an adapter that asks with `kinds=notice`. */
+  const pending = (after: bigint, notices: boolean): OutboxItem[] =>
+    outbox.filter((item) => BigInt(item.id) > after && BigInt(item.id) > ackedUpTo && (notices || item.kind !== 'notice'));
 
   const handle = async (req: HttpRequest, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://fake');
@@ -193,7 +195,8 @@ export async function fakeZelkova(): Promise<FakeZelkova> {
       const afterParam = url.searchParams.get('after');
       const after = afterParam === null ? -1n : BigInt(afterParam);
       const waitMs = Math.min(Number(url.searchParams.get('wait') ?? 0), 30) * 1_000;
-      if (pending(after).length === 0 && waitMs > 0) {
+      const notices = (url.searchParams.get('kinds') ?? '').split(',').includes('notice');
+      if (pending(after, notices).length === 0 && waitMs > 0) {
         await new Promise<void>((resolve) => {
           const done = (): void => {
             clearTimeout(timer);
@@ -205,7 +208,7 @@ export async function fakeZelkova(): Promise<FakeZelkova> {
           res.on('close', done);
         });
       }
-      const items = pending(after);
+      const items = pending(after, notices);
       return json(res, 200, { items, cursor: items.at(-1)?.id ?? afterParam });
     }
     if (req.method === 'POST' && url.pathname === '/v1/adapter/outbox/ack') {

@@ -1003,12 +1003,14 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     method: 'GET',
     url: '/adapter/outbox',
     handler: async (request): Promise<{ items: OutboxItem[]; cursor: string | null }> => {
-      const { after, wait } = parse(outboxQuery, request.query, 'query');
+      const { after, wait, kinds } = parse(outboxQuery, request.query, 'query');
       if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
       const adapterId = outboxAdapterOf(request);
       const cursor = after ?? null;
+      // An unknown kind is ignored, so a newer adapter works with this instance.
+      const options = { notices: kinds?.split(',').includes('notice') === true };
       const ms = draining.aborted ? 0 : Math.min(wait ?? 0, MAX_WAIT_SECONDS) * 1_000;
-      if (ms === 0) return chat.outbox(adapterId, cursor, 0);
+      if (ms === 0) return chat.outbox(adapterId, cursor, 0, options);
       // A shutdown ends the long poll at once with the items that wait now.
       let stop!: () => void;
       const stopped = new Promise<'drained'>((resolve) => {
@@ -1016,8 +1018,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
       draining.addEventListener('abort', stop, { once: true });
       try {
-        const result = await Promise.race([chat.outbox(adapterId, cursor, ms), stopped]);
-        return result === 'drained' ? chat.outbox(adapterId, cursor, 0) : result;
+        const result = await Promise.race([chat.outbox(adapterId, cursor, ms, options), stopped]);
+        return result === 'drained' ? chat.outbox(adapterId, cursor, 0, options) : result;
       } finally {
         draining.removeEventListener('abort', stop);
       }

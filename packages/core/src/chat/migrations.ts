@@ -35,14 +35,16 @@ export interface ChatRunsTable {
   purge_after: Date | null;
 }
 
-/** A row of the `chat_outbox` table: an item that an adapter posts to a thread. */
+/** A row of the `chat_outbox` table: an item that an adapter posts to a thread, or a notice to one person. */
 export interface ChatOutboxTable {
   /** The cursor. PostgreSQL returns a `bigint` as a string. */
   seq: ColumnType<string, never, never>;
   adapter_id: string;
-  thread: string;
-  run_id: string;
-  /** For example `wait:wait_01J...` or `succeeded`. */
+  /** `null` for a notice. */
+  thread: string | null;
+  /** `null` for a notice. */
+  run_id: string | null;
+  /** For example `wait:wait_01J...`, `succeeded`, or `notice:<key>` for a notice. */
   event: string;
   /** The encrypted `OutboxItem` without its `id`. */
   item_enc: Buffer;
@@ -119,6 +121,17 @@ export const chatMigrations: Migration[] = [
       )`,
       `create index chat_outbox_pending on chat_outbox (adapter_id, seq) where acked_at is null`,
       `create index chat_outbox_by_purge on chat_outbox (purge_after)`,
+    ],
+  },
+  {
+    // The notices of milestone 7 (#415): a notice has no thread and no run. The migration
+    // only drops two `not null` rules, so an older instance still writes its run rows during
+    // a rolling restart. An older instance cannot decrypt a notice row, so its outbox read
+    // fails with `internal`, and the adapter kit tries again on a new instance.
+    id: '202612100600_chat_outbox-notices',
+    sql: [
+      `alter table chat_outbox alter column thread drop not null, alter column run_id drop not null`,
+      `create unique index chat_outbox_one_notice on chat_outbox (adapter_id, event) where run_id is null`,
     ],
   },
 ];

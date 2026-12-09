@@ -49,7 +49,7 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the scheduled check, the notice and the login view come later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the scheduled check and the login view come later.
 
 ## Related Work
 
@@ -62,6 +62,7 @@ Many sites end the other sessions of one account. So the module lets only a set 
 - [Logger](../logger/README.md) — the admin entries of each change.
 - [Application](../application/README.md) — the checks at startup and the order of the modules.
 - [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
+- [Chat session manager](../chat-session-manager/README.md) — `notify` adds the re-login notice to the outbox of each linked registration.
 
 ## Description
 
@@ -143,6 +144,17 @@ At startup step 7, the module gives its rule source to the runtime. When a sessi
 | `{ permission: 'zelkova:adapters', humanOnly: true }` | The connection has no owner, or the owner is suspended. The `wait` entry holds `noOwner: true`. |
 
 Each save of a session from a person calls `relogins.answer` in its transaction. So the save and the answers of the open re-login waits of the connection commit together. After the commit, the module calls `relogins.wake`, and the runtime wakes each run. A write-back of a run never answers a wait.
+
+### The re-login notice
+
+At startup step 7, the application gives `chat.notify` to the module. Only the change of a connection from `active` to `expired` sends the notice:
+
+1. `markExpired` changes the row only if the status is `active` and the version matches. It sets `expired_at`.
+2. If the row changed and the connection has an owner, the module calls `notify` for the owner.
+3. The text is "Log in to <connection> again.", and the link is the login view.
+4. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs.
+
+A failed `notify` writes a `warn` line, and the operation goes on. A suspended owner gets no item, because `notify` skips an account that is not active. A connection with the status `needs-login` gets no notice, because its row never changes to `expired`. The notice holds no session data.
 
 ### The secrecy of the session
 

@@ -3196,14 +3196,15 @@ Items go to the thread the run started in, so everyone in that thread sees them.
 **The answer flow.**
 
 - A structured `answer` goes straight to `runs.answer`, which checks who may answer, including `humanOnly`.
+- From milestone 7, a `text` to a re-login wait gets a reply that points to the login link, with no model call. Only a login ends that wait.
 - A `text` answer is parsed with `llm.forChat(caller)` into the wait's answer schema. The manager then shows the parsed value and asks for a yes, as in the confirm flow; only the yes calls `runs.answer`. A model never turns a person's words into an answer without the person seeing it.
 - Anyone in the thread who may answer can, through their own account; the run still acts as its starter.
 
 **Unlinked people.** `handleUnlinked` makes no model call. Six digits alone are passed to `links.confirmFromChannel`, and the reply says whether the link was made. Anything else gets a `link` reply with the URL from `links.startFromChannel`.
 
-**Notices (milestone 7).** `notify` finds each linked identity of the account with `links.list`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
+**Notices (milestone 7).** `notify` reads each linked identity of the account from `linked_identities`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
 
-An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So the change needs no new major version of the kit or of an adapter, and no breaking change.
+An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So an older adapter keeps working at run time. The type `OutboxItem` changes to a union, so TypeScript code that reads `thread` must narrow it by `kind`. The release notes list that type change under "Breaking changes".
 
 **Outbox delivery.** `outbox` returns unacknowledged items for the adapter after the cursor, in `seq` order, at most 100, waiting up to the given time on a notification when there are none. `ack` marks every item up to the cursor. An adapter that crashes before acknowledging gets the same items again, so adapters must tolerate posting a message twice, or remember the last `seq` they posted.
 
