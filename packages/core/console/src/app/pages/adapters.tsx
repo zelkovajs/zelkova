@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 
+import { MODELS_PERMISSION } from '../api.js';
 import type { ConnectionList } from '../api.js';
-import { LIST_REFRESH_MS, api } from '../client.js';
+import { LIST_REFRESH_MS, api, meQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
@@ -13,7 +15,7 @@ const CONNECTIONS_KEY = ['admin-connections'] as const;
 
 type Status = ConnectionList['items'][number]['status'];
 
-/** The status cell of a connection or a model. */
+/** The status cell of a connection. */
 function StatusCell({ status }: { status: Status }) {
   return (
     <TableCell>
@@ -24,7 +26,7 @@ function StatusCell({ status }: { status: Status }) {
   );
 }
 
-/** The last error cell of a connection or a model. */
+/** The last error cell of a connection. */
 function LastErrorCell({ code, at }: { code: string | null; at: string | null }) {
   return (
     <TableCell>
@@ -41,12 +43,14 @@ function LastErrorCell({ code, at }: { code: string | null; at: string | null })
 }
 
 /**
- * `/admin/adapters`: the state of each data and storage adapter and each model of the
- * application, from `GET /v1/admin/connections`. Each list has its own section. The
- * navigation shows the page only to a caller with `zelkova:adapters`. The API checks the
- * permission, and a `403` names the missing permission.
+ * `/admin/adapters`: the state of each data and storage adapter of the application, from
+ * `GET /v1/admin/connections`. The Models section only links to the Models page, and
+ * shows the link only to a caller with `zelkova:models`. The navigation shows the page
+ * only to a caller with `zelkova:adapters`. The API checks the permission, and a `403`
+ * names the missing permission.
  */
 export function AdaptersPage() {
+  const permissions = useQuery(meQuery).data?.access.permissions ?? [];
   const connections = useQuery({
     queryKey: CONNECTIONS_KEY,
     queryFn: async ({ signal }) => api.request<ConnectionList>('/v1/admin/connections', { signal }),
@@ -61,7 +65,7 @@ export function AdaptersPage() {
       </>
     );
   }
-  const { items: adapters, models: registered } = connections.data;
+  const { items: adapters } = connections.data;
   const items = adapters.length === 0 ? <p className="text-muted-foreground">{t('adapters.connectionsNone')}</p> : (
     <Table className="mb-4">
       <TableHeader>
@@ -88,28 +92,6 @@ export function AdaptersPage() {
       </TableBody>
     </Table>
   );
-  const models = registered.length === 0 ? <p className="text-muted-foreground">{t('adapters.modelsNone')}</p> : (
-    <Table className="mb-4">
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('adapters.model.column.name')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.kind')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.status')}</TableHead>
-          <TableHead scope="col">{t('adapters.connection.column.lastError')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {registered.map((model) => (
-          <TableRow key={model.name} data-model={model.name}>
-            <TableCell className="font-medium">{model.name}</TableCell>
-            <TableCell>{model.kind}</TableCell>
-            <StatusCell status={model.status} />
-            <LastErrorCell code={model.lastErrorCode} at={model.lastErrorAt} />
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
   return (
     <>
       <PageTitle>{t('adapters.title')}</PageTitle>
@@ -119,7 +101,16 @@ export function AdaptersPage() {
       </section>
       <section aria-labelledby="adapters-models">
         <SectionTitle id="adapters-models">{t('adapters.models')}</SectionTitle>
-        {models}
+        {permissions.includes(MODELS_PERMISSION) ? (
+          <p>
+            {t('adapters.modelsMoved')}{' '}
+            <Link to="/admin/models" className="underline">
+              {t('adapters.modelsLink')}
+            </Link>
+          </p>
+        ) : (
+          <p className="text-muted-foreground">{t('adapters.modelsForbidden', { permission: MODELS_PERMISSION })}</p>
+        )}
       </section>
     </>
   );

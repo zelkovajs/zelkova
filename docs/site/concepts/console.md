@@ -25,7 +25,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
-| Adapters | `/admin/adapters` | The data and storage connections and the models of the application. Only for the permission `zelkova:adapters` |
+| Adapters | `/admin/adapters` | The data and storage connections of the application, and a link to the Models page. Only for the permission `zelkova:adapters` |
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
@@ -551,8 +551,8 @@ routes.
 
 ## Adapters
 
-The Adapters page shows the state of each data and storage adapter and each model of
-the application. The page only shows the state. An owner and an administrator have the
+The Adapters page shows the state of each data and storage adapter of the application.
+The page only shows the state. An owner and an administrator have the
 permission `zelkova:adapters`, so they see the page. If a person without the permission
 opens `/admin/adapters`, the page names the missing permission.
 
@@ -566,13 +566,13 @@ credential, send `PUT /v1/admin/secrets/<name>` through the API.
 
 ### Models
 
-The section **Models** shows each registered model of the application. A row holds the
-model name, its kind, the status and the last error code with its time. A model is
-**Unavailable** when the secret store has no key for it, or its adapter did not open.
-To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
+The section **Models** shows no models. The Models page shows each model with its state.
+[Allow a model](#allow-a-model) describes that list. If the person has the permission
+`zelkova:models`, the section shows a link to the Models page. Otherwise, the section
+names `zelkova:models`.
 
 The page reads `GET /v1/admin/connections`. That route needs a session and
-`zelkova:adapters`. The Models page allows a model. [Allow a model](#allow-a-model) states the steps.
+`zelkova:adapters`.
 
 ## Data contexts
 

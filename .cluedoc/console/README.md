@@ -80,7 +80,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
-| `/admin/adapters` | Adapters: the data and storage connections and the models | `GET /v1/admin/connections` |
+| `/admin/adapters` | Adapters: the data and storage connections, and a link to the Models page | `GET /v1/admin/connections` |
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
@@ -221,14 +221,13 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
  |   crm-db  | postgres | No credential    | Available   | None
  |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
  +-- Models
-     Model   | Kind      | Status      | Last error
-     default | anthropic | Available   | None
-     fast    | openai    | Unavailable | source_unavailable 10:02
+     The Models page shows each model with its state. Open the Models page
 ```
 
 - A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
 - A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
-- The connections of the Adapters page come from access management, and the models come from the LLM provider, through `GET /v1/admin/connections`. The two sections only show the state. The Secrets page of a later milestone changes a connection credential.
+- The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page of a later milestone changes a connection credential.
+- The Models section of the Adapters page shows no models table. With `zelkova:models` in `GET /v1/me`, it links to `/admin/models`. Without that permission, it names `zelkova:models` and shows no link. The route still returns `models`, and the page does not read them.
 - A failed action on the Chat services page shows the message of the error above the page.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
@@ -256,7 +255,7 @@ The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova
 - The budget form sends `PUT /v1/admin/budgets/<scope>/<target>` with `{ "limitUsd" }`. The target `*` goes as it is. A `404` shows that no account or workflow has the target. Remove sends `DELETE` with no confirmation, because the form can set the budget again.
 - The usage reads `GET /v1/admin/usage?groupBy=<group>&month=<month>`. The month starts at the current month in UTC. A row with the key `null` is chat, with no workflow.
 - `formatUsd` in `format.ts` shows an amount with two to six decimals. The store keeps a cost with six decimals.
-- The Adapters page keeps its Models section. SPECS gives that section `GET /v1/admin/connections`, and the Models page the three routes above.
+- The Models page is the only list of the models in the console. The Models section of the Adapters page only links to it.
 
 `zelkova:models`, the budget scopes, the highest limit and the usage groups moved to `contracts/values.ts`, so the console imports them. The LLM provider exports them again.
 
