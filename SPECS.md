@@ -3738,7 +3738,7 @@ Each run gets its own browser context, so runs never share live browser state. N
 3. Otherwise it commits and waits for `NOTIFY zelkova_browser_leases` or one second, and then tries again.
 4. After `browser.queueTimeout`, it fails with `source_unavailable` and `details.reason = 'context_limit'`. The step then retries.
 
-While a `login-view` lease of the connection is live, a lease waits up to `browser.loginViewTimeout` in place of `browser.queueTimeout`. So a run waits for a login in progress, and then uses the new session.
+While a `login-view` lease of the connection is live, a lease waits up to `browser.loginViewTimeout` in place of `browser.queueTimeout`. So a run waits for a login in progress, and then uses the new session. The step timeout still aborts the lease, so a login that takes longer uses one attempt of the step.
 
 The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` deletes the row and sends `NOTIFY zelkova_browser_leases` with the name. A lease of a lost instance ends at its `expires_at`. The queue has no strict order.
 
@@ -3889,7 +3889,7 @@ The upload code is valid for 10 minutes. No setting changes this value, as the u
 | 3 | A session at version 4 | Two writes with version 4 run | The first one wins with version 5; the second one gets `conflict` (#409) |
 | 4 | `maxContexts: 1` and one lease | A second lease is asked for, then the first one is released | The second lease waits and then succeeds; with no release, it fails after `browser.queueTimeout` with `context_limit` (#409) |
 | 5 | A lease of an instance that stopped | `browser.leaseTtl` passes | A new lease succeeds (#409) |
-| 6 | `maxContexts: 1` and an open login view | An operation asks for a lease, and the view saves a session after 5 minutes | The lease waits past `browser.queueTimeout`, and the operation then runs with the new session (#409) |
+| 6 | `maxContexts: 1` and an open login view | An operation asks for a lease, and the view saves a session after 3 minutes | The lease waits past `browser.queueTimeout`, and the operation then runs with the new session (#409) |
 | 7 | A member without `connections:portal` | A tool calls a `portal` operation | `permission_denied` that names `connections:portal`; no lease and no context (#409) |
 | 8 | A member who is not the owner | The member calls `PUT .../session` | `403` (#409) |
 | 9 | An upload code for `portal` | It is used for a `PUT`, then again; a new code for `portal` is used for `crm-web`; a new code is used after 10 minutes | The first `PUT` works; each other use gets `401`; the table holds only hashes (#409) |
