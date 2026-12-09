@@ -53,6 +53,7 @@ import type {
   ScheduleInput,
   SecretList,
   SecretReload,
+  SystemInfo,
   ScheduleList,
   ServiceCredentialId,
   StartableWorkflowList,
@@ -181,6 +182,7 @@ export interface ApiResponses {
   'POST /admin/secrets/reload': SecretReload;
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
+  'GET /admin/system': SystemInfo;
   'GET /admin/accounts': AdminAccountPage;
   'POST /admin/accounts': InvitedAccount;
   'POST /admin/accounts/:id/suspend': null;
@@ -539,6 +541,13 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await store.secrets.delete(name, caller.accountId);
     reply.code(204);
     return null;
+  });
+
+  route('GET /admin/system', async ({ caller }) => {
+    requireSession(caller);
+    // Any administrator may read it. The body holds the ID of the master key provider, and no key or key reference.
+    await access.requireAdministrator(caller, { attempt: 'admin:system' });
+    return { masterKeyProvider: (await store.info()).masterKeyProvider };
   });
 
   // The account routes need a session. The admin methods of identity check each other permission.

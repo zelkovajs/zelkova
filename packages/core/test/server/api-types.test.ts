@@ -48,6 +48,7 @@ import type {
   StartableWorkflowList,
   StepList,
   StepView,
+  SystemInfo,
   UsageReport,
   UsageRow,
 } from '../../src/contracts/index.js';
@@ -96,6 +97,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/secrets/reload': true,
   'PUT /admin/secrets/:name': true,
   'DELETE /admin/secrets/:name': true,
+  'GET /admin/system': true,
   'GET /admin/accounts': true,
   'POST /admin/accounts': true,
   'POST /admin/accounts/:id/suspend': true,
@@ -165,6 +167,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
     expectTypeOf<ApiResponses['GET /admin/contexts']>().toEqualTypeOf<ToolsDescription>();
+    expectTypeOf<ApiResponses['GET /admin/system']>().toEqualTypeOf<SystemInfo>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
     expectTypeOf<ApiResponses['GET /admin/budgets']>().toEqualTypeOf<BudgetList>();
     expectTypeOf<ApiResponses['GET /admin/budgets/:scope/:target']>().toEqualTypeOf<Budget>();

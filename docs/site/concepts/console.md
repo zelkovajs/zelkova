@@ -26,7 +26,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Adapters | `/admin/adapters` | The data and storage connections of the application, and a link to the Models page. Only for the permission `zelkova:adapters` |
-| Secrets | `/admin/secrets` | The secret store, and each secret with its reference, its users and its last read. An administrator sets, changes and deletes the reference of a secret, and reloads the secrets. The page never shows a value. Only for the permission `zelkova:secrets`. The section [Secrets](#secrets) states the page |
+| Secrets | `/admin/secrets` | The secret store and the master key provider, and each secret with its reference, its users and its last read. An administrator sets, changes and deletes the reference of a secret, and reloads the secrets. The page never shows a value. Only for the permission `zelkova:secrets`. The section [Secrets](#secrets) states the page |
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
@@ -600,6 +600,10 @@ The section **Secret store** shows the ID of the secret store and its status: **
 the time. [Secrets and connections](./secrets-and-connections.md) states the secret
 store.
 
+The section also shows the master key provider, for example `env` or `gcp-kms`. The
+page shows only the ID of the provider. It never shows a key or a key reference.
+[The master key](../guides/master-key.md) states each provider.
+
 The table **Secrets** shows each secret with these columns:
 
 | Column | What it shows |
@@ -637,8 +641,9 @@ that names the secret again to delete it. The value stays in the secret store. I
 part uses the secret, Zelkova refuses the delete, and the page names each part that
 uses it.
 
-The page reads `GET /v1/admin/secrets`. The list refreshes every 15 seconds. The
-console does not show the master key provider yet.
+The page reads `GET /v1/admin/secrets`. The list refreshes every 15 seconds. The page
+reads the master key provider once from `GET /v1/admin/system`. Each administrator can
+read that route: a person with at least one `zelkova:` permission.
 
 ## Data contexts
 

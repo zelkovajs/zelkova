@@ -2741,6 +2741,26 @@ describe('GET /v1/admin/contexts', () => {
   });
 });
 
+describe('GET /v1/admin/system', () => {
+  it('gives an administrator the ID of the master key provider and nothing more, and refuses a member', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    // The harness opens the store with the env provider. The body holds no key and no key reference.
+    expect(response.json()).toEqual({ masterKeyProvider: 'env' });
+
+    const since = new Date().toISOString();
+    const member = await send(h, '/v1/admin/system', { cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(403);
+    expect(member.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id, name: 'admin:system' })]);
+  });
+});
+
 describe('service accounts on /v1', () => {
   /** A request of a program: the token, no cookie and no Origin header. */
   function bearer(h: ServerHarness, url: string, token: string, options: Omit<Send, 'cookie' | 'origin'> = {}) {
