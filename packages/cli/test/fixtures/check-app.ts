@@ -101,6 +101,10 @@ export class BundledModule {}
 class FakeBrowser extends FakeDatabase {}
 markBrowserAdapter(FakeBrowser);
 
-/** Acceptance test 25 of section Browser connections: an application with a browser adapter. */
-@ZelkovaModule({ adapters: { 'portal-web': configureAdapter(FakeBrowser, {}) } })
+/**
+ * Acceptance test 25 of section Browser connections: an application with a browser adapter.
+ * Step 2 also checks the connection of the adapter and a role for `connections:portal` (#409).
+ */
+const portal = { connection: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login' };
+@ZelkovaModule({ adapters: { 'portal-web': configureAdapter(FakeBrowser, portal) }, roles: defineRoles({ 'portal-user': ['connections:portal'] }) })
 export class BrowserModule {}

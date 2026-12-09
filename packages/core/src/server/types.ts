@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
+import type { BrowserConnections } from '../browser/index.js';
 import type { ChatSessionManager } from '../chat/index.js';
 import type { IdentityModule } from '../identity/index.js';
 import type { LlmProvider } from '../llm/index.js';
@@ -41,6 +42,8 @@ export interface ServerModules {
   chat?: Pick<ChatSessionManager, 'handle' | 'handleUnlinked' | 'outbox' | 'ack'> | null;
   /** The admin methods of the scheduler, for `/v1/admin/schedules`. Without them, those routes answer `not_found`. */
   schedules?: SchedulerAdmin | null;
+  /** Milestone 7: the browser connections, for `/v1/browser-connections`. Without them, those routes answer `not_found`. */
+  browser?: BrowserConnections | null;
 }
 
 /**

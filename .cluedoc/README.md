@@ -78,6 +78,7 @@ The top-level features of the core:
 - [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
 - [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
 - [Scheduler](./scheduler/README.md) — starts workflows at set times, with the policies for missed and overlapping runs.
+- [Browser connections](./browser-connections/README.md) — the record, the encrypted session and the context leases of each website login, and their API.
 - [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
 - [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
 - [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.

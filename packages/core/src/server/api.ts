@@ -10,6 +10,8 @@ import type {
   AdminAccount,
   AdminAccountPage,
   Budget,
+  BrowserConnection,
+  BrowserConnectionList,
   BudgetList,
   Caller,
   ConnectionList,
@@ -21,6 +23,7 @@ import type {
   InternalRequest,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedUploadCode,
   ServiceCredentialList,
   LinkChallenge,
   LinkCode,
@@ -60,6 +63,7 @@ import type {
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
+import type { UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
@@ -75,6 +79,7 @@ import {
   ackBody,
   adapterParams,
   answerBody,
+  browserConnectionParams,
   cancelBody,
   completeLinkBody,
   createScheduleBody,
@@ -98,6 +103,7 @@ import {
   modelBody,
   modelParams,
   outboxQuery,
+  patchBrowserConnectionBody,
   registerAdapterBody,
   runParams,
   scheduleParams,
@@ -105,6 +111,7 @@ import {
   secretParams,
   startBody,
   startLinkBody,
+  storageStateBody,
   suspendBody,
   systemRoleBody,
   threadParams,
@@ -125,6 +132,10 @@ export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
  * description has that credential, so `ApiResponses` and the description do not hold them.
  */
 export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
+/** The header of the one-time upload code of a browser connection. */
+export const UPLOAD_CODE_HEADER = 'zelkova-upload-code';
+/** The routes, with the `/v1` prefix, that take an upload code in place of a credential. */
+const UPLOAD_CODE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/browser-connections/:name', 'PUT /v1/browser-connections/:name/session']);
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -208,6 +219,12 @@ export interface ApiResponses {
   'DELETE /admin/schedules/:id': null;
   'POST /admin/schedules/:id/fire': Firing;
   'GET /admin/schedules/:id/firings': FiringPage;
+  'GET /browser-connections': BrowserConnectionList;
+  'GET /browser-connections/:name': BrowserConnection;
+  'PATCH /browser-connections/:name': BrowserConnection;
+  'PUT /browser-connections/:name/session': BrowserConnection;
+  'DELETE /browser-connections/:name/session': null;
+  'POST /browser-connections/:name/upload-codes': IssuedUploadCode;
   'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
@@ -249,12 +266,14 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
   /** The chat service adapter of an outbox request, by request. */
   const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
+  /** The upload code of a browser connection request that sent no other credential, by request. */
+  const uploadCodes = new WeakMap<FastifyRequest, string>();
 
   /**
    * Authenticates an outbox request: the adapter credential without a platform user.
@@ -279,6 +298,18 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   api.addHook('onRequest', async (request, reply) => {
     if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
+      return;
+    }
+    // An upload code comes with no other credential. The browser module checks the code
+    // here, before the body, and the PUT handler uses it up.
+    const code = request.headers[UPLOAD_CODE_HEADER];
+    if (code !== undefined && UPLOAD_CODE_ROUTES.has(`${request.method} ${request.routeOptions.url ?? ''}`)) {
+      if (typeof code !== 'string' || request.headers.authorization !== undefined) {
+        throw new ZelkovaError('unauthenticated', 'Send the upload code alone, with no other credential.', { reason: 'upload_code' });
+      }
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      await access.scope(() => browserOf().get({ uploadCode: code }, name));
+      uploadCodes.set(request, code);
       return;
     }
     try {
@@ -856,6 +887,71 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     const { id } = parse(scheduleParams, request.params, 'path');
     const { cursor } = parse(listFiringsQuery, request.query, 'query');
     return schedulerOf().firings(caller, id as ScheduleId, cursor);
+  });
+
+  // Milestone 7: the browser connections. The browser module checks the owner, zelkova:adapters and the session.
+  const browserOf = (): NonNullable<typeof browser> => {
+    if (browser == null) throw new ZelkovaError('not_found', 'This instance has no browser module.');
+    return browser;
+  };
+
+  /** A route that takes an upload code in place of a caller. */
+  const codeRoute = <R extends 'GET /browser-connections/:name' | 'PUT /browser-connections/:name/session'>(
+    key: R,
+    handler: (context: { request: FastifyRequest; who: Caller | UploadCode }) => Promise<ApiResponses[R]>,
+  ): void => {
+    const [method, url] = key.split(' ') as [Method, string];
+    api.route({
+      method,
+      url,
+      handler: async (request) => {
+        const code = uploadCodes.get(request);
+        const who = code !== undefined ? { uploadCode: code } : options.callerOf(request);
+        if (who === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+        return access.scope(() => handler({ request, who }));
+      },
+    });
+  };
+
+  route('GET /browser-connections', async ({ caller }) => ({ items: await browserOf().list(caller) }));
+
+  codeRoute('GET /browser-connections/:name', async ({ request, who }) => {
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    return browserOf().get(who, name);
+  });
+
+  route('PATCH /browser-connections/:name', async ({ request, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const body = parse(patchBrowserConnectionBody, request.body, 'body');
+    const changes = {
+      ...(body.owner !== undefined ? { owner: body.owner as AccountId | null } : {}),
+      ...(body.check !== undefined ? { check: body.check } : {}),
+    };
+    return browserOf().update(caller, name, changes);
+  });
+
+  codeRoute('PUT /browser-connections/:name/session', async ({ request, who }) => {
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    // The parse gives only the form. The browser module checks the state again.
+    parse(storageStateBody, request.body, 'body');
+    return browserOf().upload(who, name, request.body as Parameters<NonNullable<typeof browser>['upload']>[2]);
+  });
+
+  route('DELETE /browser-connections/:name/session', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    await browserOf().logOut(caller, name);
+    reply.code(204);
+    return null;
+  });
+
+  route('POST /browser-connections/:name/upload-codes', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const code = await browserOf().createUploadCode(caller, name);
+    reply.code(201);
+    return code;
   });
 
   // The chat endpoint takes chat service adapters and session callers. A platform user without a

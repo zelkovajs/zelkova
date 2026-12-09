@@ -18,13 +18,14 @@ export type LinkId = Id<'lnk'>;                // identity: a linked channel ide
 export type ServiceCredentialId = Id<'svc'>;   // identity: a service account's client credential
 export type ModelCallId = Id<'mcall'>;         // LLM provider: one recorded model call
 export type ChatSessionId = Id<'chs'>;         // chat session manager: one conversation
+export type BrowserLeaseId = Id<'blz'>;        // browser module: one context lease
 
 export type Timestamp = string; // ISO 8601, UTC
 export type { Duration } from '@zelkovajs/adapter-kit/contracts';
 
 /** The prefix of each ID type above. */
 export const ID_PREFIXES = [
-  'run', 'wait', 'acc', 'grant', 'uad', 'sch', 'req', 'log', 'inv', 'lnk', 'svc', 'mcall', 'chs',
+  'run', 'wait', 'acc', 'grant', 'uad', 'sch', 'req', 'log', 'inv', 'lnk', 'svc', 'mcall', 'chs', 'blz',
 ] as const;
 
 export type IdPrefix = (typeof ID_PREFIXES)[number];

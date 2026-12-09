@@ -555,6 +555,38 @@ const SCHEMAS: Json = {
     },
   },
   FiringPage: page('Firing'),
+  BrowserConnection: {
+    type: 'object',
+    description: 'A browser connection. It never holds the session itself.',
+    required: ['name', 'adapter', 'origins', 'loginUrl', 'owner', 'status', 'inUse', 'check', 'lastCheck', 'expiredAt', 'session'],
+    properties: {
+      name: { type: 'string' },
+      adapter: { type: 'string' },
+      origins: { type: 'array', items: { type: 'string' } },
+      loginUrl: { type: 'string' },
+      owner: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['needs-login', 'active', 'expired'] },
+      inUse: { type: 'boolean', description: 'False when the code no longer declares the connection.' },
+      check: {
+        type: ['object', 'null'],
+        required: ['cron', 'timezone'],
+        properties: { cron: { type: 'string' }, timezone: { type: 'string' } },
+      },
+      lastCheck: { type: ['object', 'null'], required: ['at', 'ok'], properties: { at: timestamp, ok: { type: 'boolean' } } },
+      expiredAt: nullableTimestamp,
+      session: {
+        type: ['object', 'null'],
+        required: ['updatedAt', 'updatedBy'],
+        properties: { updatedAt: timestamp, updatedBy: { type: ['string', 'null'] } },
+      },
+    },
+  },
+  BrowserConnectionList: list('BrowserConnection'),
+  UploadCode: {
+    type: 'object',
+    required: ['code', 'expiresAt'],
+    properties: { code: { type: 'string', description: 'The code. No later reply holds it.' }, expiresAt: timestamp },
+  },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 

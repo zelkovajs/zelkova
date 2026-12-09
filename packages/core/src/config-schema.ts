@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { ACCESS_SETTING_DEFAULTS } from './access/index.js';
 import type { AccessSettingsInput } from './access/index.js';
+import { BROWSER_SETTING_DEFAULTS } from './browser/index.js';
+import type { BrowserSettingsInput } from './browser/index.js';
 import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
 import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
@@ -60,15 +62,9 @@ export interface ZelkovaConfigInput {
   mcp?: McpSettingsInput;
   chat?: ChatSettingsInput;
   scheduler?: SchedulerSettingsInput;
-  telemetry?: TelemetrySettingsInput;
   browser?: BrowserSettingsInput;
+  telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
-}
-
-/** The settings of the browser worker (milestone 7, #411). */
-export interface BrowserSettingsInput {
-  /** `browser.workerUrl`: the `ws` or `wss` URL of the browser worker. */
-  workerUrl?: string;
 }
 
 /** The configuration after the merge and the validation. `server.publicUrl` is then set. */
@@ -313,18 +309,21 @@ export const CONFIG_SCHEMA = z.strictObject({
     maxCatchUp: optional(count, 'The most missed due times of a `catch-up` schedule that one tick starts. The other missed due times are skipped.'),
     historyRetention: optional(positive, 'How long the scheduler keeps the record of a firing.'),
   }),
+  browser: z.strictObject({
+    queueTimeout: optional(positive, 'How long a browser operation waits for a free browser context of its connection. Then it fails with `source_unavailable`, and the step retries.'),
+    leaseTtl: optional(positive, 'The life of a context lease that its instance does not renew, for example after a crash. At least `15s`.'),
+    loginViewTimeout: optional(positive, 'The longest life of a login view. While a login view is open, a browser operation waits up to this time for its context.'),
+    workerUrl: optional(
+      z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
+      'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
+    ),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
       'The base URL of an OpenTelemetry collector, for example `http://collector:4318`. Without it, the instance exports no metrics.',
     ),
     interval: positive.describe('The time between two exports of the metrics.'),
-  }),
-  browser: z.strictObject({
-    workerUrl: optional(
-      z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
-      'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
-    ),
   }),
   // Each other key under `app` belongs to the application.
   app: z.looseObject({
@@ -449,6 +448,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['scheduler.missedGrace', 'string'],
   ['scheduler.maxCatchUp', 'number'],
   ['scheduler.historyRetention', 'string'],
+  ['browser.queueTimeout', 'string'],
+  ['browser.leaseTtl', 'string'],
+  ['browser.loginViewTimeout', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['browser.workerUrl', 'string'],
@@ -473,8 +475,8 @@ export function moduleDefaults(): Record<string, unknown> {
     mcp: MCP_SETTING_DEFAULTS,
     chat: CHAT_SETTING_DEFAULTS,
     scheduler: SCHEDULER_SETTING_DEFAULTS,
+    browser: BROWSER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
-    browser: {},
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;
 }

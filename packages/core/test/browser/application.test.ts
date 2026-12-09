@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
+import type { AccountId, Caller, RequestId } from '../../src/contracts/index.js';
+import { StartupError, Zelkova, ZelkovaModule } from '../../src/index.js';
+import type { StartedApplication } from '../../src/index.js';
+import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from '../support/app.js';
+import type { Database, Project, TestEngine } from '../support/app.js';
+
+import { FakeBrowser, MARKER, OneConnection, TwoConnections, calls, port, sessionWith } from './support.js';
+
+// The acceptance tests of SPECS.md, section "Browser connections", that need a whole
+// instance: 1, 7, 10 (the run) and 12. A fake browser adapter calls the port, as the
+// adapter of #410 does.
+
+const ids = createIdGenerator(systemClock);
+
+let db: Database;
+let project: Project;
+// FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/' } };
+const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
+const apps: StartedApplication[] = [];
+
+beforeEach(async () => {
+  db = await newDatabase();
+  project = await newProject({ 'zelkova.config.ts': configFile(CONFIG) });
+  await migrated(db, project.dir);
+  calls.leased = 0;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  port.sessions = null;
+  await project.remove();
+  await db.close();
+});
+
+async function started(appModule: object, engine?: TestEngine): Promise<StartedApplication> {
+  const app = await Zelkova.create(appModule, testOptions(db, project.dir, WORKER_ENV, engine));
+  apps.push(app);
+  await app.start();
+  port.sessions = app.modules()!.browser.sessions;
+  return app;
+}
+
+async function person(systemRole: 'admin' | 'member', role?: string): Promise<Caller> {
+  const id = ids('acc');
+  await db.pg.query(
+    `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', $2, $3, 'active', $4)`,
+    [id, id, `${id}@example.com`, systemRole],
+  );
+  if (role !== undefined) await db.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, $2, $1)`, [id, role]);
+  return { accountId: id as AccountId, accountKind: 'person', via: { kind: 'session' } };
+}
+
+async function runVisit(app: StartedApplication, engine: TestEngine, caller: Caller) {
+  const modules = app.modules()!;
+  const { run } = await modules.access.scope(() =>
+    modules.runtime.router.submit({
+      requestId: ids('req') as RequestId,
+      receivedAt: new Date().toISOString(),
+      trigger: 'api',
+      caller,
+      workflow: 'visit-portal',
+      input: {},
+    }),
+  );
+  await engine.memory!.idle();
+  return modules.access.scope(() => modules.runtime.runs.get(caller, run.id));
+}
+
+describe('the browser module in an instance', () => {
+  it('acceptance 1: the start adds a needs-login row for each connection, and declares connections:<name>', async () => {
+    await started(TwoConnections);
+    const { rows } = await db.pg.query<{ name: string; status: string; in_use: boolean; origins: string[] }>(
+      'select name, status, in_use, origins from browser_connections order by name',
+    );
+    expect(rows).toEqual([
+      { name: 'crm-web', status: 'needs-login', in_use: true, origins: ['https://crm.example.test'] },
+      { name: 'portal', status: 'needs-login', in_use: true, origins: ['https://portal.example.test'] },
+    ]);
+
+    // The permission is declared: a role that grants it passes the startup checks, and a
+    // module whose roles do not grant it stops at step 3.
+    @ZelkovaModule({ adapters: { portal: configureAdapter(FakeBrowser, { connection: 'portal', origins: ['https://p.test'], loginUrl: 'https://p.test/' }) } })
+    class NoRole {}
+    const failure = await Zelkova.create(NoRole, testOptions(db, project.dir, WORKER_ENV)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(StartupError);
+    expect((failure as StartupError).problems.join('\n')).toContain('No role grants "connections:portal"');
+  });
+
+  it('refuses a bad connection at step 2 and lists each problem', async () => {
+    const bad = (connection: string, origins: string[], loginUrl: string) => configureAdapter(FakeBrowser, { connection, origins, loginUrl });
+    @ZelkovaModule({
+      adapters: {
+        a: bad('under_score', ['https://a.test'], 'https://a.test/'),
+        b: bad('two', ['https://b.test/path'], 'https://b.test/'),
+        c: bad('two', ['https://c.test'], 'https://c.test/'),
+        d: bad('elsewhere', ['https://d.test'], 'https://e.test/login'),
+      },
+    })
+    class Bad {}
+    const failure = await Zelkova.create(Bad, testOptions(db, project.dir, WORKER_ENV)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(StartupError);
+    const problems = (failure as StartupError).problems.join('\n');
+    expect(problems).toContain('The browser adapter "a" has a connection name that does not match ^[a-z][a-z0-9-]{0,62}$');
+    expect(problems).toContain('"https://b.test/path", which is not an http or https origin');
+    expect(problems).toContain('name the same browser connection "two"');
+    expect(problems).toContain('The loginUrl of the browser connection "elsewhere" is not on an allowed origin');
+  });
+
+  it('refuses a browser.leaseTtl under 15s at step 2', async () => {
+    const short = await newProject({ 'zelkova.config.ts': configFile({ ...CONFIG, browser: { ...CONFIG.browser, leaseTtl: '10s' } }) });
+    try {
+      const failure = await Zelkova.create(TwoConnections, testOptions(db, short.dir, WORKER_ENV)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(StartupError);
+      expect((failure as StartupError).step).toBe(2);
+      expect((failure as StartupError).problems.join('\n')).toContain('browser.leaseTtl must be 15s or more');
+    } finally {
+      await short.remove();
+    }
+  });
+
+  it('acceptance 7: a member without connections:portal gets permission_denied that names it, with no lease', async () => {
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await started(TwoConnections, engine);
+    const member = await person('member', 'visitor');
+
+    const view = await runVisit(app, engine, member);
+    expect(view.status).toBe('failed');
+    expect(view.error?.code).toBe('permission_denied');
+    expect(calls.leased).toBe(0);
+    expect((await db.pg.query('select id from browser_leases')).rows).toEqual([]);
+    await app.modules()!.logger.flush();
+    const { rows } = await db.pg.query<{ meta: Record<string, string> }>(`select meta from logs where kind = 'access.denied'`);
+    expect(rows.map((row) => row.meta['missing'])).toContain('connections:portal');
+  });
+
+  it('acceptance 10: a run that uses the session holds no marker in its result, its error or its log entries', async () => {
+    const engine: TestEngine = { memory: null, maxRunning: null };
+    const app = await started(TwoConnections, engine);
+    const modules = app.modules()!;
+    const admin = await person('admin');
+    await modules.browser.connections.upload(admin, 'portal', sessionWith(MARKER));
+    const member = await person('member', 'portal-user');
+
+    const view = await runVisit(app, engine, member);
+    expect(view.status).toBe('succeeded');
+    expect(view.result).toEqual({ hasSession: true, version: 1 });
+    expect(calls.leased).toBe(1);
+    // The adapter released its lease.
+    expect((await db.pg.query('select id from browser_leases')).rows).toEqual([]);
+    await modules.logger.flush();
+    const logs = await db.pg.query('select * from logs');
+    expect(JSON.stringify(logs.rows)).not.toContain(MARKER);
+    expect(JSON.stringify(view)).not.toContain(MARKER);
+  });
+
+  it('acceptance 12: a connection that the code no longer declares keeps its row with inUse false', async () => {
+    const first = await started(TwoConnections);
+    const admin = await person('admin');
+    await first.modules()!.browser.connections.upload(admin, 'crm-web', sessionWith('keep', 'crm.example.test'));
+    await first.stop();
+    apps.splice(0);
+
+    const second = await started(OneConnection);
+    const list = await second.modules()!.access.scope(() => second.modules()!.browser.connections.list(admin));
+    expect(list.map((c) => [c.name, c.inUse])).toEqual([
+      ['crm-web', false],
+      ['portal', true],
+    ]);
+    // The session stays until a person logs the connection out.
+    expect(list[0]?.status).toBe('active');
+    expect(list[0]?.session).not.toBeNull();
+  });
+});

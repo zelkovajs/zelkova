@@ -376,7 +376,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         },
       };
       try {
-        return await withAdapterSet(set, fn);
+        return await withAdapterSet(set, fn, caller);
       } finally {
         release();
       }

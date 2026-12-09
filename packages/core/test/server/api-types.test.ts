@@ -9,6 +9,8 @@ import type {
   AdminAccount,
   AdminAccountPage,
   Budget,
+  BrowserConnection,
+  BrowserConnectionList,
   BudgetList,
   ClientGrant,
   ClientGrantList,
@@ -20,6 +22,7 @@ import type {
   FiringPage,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedUploadCode,
   ServiceCredentialList,
   LinkBlockPage,
   LinkChallenge,
@@ -58,6 +61,7 @@ import type {
 import type { LlmProvider } from '../../src/llm/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { SchedulerAdmin } from '../../src/scheduler/index.js';
+import type { BrowserConnections } from '../../src/browser/index.js';
 import type { ToolsModule } from '../../src/tools/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
 import { registerApi } from '../../src/server/api.js';
@@ -130,6 +134,12 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/schedules/:id': true,
   'POST /admin/schedules/:id/fire': true,
   'GET /admin/schedules/:id/firings': true,
+  'GET /browser-connections': true,
+  'GET /browser-connections/:name': true,
+  'PATCH /browser-connections/:name': true,
+  'PUT /browser-connections/:name/session': true,
+  'DELETE /browser-connections/:name/session': true,
+  'POST /browser-connections/:name/upload-codes': true,
   'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
@@ -176,6 +186,9 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/schedules']>().toEqualTypeOf<Schedule>();
     expectTypeOf<ApiResponses['POST /admin/schedules/:id/fire']>().toEqualTypeOf<Firing>();
     expectTypeOf<ApiResponses['GET /admin/schedules/:id/firings']>().toEqualTypeOf<FiringPage>();
+    expectTypeOf<ApiResponses['GET /browser-connections']>().toEqualTypeOf<BrowserConnectionList>();
+    expectTypeOf<ApiResponses['GET /browser-connections/:name']>().toEqualTypeOf<BrowserConnection>();
+    expectTypeOf<ApiResponses['POST /browser-connections/:name/upload-codes']>().toEqualTypeOf<IssuedUploadCode>();
   });
 
   it('are the types that the modules return', () => {
@@ -201,6 +214,8 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
+    expectTypeOf<Awaited<ReturnType<BrowserConnections['get']>>>().toEqualTypeOf<BrowserConnection>();
+    expectTypeOf<Awaited<ReturnType<BrowserConnections['createUploadCode']>>>().toEqualTypeOf<IssuedUploadCode>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['budgets']>>>().toEqualTypeOf<Budget[]>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['usage']>>>().toEqualTypeOf<UsageRow[]>();
   });

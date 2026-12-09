@@ -104,6 +104,73 @@ is `30s`. For a model, `llm.credentialDrainTimeout` sets the same limit.
 If the new adapter does not open, the old adapter stays in use. The instance prints an
 error line, and `GET /v1/admin/connections` shows the code of the error.
 
+## Browser connections
+
+A browser connection is one login to a website that has no API. A browser adapter
+reaches such a site with a browser and the session of its connection. The session is
+the cookies and the local storage of the site after a person logs in.
+
+The secret store does not hold a session, because the site changes the session while
+a run uses it. The instance keeps the session in its own database instead. A data key
+encrypts it, as it encrypts the data of the runs.
+
+The application module declares the name, the allowed origins and the login address
+of each connection. The instance keeps only the state of the allowed origins. Each
+connection has one of three statuses:
+
+| Status | Meaning |
+| --- | --- |
+| `needs-login` | The connection has no session. A new connection starts with this status. |
+| `active` | A person saved a session, and the last check of the site passed. |
+| `expired` | The site refused the session. A person must log in again. |
+
+### The permission of a connection
+
+The instance declares the permission `connections:<name>` for each browser connection.
+A role must grant it. Before each browser operation, the instance checks that the
+caller of the operation holds it. A caller without it gets `permission_denied`, and no
+browser opens.
+
+### The owner and the API
+
+An administrator sets the owner of each connection. The owner must be an active
+person. The owner and each person with `zelkova:adapters` manage the connection
+through the API:
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/browser-connections` | Lists the connections that the caller owns. A person with `zelkova:adapters` gets each connection. |
+| `GET /v1/browser-connections/<name>` | Reads one connection, with its allowed origins and its login address. |
+| `PATCH /v1/browser-connections/<name>` | Sets the owner and the check setting. It needs `zelkova:adapters` in a session. The code declares the origins, so a body with `origins` gets `400 invalid_input`. |
+| `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The status becomes `active`. |
+| `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
+| `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
+
+Each request that changes a connection needs a session. `PUT .../session` also takes
+an upload code. A person who is not the owner and has no `zelkova:adapters` gets `403`. An unknown connection gets `404`. No
+reply holds the session.
+
+### The upload code
+
+A person logs in to the site on their own computer, so the command line sends the
+session to the instance. An upload code lets the command line do this without a
+session:
+
+- The reply of `POST .../upload-codes` shows the code once. The instance keeps only
+  its hash.
+- The code works for one `PUT .../session` of one connection, for 10 minutes.
+- The command sends it in the header `Zelkova-Upload-Code`, with no other credential.
+- A `GET` of the same connection also takes the code, and it does not use the code up.
+- A used, expired or wrong code gets `401`. A code also stops when the person who made
+  it loses the owner role or `zelkova:adapters`.
+
+### Browser contexts
+
+Many sites end the other sessions of one account. So the instance limits the live
+browser contexts of each connection across all instances. The default limit is 1. A
+browser operation waits for a free context up to `browser.queueTimeout`. Then it fails
+with `source_unavailable`, and the step tries again.
+
 ## The internal keys
 
 Zelkova makes two keys for its own use: `identity.auth-secret` and
