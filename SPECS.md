@@ -652,7 +652,7 @@ A key provider from a third party, in a package that the core does not name, is 
 | The key service is unreachable while an instance runs | Running work continues on the data keys in memory. A due data key rotation waits and is retried. The check `masterKey` is `unavailable`, and `ok` stays true. A read of a blob whose data key is not in memory fails with `source_unavailable` |
 | `ZELKOVA_MASTER_KEY_PROVIDER` names an unknown provider | Startup stops with `invalid_input` and names the known providers |
 | The project lacks the package of the provider | Startup stops, and the message names the package and its install command |
-| A data key uses a KMS key version that a person disabled or destroyed | Startup stops at step 3. Shipped adapters, part "Google Cloud KMS", states the rule |
+| A data key uses a KMS key version that a person disabled or destroyed | Startup stops at step 3, some minutes after the change in KMS. Shipped adapters, part "Google Cloud KMS", states the rule |
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |
@@ -4084,6 +4084,8 @@ The tests of the package use an in-process HTTP fake of the API. The conformance
 **Key versions.** `keyRef` is the CryptoKey, so a new primary version does not change `master_key_ref`, and the instance still starts. A manual new version and an automatic rotation in KMS have the same effect. The ciphertext names its key version, and decrypt finds that version. KMS does not encrypt the old data keys again, so a data key stays on its version until a rewrap.
 
 Warning: keep each old key version enabled while a data key uses it. A disabled version gives `FAILED_PRECONDITION` with no retry, and the instance cannot start. A destroyed version loses each data key on it and each row that those data keys encrypt.
+
+KMS applies a change of a key version some minutes later. In the manual run of decision 0006, an unwrap of a disabled version still succeeded at once. 2 minutes later, it failed with `FAILED_PRECONDITION`. So an instance can start after a disable, and stop at a later restart. No logic of Zelkova needs KMS to apply a change at once. To stop the use of an old version, the operator first rewraps its data keys to a different key. Then the operator disables the version, and waits some minutes before a restart that checks the change.
 
 `zelkova keys rewrap` refuses the same provider and key as the old and the new key, so it cannot move the data keys to the new version. An old version that stays enabled is safe. A rewrap from `env` to `gcp-kms` reads the old key from `ZELKOVA_MASTER_KEY`, and the new key from `ZELKOVA_NEW_MASTER_KEY_PROVIDER=gcp-kms` and `ZELKOVA_NEW_MASTER_KEY_REF`. A rewrap from key A to key B puts key A in `ZELKOVA_MASTER_KEY_REF` and key B in the `NEW` variables. The credentials need decrypt on the old key, and encrypt and decrypt on the new key.
 

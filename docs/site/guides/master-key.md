@@ -96,6 +96,15 @@ Keep each old key version enabled while a data key uses it. A data key stays on 
 key version until `zelkova keys rewrap` moves it. If you disable that version, no
 instance can start. If you destroy that version, you lose the data keys on it and
 the data that they encrypt.
+
+Before you disable a version, move its data keys to a different KMS key with
+[`zelkova keys rewrap`](#change-the-master-key). A rewrap cannot move them to a new
+version of the same key.
+
+KMS applies a disabled version some minutes after the change. Until then, an instance
+can still start. So a restart soon after the disable does not prove that the instance
+can start without that version. After the disable, wait some minutes. Then restart one
+instance to check the change.
 :::
 
 Each KMS call has a limit of 10 seconds for each attempt, and up to 4 attempts. All

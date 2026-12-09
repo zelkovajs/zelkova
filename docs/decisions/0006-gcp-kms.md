@@ -556,6 +556,8 @@ retryable failures. It shows these gaps:
 10. **Shipped adapters, part "Google Cloud KMS".** The warning about key versions does
     not state that KMS applies a disabled version some minutes later. An instance can
     then start after the disable, and fail at a later restart. #551 owns this gap.
+    The change of #551 adds the delay to SPECS and to
+    `docs/site/guides/master-key.md`.
 11. **Shipped adapters, part "Google Cloud KMS".** SPECS asks for the manual run of
     this record before the package ships. The run used the sketch of the trial, not
     the package. #552 ran the parts of the manual run with the package on 2026-12-09,
