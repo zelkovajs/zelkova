@@ -1,0 +1,109 @@
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { chromium } from 'playwright-core';
+import type { BrowserWorker } from '@zelkovajs/adapter-kit/contracts';
+
+// A local browser worker for the tests: `worker/worker.mjs` with the Chromium of
+// playwright-core, on free ports of 127.0.0.1. Its temporary directory is its own, so a
+// test can see each file that the worker keeps.
+
+const WORKER = fileURLToPath(new URL('../../worker/worker.mjs', import.meta.url));
+
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+export interface LocalWorker {
+  /** The worker settings for `bind`. */
+  readonly settings: BrowserWorker;
+  /** The output of the worker process. */
+  output(): string;
+  /** Each file in the download directories of the worker. */
+  downloads(): Promise<string[]>;
+  /** Stops the worker process, and waits for its end. */
+  stop(): Promise<void>;
+  /** Starts the worker process again on the same ports. */
+  start(): Promise<void>;
+  /** Stops the worker and removes its temporary directory. */
+  close(): Promise<void>;
+}
+
+export async function startLocalWorker(): Promise<LocalWorker> {
+  const secret = randomBytes(32).toString('hex');
+  const [port, proxyPort, serverPort] = [await freePort(), await freePort(), await freePort()];
+  const tmp = await mkdtemp(join(tmpdir(), 'zelkova-worker-'));
+  const settings: BrowserWorker = { url: `ws://127.0.0.1:${port}/`, secret, proxy: `http://127.0.0.1:${proxyPort}` };
+  let child: ChildProcess | null = null;
+  let output = '';
+
+  const start = async (): Promise<void> => {
+    const process_ = spawn(process.execPath, [WORKER], {
+      env: {
+        ...process.env,
+        TMPDIR: tmp,
+        ZELKOVA_BROWSER_WORKER_SECRET: secret,
+        ZELKOVA_WORKER_HOST: '127.0.0.1',
+        ZELKOVA_WORKER_PORT: String(port),
+        ZELKOVA_WORKER_PROXY_PORT: String(proxyPort),
+        ZELKOVA_WORKER_SERVER_PORT: String(serverPort),
+      },
+    });
+    child = process_;
+    await new Promise<void>((resolve, reject) => {
+      const onData = (chunk: Buffer): void => {
+        output += chunk.toString();
+        if (output.includes('The browser worker is ready')) resolve();
+      };
+      process_.stdout!.on('data', onData);
+      process_.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
+      process_.once('exit', () => reject(new Error(`The worker ended:\n${output}`)));
+    });
+  };
+
+  const stop = async (): Promise<void> => {
+    const process_ = child;
+    child = null;
+    if (process_ === null || process_.exitCode !== null) return;
+    const ended = new Promise((done) => process_.once('exit', done));
+    process_.kill('SIGTERM');
+    await ended;
+  };
+
+  await start();
+  return {
+    settings,
+    output: () => output,
+    async downloads() {
+      const files: string[] = [];
+      for (const entry of await readdir(tmp)) {
+        if (!entry.startsWith('playwright-artifacts-')) continue;
+        for (const file of await readdir(join(tmp, entry), { recursive: true, withFileTypes: true })) if (file.isFile()) files.push(file.name);
+      }
+      return files;
+    },
+    stop,
+    start,
+    async close() {
+      await stop();
+      await rm(tmp, { recursive: true, force: true });
+    },
+  };
+}
+
+/** True when the Chromium of playwright-core is on this computer. Run `npx playwright-core install chromium` to get it. */
+export function hasChromium(): boolean {
+  return existsSync(chromium.executablePath());
+}

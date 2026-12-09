@@ -1,0 +1,90 @@
+---
+title: Browser adapter
+sources:
+  - packages/adapter-browser/src/adapter.ts  # the decorators, the call of an operation and the driver
+  - packages/adapter-browser/src/worker.ts  # the shared connection to the worker and the proxy credentials
+  - packages/adapter-browser/src/errors.ts  # the map of the errors
+  - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
+  - packages/core/src/data/adapters.ts  # the bind hook of each binding
+  - packages/core/src/application.ts  # the browser module before access management at step 6
+  - SPECS.md  # section "Browser connections", parts 2 and 4
+  - docs/site/guides/browser-adapter.md
+---
+
+# Browser adapter
+
+```mermaid
+sequenceDiagram
+    participant D as Data context
+    participant A as Browser adapter
+    participant P as Port of the browser module
+    participant W as Browser worker
+    D->>A: execute(operation, input)
+    A->>P: lease, then read the session and its version
+    A->>W: new context with the session and the filter proxy
+    A->>W: isLoggedIn(page)
+    alt the check fails
+        A->>P: markExpired(version)
+        A-->>D: source_unavailable, credential_rejected
+    else the check passes
+        A->>P: markActive(version)
+        A->>W: the operation script
+        A->>P: write the new session with the version check
+        A-->>D: the result
+    end
+    A->>W: close the context
+    A->>P: release the lease
+```
+
+## Abstract
+
+The browser adapter package turns a class with a session check and Playwright scripts into a data adapter. Each call runs in a new browser context on the browser worker, with the session of its connection. The package also gives the core a driver for the checks and the login view.
+
+## Introduction
+
+A website with no API needs a real browser and the session of a person. The developer writes only the session check and the scripts. The adapter does the rest: the lease, the session, the context, the filter of the origins, the write-back and the errors. Issue #410 built it.
+
+## Related Work
+
+- [Browser connections](../README.md) — the parent paper: the records, the sessions, the port and the leases.
+- [Tools and data contexts](../../tools-and-data-contexts/README.md) — the data context calls the adapter through `@DataSource`.
+- [Adapter kit](../../adapter-kit/README.md) — the contracts `BrowserConnectionAdapter`, `BrowserDriver` and `filterStorageState`.
+- [Application](../../application/README.md) — startup step 6 binds each browser adapter.
+
+## Description
+
+### The decorators
+
+`@BrowserAdapter({ kind })` gives back a new data adapter class. Each instance of it makes one instance of the class of the developer, and calls `isLoggedIn` and the operation methods on it. So an operation name cannot clash with a method of the adapter. `@BrowserOperation` records the input schema, the output schema and the effect of each method.
+
+### The bind at startup
+
+```
+  step 6                                   step 7
+  ┌───────────────────────────────┐        ┌────────────────────────┐
+  │ create the browser module     │        │ browser.start()        │
+  │ access management opens each  │        │ data contexts, runtime │
+  │ adapter: bind(port, worker,   │        └────────────────────────┘
+  │ settings), then open(null)    │
+  │ the driver goes to            │
+  │ browser.drivers               │
+  └───────────────────────────────┘
+```
+
+The port must exist before access management opens the adapters. Access management must exist before the port checks a permission. The browser module therefore reads access management only in a call, after startup.
+
+### The worker connection
+
+All adapters of one process share one connection for each worker address and secret. At a disconnect, the adapter drops the browser, and the next call connects again. The last adapter that closes also closes the connection. A refused connection names the status 401 or 428, never the secret.
+
+### Errors
+
+A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. A network error or a lost browser is `connection_failed`, so a step retries. No error holds the text of a Playwright error, because that text can quote the page.
+
+### Downloads
+
+`ctx.download` reads the file into memory up to `browser.maxDownloadBytes`, and then deletes it on the worker. The content type comes from the reply of the site, because Playwright gives none.
+
+## Conclusion
+
+The adapter keeps each run in its own context and keeps the session fresh. Read the [parent paper](../README.md) for the port, and the guide `docs/site/guides/browser-adapter.md` for the developer view.

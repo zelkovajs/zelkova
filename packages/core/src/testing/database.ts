@@ -20,6 +20,13 @@ export interface DatabaseConformanceSample {
   credential?: string | null;
   /** A credential that the system rejects. If it is given, `open` with it fails with `source_unavailable`. */
   rejectedCredential?: string;
+  /**
+   * A browser adapter gets its session from the port, not from `open`. `make` returns a
+   * new adapter whose port gives a session that the site refuses. If it is given,
+   * `open(null)` succeeds, and the call fails with `source_unavailable` and
+   * `details.reason = 'credential_rejected'`.
+   */
+  rejectedSession?: { make: () => Promise<DataAdapter>; call: AdapterCall };
   /** An input that fails the schema of the `read` operation. Default: the suite tries a few values. */
   invalidInput?: unknown;
   /** A listed operation and an input that runs for some seconds. If it is given, the suite aborts it. */
@@ -40,7 +47,8 @@ const INVALID_CANDIDATES: readonly unknown[] = [Symbol('not an input'), undefine
  * `sample.credential` and closes it after the test. The suite checks that only listed
  * operations run, that the adapter validates inputs, that errors map to contract
  * errors, that an aborted signal stops a call, and that a rejected credential fails
- * `open` with `source_unavailable`.
+ * `open` with `source_unavailable`. For a browser adapter, a rejected session fails a
+ * call with `credential_rejected`.
  */
 export function databaseAdapterConformance(make: () => Promise<DataAdapter>, sample: DatabaseConformanceSample): void {
   describe('database adapter conformance', () => {
@@ -141,6 +149,16 @@ export function databaseAdapterConformance(make: () => Promise<DataAdapter>, sam
       const error = await failure(adapter.open(sample.rejectedCredential!));
       expect(error.code).toBe('source_unavailable');
       await adapter.close();
+    });
+
+    it.skipIf(sample.rejectedSession === undefined)('fails a call with a rejected session, with credential_rejected', async () => {
+      const { make: makeRejected, call } = sample.rejectedSession!;
+      const adapter = await makeRejected();
+      await adapter.open(null);
+      opened.push(adapter);
+      const error = await failure(adapter.execute(call[0], call[1], context()));
+      expect(error.code).toBe('source_unavailable');
+      expect(error.details?.['reason']).toBe('credential_rejected');
     });
   });
 }

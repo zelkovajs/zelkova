@@ -8,7 +8,7 @@ import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from '../support/app.js';
 import type { Database, Project, TestEngine } from '../support/app.js';
 
-import { FakeBrowser, MARKER, OneConnection, TwoConnections, calls, port, sessionWith } from './support.js';
+import { FakeBrowser, MARKER, OneConnection, TwoConnections, binds, calls, port, sessionWith } from './support.js';
 
 // The acceptance tests of SPECS.md, section "Browser connections", that need a whole
 // instance: 1, 7, 10 (the run), 12, and 28, 29, 34 and 36 of the re-login wait (#413).
@@ -19,7 +19,7 @@ const ids = createIdGenerator(systemClock);
 let db: Database;
 let project: Project;
 // FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
-const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/' } };
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048 } };
 const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
 const apps: StartedApplication[] = [];
 
@@ -89,6 +89,21 @@ describe('the browser module in an instance', () => {
     const failure = await Zelkova.create(NoRole, testOptions(db, project.dir, WORKER_ENV)).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(StartupError);
     expect((failure as StartupError).problems.join('\n')).toContain('No role grants "connections:portal"');
+  });
+
+  it('binds each browser adapter at step 6, before its open, and gives its driver to the browser module (#410)', async () => {
+    binds.length = 0;
+    const app = await started(TwoConnections);
+    const modules = app.modules()!;
+    expect(binds.map(({ connection, worker, settings, opened }) => ({ connection, worker, settings, opened })).sort((a, b) => a.connection.localeCompare(b.connection))).toEqual([
+      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
+      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
+    ]);
+    for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
+    expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);
+    // The adapter of `crm-web` has the name `crm`: the key is the connection name.
+    expect(modules.browser.drivers.get('crm-web')).toBe(binds.find((bind) => bind.connection === 'crm-web')!.driver);
+    expect(modules.browser.drivers.has('crm')).toBe(false);
   });
 
   it('refuses a bad connection at step 2 and lists each problem', async () => {
