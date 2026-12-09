@@ -724,7 +724,9 @@ the first run.
   Completions. It copies the mapping of `chat.mjs` and its cases from `checks.mjs`.
 - #479 makes the SPECS changes of the list above.
 - The manual checklist of milestone 5 sets `num_ctx` for the self-hosted model.
-- `tokenField` stays. #546 decides the output limit of an Ollama model.
+- `tokenField` stays. PR #550 (#546) decided the output limit of an Ollama model.
+  Without `tokenField`, the adapter chooses the field from `baseUrl`, so an Ollama
+  model gets `max_tokens`. Item 3 states the rule.
 - #547 ran the manual run with the package, and checked two keywords of strict mode.
   The tool call and the structured output passed through the package on each runtime.
 - #562 decides whether `minLength` and `default` leave `NOT_STRICT_KEYWORDS`, and
