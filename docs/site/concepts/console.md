@@ -363,7 +363,8 @@ chat account.
 The section **Chat accounts blocked from the link by email** lists each block, the
 newest first. Each row shows the chat account, the account of the removed link, the
 account that removed the link and the time of the removal. A block from an earlier
-version of Zelkova shows only the provider, the tenant and the external ID.
+version of Zelkova shows no name of the chat account. It shows "Not known" for the
+account of the removed link.
 
 To let Zelkova link a chat account by email again, remove its block:
 

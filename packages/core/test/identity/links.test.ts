@@ -437,6 +437,8 @@ describe('the list of blocks', () => {
   it('needs zelkova:accounts, and refuses a bad cursor and a bad limit', async () => {
     const h = await open();
     await expect(h.identity.links.listBlocks(h.bob)).rejects.toMatchObject({ code: 'permission_denied' });
+    // The permission check comes first, so a member with a bad cursor also gets permission_denied.
+    await expect(h.identity.links.listBlocks(h.bob, { cursor: 'x' })).rejects.toMatchObject({ code: 'permission_denied' });
     for (const cursor of ['x', Buffer.from('["a","b","c","d"]').toString('base64url'), Buffer.from('[1,2,3,4]').toString('base64url')]) {
       await expect(h.identity.links.listBlocks(h.alice, { cursor }), cursor).rejects.toMatchObject({
         code: 'invalid_input',

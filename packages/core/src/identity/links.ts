@@ -475,13 +475,13 @@ export function createLinks(context: LinksContext): Links {
     },
 
     async listBlocks(actor, query) {
+      const access = context.access();
+      await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.listBlocks' }));
       const limit = query?.limit ?? LINK_BLOCK_LIMIT_DEFAULT;
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > LINK_BLOCK_LIMIT_MAX) {
         throw new ZelkovaError('invalid_input', `The limit must be a whole number from 1 to ${LINK_BLOCK_LIMIT_MAX}.`, { field: 'limit' });
       }
       const after = query?.cursor === undefined ? undefined : decodeBlockCursor(query.cursor);
-      const access = context.access();
-      await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.listBlocks' }));
 
       let select = deps.store.db
         .selectFrom('link_blocks')
