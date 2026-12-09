@@ -1,0 +1,4 @@
+# The log of a run. README.md states how to make it.
+*.log
+# The frame that screencast.mjs saves.
+korean-frame.jpg
