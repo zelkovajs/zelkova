@@ -57,7 +57,7 @@ export async function discover(setting: LinkProviderSetting): Promise<ProviderEn
     return {
       issuer: setting.issuer,
       authorizationEndpoint: `${setting.issuer}/oauth2/authorize`,
-      tokenEndpoint: `${setting.issuer}/api/oauth2/token`,
+      tokenEndpoint: `${setting.issuer}/api/v10/oauth2/token`,
     };
   }
   const { status, body } = await send(setting.provider, `${setting.issuer}/.well-known/openid-configuration`);
@@ -123,17 +123,18 @@ export async function exchange(
   endpoints: ProviderEndpoints,
   request: { code: string; redirectUri: string; clientSecret: string; nonce: string; now: Date },
 ): Promise<ProviderAccount> {
-  const { status, body } = await send(setting.provider, endpoints.tokenEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code: request.code,
-      redirect_uri: request.redirectUri,
-      client_id: setting.clientId,
-      client_secret: request.clientSecret,
-    }),
-  });
+  const form = new URLSearchParams({ grant_type: 'authorization_code', code: request.code, redirect_uri: request.redirectUri });
+  const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
+  if (setting.provider === 'oidc') {
+    // Each OAuth server supports HTTP Basic (RFC 6749, 2.3.1), and OpenID Connect makes it the default.
+    const pair = `${encodeURIComponent(setting.clientId)}:${encodeURIComponent(request.clientSecret)}`;
+    headers['authorization'] = `Basic ${Buffer.from(pair).toString('base64')}`;
+  } else {
+    // Slack and Discord take the client in the body.
+    form.set('client_id', setting.clientId);
+    form.set('client_secret', request.clientSecret);
+  }
+  const { status, body } = await send(setting.provider, endpoints.tokenEndpoint, { method: 'POST', headers, body: form });
   if (setting.provider === 'discord') return discordAccount(setting, endpoints, status, body);
   // Slack answers an error with 200 and `ok: false`, so the ID token decides.
   if (typeof body['id_token'] !== 'string') {
@@ -180,7 +181,7 @@ async function discordAccount(
     if (status >= 500) throw unavailable(setting.provider);
     throw refused(setting.provider, 'token_refused');
   }
-  const user = await send(setting.provider, `${endpoints.issuer}/api/users/@me`, {
+  const user = await send(setting.provider, `${endpoints.issuer}/api/v10/users/@me`, {
     headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
   });
   const { id, global_name: globalName, username } = user.body;

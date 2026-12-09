@@ -409,6 +409,10 @@ provider `discord` and no tenant. Register the adapter of a chat service with a
 generic OpenID Connect sign-in with the provider `oidc` and the `iss` value as tenant.
 The `sub` claim is unique only inside one issuer, so the link keeps the issuer.
 
+For an `oidc` entry, set the client authentication method of the provider to
+`client_secret_basic`. Zelkova sends the client ID and the client secret in an HTTP
+Basic header.
+
 A registration with `autoLinkByEmail` links a platform user without these steps. The
 adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
 header. If one active person account has that email, identity links the platform user

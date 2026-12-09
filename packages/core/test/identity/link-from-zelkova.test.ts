@@ -261,6 +261,9 @@ describe('the link from a generic OpenID Connect provider', () => {
       displayName: 'Alice Slack',
       verifiedVia: 'oauth',
     });
+    // The client authenticates with HTTP Basic, so the form holds no client secret.
+    expect(h.provider.tokenRequests[0]).toMatchObject({ basic: `${FAKE_CLIENT_ID}:${FAKE_CLIENT_SECRET}` });
+    expect(h.provider.tokenRequests[0]).not.toHaveProperty('client_secret');
   });
 
   it('keeps the trailing slash of an issuer such as https://example.auth0.com/ in the tenant', async () => {

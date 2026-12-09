@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 // Slack sign-in does: the ID token holds the user ID in `sub` and the team ID in
 // `https://slack.com/team_id`. A generic OpenID Connect provider ignores the team
 // claim. The same server also answers as Discord does, under `/oauth2/authorize`,
-// `/api/oauth2/token` and `/api/users/@me`. Nobody can sign in to the real Slack or
+// `/api/v10/oauth2/token` and `/api/v10/users/@me`. Nobody can sign in to the real Slack or
 // Discord in a test.
 
 export const FAKE_CLIENT_ID = 'zelkova-test-client';
@@ -65,13 +65,18 @@ export async function startFakeOidcProvider(user: FakeUser = { sub: 'U1', team: 
     request.on('data', (chunk: Buffer) => (raw += chunk.toString('utf8')));
     request.on('end', () => {
       const form = Object.fromEntries(new URLSearchParams(raw));
+      // A client with HTTP Basic sends its ID and secret in the header, not in the form.
+      const basic = /^Basic (.+)$/.exec(request.headers.authorization ?? '')?.[1];
+      if (basic !== undefined) {
+        const [id = '', secret = ''] = Buffer.from(basic, 'base64').toString('utf8').split(':').map(decodeURIComponent);
+        form['basic'] = `${id}:${secret}`;
+      }
       provider.tokenRequests.push(form);
       const grant = grants.get(form['code'] ?? '');
       grants.delete(form['code'] ?? '');
       const valid =
         grant !== undefined &&
-        form['client_id'] === FAKE_CLIENT_ID &&
-        form['client_secret'] === FAKE_CLIENT_SECRET &&
+        (form['basic'] ?? `${form['client_id']}:${form['client_secret']}`) === `${FAKE_CLIENT_ID}:${FAKE_CLIENT_SECRET}` &&
         form['redirect_uri'] === grant.redirectUri;
       then(valid ? grant : undefined);
     });
@@ -97,7 +102,7 @@ export async function startFakeOidcProvider(user: FakeUser = { sub: 'U1', team: 
       response.writeHead(302, { location: back.toString() }).end();
       return;
     }
-    if (url.pathname === '/api/oauth2/token' && request.method === 'POST') {
+    if (url.pathname === '/api/v10/oauth2/token' && request.method === 'POST') {
       tokenRequest(request, (grant) => {
         if (grant === undefined) {
           json(response, 400, { error: 'invalid_grant' });
@@ -109,7 +114,7 @@ export async function startFakeOidcProvider(user: FakeUser = { sub: 'U1', team: 
       });
       return;
     }
-    if (url.pathname === '/api/users/@me') {
+    if (url.pathname === '/api/v10/users/@me') {
       const user = accessTokens.get((request.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (user === undefined) {
         json(response, 401, { message: '401: Unauthorized', code: 0 });
