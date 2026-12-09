@@ -54,6 +54,13 @@ A change can get `409 conflict` for one of two reasons:
 
 In both cases, read the schedule again. Then send the change again.
 
+A module can keep a schedule of its own. Its record has a `managedBy` value, for
+example `browser` for [the session check of a browser
+connection](../concepts/secrets-and-connections.md#the-session-check-on-a-schedule).
+`PATCH`, `DELETE` and `POST .../fire` get `409 conflict` with the reason `managed` for
+such a record. Change it through its module instead. Each other record has
+`managedBy: null`.
+
 ## The account of a scheduled run
 
 A scheduled run acts as the account in `runAs`, with the permissions of that account

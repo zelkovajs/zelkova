@@ -729,6 +729,7 @@ export const en = {
   'schedules.status.paused': 'Paused',
   'schedules.pausedReason.account-suspended':
     'Paused because the account is suspended. Reactivate the account or choose a different one. Then resume the schedule.',
+  'schedules.managedBy.browser': 'The session check of a browser connection. Change it on the Connections page.',
   'schedules.edit': 'Edit',
   'schedules.editLabel': 'Edit {name}',
   'schedules.pause': 'Pause',

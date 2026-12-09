@@ -88,9 +88,10 @@ export function createRouter(options: RouterOptions): Router {
   const admit = async (request: InternalRequest) => {
     const { caller } = request;
 
-    // Check 1: the workflow exists in the code of this instance.
+    // Check 1: the workflow exists in the code of this instance. A built-in workflow
+    // exists only for a request of the scheduler with the module of its record.
     const workflow = workflows.get(request.workflow);
-    if (workflow === undefined) {
+    if (workflow === undefined || workflow.managedBy !== request.managedBy) {
       throw new ZelkovaError('not_found', 'The workflow does not exist.', { workflow: request.workflow });
     }
     // Check 2: the caller holds the permissions of the workflow.
@@ -254,7 +255,7 @@ export function createRouter(options: RouterOptions): Router {
       const held = await access.effectivePermissions(caller);
       return workflows
         .all()
-        .filter((workflow) => workflow.permissions.every((permission) => held.has(permission)))
+        .filter((workflow) => workflow.managedBy === undefined && workflow.permissions.every((permission) => held.has(permission)))
         .map((workflow) => ({
           name: workflow.name,
           description: workflow.description,

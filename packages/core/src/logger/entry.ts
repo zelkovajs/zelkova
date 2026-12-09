@@ -1,4 +1,4 @@
-import { LOG_KINDS, ZelkovaError, hasIdPrefix, isErrorCode, isValidName } from '../contracts/index.js';
+import { LOG_KINDS, ZelkovaError, hasIdPrefix, isErrorCode, isWorkflowName } from '../contracts/index.js';
 import type { IdGenerator, LogEntry, LogId } from '../contracts/index.js';
 
 import type { LogScope } from './scope.js';
@@ -66,7 +66,7 @@ export function prepareEntry(input: NewLogEntry, context: PrepareContext): Prepa
   // An entry of a different run does not get the workflow of the scope.
   const workflow = input.workflow ?? (runId !== undefined && runId === context.scope?.runId ? context.scope.workflow : undefined);
   if (workflow !== undefined) {
-    if (typeof workflow !== 'string' || !isValidName(workflow)) malformed('The field workflow is not a workflow name.');
+    if (typeof workflow !== 'string' || !isWorkflowName(workflow)) malformed('The field workflow is not a workflow name.');
     entry.workflow = workflow;
   }
   const accountId = input.accountId ?? context.scope?.accountId;

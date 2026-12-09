@@ -496,6 +496,10 @@ A suspension of the account pauses each schedule that runs as that account. The 
 then shows the reason. A reactivation of the account does not resume the schedule.
 Reactivate the account or choose a different one. Then click **Resume**.
 
+The browser module keeps the schedule of the session check of each browser
+connection. Its row states this, and it has only the **Firings** button. Change the
+check setting or the owner of the connection instead.
+
 ### Fire now and the firings
 
 Click **Fire now** in the row of a schedule. The schedule starts one run at once, and

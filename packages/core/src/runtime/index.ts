@@ -12,7 +12,7 @@ export type { ApprovalAnswer, Restriction, RunHooks, ToolCaller } from './hooks.
 // workflow can import it from the runtime.
 export type { AnswerRule } from '../access/index.js';
 export { defineWorkflows } from './registry.js';
-export type { DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
+export type { BuiltInWorkflow, DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
 export {
   IDEMPOTENCY_SECRET,
   RUNTIME_MODULE,

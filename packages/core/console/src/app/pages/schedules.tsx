@@ -604,7 +604,14 @@ export function SchedulesPage() {
             <TableBody>
               {items.map((schedule) => (
                 <TableRow key={schedule.id} data-schedule-id={schedule.id}>
-                  <TableCell className="font-medium">{schedule.name}</TableCell>
+                  <TableCell className="font-medium">
+                    {schedule.name}
+                    {schedule.managedBy !== null && (
+                      <p className="mt-1 text-xs font-normal text-muted-foreground" data-managed-by={schedule.managedBy}>
+                        {t(`schedules.managedBy.${schedule.managedBy}` as MessageKey)}
+                      </p>
+                    )}
+                  </TableCell>
                   <TableCell>{schedule.workflow}</TableCell>
                   <TableCell className="font-mono text-xs">{timetable(schedule)}</TableCell>
                   <TableCell>{nameOf(accountList, schedule.runAs)}</TableCell>
@@ -621,29 +628,33 @@ export function SchedulesPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" aria-label={t('schedules.editLabel', { name: schedule.name })} onClick={() => setEditing(schedule)}>
-                        {t('schedules.edit')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name })}
-                        onClick={() => toggle.mutate({ schedule, enabled: !schedule.enabled })}
-                      >
-                        {schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t('schedules.fireLabel', { name: schedule.name })}
-                        onClick={() => fire.mutate(schedule)}
-                      >
-                        {t('schedules.fire')}
-                      </Button>
+                      {schedule.managedBy === null && (
+                        <>
+                          <Button type="button" size="sm" variant="outline" aria-label={t('schedules.editLabel', { name: schedule.name })} onClick={() => setEditing(schedule)}>
+                            {t('schedules.edit')}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name })}
+                            onClick={() => toggle.mutate({ schedule, enabled: !schedule.enabled })}
+                          >
+                            {schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={t('schedules.fireLabel', { name: schedule.name })}
+                            onClick={() => fire.mutate(schedule)}
+                          >
+                            {t('schedules.fire')}
+                          </Button>
+                        </>
+                      )}
                       <Button
                         type="button"
                         size="sm"
@@ -653,16 +664,18 @@ export function SchedulesPage() {
                       >
                         {t('schedules.firings')}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={busy}
-                        aria-label={t('schedules.deleteLabel', { name: schedule.name })}
-                        onClick={() => setDeleting(schedule)}
-                      >
-                        {t('schedules.delete')}
-                      </Button>
+                      {schedule.managedBy === null && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          aria-label={t('schedules.deleteLabel', { name: schedule.name })}
+                          onClick={() => setDeleting(schedule)}
+                        >
+                          {t('schedules.delete')}
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
