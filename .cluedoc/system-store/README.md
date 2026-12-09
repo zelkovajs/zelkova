@@ -4,6 +4,7 @@ sources:
   - packages/core/src/store/
   - packages/key-gcp-kms/  # the gcp-kms key provider
   - packages/adapter-kit/src/secret-store.ts  # the secret store contract
+  - packages/secrets-1password/  # the 1password secret store adapter
   - packages/cli/src/secrets.ts  # secrets export and purge
   - SPECS.md  # section "System store"
 ---
@@ -58,6 +59,7 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
+- [1Password secret store](./1password-secret-store/README.md) — the child paper: the secret store adapter for production.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret as an internal key.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys as an internal key.
@@ -234,7 +236,7 @@ flowchart LR
 ```
 
 - An environment variable selects the secret store adapter of an instance. The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
-- The `1password` adapter comes from a separate package. The instance loads that package from the project.
+- The `1password` adapter comes from a separate package. The instance loads that package from the project. The [1Password secret store](./1password-secret-store/README.md) paper states it.
 - A part reads a value from memory. So a read makes no call to the secret store.
 - If a secret has a reference but no value, the read fails with `source_unavailable`. If a secret has no reference, the read fails with `not_found`.
 - The store reads all the references in one batch, and only one read runs at a time.

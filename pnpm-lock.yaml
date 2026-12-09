@@ -434,7 +434,26 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/secrets-1password:
+    dependencies:
+      '@1password/sdk':
+        specifier: 0.6.0
+        version: 0.6.0
+    devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
+      '@zelkovajs/core':
+        specifier: workspace:*
+        version: link:../core
+
 packages:
+
+  '@1password/sdk-core@0.6.0':
+    resolution: {integrity: sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g==}
+
+  '@1password/sdk@0.6.0':
+    resolution: {integrity: sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA==}
 
   '@algolia/abtesting@1.31.0':
     resolution: {integrity: sha512-6ii6y4Anj91i/O9RqHndwgAXzE7XPn9VJt7JhW5fM0u3DSKFzP8vX02GR5m41BIojGmItF3w9kDbqorLPl5gwQ==}
@@ -4250,6 +4269,12 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@1password/sdk-core@0.6.0': {}
+
+  '@1password/sdk@0.6.0':
+    dependencies:
+      '@1password/sdk-core': 0.6.0
 
   '@algolia/abtesting@1.31.0':
     dependencies:
