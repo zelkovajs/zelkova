@@ -4087,7 +4087,7 @@ Warning: keep each old key version enabled while a data key uses it. A disabled 
 
 `zelkova keys rewrap` refuses the same provider and key as the old and the new key, so it cannot move the data keys to the new version. An old version that stays enabled is safe. A rewrap from `env` to `gcp-kms` reads the old key from `ZELKOVA_MASTER_KEY`, and the new key from `ZELKOVA_NEW_MASTER_KEY_PROVIDER=gcp-kms` and `ZELKOVA_NEW_MASTER_KEY_REF`. A rewrap from key A to key B puts key A in `ZELKOVA_MASTER_KEY_REF` and key B in the `NEW` variables. The credentials need decrypt on the old key, and encrypt and decrypt on the new key.
 
-The tests of the package use a fake KMS over HTTP, so they need no network. The provider takes `endpoint`, `auth` and the limits as options for them. #486 chooses the function that takes these options; `create` does not take them. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0006 against a real key.
+The tests of the package use a fake KMS over HTTP, so they need no network. The provider takes `endpoint`, `auth` and the limits as options for them. #486 chooses the function that takes these options; `create` does not take them. No conformance suite exists for this kind. Before the package ships, a person runs the manual run of decision 0006 against a real key. On 2026-12-09, that run passed with the package 0.8.0 (#552).
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
