@@ -1,6 +1,6 @@
 import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts';
 import type { Kysely, Transaction } from 'kysely';
-import type { AccountId, ErrorCode } from '../contracts/index.js';
+import type { AccountId, SecretView } from '../contracts/index.js';
 
 import type { Database } from './database.js';
 
@@ -34,16 +34,10 @@ export interface Crypto {
 }
 
 // Milestone 7 removes the kind 'internal'. The keys that Zelkova makes for itself go to InternalKeys.
-export type SecretKind = 'connection' | 'model' | 'adapter';
+export type SecretKind = SecretView['kind'];
 
-export interface SecretInfo {
-  name: string; kind: SecretKind;
-  ref: string;                    // the reference in the secret store, e.g. 'op://Zelkova/crm-db/password'
-  usedBy: string[];               // e.g. ['adapter:crm-db']
-  updatedAt: string; updatedBy: AccountId;
-  hasValue: boolean;              // this instance holds a value for the name
-  lastRead: { at: string; code: ErrorCode | null } | null; // the last read on this instance; code null after a good read
-}
+// The core contracts own the shape, because `GET /v1/admin/secrets` returns it and the console reads it.
+export type SecretInfo = SecretView;
 
 export interface SecretStore {
   /** Stores the reference of a secret, never its value. */
