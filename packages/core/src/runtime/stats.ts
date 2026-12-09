@@ -21,12 +21,7 @@ export async function readRunStats(store: Pick<SystemStore, 'db'>, clock: Clock,
   const byStatus = Object.fromEntries(RUN_STATUSES.map((status) => [status, 0])) as Record<RunStatus, number>;
   for (const row of counts) byStatus[row.status] = Number(row.n);
 
-  let oldestQueuedSeconds: number | null = null;
-  if (byStatus.queued > 0) {
-    // A run ID is a ULID, so the smallest queued ID is the oldest queued run. The run gauges use the same clock.
-    const oldest = await db.selectFrom('runs').select('created_at').where('status', '=', 'queued').orderBy('id').limit(1).executeTakeFirst();
-    if (oldest !== undefined) oldestQueuedSeconds = Math.max(0, (clock.now().getTime() - new Date(oldest.created_at).getTime()) / 1_000);
-  }
+  const oldestQueuedSeconds = byStatus.queued > 0 ? await readOldestQueuedSeconds(store, clock) : null;
 
   const rows = await db
     .selectFrom('instances')
@@ -47,4 +42,11 @@ export async function readRunStats(store: Pick<SystemStore, 'db'>, clock: Clock,
     }),
   );
   return { byStatus, oldestQueuedSeconds, instances };
+}
+
+/** The age of the oldest queued run in seconds, or `null` if no run is queued. The run gauges use it too. */
+export async function readOldestQueuedSeconds(store: Pick<SystemStore, 'db'>, clock: Clock): Promise<number | null> {
+  // A run ID is a ULID, so the smallest queued ID is the oldest queued run.
+  const oldest = await store.db.selectFrom('runs').select('created_at').where('status', '=', 'queued').orderBy('id').limit(1).executeTakeFirst();
+  return oldest === undefined ? null : Math.max(0, (clock.now().getTime() - new Date(oldest.created_at).getTime()) / 1_000);
 }

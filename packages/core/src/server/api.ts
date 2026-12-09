@@ -549,7 +549,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     // Any administrator may read it. The body holds the ID of the master key provider, and no key or key reference.
     await access.requireAdministrator(caller, { attempt: 'admin:system' });
     const { masterKeyProvider, lastMigration } = await store.info();
-    // runs.stats needs zelkova:runs-all. Without it, the page shows the rest, and no access.denied entry is written.
+    // runs.stats needs zelkova:runs-all. Without it, the page shows the rest, and the route writes no access.denied entry.
     const stats = (await access.effectivePermissions(caller)).has(RUNS_ALL) ? await runs.stats(caller) : null;
     return { masterKeyProvider, lastMigration, stats };
   });

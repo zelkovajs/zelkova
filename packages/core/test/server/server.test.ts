@@ -2761,7 +2761,11 @@ describe('GET /v1/admin/system', () => {
     );
     const { rows } = await h.pg.query<{ id: string; applied_at: Date }>('select id, applied_at from schema_migrations order by applied_at desc, id desc limit 1');
 
+    const oldest = await h.pg.query<{ created_at: Date }>(`select created_at from runs where status = 'queued' order by id limit 1`);
+    const createdAt = new Date(oldest.rows[0]!.created_at).getTime();
+    const sentAt = Date.now();
     const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie });
+    const receivedAt = Date.now();
     expect(response.statusCode).toBe(200);
     // The harness opens the store with the env provider. The body holds no key, no key reference and no data key.
     const body = response.json<SystemInfo>();
@@ -2769,7 +2773,9 @@ describe('GET /v1/admin/system', () => {
     expect(body.masterKeyProvider).toBe('env');
     expect(body.lastMigration).toEqual({ id: rows[0]!.id, appliedAt: new Date(rows[0]!.applied_at).toISOString() });
     expect(body.stats?.byStatus).toEqual({ ...before, queued: before.queued + 2 });
-    expect(body.stats?.oldestQueuedSeconds).toBeGreaterThanOrEqual(0);
+    // The age of the oldest queued run, in seconds, from the system clock of the harness.
+    expect(body.stats?.oldestQueuedSeconds).toBeGreaterThanOrEqual((sentAt - createdAt) / 1_000);
+    expect(body.stats?.oldestQueuedSeconds).toBeLessThanOrEqual((receivedAt - createdAt) / 1_000);
     const mine = body.stats!.instances.filter((i) => i.id.startsWith(prefix));
     expect(mine.map((i) => [i.id, i.host, i.version, i.running, i.state])).toEqual([
       [`${prefix}-a`, 'host-a', '1.2.0', 2, 'live'],
