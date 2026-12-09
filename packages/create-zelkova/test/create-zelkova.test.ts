@@ -11,6 +11,7 @@ import { compileProject } from '@zelkovajs/cli';
 
 import {
   ALLOWED_SCRIPTS,
+  TEMPLATE_DIR,
   THIRD_PARTY_VERSIONS,
   VERSION,
   detectPackageManager,
@@ -106,6 +107,7 @@ describe('create-zelkova', () => {
       [
         '.gitignore',
         'README.md',
+        'compose.yaml',
         'package.json',
         'pnpm-workspace.yaml',
         'sql',
@@ -215,6 +217,23 @@ export default mergeConfig(config, {
     expect(existsSync(join(project, 'dist/zelkova.config.js'))).toBe(false);
     expect(readFileSync(join(project, '.gitignore'), 'utf8')).toMatch(/^dist\/$/m);
   });
+
+  // Docker Compose reads the file without a Docker daemon. Without the docker command, the test does not run.
+  it.skipIf(spawnSync('docker', ['compose', 'version']).status !== 0)(
+    'writes a compose.yaml in which only the instance publishes a port, and the browser worker is on the private network',
+    () => {
+      const env = { ...process.env, POSTGRES_PASSWORD: 'pw', ZELKOVA_MASTER_KEY: 'key' };
+      const args = ['compose', '-f', join(TEMPLATE_DIR, 'compose.yaml'), '--profile', 'browser', 'config', '--format', 'json'];
+      const result = spawnSync('docker', args, { env, encoding: 'utf8' });
+      expect(result.stderr).toBe('');
+      const services = (JSON.parse(result.stdout) as { services: Record<string, { ports?: unknown[]; networks: object; build?: { context: string } }> }).services;
+      expect(Object.keys(services).sort()).toEqual(['app', 'browser-worker', 'db']);
+      expect(services['app']!.ports).toEqual([expect.objectContaining({ host_ip: '127.0.0.1', published: '8080', target: 8080 })]);
+      for (const name of ['db', 'browser-worker']) expect(services[name]!.ports).toBeUndefined();
+      for (const service of Object.values(services)) expect(Object.keys(service.networks)).toEqual(['private']);
+      expect(services['browser-worker']!.build!.context).toMatch(/node_modules\/@zelkovajs\/adapter-browser\/worker$/);
+    },
+  );
 
   it('refuses a directory that is not empty, and changes nothing in it', async () => {
     const project = join(dir, 'taken');

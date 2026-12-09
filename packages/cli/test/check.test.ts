@@ -149,3 +149,51 @@ describe('zelkova check', () => {
     expect(errors.join('\n')).toContain('dist/main.js');
   });
 });
+
+describe('the browser worker settings', () => {
+  const WORKER_CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' }, browser: { workerUrl: 'ws://browser-worker:3000/' } };\n`;
+  const BOOTSTRAP = { ZELKOVA_DATABASE_URL: 'postgres://zelkova:pw@127.0.0.1:1/zelkova', ZELKOVA_MASTER_KEY: KEY };
+
+  it('acceptance 25: zelkova start exits with the code 2 for a browser adapter without browser.workerUrl, and names the setting', async () => {
+    // The entry gives the project directory and the environment, as an instance reads them.
+    await writeFile(
+      join(dir, 'main.js'),
+      `import { Zelkova } from '@zelkovajs/core';
+import { BrowserModule } from '${FIXTURE}';
+const app = await Zelkova.create(BrowserModule, { cwd: ${JSON.stringify(dir)}, env: ${JSON.stringify(BOOTSTRAP)} });
+await app.start();
+`,
+    );
+    expect(await main(['start', '--entry', 'main.js'], context())).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('step 2');
+    expect(message).toContain('The browser adapter "portal-web" needs the setting browser.workerUrl');
+  });
+
+  it('accepts a browser adapter with browser.workerUrl, and needs no worker secret without the bootstrap variables', async () => {
+    await entry('BrowserModule');
+    await writeFile(join(dir, 'zelkova.config.ts'), WORKER_CONFIG);
+    expect(await main(['check', '--entry', 'main.js'], context())).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it('stops at step 1 for browser.workerUrl without ZELKOVA_BROWSER_WORKER_SECRET, when it reads the bootstrap variables', async () => {
+    await entry('BrowserModule');
+    await writeFile(join(dir, 'zelkova.config.ts'), WORKER_CONFIG);
+    expect(await main(['check', '--entry', 'main.js'], context(BOOTSTRAP))).toBe(2);
+    expect(errors.join('\n')).toContain('Startup stopped at step 1: The setting browser.workerUrl needs the variable ZELKOVA_BROWSER_WORKER_SECRET');
+  });
+
+  it('refuses a worker secret that is not 32 bytes as hex, and does not print it', async () => {
+    await entry('BrowserModule');
+    await writeFile(join(dir, 'zelkova.config.ts'), WORKER_CONFIG);
+    const env = { ...BOOTSTRAP, ZELKOVA_BROWSER_WORKER_SECRET: 'not-a-good-secret' };
+    expect(await main(['check', '--entry', 'main.js'], context(env))).toBe(2);
+    const message = errors.join('\n');
+    expect(message).toContain('ZELKOVA_BROWSER_WORKER_SECRET must hold 32 random bytes as hex');
+    expect(message).not.toContain('not-a-good-secret');
+    errors = [];
+    const good = { ...BOOTSTRAP, ZELKOVA_BROWSER_WORKER_SECRET: 'ab'.repeat(32) };
+    expect(await main(['check', '--entry', 'main.js'], context(good))).toBe(0);
+  });
+});

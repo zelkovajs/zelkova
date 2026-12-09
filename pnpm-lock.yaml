@@ -148,6 +148,16 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/adapter-browser:
+    dependencies:
+      playwright-core:
+        specifier: 1.65.1
+        version: 1.65.1
+    devDependencies:
+      '@zelkovajs/adapter-kit':
+        specifier: workspace:*
+        version: link:../adapter-kit
+
   packages/adapter-gdrive:
     dependencies:
       '@googleapis/drive':

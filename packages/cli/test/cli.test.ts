@@ -21,7 +21,8 @@ import type { MasterKeyProvider } from '@zelkovajs/core/internal';
 // by a relative path.
 import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../core/test/identity/support/harness.js';
 import { newPglite, pgliteConnection } from '../../core/src/testing/pglite.js';
-import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
+import { DEV_KEY_FILE, compileProject, devSetup, main, runDev } from '../src/index.js';
+import { DEV_WORKER_SECRET_FILE, startDevWorker } from '../src/browser-worker.js';
 import type { CliContext } from '../src/index.js';
 
 const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
@@ -104,6 +105,97 @@ describe('zelkova dev', () => {
     expect(await compileProject(dir)).toEqual(['main.js', 'workflows/report.js']);
     const compiled = await readFile(join(dir, '.zelkova', 'dev', 'workflows', 'report.js'), 'utf8');
     expect(compiled).toMatch(/design:paramtypes[\s\S]*Formatter/);
+  });
+});
+
+// A fake `docker` command. It writes each call to the file FAKE_DOCKER_LOG. `run` prints
+// the ready line of the worker, and waits for SIGTERM, as `docker run` of the worker does.
+const FAKE_DOCKER = `#!${process.execPath}
+const { appendFileSync } = process.getBuiltinModule('node:fs');
+const log = (line) => appendFileSync(process.env.FAKE_DOCKER_LOG, line + '\\n');
+const args = process.argv.slice(2);
+log(JSON.stringify({ args, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET ?? null }));
+if (args[0] !== 'run') process.exit(0);
+process.on('SIGTERM', () => { log('stopped'); process.exit(0); });
+console.log('The browser worker is ready on 0.0.0.0:3000.');
+setInterval(() => {}, 1000);
+`;
+
+describe('zelkova dev with a browser adapter', () => {
+  let bin: string;
+  let log: string;
+
+  /** A project that lists the browser adapter package, with the package installed. */
+  async function browserProject(): Promise<void> {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'app', type: 'module', dependencies: { '@zelkovajs/adapter-browser': '0.8.0' } }));
+    const pkg = join(dir, 'node_modules', '@zelkovajs', 'adapter-browser');
+    await mkdir(join(pkg, 'worker'), { recursive: true });
+    await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@zelkovajs/adapter-browser', version: '0.8.0' }));
+    await writeFile(join(pkg, 'worker', 'Dockerfile'), 'FROM scratch\n');
+  }
+
+  const calls = async (): Promise<Array<{ args: string[]; secret: string | null } | 'stopped'>> =>
+    (await readFile(log, 'utf8').catch(() => ''))
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => (line === 'stopped' ? 'stopped' : JSON.parse(line)));
+
+  beforeEach(async () => {
+    bin = join(dir, 'bin');
+    log = join(dir, 'docker.log');
+    await mkdir(bin);
+    await writeFile(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
+  });
+
+  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log });
+
+  it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
+    await browserProject();
+    await mkdir(join(dir, 'src'));
+    // The application writes the worker settings that it got, and ends.
+    await writeFile(
+      join(dir, 'src', 'main.ts'),
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync('worker.json', JSON.stringify({ url: process.env.ZELKOVA__BROWSER__WORKER_URL, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET }));\n`,
+    );
+    const end = new AbortController();
+    const done = runDev(context({ env: dockerEnv() }), { signal: end.signal });
+    const settings = join(dir, 'worker.json');
+    for (let i = 0; i < 300 && !existsSync(settings); i++) await new Promise((wait) => setTimeout(wait, 100));
+    const got = JSON.parse(await readFile(settings, 'utf8')) as { url: string; secret: string };
+    expect(await calls()).not.toContain('stopped');
+    end.abort();
+    expect(await done).toBe(0);
+
+    const secret = (await readFile(join(dir, DEV_WORKER_SECRET_FILE), 'utf8')).trim();
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(statSync(join(dir, DEV_WORKER_SECRET_FILE)).mode & 0o777).toBe(0o600);
+    expect(got.secret).toBe(secret);
+    const run = (await calls()).find((call) => call !== 'stopped' && call.args[0] === 'run') as { args: string[]; secret: string };
+    // The secret goes to the worker in the environment, never in the arguments.
+    expect(run.secret).toBe(secret);
+    expect(run.args.join(' ')).not.toContain(secret);
+    const published = run.args[run.args.indexOf('-p') + 1]!;
+    expect(published).toMatch(/^127\.0\.0\.1:\d+:3000$/);
+    expect(got.url).toBe(`ws://127.0.0.1:${published.split(':')[1]}/`);
+    expect((await calls()).at(-1)).toBe('stopped');
+    expect(printed.join('\n')).toContain(`Started a local browser worker at ${got.url}.`);
+  }, 60_000);
+
+  it('starts no worker when the configuration has browser.workerUrl, or the project has no browser adapter package', async () => {
+    const config = (await devSetup(context())).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), config)).toBeNull();
+    await browserProject();
+    // A new file name, because Node keeps each imported configuration file.
+    await writeFile(join(dir, 'worker.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, browser: { workerUrl: 'ws://worker:3000/' } };\n`);
+    const withUrl = (await devSetup(context({ env: { ZELKOVA_CONFIG: 'worker.config.ts' } }))).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), withUrl)).toBeNull();
+    expect(await calls()).toEqual([]);
+  });
+
+  it('says what to install when Docker is missing', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    await expect(startDevWorker(context({ env: { PATH: join(dir, 'empty') } }), config)).rejects.toThrow(/needs Docker to start a local browser worker\. Install Docker/);
   });
 });
 

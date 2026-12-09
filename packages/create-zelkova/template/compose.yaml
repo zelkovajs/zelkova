@@ -1,0 +1,63 @@
+# An example deployment of this project with Docker Compose: the instance, PostgreSQL
+# and, for a project with a browser adapter, the browser worker. The deploy guide of
+# the Zelkova documentation states each part.
+#
+# Build the project first with `npm run build`. Then set the variables and start:
+#
+#   export POSTGRES_PASSWORD=<a password> ZELKOVA_MASTER_KEY=<32 random bytes in Base64>
+#   docker compose up -d
+#
+# The three services share the network `private`. Only the instance publishes a port,
+# on 127.0.0.1. PostgreSQL and the browser worker publish no port.
+name: zelkova-app
+
+services:
+  app:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    command: sh -c "npx zelkova migrate && npm start"
+    environment:
+      ZELKOVA_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD.}@db:5432/zelkova
+      ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:?Set ZELKOVA_MASTER_KEY.}
+      ZELKOVA__APP__DB__HOST: db
+      ZELKOVA_SECRET__APP_DB: ${ZELKOVA_SECRET__APP_DB:-}
+      ZELKOVA_SECRET__ANTHROPIC: ${ZELKOVA_SECRET__ANTHROPIC:-}
+      # For a browser adapter, remove the two `#` below, and start with `--profile browser`.
+      # ZELKOVA__BROWSER__WORKER_URL: ws://browser-worker:3000/
+      # ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:?Set ZELKOVA_BROWSER_WORKER_SECRET.}
+    ports:
+      - 127.0.0.1:8080:8080
+    networks: [private]
+    depends_on: [db]
+    restart: unless-stopped
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD.}
+      POSTGRES_DB: zelkova
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks: [private]
+    restart: unless-stopped
+
+  # The browser worker needs the package @zelkovajs/adapter-browser in the project.
+  # Its image comes from the worker directory of that package.
+  browser-worker:
+    profiles: [browser]
+    build: ./node_modules/@zelkovajs/adapter-browser/worker
+    init: true
+    shm_size: 1gb
+    mem_limit: 2g
+    environment:
+      ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:-}
+    networks: [private]
+    restart: unless-stopped
+
+networks:
+  private: {}
+
+volumes:
+  db-data: {}

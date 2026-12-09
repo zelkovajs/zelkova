@@ -9,8 +9,10 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { transformFile } from '@swc/core';
 
 import { StartupError } from '@zelkovajs/core';
+import type { Configuration } from '@zelkovajs/core';
 import { envMasterKeyProvider } from '@zelkovajs/core/internal';
 
+import { WORKER_SECRET_VARIABLE, startDevWorker } from './browser-worker.js';
 import type { CliContext } from './context.js';
 import { applyMigrations, bootstrap, withIdentity } from './store.js';
 
@@ -31,6 +33,8 @@ export interface DevOptions {
   entry?: string;
   /** The owner to invite. The default is `DEV_OWNER`. */
   owner?: { email: string; displayName: string };
+  /** Ends the command, as SIGINT does. A test gives it. */
+  signal?: AbortSignal;
 }
 
 export interface DevSetup {
@@ -42,6 +46,7 @@ export interface DevSetup {
   applied: string[];
   /** The owner invitation URL, or `null` if the database has an active owner. */
   inviteUrl: string | null;
+  config: Configuration;
 }
 
 /**
@@ -75,7 +80,7 @@ export async function devSetup(context: CliContext, options: DevOptions = {}): P
     if (await identity.hasActiveOwner()) return null;
     return (await identity.createOwner(owner)).inviteUrl;
   });
-  return { keyCreated: created, env, applied, inviteUrl };
+  return { keyCreated: created, env, applied, inviteUrl, config };
 }
 
 /** Reads `.zelkova/dev.key`, or creates it with a new random key of 32 bytes. */
@@ -148,6 +153,12 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
   if (setup.inviteUrl !== null) {
     context.print(`The database has no active owner. Open this URL to set the owner's password: ${setup.inviteUrl}`);
   }
+  const worker = await startDevWorker(context, setup.config);
+  if (worker !== null) {
+    setup.env['ZELKOVA__BROWSER__WORKER_URL'] = worker.url;
+    setup.env[WORKER_SECRET_VARIABLE] = worker.secret;
+    context.print(`Started a local browser worker at ${worker.url}.`);
+  }
 
   const src = options.src ?? 'src';
   const entry = options.entry ?? join(src, 'main.ts');
@@ -219,11 +230,17 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
 
   return new Promise<number>((done) => {
     const finish = (): void => {
+      process.off('SIGINT', finish);
+      process.off('SIGTERM', finish);
       for (const watcher of watchers) watcher.close();
       clearTimeout(timer);
-      void queue.then(stopChild).then(() => done(0));
+      void queue
+        .then(stopChild)
+        .then(() => worker?.stop())
+        .then(() => done(0));
     };
     process.once('SIGINT', finish);
     process.once('SIGTERM', finish);
+    options.signal?.addEventListener('abort', finish, { once: true });
   });
 }
