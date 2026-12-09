@@ -260,17 +260,49 @@ const SCHEMAS: Json = {
       expiresAt: timestamp,
     },
   },
-  SecretList: list({
+  SecretList: {
     type: 'object',
-    required: ['name', 'kind', 'usedBy', 'updatedAt', 'updatedBy'],
+    required: ['items', 'store'],
     properties: {
-      name: { type: 'string' },
-      kind: { type: 'string' },
-      usedBy: { type: 'array', items: { type: 'string' } },
-      updatedAt: timestamp,
-      updatedBy: { type: 'string' },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'kind', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
+          properties: {
+            name: { type: 'string' },
+            kind: { type: 'string' },
+            ref: { type: 'string', description: 'The reference in the secret store. It is not a secret.' },
+            usedBy: { type: 'array', items: { type: 'string' } },
+            updatedAt: timestamp,
+            updatedBy: { type: 'string' },
+            hasValue: { type: 'boolean', description: 'True if this instance holds a value for the name.' },
+            lastRead: {
+              type: ['object', 'null'],
+              required: ['at', 'code'],
+              properties: { at: timestamp, code: { type: ['string', 'null'], description: 'null after a good read.' } },
+            },
+          },
+        },
+      },
+      store: {
+        type: 'object',
+        required: ['id', 'state', 'code', 'at'],
+        description: 'The ID of the secret store adapter and the result of its last call.',
+        properties: {
+          id: { type: 'string' },
+          state: { type: 'string', enum: ['ok', 'unavailable', 'unknown'] },
+          code: { type: ['string', 'null'] },
+          at: { type: ['string', 'null'], format: 'date-time' },
+        },
+      },
     },
-  }),
+  },
+  SecretReload: {
+    type: 'object',
+    required: ['changed'],
+    properties: { changed: { type: 'array', items: { type: 'string' }, description: 'The names whose value changed on this instance.' } },
+  },
   AdminAccount: {
     allOf: [
       { $ref: '#/components/schemas/Account' },

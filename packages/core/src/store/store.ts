@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
+
+import type { SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { Kysely, sql } from 'kysely';
 
 import { ZelkovaError, standardOutput, systemClock, writeLine } from '../contracts/index.js';
-import type { Clock, OutputLine } from '../contracts/index.js';
+import type { Clock, ErrorCode, OutputLine } from '../contracts/index.js';
 
 import { toStoreError } from './connection.js';
 import type { Listener, StoreConnection } from './connection.js';
@@ -9,6 +12,8 @@ import { createCrypto } from './crypto.js';
 import type { Database } from './database.js';
 import { openDataKeyring, rewrapDataKeys } from './data-keys.js';
 import type { RewrapResult } from './data-keys.js';
+import { createInternalKeys } from './internal-keys.js';
+import { exportLegacySecrets, purgeLegacySecrets } from './legacy-secrets.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
@@ -20,6 +25,14 @@ import type { MasterKeyProvider, StoreContribution, SystemStore } from './types.
 export interface StoreOptions {
   connection: StoreConnection;
   masterKeyProvider: MasterKeyProvider;
+  /**
+   * The secret store adapter. Only an instance gives it. Without it, the store reads no
+   * secret value, and `put` and `reload` fail. `zelkova migrate` and the other commands
+   * read no user credential, so they give none.
+   */
+  secretStore?: SecretStoreAdapter;
+  /** The ID of the instance. A reload sends it to the other instances. The default is a random ID. */
+  instanceId?: string;
   /**
    * The contribution of each other module, in the order of the application module.
    * The store adds its own contribution first.
@@ -38,20 +51,25 @@ export interface StoreOptions {
 
 /** A system store that `openSystemStore` opened. */
 export interface OpenSystemStore extends SystemStore {
-  /** Gives the store the logger for the admin entries of `secrets.put` and `secrets.delete`. */
+  /** Gives the store the logger for the admin entries of `secrets.put`, `secrets.delete` and `secrets.reload`. */
   attachLogger(logger: AdminLogWriter): void;
   /**
-   * Calls the listener with the name of each secret that changed on any instance. The
-   * `zelkova_secrets` notification carries the name. Returns a function that removes
-   * the listener. This method is an addition to the spec.
-   *
-   * The secret listener can lose its connection, and PostgreSQL then drops each
-   * notification. So when the listener connects again, this method calls the listener
-   * once with the name of each stored secret. Such a name possibly did not change.
+   * The same as `secrets.onChange`: calls the listener with the name of each secret
+   * whose value changed on this instance. Returns a function that removes the listener.
    */
   onSecretChange(listener: SecretChangeListener): () => void;
+  /** The ID of the secret store adapter and `status()` of it, for `GET /v1/admin/secrets`. It makes no call. */
+  secretStoreStatus(): SecretStoreStatus;
   /** Stops the listener and ends the connection pool. */
   close(): Promise<void>;
+}
+
+/** The ID of the secret store adapter and the result of its last call. `none` for a store with no adapter. */
+export interface SecretStoreStatus {
+  id: string;
+  state: 'ok' | 'unavailable' | 'unknown';
+  code: ErrorCode | null;
+  at: string | null;
 }
 
 /** Receives the name of a secret that changed. It must not throw. */
@@ -69,6 +87,8 @@ const KEY_SERVICE_PROBE_TTL_MS = 60_000;
  * 2. Opens the pool, and waits up to 30 seconds for PostgreSQL.
  * 3. Refuses to start if the code has a migration that the database lacks.
  * 4. Unwraps each data key into memory.
+ * 5. With a secret store adapter, starts the listener of `zelkova_secrets` and reads
+ *    each secret. A failed read does not stop the store.
  *
  * @throws {ZelkovaError} if a step fails. The application then exits.
  */
@@ -167,6 +187,61 @@ export async function rewrapMasterKey(options: RewrapOptions): Promise<RewrapRes
   }
 }
 
+export interface ExportSecretsOptions extends StoreOptions {
+  /** The logger for the `secrets.export` admin entry. */
+  logger: AdminLogWriter;
+  /** The path of the new file. */
+  file: string;
+}
+
+/**
+ * The logic of `zelkova secrets export`, for the upgrade from v0.8.0 only. It opens the
+ * store as `zelkova migrate` does, so it runs before or after the migrations of
+ * milestone 7. `exportLegacySecrets` states what it writes.
+ * @returns the names of the exported secrets.
+ */
+export async function exportStoredSecrets(options: ExportSecretsOptions): Promise<string[]> {
+  assertMasterKeyProviderAllowed(options.masterKeyProvider.id, 'nodeEnv' in options ? options.nodeEnv : process.env['NODE_ENV']);
+  const settings = resolveStoreSettings(options.settings);
+  const clock = options.clock ?? systemClock;
+  const db = new Kysely<Database>({ dialect: options.connection.createDialect() });
+  try {
+    await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
+    const store = await buildStore(db, options, clock, withStoreContribution(options.contributions ?? []), settings, false);
+    return await exportLegacySecrets({ db, crypto: store.crypto, logger: options.logger, file: options.file });
+  } finally {
+    await db.destroy();
+  }
+}
+
+export interface PurgeSecretsOptions {
+  connection: StoreConnection;
+  /** The logger for the `secrets.purge` admin entry. The entry commits with the delete. */
+  logger: AdminLogWriter;
+  /** True to delete also a secret with no reference in `secret_refs`. */
+  force?: boolean;
+  clock?: Clock;
+  /** How long the command waits for PostgreSQL. The default is 30 seconds. */
+  connectTimeoutMs?: number;
+}
+
+/**
+ * The logic of `zelkova secrets purge`, for the upgrade from v0.8.0 only. It deletes the
+ * user credentials from the table `secrets`. `purgeLegacySecrets` states the rules. The
+ * command reads no value, so it needs no master key.
+ * @returns the names of the deleted secrets.
+ */
+export async function purgeStoredSecrets(options: PurgeSecretsOptions): Promise<string[]> {
+  const clock = options.clock ?? systemClock;
+  const db = new Kysely<Database>({ dialect: options.connection.createDialect() });
+  try {
+    await waitForDatabase(db, clock, options.connectTimeoutMs ?? 30_000);
+    return await purgeLegacySecrets({ db, logger: options.logger, ...(options.force !== undefined ? { force: options.force } : {}) });
+  } finally {
+    await db.destroy();
+  }
+}
+
 async function waitForDatabase(db: Kysely<Database>, clock: Clock, timeoutMs: number): Promise<void> {
   const start = clock.now().getTime();
   for (;;) {
@@ -210,29 +285,21 @@ async function buildStore(
   // starts no background check of the data key.
   if (!listen) keyring.close();
   const crypto = createCrypto(keyring, out);
+  // Only an instance reads secrets. The store of a command gets no adapter.
+  const adapter = listen ? options.secretStore : undefined;
   const secrets: SecretStoreInternals = createSecretStore({
     db,
-    crypto,
+    adapter,
     clock,
-    cacheTtlMs: settings.secretCacheTtlMs,
+    checkIntervalMs: settings.secretCheckIntervalMs,
+    instanceId: options.instanceId ?? randomUUID(),
     contributions,
     logger: () => logger,
+    out,
   });
 
   let listener: Listener | null = null;
   let closed = false;
-  const changeListeners = new Set<SecretChangeListener>();
-  const changed = (name: string): void => {
-    // The cache forgets the name first, so a listener that calls `use` reads the new value.
-    secrets.forget(name);
-    for (const each of [...changeListeners]) {
-      try {
-        each(name);
-      } catch {
-        // One listener must not stop the others.
-      }
-    }
-  };
   const stop = new AbortController();
 
   /**
@@ -266,9 +333,8 @@ async function buildStore(
    * Opens the listener, and tries again until it connects or the store closes.
    *
    * PostgreSQL keeps no notification for a listener that is not connected. So after a
-   * loss (`again` is true), the cache forgets each value, and each change listener gets
-   * the name of each stored secret. Each listener then reads its secrets again. A
-   * credential swap opens no fresh instance for an unchanged value.
+   * loss (`again` is true), the store reads every reference again. The change listeners
+   * get only the names whose value changed.
    */
   const startListener = async (again: boolean): Promise<void> => {
     while (!closed) {
@@ -277,13 +343,12 @@ async function buildStore(
       let lost = false;
       try {
         started = await options.connection.listen(SECRETS_CHANNEL, {
-          onNotify: changed,
+          onNotify: (payload) => secrets.notified(payload),
           onLost: () => {
             lost = true;
             if (listener === started) listener = null;
-            secrets.setCacheEnabled(false);
             if (closed) return;
-            writeLine(out, 'store', 'warn', 'The secret listener lost its connection. The secret cache is off until it returns.');
+            writeLine(out, 'store', 'warn', 'The secret listener lost its connection. The store reads each secret again when it returns.');
             void startListener(true);
           },
         });
@@ -291,20 +356,9 @@ async function buildStore(
           await started.close();
           return;
         }
-        let names: string[] = [];
-        if (again) {
-          // The listener reads the names after LISTEN starts. A later change sends a notification.
-          secrets.forgetAll();
-          names = (await db.selectFrom('secrets').select('name').execute()).map((row) => row.name);
-          if (lost) return;
-          if (closed) {
-            await started.close();
-            return;
-          }
-        }
         listener = started;
-        secrets.setCacheEnabled(true);
-        for (const name of names) changed(name);
+        // The read starts after LISTEN, so a later change sends a notification.
+        if (again) void secrets.readAll();
         return;
       } catch {
         if (lost) return;
@@ -319,22 +373,23 @@ async function buildStore(
       }
     }
   };
-  if (listen) await startListener(false);
+  if (listen) {
+    await startListener(false);
+    // Startup step 4: the listener runs first, so the store loses no change between the two.
+    await secrets.start();
+  }
 
   return {
     db,
     crypto,
     secrets,
+    internalKeys: createInternalKeys(db, crypto),
     transaction: (fn) => db.transaction().execute(fn),
     attachLogger(next) {
       logger = next;
     },
-    onSecretChange(next) {
-      changeListeners.add(next);
-      return () => {
-        changeListeners.delete(next);
-      };
-    },
+    onSecretChange: (next) => secrets.onChange(next),
+    secretStoreStatus: () => ({ id: adapter?.id ?? 'none', ...(adapter?.status() ?? { state: 'unknown', code: null, at: null }) }),
 
     async health() {
       const checks: Record<string, string> = {};
@@ -349,6 +404,9 @@ async function buildStore(
       // so the instance keeps its work, and a load balancer keeps the instance.
       checks['masterKey'] = await masterKeyCheck();
       if (listen) checks['secretNotifications'] = listener !== null ? 'ok' : 'not listening';
+      // The result of the last call of the adapter. The check makes no call, because each
+      // call counts against the rate limits of the secret store. It does not set `ok` to false.
+      if (adapter !== undefined) checks['secretStore'] = adapter.status().state;
       return { ok: checks['database'] === 'ok', checks };
     },
 
@@ -362,6 +420,7 @@ async function buildStore(
         .executeTakeFirst();
       return {
         masterKeyProvider: provider.id,
+        secretStore: adapter?.id ?? 'none',
         lastMigration: last === undefined ? null : { id: last.id, appliedAt: new Date(last.applied_at).toISOString() },
       };
     },
@@ -371,7 +430,7 @@ async function buildStore(
       closed = true;
       keyring.close();
       stop.abort();
-      secrets.setCacheEnabled(false);
+      secrets.close();
       const current = listener;
       listener = null;
       await current?.close();

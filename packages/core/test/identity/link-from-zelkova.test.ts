@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { putSecret } from '../support/secrets.js';
+
 import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { LINK_CALLBACK_PATH, identityContributionFor, resolveIdentitySettings } from '../../src/identity/index.js';
 import type { LinkProviderInput, LinkProviderName } from '../../src/identity/index.js';
@@ -50,7 +52,7 @@ async function open(service: LinkProviderName = 'slack'): Promise<Harness> {
   const alice = session(owner.account.id);
   const invited = await h.identity.admin.invite(alice, { email: 'bob@example.com', displayName: 'Bob' });
   expect((await send(h.identity, 'POST', `/auth/invite/${tokenOf(invited.inviteUrl)}`, { body: { password: PASSWORD } })).status).toBe(200);
-  await h.store.secrets.put(SECRET_NAME, 'adapter', FAKE_CLIENT_SECRET, alice.accountId);
+  await putSecret(h, SECRET_NAME, 'adapter', FAKE_CLIENT_SECRET, alice.accountId);
   harness = { ...h, clock, provider, service, alice, bob: session(invited.account.id) };
   return harness;
 }

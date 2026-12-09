@@ -7,3 +7,6 @@ export type { Account, AccountsTable, CreateOwnerInput } from '../identity/index
 export { createLogger } from '../logger/index.js';
 export { envMasterKeyProvider, openSystemStore, readNewMasterKeyProvider } from '../store/index.js';
 export type { ApplyResult, MasterKeyProvider, StoreConnection } from '../store/index.js';
+// Milestone 7: `zelkova secrets export` and `zelkova secrets purge`, for the upgrade from
+// v0.8.0 only. The release after milestone 7 removes them.
+export { exportSecretsApplication, purgeSecretsApplication } from '../bootstrap.js';

@@ -84,7 +84,7 @@ describe('identity acceptance tests', () => {
     expect(response.status).toBe(404);
 
     // Without the path filter of the handler, Better Auth itself refuses the sign-up.
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,
@@ -593,19 +593,18 @@ describe('the limit of failed sign-ins', () => {
 });
 
 describe('the auth secret', () => {
-  it('is created by the first migrate as an internal secret that nobody can delete, and kept by later migrates', async () => {
+  it('is created by the first migrate as an internal key that no secret API lists, and kept by later migrates', async () => {
     const h = await open();
-    const [info] = (await h.store.secrets.list()).filter((s) => s.name === AUTH_SECRET);
-    expect(info).toMatchObject({ kind: 'internal', usedBy: ['identity'] });
-    const value = await h.store.secrets.use(AUTH_SECRET);
+    expect((await h.store.secrets.list()).map((s) => s.name)).not.toContain(AUTH_SECRET);
+    const value = await h.store.internalKeys.use(AUTH_SECRET);
     expect(Buffer.from(value, 'base64')).toHaveLength(32);
     await expect(h.store.secrets.delete(AUTH_SECRET, 'acc_01JD3Q0000000000000000000A' as AccountId)).rejects.toMatchObject({
-      code: 'conflict',
+      code: 'not_found',
     });
 
     const { cookie } = await activeAlice(h);
     await migrate({ ...h.storeOptions, logger: h.logger });
-    expect(await h.store.secrets.use(AUTH_SECRET)).toBe(value);
+    expect(await h.store.internalKeys.use(AUTH_SECRET)).toBe(value);
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
   });
 });

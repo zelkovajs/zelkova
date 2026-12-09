@@ -305,6 +305,37 @@ of `@zelkovajs/adapter-kit/contracts`:
 If the release holds no breaking change, leave out the group. A patch release never
 holds one.
 
+### The secret store of milestone 7 (#499)
+
+The release after `v0.8.0` holds a breaking change: Zelkova keeps no secret value in
+its database any more. Start its notes with these items under "Breaking changes":
+
+- `PUT /v1/admin/secrets/{name}`: the body is `{ "kind", "ref" }`. A body with
+  `value` gets `400 invalid_input`. A client sends the reference in the secret store,
+  and puts the value in the secret store itself.
+- `GET /v1/admin/secrets`: the body is `{ items, store }`. Each item has the new
+  fields `ref`, `hasValue` and `lastRead`. No item has the kind `internal`.
+- `POST /v1/admin/secrets/reload`: a new endpoint.
+- `SecretStore` and `SecretKind` of the core: `put` takes a reference, the kind
+  `internal` is gone, and the methods `reload` and `onChange` are new. The internal
+  keys moved to `SystemStore.internalKeys`.
+- The setting `store.secretCacheTtl` is gone. The configuration check refuses it, so
+  an operator removes it before the upgrade. The setting `store.secretCheckInterval`
+  is new.
+- The `env` secret store does not start when `NODE_ENV` is `production`. A production
+  deployment sets `ZELKOVA_SECRET_STORE=1password` and `OP_SERVICE_ACCOUNT_TOKEN`.
+- The upgrade needs a short window. Between the rollout and the new references, each
+  operation and each model call that needs a secret fails with `source_unavailable`.
+  The guide "Deploy an instance", section "Upgrade from version 0.8: the secret store",
+  states the steps.
+
+`@zelkovajs/adapter-kit/contracts` adds `SecretStoreAdapter` and `SecretStoreModule`,
+and `@zelkovajs/adapter-kit/testing` adds `fakeSecretStore`. These go under "Added".
+
+The release after that one drops the table `secrets`, and it removes
+`zelkova secrets export` and `zelkova secrets purge`. Its notes list that removal
+under "Breaking changes" too.
+
 ## A later release
 
 1. Do the GitHub steps of the release, with the tag push.

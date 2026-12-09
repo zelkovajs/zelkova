@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 
 import { ZelkovaError } from './errors.js';
 import type { KeyProvider } from './key-provider.js';
+import type { SecretReadResult, SecretStoreAdapter } from './secret-store.js';
 import type { IncomingMessage, OutboxItem, Reply } from './wire.js';
 
 /** The fake key provider of `fakeKeyProvider`. */
@@ -58,6 +59,77 @@ export function fakeKeyProvider(options: { id?: string; keyRef?: string } = {}):
         return 'unavailable';
       }
     },
+  };
+  return fake;
+}
+
+/** The fake secret store of `fakeSecretStore`. */
+export interface FakeSecretStore extends SecretStoreAdapter {
+  /** While it is false, each call fails with `source_unavailable`. */
+  reachable: boolean;
+  /** Puts a value for the reference, and changes the revision. */
+  set(ref: string, value: string): void;
+  /** Removes the value of the reference, and changes the revision. */
+  delete(ref: string): void;
+  /** The name of each call, `read` or `revision`, in order, also of each failed call. */
+  calls(): string[];
+}
+
+/**
+ * A secret store in the process, for a test. It reads from a map, and a reference is a
+ * key of the map. `set` and `delete` change the revision. With `reachable` false, each
+ * call fails with `source_unavailable`. The fake makes no network call.
+ */
+export function fakeSecretStore(values: Record<string, string> = {}): FakeSecretStore {
+  const map = new Map(Object.entries(values));
+  const calls: string[] = [];
+  let revision = 1;
+  let status: ReturnType<SecretStoreAdapter['status']> = { state: 'unknown', code: null, at: null };
+  const reach = (call: string): void => {
+    calls.push(call);
+    const at = new Date().toISOString();
+    if (!fake.reachable) {
+      status = { state: 'unavailable', code: 'source_unavailable', at };
+      throw new ZelkovaError('source_unavailable', 'The fake secret store is not reachable.', { source: 'secret-store' });
+    }
+    status = { state: 'ok', code: null, at };
+  };
+  const fake: FakeSecretStore = {
+    id: 'fake',
+    reachable: true,
+    set(ref, value) {
+      map.set(ref, value);
+      revision += 1;
+    },
+    delete(ref) {
+      map.delete(ref);
+      revision += 1;
+    },
+    calls: () => [...calls],
+    validate(ref) {
+      if (typeof ref !== 'string' || ref === '') {
+        throw new ZelkovaError('invalid_input', 'A reference of the fake secret store is a text that is not empty.');
+      }
+    },
+    async read(refs) {
+      reach('read');
+      const result = new Map<string, SecretReadResult>();
+      for (const ref of refs) {
+        const value = map.get(ref);
+        result.set(
+          ref,
+          value === undefined
+            ? { error: new ZelkovaError('not_found', 'The fake secret store has no value for the reference.', { ref }) }
+            : { value },
+        );
+      }
+      return result;
+    },
+    async revision() {
+      reach('revision');
+      return `fake-${revision}`;
+    },
+    status: () => ({ ...status }),
   };
   return fake;
 }

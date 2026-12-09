@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import type { Dialect, Driver } from 'kysely';
@@ -16,6 +18,8 @@ import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { LogSettingsInput, LoggerOptions, RunningLogger } from '../../../src/logger/index.js';
 
 export interface LoggerHarness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   pg: PGlite;
   store: OpenSystemStore;
   logger: RunningLogger;
@@ -60,9 +64,11 @@ export async function newLoggerHarness(
   const pg = await newPglite();
   const lines: string[] = [];
   const connection = pgliteConnection(pg);
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection,
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions: [loggerContribution],
     nodeEnv: 'test',
     out: () => {},
@@ -82,6 +88,7 @@ export async function newLoggerHarness(
   return {
     pg,
     store,
+    secretStore,
     logger,
     lines,
     setDown(next) {

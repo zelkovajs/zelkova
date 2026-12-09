@@ -60,7 +60,7 @@ import type {
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
-import type { SecretInfo } from '../store/index.js';
+import type { SecretInfo, SecretStoreStatus } from '../store/index.js';
 
 import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
@@ -165,7 +165,8 @@ export interface ApiResponses {
   'POST /me/links/callback': LinkedIdentity;
   'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
-  'GET /admin/secrets': { items: SecretInfo[] };
+  'GET /admin/secrets': { items: SecretInfo[]; store: SecretStoreStatus };
+  'POST /admin/secrets/reload': { changed: string[] };
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
   'GET /admin/accounts': AdminAccountPage;
@@ -473,24 +474,29 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     await access.require(caller, [SECRETS_PERMISSION], { attempt: 'admin:secrets' });
   };
-  const refuseInternal = async (name: string): Promise<void> => {
-    const existing = (await store.secrets.list()).find((secret) => secret.name === name);
-    if (existing?.kind === 'internal') {
-      throw new ZelkovaError('permission_denied', 'The API cannot change an internal secret.', { reason: 'internal_secret' });
-    }
-  };
-
   route('GET /admin/secrets', async ({ caller }) => {
     await secretsAdmin(caller);
-    return { items: await store.secrets.list() };
+    return { items: await store.secrets.list(), store: store.secretStoreStatus() };
+  });
+
+  route('POST /admin/secrets/reload', async ({ caller }) => {
+    await secretsAdmin(caller);
+    return { changed: await store.secrets.reload(caller.accountId) };
   });
 
   route('PUT /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
+    // Milestone 7: Zelkova stores no value. The value goes in the secret store.
+    if (typeof request.body === 'object' && request.body !== null && 'value' in request.body) {
+      throw new ZelkovaError(
+        'invalid_input',
+        'Zelkova stores no secret value. Put the value in the secret store, and send its reference in "ref".',
+        { field: 'value' },
+      );
+    }
     const body = parse(secretBody, request.body, 'body');
-    await refuseInternal(name);
-    await store.secrets.put(name, body.kind, body.value, caller.accountId);
+    await store.secrets.put(name, body.kind, body.ref, caller.accountId);
     reply.code(204);
     return null;
   });
@@ -498,7 +504,6 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('DELETE /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
-    await refuseInternal(name);
     await store.secrets.delete(name, caller.accountId);
     reply.code(204);
     return null;

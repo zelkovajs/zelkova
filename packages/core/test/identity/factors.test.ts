@@ -621,7 +621,7 @@ describe('passkeys and two-factor', () => {
 
   it('the generator of Better Auth finds no table or column to add after the migrations', async () => {
     const h = await open();
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,

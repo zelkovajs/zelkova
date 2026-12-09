@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import { Kysely } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { putSecret } from '../support/secrets.js';
 import type { AccountId } from '../../src/contracts/index.js';
 import { createIdentity, identityContribution } from '../../src/identity/index.js';
 import type { IdentityModule } from '../../src/identity/index.js';
@@ -48,9 +50,11 @@ interface Harness {
 async function newHarness(): Promise<Harness> {
   const pg = await newPglite();
   const crm = fakeBinding('crm-db');
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions: [loggerContribution, identityContribution, accessContribution([crm])],
     nodeEnv: 'test',
     out: () => {},
@@ -72,7 +76,7 @@ async function newHarness(): Promise<Harness> {
     body: { password: 'correct horse battery' },
   });
   expect(accepted.status).toBe(200);
-  await store.secrets.put('connection.crm-db', 'connection', 'postgres://crm', account.id);
+  await putSecret({ store, secretStore }, 'connection.crm-db', 'connection', 'postgres://crm', account.id);
 
   const access = await createAccess({
     roles,

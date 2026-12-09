@@ -3,6 +3,8 @@ title: System store
 sources:
   - packages/core/src/store/
   - packages/key-gcp-kms/  # the gcp-kms key provider
+  - packages/adapter-kit/src/secret-store.ts  # the secret store contract
+  - packages/cli/src/secrets.ts  # secrets export and purge
   - SPECS.md  # section "System store"
 ---
 
@@ -15,30 +17,35 @@ flowchart TB
         db["Database access and transactions"]
         mig["Schema migrations"]
         crypto["Encryption"]
-        secrets["Secret store"]
+        secrets["Secret values in memory"]
+        ikeys["Internal keys"]
         keyring["Data keys in memory"]
         ret["Retention job"]
     end
     mk["Master key provider"]
+    ssa["Secret store adapter"]
     pg[("PostgreSQL")]
 
     modules --> db
     modules --> crypto
     modules --> secrets
+    modules --> ikeys
     modules -->|"migrations, at migrate time"| mig
-    secrets --> crypto
+    secrets -->|"read references"| ssa
+    ikeys --> crypto
     crypto --> keyring
     keyring -->|"unwrap at startup, rotate, health probe"| mk
     db --> pg
     mig --> pg
     modules -->|"retention targets"| ret
     ret --> pg
-    secrets --> pg
+    secrets -->|"names and references"| pg
+    ikeys --> pg
 ```
 
 ## Abstract
 
-The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part, encrypts sensitive values, and keeps the secrets. A master key, which stays outside the database, protects each data key.
+The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part and encrypts sensitive values. It reads the secrets from a secret store outside Zelkova, and it keeps no credential in the database. A master key, which stays outside the database, protects each data key.
 
 ## Introduction
 
@@ -52,8 +59,8 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
-- [Identity](../identity/README.md) — keeps its sign-in secret in the secret store.
-- [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys in the secret store.
+- [Identity](../identity/README.md) — keeps its sign-in secret as an internal key.
+- [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys as an internal key.
 - [Access management](../access-management/README.md) — reads the connection credentials from the secret store.
 - [Web server](../web-server/README.md) — serves the secret endpoints and the readiness check.
 - [Scheduler](../scheduler/README.md) — encrypts the input of each schedule.
@@ -169,7 +176,8 @@ The store encrypts only the columns with a name that ends in `_enc`. Each part o
 
 | Part | Encrypted columns | Examples of plain columns |
 | --- | --- | --- |
-| Secret store | `secrets.value_enc` | the name, the kind, the account of the last change |
+| Internal keys | `internal_keys.key_enc` | the name |
+| Secret references | none | the name, the kind, the reference, the account of the last change |
 | Runtime | `runs.input_enc`, `runs.result_enc`, `runs.error_message_enc`, and the question and the answers of `run_waits` | `runs.workflow`, `runs.status`, `runs.caller_account_id`, the error code, the timestamps |
 | Logger | `logs.data_enc` | the kind, the name, the run, the account, the outcome, `meta`, `usage` |
 | Scheduler | `schedules.input_enc` | the name, the workflow, the cron rule, the account of the runs |
@@ -213,32 +221,86 @@ The entry holds no key material. For the `env` provider, the key reference is a 
 
 ### Secrets
 
-The secret store keeps named secrets of four kinds: connection, model, adapter and internal. It encrypts each value, and it never returns a value through an API. Only the part that needs a value reads it.
+The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store outside Zelkova holds each value. The store reads the values through a secret store adapter, and it keeps them only in memory.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Stored: put (writes an admin log entry)
-    Stored --> Stored: put again (replaces the value)
-    Stored --> [*]: delete (refused while a part uses it)
+flowchart LR
+    admin["Administrator"] -->|"name, kind, reference"| refs[("Secret references")]
+    refs --> reader["Serial reader"]
+    reader -->|"read references"| ext["Secret store adapter"]
+    ext -->|"values"| mem["Values in memory, with a digest"]
+    mem -->|"value"| part["Part that uses the secret"]
+    mem -->|"changed names"| listeners["Change listeners"]
 ```
 
-- A new secret needs a valid secret name, for example `connection.crm-db`. The configuration check uses the same rule. A stored row with an older, invalid name stays readable, and an administrator can delete it.
-- Each change sends a database notification. Each instance then removes the name from its cache.
-- The cache keeps a value for 60 seconds by default.
-- If the listener of the notifications loses its connection, the cache turns off until the listener returns.
-- PostgreSQL keeps no notification for a listener without a connection. So when the listener returns, the cache forgets each value. Each part that listens then gets the name of each stored secret, and reads its secrets again.
-- A part can listen for the name of each changed secret. The LLM provider uses this to open a fresh model adapter with a new key.
-- The list of secrets shows the parts that use each secret, from the secret references of each contribution.
+- An environment variable selects the secret store adapter of an instance. The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
+- The `1password` adapter comes from a separate package. The instance loads that package from the project.
+- A part reads a value from memory. So a read makes no call to the secret store.
+- If a secret has a reference but no value, the read fails with `source_unavailable`. If a secret has no reference, the read fails with `not_found`.
+- The store reads all the references in one batch, and only one read runs at a time.
+- A change of the value or a first value calls each change listener. The store compares a SHA-256 digest, so an unchanged value calls no listener.
+
+The store reads the references again at four events:
+
+| Event | What the store reads |
+| --- | --- |
+| Start of the instance | each reference |
+| An administrator sets a reference | that reference, on each instance, through a database notification |
+| An administrator asks for a reload | each reference, on each instance, through a database notification |
+| The periodic check finds a new revision of the secret store | each reference |
+| The listener of the notifications connects again | each reference |
+
+- The periodic check runs every 15 minutes by default, and never more often than every 5 minutes. Each check is a billed call to some secret stores.
+- If a read fails as a whole, the old values stay in use. The store forgets the last revision, so the next check reads again.
+- If one reference fails, only that secret keeps its old value. The list of secrets shows the code and the time of the last read of each secret.
+- Each change writes an admin log entry with the name, the kind and the reference. No entry holds a value.
+- The list of secrets also shows the ID and the status of the secret store adapter.
+
+### Internal keys
+
+Zelkova makes two keys for its own use: the sign-in secret of identity and the HMAC key of the idempotency keys. These keys are not credentials, so the secret store does not hold them. The store keeps each one encrypted in its own table. The migration of each part creates its key once, and no API lists, changes or deletes an internal key.
+
+### The upgrade from version 0.8
+
+Version 0.8 kept each secret value encrypted in the database. The upgrade moves the internal keys and leaves the credentials for the operator, because Zelkova only reads the secret store.
+
+```mermaid
+sequenceDiagram
+    participant O as Operator
+    participant E as Export command
+    participant M as Migration
+    participant P as Purge command
+    O->>E: export the old values to a new file
+    E-->>O: file with mode 0600, one admin log entry
+    O->>O: copy each value to the secret store
+    O->>M: migrate
+    M->>M: copy the internal keys with their values
+    O->>O: set each reference
+    O->>P: purge
+    P->>P: delete the old credentials, one admin log entry
+```
+
+- The export command refuses a file that exists. It writes the names to the admin log, and never the values.
+- The purge command refuses while a credential has no reference. The force option skips this check. The command also refuses before the migration.
+- The purge command deletes the rows and writes its admin log entry in one transaction.
+- The old table stays until the next version. So the data stays safe until the operator purges it.
 
 ### Health
 
-The health check reports three facts: the database answers, the key service answers, and the listener of the secret notifications has its connection. The store probes the key service with `check()` at most once in 60 seconds, because each probe is a billed call.
+The health check reports four facts:
+
+- the database answers;
+- the key service answers;
+- the listener of the secret notifications has its connection;
+- the state of the secret store adapter.
+
+The state of the secret store does not change the result of the check. The store probes the key service with `check()` at most once in 60 seconds, because each probe is a billed call.
 
 After 60 seconds, a health check starts the next probe and gives the last result at once. So after the first probe, a slow key service does not slow `/readyz`. The first health check waits for the first probe. A provider without `check`, such as `env`, is always `ok`. A key service outage gives `masterKey: 'unavailable'`, but `ok` stays true. So `/readyz` answers `200`, and a load balancer keeps the instance.
 
 ### Credential swap
 
-The store also gives a credential swap. A swap holds one instance that a stored secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
+The store also gives a credential swap. A swap holds one instance that a secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
 
 If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
 
@@ -273,4 +335,4 @@ The settings are `store.retention.interval`, `store.retention.batchSize` and `st
 
 ## Conclusion
 
-The system store gives each part of the core one database, one encryption and one secret store. Each part brings its own tables through a contribution. Read [Logger](../logger/README.md) next, because the logger is the first part that builds on the store.
+The system store gives each part of the core one database, one encryption and one view of the secrets. Each part brings its own tables through a contribution. Read [Logger](../logger/README.md) next, because the logger is the first part that builds on the store.

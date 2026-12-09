@@ -7,6 +7,7 @@ import { ZelkovaError } from '../contracts/index.js';
 import type { Clock } from '../contracts/index.js';
 
 import type { Database } from './database.js';
+import { copyInternalSecrets } from './internal-keys.js';
 import { advisoryLockKey } from './locks.js';
 import type { CodeMigration, Migration, SqlMigration, StoreContribution } from './types.js';
 
@@ -45,10 +46,37 @@ export const storeMigrations: Migration[] = [
       )`,
     ],
   },
+  {
+    // Milestone 7 (#499): the secret store adapter holds each value, and the store keeps
+    // only the reference. The migration only adds tables, so a v0.8.0 instance still
+    // reads `secrets` during a rolling restart. `updated_by` has no foreign key to
+    // `accounts`, as in `secrets`: a store with no identity module, such as the store of
+    // a test, applies this migration too.
+    id: '202612100000_store_secret-refs',
+    sql: [
+      `create table secret_refs (
+        name        text primary key,
+        kind        text not null check (kind in ('connection','model','adapter')),
+        ref         text not null,
+        created_at  timestamptz not null default now(),
+        updated_at  timestamptz not null default now(),
+        updated_by  text not null
+      )`,
+      `create table internal_keys (
+        name        text primary key,
+        key_enc     bytea not null,
+        created_at  timestamptz not null default now()
+      )`,
+    ],
+  },
 ];
 
-/** The contribution of the system store. `migrate` and the startup check add it first. */
-export const storeContribution: StoreContribution = { module: STORE_MODULE, migrations: storeMigrations };
+/**
+ * The contribution of the system store. `migrate` and the startup check add it first.
+ * Its upgrade hook runs before each other hook, so the internal keys of v0.8.0 are in
+ * `internal_keys` before identity and the runtime look for them.
+ */
+export const storeContribution: StoreContribution = { module: STORE_MODULE, migrations: storeMigrations, upgrade: copyInternalSecrets };
 
 /**
  * The SHA-256 of the migration's source, in hexadecimal. The source is the SQL

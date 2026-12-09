@@ -418,7 +418,7 @@ sequenceDiagram
 - **The chat account.** The Slack user ID is the external ID, and the team ID is the tenant. So the link matches the registration of the Slack adapter.
 - **Discord.** Discord is not an OpenID Connect provider. Identity asks for the scope `identify`, exchanges the code for an access token and reads the user from the Discord API. The Discord user ID is the external ID, and the tenant is empty, because Discord user IDs are global.
 - **A generic OpenID Connect provider.** The provider is `oidc`. The `sub` claim is the external ID, and the `iss` claim is the tenant, because `sub` is unique only inside one issuer.
-- **The client secret.** Identity reads it from the secret store at each callback. The store refuses to delete a secret that a link provider names.
+- **The client secret.** Identity reads it from the values in memory of the system store at each callback. The store refuses to delete a secret that a link provider names.
 
 - **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.
 - **The code.** Only a code from the same platform user matches. The fifth wrong code deletes the challenge. A code from a different platform user gives `no-match` and does not count.
@@ -451,7 +451,7 @@ Each path reserves its password check before the check starts (#539). `SignInLim
 
 ### The sign-in secret
 
-The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.
+The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal key in the system store. Identity reads the secret at startup.
 
 ### Retention
 

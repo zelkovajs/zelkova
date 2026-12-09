@@ -13,6 +13,7 @@ import type { ContextClass } from '../data/index.js';
 import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { LLM_SETTING_DEFAULTS } from '../llm/index.js';
 import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { ConfiguredModel, ModelAdapter, ModelConfig, ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import type {} from '../logger/index.js';
 import { memoryExecutor, runHooks, workflowOptionsOf } from '../runtime/index.js';
@@ -263,6 +264,8 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
     config,
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    // Process variables have no effect on the secrets of a test.
+    secretStore: fakeSecretStore(),
     executor(deps: ExecutorDeps) {
       memory = memoryExecutor({
         instantiate: (workflow) => countSteps(deps.instantiate(workflow), steps, progress),

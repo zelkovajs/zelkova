@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import { Kysely } from 'kysely';
 import { z } from 'zod';
 
@@ -119,6 +121,8 @@ export function testExecutor(): { factory: ExecutorFactory; executor: () => Test
 }
 
 export interface Harness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   pg: Awaited<ReturnType<typeof newPglite>>;
   store: OpenSystemStore;
   logger: RunningLogger;
@@ -177,9 +181,11 @@ export interface HarnessOptions {
  */
 export async function newHarness(options: HarnessOptions = {}): Promise<Harness> {
   const pg = await newPglite();
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions: [loggerContribution, identityContribution, runtimeContribution, ...(options.contributions ?? [])],
     nodeEnv: 'test',
     out: () => {},
@@ -239,6 +245,7 @@ export async function newHarness(options: HarnessOptions = {}): Promise<Harness>
   return {
     pg,
     store,
+    secretStore,
     logger,
     access,
     roles,

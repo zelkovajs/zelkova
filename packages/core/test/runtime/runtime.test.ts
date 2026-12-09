@@ -5,7 +5,7 @@ import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { RunId } from '../../src/contracts/index.js';
 
 import { rejection } from '../access/support/fakes.js';
-import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, RUNTIME_MODULE, Workflow, createIdempotencySecret } from '../../src/runtime/index.js';
+import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, Workflow, createIdempotencySecret } from '../../src/runtime/index.js';
 import type { RunStatus, WorkflowContext } from '../../src/runtime/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
@@ -245,14 +245,11 @@ describe('router.submit', () => {
 
   it('creates runtime.idempotency-key on the first migrate, and keeps it at the next migrate', async () => {
     const h = await start();
-    const secrets = await h.store.secrets.list();
-    expect(secrets).toContainEqual(
-      expect.objectContaining({ name: IDEMPOTENCY_SECRET, kind: 'internal', usedBy: [RUNTIME_MODULE] }),
-    );
-    const value = await h.store.secrets.use(IDEMPOTENCY_SECRET);
+    expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain(IDEMPOTENCY_SECRET);
+    const value = await h.store.internalKeys.use(IDEMPOTENCY_SECRET);
     expect(Buffer.from(value, 'base64').length).toBe(32);
     await createIdempotencySecret(h.store);
-    expect(await h.store.secrets.use(IDEMPOTENCY_SECRET)).toBe(value);
+    expect(await h.store.internalKeys.use(IDEMPOTENCY_SECRET)).toBe(value);
   });
 
   it('keeps the run queued and returns it if the executor does not take it', async () => {

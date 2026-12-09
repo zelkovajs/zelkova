@@ -11,7 +11,7 @@ import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ContextRegistry } from './data/index.js';
-import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfiguredAdapter, SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { createIdentity } from './identity/index.js';
 import type { ClientMetadataFetch, IdentityModule } from './identity/index.js';
 import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
@@ -25,7 +25,7 @@ import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js'
 import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
-import { checkStoreEnvironment, openSystemStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
+import { checkStoreEnvironment, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
@@ -85,6 +85,12 @@ export interface CreateOptions {
   connection?: StoreConnection;
   /** The default reads the master key settings from the environment. */
   masterKeyProvider?: MasterKeyProvider;
+  /**
+   * The secret store adapter. The default reads `ZELKOVA_SECRET_STORE` from the
+   * environment, and an unset variable means the `env` store. A test gives a fake store,
+   * and the core then loads no package.
+   */
+  secretStore?: SecretStoreAdapter;
   /** Makes the executor of the runtime. The default is the DBOS executor. A test gives `memoryExecutor`. */
   executor?: (deps: ExecutorDeps) => ExecutorFactory;
   /**
@@ -181,13 +187,28 @@ export const Zelkova = {
       ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
     });
     const access = await storeAccess(config, env, options, cwd);
+    const secretStore = options.secretStore ?? (await secretStoreOf(env, cwd));
     const instanceId = instanceIdOf(cwd, env);
 
     // Steps 2 and 3.
     const registries = buildRegistries(optionsOfModule(appModule), config, out);
-    return createApplication({ options, config, access, registries, version: versionOf(cwd, env), instanceId, out, env });
+    return createApplication({ options, config, access, secretStore, registries, version: versionOf(cwd, env), instanceId, out, env });
   },
 };
+
+/**
+ * Reads `ZELKOVA_SECRET_STORE`, as startup step 1 does for an instance. The store
+ * connects to nothing.
+ * @throws {StartupError} at step 1 for the `env` store in production, an unknown store,
+ *   or a project without the package of the store.
+ */
+async function secretStoreOf(env: Environment, cwd: string): Promise<SecretStoreAdapter> {
+  try {
+    return await readSecretStore(env, cwd);
+  } catch (error) {
+    throw new StartupError(1, [(error as Error).message], { cause: error });
+  }
+}
 
 /** The options of `checkApplication`. */
 export interface CheckOptions {
@@ -395,6 +416,7 @@ interface ApplicationParts {
   options: CreateOptions;
   config: Configuration;
   access: StoreAccess;
+  secretStore: SecretStoreAdapter;
   registries: Registries;
   version: string;
   /** `ZELKOVA_INSTANCE_ID`, else an ID from the host name and the project root. */
@@ -474,6 +496,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         const store = await openSystemStore({
           connection: access.connection,
           masterKeyProvider: access.masterKeyProvider,
+          secretStore: parts.secretStore,
+          instanceId: parts.instanceId,
           contributions,
           settings: values.store,
           nodeEnv: env['NODE_ENV'],

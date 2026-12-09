@@ -98,7 +98,7 @@ export const CONFIG_SCHEMA = z.strictObject({
       .strictObject({ max: optional(count, 'The most connections in the database pool of one instance. Use 2 or more.') })
       .optional(),
     statementTimeout: optional(duration, 'The longest time of one SQL statement of the store.'),
-    secretCacheTtl: optional(duration, 'How long an instance keeps a secret value in its cache.'),
+    secretCheckInterval: optional(duration, 'The time between two checks of the secret store for a changed value. Use 5m or more.'),
     dataKeyRotation: optional(duration, 'The age of the active data key that makes an instance make a new data key.'),
     retention: z
       .strictObject({
@@ -348,7 +348,7 @@ export type LeafKind = 'string' | 'number' | 'boolean' | 'list' | 'boolean-or-li
 export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, LeafKind>([
   ['store.pool.max', 'number'],
   ['store.statementTimeout', 'string'],
-  ['store.secretCacheTtl', 'string'],
+  ['store.secretCheckInterval', 'string'],
   ['store.dataKeyRotation', 'string'],
   ['store.retention.interval', 'string'],
   ['store.retention.batchSize', 'number'],

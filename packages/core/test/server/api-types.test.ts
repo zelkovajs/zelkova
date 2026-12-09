@@ -89,6 +89,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /me/links/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
+  'POST /admin/secrets/reload': true,
   'PUT /admin/secrets/:name': true,
   'DELETE /admin/secrets/:name': true,
   'GET /admin/accounts': true,

@@ -51,6 +51,16 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
     variable: 'ZELKOVA_MASTER_KEY_REF',
     description: 'The master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
   },
+  {
+    variable: 'ZELKOVA_SECRET_STORE',
+    description:
+      'The secret store that holds the value of each secret: `env` or `1password`. The default is `env`. The `env` store reads the variables `ZELKOVA_SECRET__*`, and it does not start when `NODE_ENV` is `production`. The `1password` store needs the package `@zelkovajs/secrets-1password` in the project.',
+  },
+  {
+    variable: 'OP_SERVICE_ACCOUNT_TOKEN',
+    secret: 'always',
+    description: 'The token of the 1Password service account, for the `1password` secret store.',
+  },
   // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
   {
     variable: 'OTEL_EXPORTER_OTLP_HEADERS',

@@ -23,7 +23,7 @@ import type { AdminAccess, IdentityModule } from './types.js';
 
 export interface IdentityOptions {
   /** The system store. `zelkova migrate` has created `identity.auth-secret` in it. */
-  store: Pick<SystemStore, 'db' | 'transaction' | 'secrets'>;
+  store: Pick<SystemStore, 'db' | 'transaction' | 'secrets' | 'internalKeys'>;
   /** The logger, for the admin entries of identity. */
   logger: Pick<Logger, 'writeInTx'>;
   /** The `identity` settings, with `server.publicUrl`. */
@@ -39,8 +39,8 @@ export interface IdentityOptions {
 }
 
 /**
- * Starts identity. It reads `identity.auth-secret` and gives it to Better Auth.
- * @throws {ZelkovaError} `not_found` if the secret does not exist. Run `zelkova migrate` first.
+ * Starts identity. It reads the internal key `identity.auth-secret` and gives it to Better Auth.
+ * @throws {ZelkovaError} `not_found` if the key does not exist. Run `zelkova migrate` first.
  */
 export async function createIdentity(options: IdentityOptions): Promise<IdentityModule> {
   const clock = options.clock ?? systemClock;
@@ -51,7 +51,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     ids: options.ids ?? createIdGenerator(clock),
     settings: resolveIdentitySettings(options.settings),
   };
-  const secret = await options.store.secrets.use(AUTH_SECRET);
+  const secret = await options.store.internalKeys.use(AUTH_SECRET);
   let access: AdminAccess | null = null;
   const accessOf = (): AdminAccess => {
     if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');

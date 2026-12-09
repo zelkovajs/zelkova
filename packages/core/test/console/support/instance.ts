@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
@@ -13,6 +14,7 @@ import { z } from 'zod';
 import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
 import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
+import { putSecret } from '../../support/secrets.js';
 import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
 import { createAccess, defineRoles } from '../../../src/access/index.js';
@@ -255,9 +257,11 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
 
   const pg = await newPglite();
   const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution, llmContribution(MODELS)];
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions,
     nodeEnv: 'test',
     out: () => {},
@@ -405,7 +409,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
   for (const provider of ['slack', 'discord', 'oidc']) {
-    await store.secrets.put(`identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET, alice.id);
+    await putSecret({ store, secretStore }, `identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET, alice.id);
   }
 
   const queued = (id: RunId | string): QueuedRun => {

@@ -37,7 +37,7 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter, and of a key provider. Its main entry point is the library of a chat service adapter. A chat service adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
+`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter, of a key provider and of a secret store. Its main entry point is the library of a chat service adapter. A chat service adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
 
 ## Introduction
 
@@ -80,9 +80,11 @@ flowchart LR
     adapters -.->|"tests only: conformance suites"| core
 ```
 
-`src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports five files: `errors.ts`, `duration.ts`, `adapters.ts`, `model.ts` and `key-provider.ts`. A chat service adapter does not load this entry point.
+`src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports six files: `errors.ts`, `duration.ts`, `adapters.ts`, `model.ts`, `key-provider.ts` and `secret-store.ts`. A chat service adapter does not load this entry point.
 
 A key provider wraps and unwraps each data key of the [system store](../system-store/README.md). A key provider package exports a module with its kind and a function that creates the provider. The function gets the key reference and the name of its variable, and it connects to nothing. The core finds the package from the environment, not from the application module.
+
+A secret store adapter reads the value of each secret reference for the [system store](../system-store/README.md). It checks the form of a reference, reads many references in one call, gives a revision for the periodic check, and reports its status. It never writes a value. A secret store package exports a module with its kind and a function that creates the adapter from the environment. The core finds the package from the environment too.
 
 Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
 
@@ -142,6 +144,8 @@ The loop posts the items one at a time, so a failed item holds back each later i
 `@zelkovajs/adapter-kit/testing` exports `fakeZelkova()`, an HTTP server on a free local port. It returns scripted replies and outbox items, and it records the messages and the acks. It answers `401` to each other credential. It returns a promise, because the server must listen before the fake knows its URL.
 
 The same entry point exports `fakeKeyProvider()`. It wraps each data key with AES-256-GCM in the process, and it makes no network call. When a test sets `reachable` to false, each call fails with `source_unavailable`, and the probe gives `unavailable`. The fake counts each call.
+
+The same entry point exports `fakeSecretStore()`. It keeps a map from reference to value in the process. A test sets or deletes a value, and each change gives a new revision. When a test sets `reachable` to false, each call fails with `source_unavailable`, and the status gives `unavailable`. The fake records each read and each revision call.
 
 ## Conclusion
 

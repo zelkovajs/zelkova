@@ -6,6 +6,8 @@ import type { ExecutorDeps, StartedApplication } from '../index.js';
 import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
 import type { MasterKeyProvider } from '../store/index.js';
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, requestAccessToken, testClientMetadataTransport } from './oauth.js';
 import type { AccessTokenOptions, ClientMetadataDocument, TestTokens } from './oauth.js';
@@ -38,6 +40,12 @@ export interface TestInstanceOptions {
    * default is the `env` provider with a new random key.
    */
   masterKeyProvider?: MasterKeyProvider;
+  /**
+   * The secret store of the instance. The default is `fakeSecretStore()` with no
+   * values. A test puts a value in the fake, and puts the reference with
+   * `PUT /v1/admin/secrets/{name}`. Process variables have no effect on it.
+   */
+  secretStore?: SecretStoreAdapter;
 }
 
 export interface TestInstance {
@@ -79,6 +87,7 @@ export async function startTestInstance(appModule: object, options: TestInstance
       env,
       connection,
       masterKeyProvider,
+      secretStore: options.secretStore ?? fakeSecretStore(),
       executor: (deps: ExecutorDeps) => memoryExecutor({ instantiate: deps.instantiate, tools: deps.tools, out: deps.out }).factory,
       ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
       host: '127.0.0.1',

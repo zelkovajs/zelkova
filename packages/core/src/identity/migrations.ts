@@ -1,7 +1,4 @@
-import { randomBytes } from 'node:crypto';
-
-
-import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
+import { MIGRATE_ACTOR } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of identity in `schema_migrations`. */
@@ -342,24 +339,19 @@ export const identityRetention: RetentionTarget[] = [
 ];
 
 /**
- * The upgrade hook of identity. On the first `zelkova migrate`, it creates the stored
- * secret `identity.auth-secret`: kind `internal`, 32 random bytes. Each later
- * migrate finds the secret and keeps it, because a new secret ends every session.
+ * The upgrade hook of identity. On the first `zelkova migrate`, it creates the internal
+ * key `identity.auth-secret`: 32 random bytes. Each later migrate keeps the key, because
+ * a new key ends every session. The upgrade from v0.8.0 keeps the value of the stored
+ * secret of v0.8.0, because the hook of the system store copies it first.
  */
-export async function createAuthSecret(store: SystemStore): Promise<void> {
-  try {
-    await store.secrets.use(AUTH_SECRET);
-    return;
-  } catch (error) {
-    if (!(error instanceof ZelkovaError && error.code === 'not_found')) throw error;
-  }
-  await store.secrets.put(AUTH_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
+export async function createAuthSecret(store: Pick<SystemStore, 'internalKeys'>): Promise<void> {
+  await store.internalKeys.create(AUTH_SECRET);
 }
 
 /**
  * The contribution of identity to the system store: its migrations, its retention rules
- * and its secrets. The secrets are the auth secret and the client secret of each entry
- * of `identity.linkProviders`, so the store refuses to delete a secret that identity uses.
+ * and its secrets. The secrets are the client secret of each entry of
+ * `identity.linkProviders`, so the store refuses to delete a secret that identity uses.
  */
 export function identityContributionFor(linkProviders: readonly { provider: string; clientSecret: string }[]): StoreContribution {
   return {
@@ -367,8 +359,7 @@ export function identityContributionFor(linkProviders: readonly { provider: stri
     migrations: identityMigrations,
     retention: identityRetention,
     secretReferences() {
-      // Identity uses the auth secret for the life of the deployment, so nobody can delete it.
-      const references: Record<string, string[]> = { [AUTH_SECRET]: [IDENTITY_MODULE] };
+      const references: Record<string, string[]> = {};
       for (const { provider, clientSecret } of linkProviders) (references[clientSecret] ??= []).push(`identity:link.${provider}`);
       return references;
     },

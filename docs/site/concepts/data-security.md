@@ -12,7 +12,7 @@ columns hold the content that a person or a program gives to Zelkova:
 
 | Table | Encrypted columns | What they hold |
 | --- | --- | --- |
-| `secrets` | `value_enc` | The value of each stored secret, for example a database password or a model API key |
+| `internal_keys` | `key_enc` | The two keys that Zelkova makes for itself: the auth secret of the sessions and the key of the idempotency hashes |
 | `runs` | `input_enc`, `result_enc`, `error_message_enc` | The input, the result and the error message of each run |
 | `run_waits` | `question_enc`, `default_answer_enc`, `answer_enc` | The question, the default answer and the answer of each wait |
 | `logs` | `data_enc` | The data of each log entry |
@@ -23,6 +23,11 @@ columns hold the content that a person or a program gives to Zelkova:
 The workflow engine also saves the result and the error message of each step. The
 instance encrypts each of them before the engine saves it. So the tables of the
 engine hold only ciphertext for these values.
+
+The database holds no credential that an administrator sets, such as a database
+password or a model API key. A secret store outside Zelkova holds each one, and the
+instance keeps the value only in memory. [Secrets and connections](./secrets-and-connections.md)
+explains the secret store.
 
 ## What stays plain
 
@@ -35,7 +40,7 @@ queued runs and to delete expired rows. Some examples:
 | `runs` | `workflow`, `status`, `trigger`, `caller_account_id`, `error_code`, `error_step`, `created_at`, `started_at`, `finished_at` |
 | `logs` | `kind`, `name`, `run_id`, `account_id`, `outcome`, `error_code`, `duration_ms`, `usage`, `meta`, `at` |
 | `accounts` | `display_name`, `email`, `system_role`, `status` |
-| `secrets` | `name`, `kind`, `updated_by`, `updated_at` |
+| `secret_refs` | `name`, `kind`, `ref`, `updated_by`, `updated_at` |
 | `schedules` | `name`, `workflow`, `cron`, `run_as` |
 | `model_calls` | `model`, `account_id`, `workflow`, `input_tokens`, `output_tokens`, `cost_usd` |
 
@@ -137,13 +142,14 @@ A person with a copy of the database or of a backup sees these values:
 
 - each plain column, for example the names and the emails of the accounts;
 - the names of the workflows, and the status and the times of each run;
-- the names and the kinds of the secrets;
+- the names, the kinds and the references of the secrets;
 - the model use and the cost of each account and each workflow;
 - the wrapped data keys.
 
 That person does not see these values:
 
-- the value of a secret;
+- the value of a secret, because the database does not hold it;
+- the internal keys;
 - the input, the result or the error message of a run or of a step;
 - the question or the answer of a wait;
 - the data of a log entry;

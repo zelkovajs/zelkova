@@ -2,7 +2,9 @@
 
 A connection is the path from the instance to an outside system, such as a database
 or a model vendor. A secret is the credential of a connection, such as a password or
-an API key. The instance keeps each secret in its own database, encrypted.
+an API key. A secret store outside Zelkova, such as 1Password, holds the value of each
+secret. The instance keeps only the name and the reference of each secret. It keeps no
+credential of an administrator in its database.
 
 ## Connections in the application module
 
@@ -35,19 +37,34 @@ A secret name has one or more parts with a dot between them. Each part starts wi
 lowercase letter. It holds only lowercase letters, digits, `_` and `-`, and it has 63
 characters or fewer. The instance refuses to store a secret with a different name.
 
-A secret has one of four kinds: `connection`, `model`, `adapter` and `internal`.
-Zelkova creates the internal secrets for its own use. Nobody can change an internal
-secret through the API.
+A secret has one of three kinds: `connection`, `model` and `adapter`.
 
-## Store a secret
+## The secret store
 
-An administrator stores a secret through the API. Each request needs a session and
-the permission `zelkova:secrets`.
+`ZELKOVA_SECRET_STORE` selects the secret store of each instance:
+
+| Store | Use | A reference |
+| --- | --- | --- |
+| `env` | `zelkova dev` and tests. The default. | The name of an environment variable that starts with `ZELKOVA_SECRET__`, such as `ZELKOVA_SECRET__CRM_DB` |
+| `1password` | Production. It needs the package `@zelkovajs/secrets-1password`. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
+
+The `env` store reads the `ZELKOVA_SECRET__*` variables once, when the instance
+starts. It does not start when `NODE_ENV` is `production`, because it keeps each
+credential beside the process in plain text.
+
+The instance only reads the secret store. Write each value in the secret store
+itself, for example in the 1Password app.
+
+## Set a secret
+
+An administrator sets the reference of a secret through the API. Each request needs a
+session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |
-| `GET /v1/admin/secrets` | Lists the name and the kind of each secret, the parts that use it, and the last change |
-| `PUT /v1/admin/secrets/<name>` | Stores a value, or replaces it. The body holds `kind` and `value`. |
+| `GET /v1/admin/secrets` | Lists the name, the kind and the reference of each secret, the parts that use it, the last change and the last read. It also gives the ID and the status of the secret store. |
+| `PUT /v1/admin/secrets/<name>` | Stores the reference of a secret, or replaces it. The body holds `kind` and `ref`. A body with `value` gets `400 invalid_input`. |
+| `POST /v1/admin/secrets/reload` | Reads each reference again on each instance. The answer lists the names whose value changed. |
 | `DELETE /v1/admin/secrets/<name>` | Deletes a secret. The instance refuses to delete a secret that a part uses. |
 
 The API never returns the value of a secret. Only the part that uses a secret reads
@@ -56,17 +73,39 @@ its value. [The first run](../getting-started/first-run.md) shows the requests w
 
 ## When a secret is missing or changes
 
-If a secret is missing, the instance still starts. The adapter or the model that
-needs the secret is unavailable, and the instance prints a line for each.
+Each instance keeps the last good value of each secret in memory. A part reads the
+value from memory, so a read makes no call to the secret store.
 
-- A new model key takes effect without a restart. The LLM provider opens a new model
-  adapter with the new key.
-- A new connection password takes effect at the next start of the instance.
+If a secret has no value, the instance still starts. The adapter or the model that
+needs the secret is unavailable, and the instance prints a line for each. If the
+secret store is not reachable, the instance also starts, and the old values stay in
+use.
+
+The instance reads a value again at these events:
+
+- An administrator sets the reference with `PUT`.
+- An administrator calls `POST /v1/admin/secrets/reload`. Do this after a change in
+  the secret store.
+- The check finds a new revision of the secret store. The setting
+  `store.secretCheckInterval` sets the time between two checks. The default is
+  `15m`.
+
+A new model key takes effect without a restart. The LLM provider opens a new model
+adapter with the new key. A new connection password takes effect at the next start of
+the instance.
+
+## The internal keys
+
+Zelkova makes two keys for its own use: `identity.auth-secret` and
+`runtime.idempotency-key`. They are not credentials, so the secret store does not
+hold them. The database keeps each one, encrypted. No API lists, replaces or deletes
+an internal key.
 
 ## Encryption
 
-The instance encrypts each secret with a data key. A master key encrypts each data
-key. The master key provider gives the master key to the instance.
+The instance encrypts the internal keys and the data of the runs with a data key. A
+master key encrypts each data key. The master key provider gives the master key to
+the instance.
 
 `zelkova dev` creates a development master key in `.zelkova/dev.key`. The
 `.gitignore` of a new project lists `.zelkova/`. Do not use this key in production.
@@ -83,7 +122,7 @@ what a stolen copy of the database shows.
 
 - [Identity and roles](./identity-and-roles.md) explains the administrative
   permissions.
-- [The first run](../getting-started/first-run.md) stores the two secrets of a new
+- [The first run](../getting-started/first-run.md) sets the two secrets of a new
   project.
 - [Write an adapter](../guides/write-an-adapter.md) states how an adapter receives
   its secret in `open`.

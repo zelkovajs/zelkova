@@ -4,6 +4,7 @@ export * from './connection.js';
 export * from './settings.js';
 export * from './master-key.js';
 export * from './key-provider.js';
+export * from './secret-store.js';
 export * from './locks.js';
 export {
   BLOB_VERSION,
@@ -41,7 +42,16 @@ export type {
   CredentialSwapOptions,
 } from './credential-swap.js';
 export type { AdminLogWriter } from './secrets.js';
-export { migrate, openSystemStore, rewrapMasterKey } from './store.js';
-export type { MigrateOptions, OpenSystemStore, RewrapOptions, SecretChangeListener, StoreOptions } from './store.js';
+export { exportStoredSecrets, migrate, openSystemStore, purgeStoredSecrets, rewrapMasterKey } from './store.js';
+export type {
+  ExportSecretsOptions,
+  MigrateOptions,
+  OpenSystemStore,
+  PurgeSecretsOptions,
+  RewrapOptions,
+  SecretChangeListener,
+  SecretStoreStatus,
+  StoreOptions,
+} from './store.js';
 export type { RewrapResult } from './data-keys.js';
 export type { OutputLine } from '../contracts/index.js';

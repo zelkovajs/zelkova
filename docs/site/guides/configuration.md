@@ -163,6 +163,7 @@ ZELKOVA_MASTER_KEY                  <secret>                               envir
 The command never prints a secret. It prints `<secret>` in place of these values:
 
 - the master key;
+- the token of the secret store in `OP_SERVICE_ACCOUNT_TOKEN`;
 - the collector headers in `OTEL_EXPORTER_OTLP_HEADERS` and
   `OTEL_EXPORTER_OTLP_METRICS_HEADERS`;
 - the password of each URL.

@@ -60,8 +60,8 @@ export const listLogsQuery = z.object({
 /** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
 export const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 export const secretParams = z.object({ name: z.string().min(1).max(256) });
-// The API refuses the kind 'internal'. Modules create those secrets for their own use.
-export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
+// Milestone 7: the body holds the reference in the secret store, never a value.
+export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), ref: z.string().min(1).max(1024) }).strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });
 export const credentialParams = z.object({ id: z.string().min(1).max(128) });
@@ -185,6 +185,7 @@ export type ResponseSchema =
   | 'LinkedIdentityList'
   | 'LinkBlockPage'
   | 'SecretList'
+  | 'SecretReload'
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
@@ -299,8 +300,15 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'LogPage',
   },
   'GET /admin/secrets': { summary: 'List the secrets, without their values.', session: true, permissions: [SECRETS_PERMISSION], status: 200, response: 'SecretList' },
+  'POST /admin/secrets/reload': {
+    summary: 'Read each reference of the secret store again on every instance.',
+    session: true,
+    permissions: [SECRETS_PERMISSION],
+    status: 200,
+    response: 'SecretReload',
+  },
   'PUT /admin/secrets/:name': {
-    summary: 'Store a secret.',
+    summary: 'Store the reference of a secret in the secret store.',
     session: true,
     permissions: [SECRETS_PERMISSION],
     params: secretParams,

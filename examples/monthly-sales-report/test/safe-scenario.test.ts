@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FileSystemAdapter, ZelkovaModule } from '@zelkovajs/core';
 import type { ModelRequest } from '@zelkovajs/adapter-kit/contracts';
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 import { createGcpKmsKeyProvider } from '@zelkovajs/key-gcp-kms';
@@ -155,6 +156,8 @@ beforeAll(async () => {
     consoleRoot: null,
     env: { ZELKOVA__APP__PRIVATE_MODEL__BASE_URL: runtime.baseUrl, ZELKOVA__APP__PRIVATE_MODEL__MODEL: LOCAL_MODEL },
     masterKeyProvider: createGcpKmsKeyProvider({ keyRef: KEY, endpoint: kms.endpoint, auth: { getAccessToken: async () => FAKE_TOKEN } }),
+    // The secret store outside Zelkova holds the key of the hosted model.
+    secretStore: fakeSecretStore({ 'op://Zelkova/anthropic/credential': ANTHROPIC_KEY }),
   });
 
   // The owner accepts the invitation, and enrolls TOTP before the first session.
@@ -177,8 +180,10 @@ beforeAll(async () => {
   alice = (await accept(aliceInvite.inviteUrl)).session;
   bob = (await accept(bobInvite.inviteUrl)).session;
 
-  // The owner stores the key of the hosted model. Step 6 looks for it in the database.
-  expect((await send(owner, 'PUT', '/v1/admin/secrets/model.anthropic', { kind: 'model', value: ANTHROPIC_KEY })).status).toBe(204);
+  // The owner stores the reference of the key of the hosted model. Step 6 looks for the key in the database.
+  expect(
+    (await send(owner, 'PUT', '/v1/admin/secrets/model.anthropic', { kind: 'model', ref: 'op://Zelkova/anthropic/credential' })).status,
+  ).toBe(204);
 }, 60_000);
 
 afterAll(async () => {

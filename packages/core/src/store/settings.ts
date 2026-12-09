@@ -2,6 +2,7 @@ import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 import { loadKeyProvider } from './key-provider.js';
+import { readSecretStore } from './secret-store.js';
 import { envMasterKeyProvider } from './master-key.js';
 import type { MasterKeyProvider } from './types.js';
 
@@ -9,7 +10,8 @@ import type { MasterKeyProvider } from './types.js';
 export interface StoreSettingsInput {
   pool?: { max?: number };
   statementTimeout?: Duration;
-  secretCacheTtl?: Duration;
+  /** The time between two checks of the revision of the secret store. At least `5m`. */
+  secretCheckInterval?: Duration;
   /** The age of the active data key that makes an instance rotate it. */
   dataKeyRotation?: Duration;
   /** The settings of the retention job. */
@@ -20,7 +22,8 @@ export interface StoreSettingsInput {
 export interface StoreSettings {
   poolMax: number;
   statementTimeoutMs: number;
-  secretCacheTtlMs: number;
+  /** The time between two checks of the revision of the secret store. */
+  secretCheckIntervalMs: number;
   /** The age of the active data key that makes an instance rotate it. */
   dataKeyRotationMs: number;
   /** The time between two runs of the retention job. */
@@ -34,7 +37,7 @@ export interface StoreSettings {
 export const STORE_SETTING_DEFAULTS = {
   pool: { max: 20 },
   statementTimeout: '30s',
-  secretCacheTtl: '60s',
+  secretCheckInterval: '15m',
   dataKeyRotation: '30d',
   retention: { interval: '10m', batchSize: 1000, maxRuntime: '5m' },
 } as const satisfies StoreSettingsInput;
@@ -65,12 +68,25 @@ export function resolveStoreSettings(input: StoreSettingsInput = {}): StoreSetti
   return {
     poolMax,
     statementTimeoutMs: parseSetting('store.statementTimeout', input.statementTimeout ?? STORE_SETTING_DEFAULTS.statementTimeout),
-    secretCacheTtlMs: parseSetting('store.secretCacheTtl', input.secretCacheTtl ?? STORE_SETTING_DEFAULTS.secretCacheTtl),
+    secretCheckIntervalMs: parseCheckInterval(input.secretCheckInterval ?? STORE_SETTING_DEFAULTS.secretCheckInterval),
     dataKeyRotationMs: parsePositiveSetting('store.dataKeyRotation', input.dataKeyRotation ?? STORE_SETTING_DEFAULTS.dataKeyRotation),
     retentionIntervalMs: parsePositiveSetting('store.retention.interval', retention.interval),
     retentionBatchSize: retention.batchSize,
     retentionMaxRuntimeMs: parsePositiveSetting('store.retention.maxRuntime', retention.maxRuntime),
   };
+}
+
+/** The shortest `store.secretCheckInterval`. Each check of each instance counts against the rate limits of the secret store. */
+const MIN_SECRET_CHECK_INTERVAL_MS = 5 * 60_000;
+
+function parseCheckInterval(value: string): number {
+  const ms = parseSetting('store.secretCheckInterval', value);
+  if (ms < MIN_SECRET_CHECK_INTERVAL_MS) {
+    throw new ZelkovaError('invalid_input', 'The setting store.secretCheckInterval must be 5m or longer.', {
+      setting: 'store.secretCheckInterval',
+    });
+  }
+  return ms;
 }
 
 /** Parses a duration that must be longer than zero. A zero interval makes a job run without a pause. */
@@ -129,14 +145,14 @@ export async function readStoreEnvironment(env: Env = process.env, cwd = process
   return { databaseUrl, masterKeyProvider: await readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY', cwd) };
 }
 
-const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
+const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'ZELKOVA_SECRET_STORE'];
 
 /**
  * The checks of `zelkova check` on the bootstrap variables. They use the rules of
  * `readStoreEnvironment`, and they connect to nothing. If no bootstrap variable is set,
  * the checks give no problem. So CI needs no database URL and no master key. If one
  * bootstrap variable is set, the checks read the database URL and the master key
- * settings as startup reads them. A missing variable then gives a problem.
+ * settings and the secret store as startup reads them. A missing variable then gives a problem.
  * @returns each problem, or an empty list.
  */
 export async function checkStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<string[]> {
@@ -151,6 +167,7 @@ export async function checkStoreEnvironment(env: Env = process.env, cwd = proces
   };
   await attempt(readDatabaseUrl);
   await attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY', cwd));
+  await attempt((e) => readSecretStore(e, cwd));
   return problems;
 }
 

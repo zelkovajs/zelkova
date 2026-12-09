@@ -21,7 +21,7 @@ import type { Router } from './types.js';
 export const START_RATE_WINDOW_MS = 60_000;
 
 export interface RouterOptions {
-  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto' | 'secrets'>;
+  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto' | 'internalKeys'>;
   records: RunRecords;
   workflows: WorkflowRegistry;
   access: Pick<AccessManagement, 'require' | 'effectivePermissions'>;
@@ -189,11 +189,11 @@ export function createRouter(options: RouterOptions): Router {
   const idempotencyHash = async (workflow: string, input: unknown): Promise<Buffer> => {
     let value: string;
     try {
-      value = await store.secrets.use(IDEMPOTENCY_SECRET);
+      value = await store.internalKeys.use(IDEMPOTENCY_SECRET);
     } catch (error) {
-      // The upgrade hook of `zelkova migrate` creates the secret. Without it, the deployment is not migrated.
+      // The upgrade hook of `zelkova migrate` creates the key. Without it, the deployment is not migrated.
       if (error instanceof ZelkovaError && error.code === 'not_found') {
-        throw new ZelkovaError('internal', `The stored secret ${IDEMPOTENCY_SECRET} does not exist. Run zelkova migrate.`);
+        throw new ZelkovaError('internal', `The internal key ${IDEMPOTENCY_SECRET} does not exist. Run zelkova migrate.`);
       }
       throw error;
     }

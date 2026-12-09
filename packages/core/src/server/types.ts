@@ -10,7 +10,7 @@ import type { McpSettingsInput } from '../mcp/settings.js';
 import type { Router, Runs } from '../runtime/index.js';
 import type { SchedulerAdmin } from '../scheduler/index.js';
 import type { ToolsModule } from '../tools/index.js';
-import type { OutputLine, StoreContribution, SystemStore } from '../store/index.js';
+import type { OpenSystemStore, OutputLine, StoreContribution } from '../store/index.js';
 
 import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
 
@@ -29,7 +29,7 @@ export interface ServerModules {
   router: Router;
   runs: Runs;
   logger: Pick<Logger, 'query'>;
-  store: Pick<SystemStore, 'db' | 'health' | 'secrets'>;
+  store: Pick<OpenSystemStore, 'db' | 'health' | 'secrets' | 'secretStoreStatus'>;
   /** The LLM provider, for `/v1/admin/models`. An application without models has none. */
   llm?: Pick<LlmProvider, 'models' | 'admin'> | null;
   /** The tools module, for `GET /v1/admin/contexts`. Without it, the route answers empty lists. */
