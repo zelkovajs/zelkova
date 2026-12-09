@@ -76,6 +76,13 @@ class MoreAdapter {
     throw new Error('The script failed.');
   }
 
+  @BrowserOperation({ input: z.object({ size: z.number().int() }), effect: 'read' })
+  async chunked(page: Page, { size }: { size: number }, ctx: BrowserOperationContext) {
+    await page.goto(`${portal}/download?size=${size}&chunked=1`);
+    const file = await ctx.download(() => page.click('#download'));
+    return { size: file.body.length };
+  }
+
   @BrowserOperation({ input: z.object({}), output: z.object({ ok: z.literal(true) }), effect: 'read' })
   async wrongOutput(page: Page) {
     await page.goto(`${portal}/account`);
@@ -314,6 +321,14 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(small).toMatchObject({ contentType: 'application/pdf', fileName: 'report.pdf' });
     const error = await failure(call(made, 'report', { size: 4 * 1024 * 1024 }));
     expect(error.code).toBe('invalid_input');
+    expect(error.details?.['reason']).toBe('download_too_large');
+    expect(await worker.downloads()).toEqual([]);
+  });
+
+  it('counts the bytes of a download whose reply states no length', async () => {
+    const made = await adapter(memoryPort(site.login()), {}, More);
+    await expect(call(made, 'chunked', { size: 512 * 1024 })).resolves.toEqual({ size: 512 * 1024 });
+    const error = await failure(call(made, 'chunked', { size: 2 * 1024 * 1024 }));
     expect(error.details?.['reason']).toBe('download_too_large');
     expect(await worker.downloads()).toEqual([]);
   });

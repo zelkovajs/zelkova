@@ -322,16 +322,28 @@ async function download(
   maxBytes: number,
   connection: string,
 ): Promise<{ body: Uint8Array; contentType: string | null; fileName: string }> {
-  // Playwright gives no content type for a download, so the adapter reads it from the reply.
-  const types = new Map<string, string>();
+  // Playwright gives no content type and no length for a download, so the adapter reads
+  // them from the reply.
+  const replies = new Map<string, Record<string, string>>();
   const onResponse = (response: { url(): string; headers(): Record<string, string> }): void => {
-    const type = response.headers()['content-type'];
-    if (type !== undefined) types.set(response.url(), type);
+    replies.set(response.url(), response.headers());
   };
+  const tooLarge = (): ZelkovaError =>
+    new ZelkovaError('invalid_input', `A download of the browser connection "${connection}" is larger than browser.maxDownloadBytes.`, {
+      reason: 'download_too_large',
+      connection,
+      maxDownloadBytes: maxBytes,
+    });
   context.on('response', onResponse);
   try {
     const [file] = await Promise.all([page.waitForEvent('download'), action()]);
     try {
+      // The stream of Playwright starts only after the worker has the whole file. So a
+      // reply that states a larger length stops the download on the worker at once.
+      if (Number(replies.get(file.url())?.['content-length']) > maxBytes) {
+        await file.cancel().catch(() => {});
+        throw tooLarge();
+      }
       const stream = await file.createReadStream();
       const chunks: Buffer[] = [];
       let size = 0;
@@ -339,15 +351,11 @@ async function download(
         size += chunk.length;
         if (size > maxBytes) {
           stream.destroy();
-          throw new ZelkovaError('invalid_input', `A download of the browser connection "${connection}" is larger than browser.maxDownloadBytes.`, {
-            reason: 'download_too_large',
-            connection,
-            maxDownloadBytes: maxBytes,
-          });
+          throw tooLarge();
         }
         chunks.push(chunk);
       }
-      return { body: new Uint8Array(Buffer.concat(chunks)), contentType: types.get(file.url()) ?? null, fileName: file.suggestedFilename() };
+      return { body: new Uint8Array(Buffer.concat(chunks)), contentType: replies.get(file.url())?.['content-type'] ?? null, fileName: file.suggestedFilename() };
     } finally {
       await file.delete().catch(() => {});
     }
@@ -368,8 +376,10 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
 
     async openLoginView(state, viewport) {
       const browser = await bound.worker.browser();
-      const context = await newContext(browser, view, bound, state, viewport);
+      let opened: BrowserContext | null = null;
       try {
+        const context = await newContext(browser, view, bound, state, viewport);
+        opened = context;
         const page = await context.newPage();
         const cdp = await context.newCDPSession(page);
         await page.goto(view.loginUrl);
@@ -391,7 +401,7 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
           close: () => context.close().catch(() => {}),
         };
       } catch (error) {
-        await context.close().catch(() => {});
+        await opened?.close().catch(() => {});
         throw scriptError(error, view.connection, browser.isConnected());
       }
     },

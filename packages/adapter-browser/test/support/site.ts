@@ -63,7 +63,14 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
     if (url.pathname === '/file') {
       const size = Number(url.searchParams.get('size'));
       res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' });
-      res.end(fileBytes(size));
+      // With `chunked`, the reply states no length.
+      if (url.searchParams.has('chunked')) {
+        const bytes = fileBytes(size);
+        for (let at = 0; at < size; at += 64 * 1024) res.write(bytes.subarray(at, at + 64 * 1024));
+        res.end();
+      } else {
+        res.end(fileBytes(size));
+      }
       return;
     }
     if (url.pathname === '/go') {
@@ -80,7 +87,7 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       return;
     }
     if (url.pathname === '/download') {
-      res.writeHead(200, headers).end(page(`<a id="download" href="/file?size=${url.searchParams.get('size')}">Download</a>`));
+      res.writeHead(200, headers).end(page(`<a id="download" href="/file?${url.searchParams}">Download</a>`));
       return;
     }
     if (url.pathname === '/orders') {
