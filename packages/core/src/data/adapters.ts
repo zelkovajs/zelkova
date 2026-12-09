@@ -89,7 +89,8 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
           if (typeof (instance as Partial<BrowserConnectionAdapter>).bind !== 'function') {
             throw new ZelkovaError('internal', `The browser adapter "${name}" has no method "bind".`, { adapter: name, method: 'bind' });
           }
-          bindBrowser?.(name, instance as BrowserConnectionAdapter);
+          // The key of `browser.drivers` is the connection name, which can differ from the adapter name.
+          bindBrowser?.((configured.config as { connection: string }).connection, instance as BrowserConnectionAdapter);
         }
         await instance.open(credential);
         return instance;

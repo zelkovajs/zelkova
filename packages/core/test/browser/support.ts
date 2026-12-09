@@ -128,11 +128,11 @@ const shared = {
   contexts: [PortalContext],
 };
 
-/** The connections `portal` and `crm-web`. */
+/** The connections `portal` and `crm-web`. The adapter of `crm-web` has the name `crm`, so the two names differ. */
 @ZelkovaModule({
   ...shared,
   roles: defineRoles({ visitor: ['portal:use'], 'portal-user': ['portal:use', 'connections:portal', 'connections:crm-web'] }),
-  adapters: { portal: configureAdapter(FakeBrowser, portal), 'crm-web': configureAdapter(FakeBrowser, crmWeb) },
+  adapters: { portal: configureAdapter(FakeBrowser, portal), crm: configureAdapter(FakeBrowser, crmWeb) },
 })
 export class TwoConnections {}
 

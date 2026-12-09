@@ -101,6 +101,9 @@ describe('the browser module in an instance', () => {
     ]);
     for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
     expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);
+    // The adapter of `crm-web` has the name `crm`: the key is the connection name.
+    expect(modules.browser.drivers.get('crm-web')).toBe(binds.find((bind) => bind.connection === 'crm-web')!.driver);
+    expect(modules.browser.drivers.has('crm')).toBe(false);
   });
 
   it('refuses a bad connection at step 2 and lists each problem', async () => {
