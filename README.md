@@ -117,7 +117,7 @@ These tests in `examples/monthly-sales-report/test/` run the same scenarios:
 | `scenario.test.ts` | 1, 2 and 3 | a model script and PGlite |
 | `mcp-scenario.test.ts` | 3, over MCP | a model script and PGlite |
 | `chat-scenario.test.ts` | 4 | a chat platform in memory, a model script and PGlite |
-| `safe-scenario.test.ts` | 5 | a fake KMS, a fake model runtime, a software passkey and PGlite |
+| `safe-scenario.test.ts` | 5 | a fake KMS, a fake model runtime, a model script, a software passkey and PGlite |
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The
