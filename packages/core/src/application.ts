@@ -668,6 +668,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           declarations: registries.browser,
           settings: values.browser,
           instanceId: parts.instanceId,
+          publicUrl: values.server.publicUrl,
           ...clockOption,
           ...quiet,
         });
@@ -755,6 +756,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         });
         // The server stops first and ends its long polls. Then the relays stop, before the runtime.
         stoppers.push({ name: 'chat', stop: async () => chat.close() });
+        // From now on, an expired browser session sends the re-login notice to its owner.
+        browser.useNotices(chat.notify);
         // The scheduler starts last, so it stops first after the server: no tick submits a run
         // while the runtime hands back its runs. Its ticks use `clock`, so `clock.advance` of
         // the testing module fires them.

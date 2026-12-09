@@ -342,6 +342,21 @@ The release after that one drops the table `secrets`, and it removes
 `zelkova secrets export` and `zelkova secrets purge`. Its notes list that removal
 under "Breaking changes" too.
 
+### The chat notices of milestone 7 (#415)
+
+The outbox has a new item kind, `notice`. Put these items in the notes of the release
+that holds #415:
+
+- Under "Added": the query value `kinds=notice` of `GET /v1/adapter/outbox`, the
+  method `sendNotice` of `ConversationalAdapter`, and the types `RunOutboxItem` and
+  `NoticeOutboxItem`. The Slack adapter sends the re-login notice as a direct message.
+- Under "Changed": `OutboxItem` is now the union `RunOutboxItem | NoticeOutboxItem`.
+  Code that reads `thread` or `runId` of an `OutboxItem` narrows it by `kind` first. An
+  adapter that does not send `kinds=notice` gets no notice item.
+- The limit of a rolling restart: an older instance cannot decrypt a notice row. Its
+  outbox read for that adapter fails with `internal`. The kit tries the read again,
+  and a new instance answers it.
+
 ## A later release
 
 1. Do the GitHub steps of the release, with the tag push.

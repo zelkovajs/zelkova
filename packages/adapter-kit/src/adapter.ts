@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Duration } from './duration.js';
 import { decodeAction, encodeAction } from './tokens.js';
-import type { IncomingMessage, OutboxItem, Reply } from './wire.js';
+import type { IncomingMessage, OutboxItem, Reply, RunOutboxItem } from './wire.js';
 
 export interface IncomingEvent {
   /** The key of the adapter for the conversation, for example `<channel>:<thread ts>`. */
@@ -127,6 +127,12 @@ export abstract class ConversationalAdapter {
   abstract send(thread: string, text: string): Promise<void>;
   /** Optional: post text with buttons and a link. Without it, the kit calls send with a text version. */
   sendRich?(thread: string, message: OutgoingMessage): Promise<void>;
+  /**
+   * Optional: send a notice as a direct message to one platform user, outside a run thread.
+   * The message has a text and a link. With it, the kit asks Zelkova for the notice items.
+   * Without it, the kit gets no notice item, and it logs and skips one that arrives.
+   */
+  sendNotice?(platformUser: string, message: OutgoingMessage): Promise<void>;
 
   /** Writes a line to the standard error. Override it to use your own logger. */
   protected log(message: string): void {
@@ -290,6 +296,7 @@ export abstract class ConversationalAdapter {
         await this.#ack();
         const query = new URLSearchParams({ wait: String(this.#waitSeconds) });
         if (this.#posted !== null) query.set('after', this.#posted);
+        if (this.sendNotice !== undefined) query.set('kinds', 'notice');
         const page = await this.#call<{ items: OutboxItem[] }>('GET', `/v1/adapter/outbox?${query}`, undefined, {}, (this.#waitSeconds + 30) * 1_000, true);
         for (const item of page?.items ?? []) {
           // After a lost acknowledgement, Zelkova can send an item again that this process posted.
@@ -315,13 +322,28 @@ export abstract class ConversationalAdapter {
 
   /** Posts one item. After `maxDeliveryAttempts` failures, the kit logs the failure and goes on. */
   async #deliver(item: OutboxItem): Promise<void> {
-    const message = itemMessage(item);
+    let target: string;
+    let post: () => Promise<void>;
+    if (item.kind === 'notice') {
+      const sendNotice = this.sendNotice?.bind(this);
+      if (sendNotice === undefined) {
+        this.log(`The adapter has no sendNotice, so the kit skipped the notice ${item.id}: ${item.text}`);
+        return;
+      }
+      target = `the platform user ${item.platformUser}`;
+      const message: OutgoingMessage = { text: item.text, link: { label: 'Open the link', url: item.url } };
+      post = () => sendNotice(item.platformUser, message);
+    } else {
+      target = `the thread ${item.thread}`;
+      const message = itemMessage(item);
+      post = () => this.#post(item.thread, message);
+    }
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.#post(item.thread, message);
+        return await post();
       } catch (error) {
         if (attempt >= this.#maxDeliveryAttempts) {
-          this.log(`The kit gave up on the outbox item ${item.id} for the thread ${item.thread} after ${attempt} tries: ${String(error)}`);
+          this.log(`The kit gave up on the outbox item ${item.id} for ${target} after ${attempt} tries: ${String(error)}`);
           return;
         }
         await this.delay(backoffMs(attempt), this.#abort.signal);
@@ -347,7 +369,7 @@ function replyMessage(reply: Reply): OutgoingMessage & { hint?: string } {
   }
 }
 
-function itemMessage(item: OutboxItem): OutgoingMessage & { hint?: string } {
+function itemMessage(item: RunOutboxItem): OutgoingMessage & { hint?: string } {
   const question = item.question;
   if (item.kind !== 'question' || question === undefined) return { text: item.text };
   const link = question.humanOnly ? { label: 'Open the run in the Zelkova console', url: question.consoleUrl } : undefined;

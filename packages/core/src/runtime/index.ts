@@ -24,6 +24,7 @@ export {
 } from './migrations.js';
 export type { InstancesTable, RunUnsafeCallsTable, RunWaitsTable, RunsTable, WaitStatus } from './migrations.js';
 export { checkAnswer, waitEncContext, waitTopic } from './waits.js';
+export { loginViewUrl, reloginConnection } from './relogins.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';
 export type { EngineStep, Executor, ExecutorFactory, ExecutorHost, QueuedRun } from './executor.js';

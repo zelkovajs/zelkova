@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { Caller, OutboxItem, Reply, RunId, ThreadRef } from '../../src/contracts/index.js';
+import type { Caller, Reply, RunId, RunOutboxItem, ThreadRef } from '../../src/contracts/index.js';
 import { chatContribution } from '../../src/chat/index.js';
 import { runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
@@ -45,9 +45,9 @@ async function startFromChat(h: ChatHarness, workflow: string): Promise<{ alice:
   return { alice, thread, runId: (started as Extract<Reply, { kind: 'started' }>).runId };
 }
 
-/** The next items of the outbox of the Slack adapter after the cursor. */
-async function next(h: ChatHarness, after: string | null = null): Promise<OutboxItem[]> {
-  return (await h.modules.chat.outbox(h.adapterId, after, POLL_MS)).items;
+/** The next items of the outbox of the Slack adapter after the cursor. Without the notices, each item is a run item. */
+async function next(h: ChatHarness, after: string | null = null): Promise<RunOutboxItem[]> {
+  return (await h.modules.chat.outbox(h.adapterId, after, POLL_MS)).items as RunOutboxItem[];
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test reads the columns that it selects.
@@ -239,7 +239,7 @@ describe('the outbox endpoints', () => {
     const auth = { authorization: `Bearer ${h.credential}` };
     const first = await get(h, '?wait=1', auth);
     expect(first.statusCode).toBe(200);
-    const body = first.json() as { items: OutboxItem[]; cursor: string };
+    const body = first.json() as { items: RunOutboxItem[]; cursor: string };
     expect(body.items).toMatchObject([{ runId, kind: 'question' }]);
     expect(body.cursor).toBe(body.items[0]!.id);
     // The adapter crashed before its ack, and polls again.

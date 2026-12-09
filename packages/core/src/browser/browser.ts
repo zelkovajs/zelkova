@@ -9,6 +9,7 @@ import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } fr
 import { currentOperationCaller } from '../access/index.js';
 import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
+import { loginViewUrl } from '../runtime/index.js';
 import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
@@ -25,7 +26,7 @@ import type { BrowserConnection, BrowserConnections, BrowserModule } from './typ
 
 // The browser module of SPECS.md, section "Browser connections". This file holds the
 // connection records, the sessions, the port of the browser adapters, the upload codes
-// and the rule of the re-login wait. The scheduled check (#414), the notice (#415) and
+// the rule of the re-login wait and the re-login notice. The scheduled check (#414) and
 // the login view (#417) come later.
 
 export const BROWSER_MODULE = 'browser';
@@ -157,6 +158,8 @@ export interface BrowserOptions {
   settings?: BrowserSettingsInput;
   /** The instance ID of Router and runs, for the lease rows. */
   instanceId: string;
+  /** `server.publicUrl`, for the login view link of the re-login notice. */
+  publicUrl?: string;
   clock?: Clock;
   ids?: IdGenerator;
   out?: OutputLine;
@@ -174,6 +177,11 @@ export interface RunningBrowser extends BrowserModule {
    * transaction, and wakes their runs after the commit.
    */
   useRelogins(relogins: Relogins): void;
+  /**
+   * Startup step 7: sets the chat call of the re-login notice. From then on, each change of
+   * a connection from `active` to `expired` sends one notice to its owner.
+   */
+  useNotices(notify: Notify): void;
   /** The rule source of the re-login waits, for `createRuntime` before its executor starts. */
   reloginRule: ReloginRuleSource;
   /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
@@ -181,6 +189,9 @@ export interface RunningBrowser extends BrowserModule {
   /** Releases each lease of this instance. The application calls it before the adapters close. */
   close(): Promise<void>;
 }
+
+/** `chat.notify` of the chat session manager. */
+export type Notify = (accountId: AccountId, notice: { text: string; url: string; key: string }) => Promise<void>;
 
 type ConnectionRow = Pick<
   Selectable<BrowserConnectionsTable>,
@@ -237,6 +248,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   const { store, logger, access } = options;
   const declared = new Map(options.declarations.map((d) => [d.name, d]));
   let relogins: Relogins | null = null;
+  let notify: Notify | null = null;
+  const publicUrl = (options.publicUrl ?? '').replace(/\/+$/, '');
 
   const leases = createLeases({
     store,
@@ -559,13 +572,27 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
     async markExpired(name, version) {
       const now = clock.now();
-      await store.db
+      const changed = await store.db
         .updateTable('browser_connections')
         .set({ status: 'expired', expired_at: now, updated_at: now })
         .where('name', '=', name)
         .where('status', '=', 'active')
         .where('session_version', '=', String(version))
-        .execute();
+        .returning(['owner_id', 'expired_at'])
+        .executeTakeFirst();
+      // Only the change from active to expired sends the re-login notice, so more runs that
+      // fail on the same expired session send no more notices. The key holds the time of the
+      // expiry, so a second call for the same expiry adds nothing.
+      if (changed?.owner_id == null || changed.expired_at === null || notify === null) return;
+      const notice = {
+        text: `Log in to ${name} again.`,
+        url: loginViewUrl(publicUrl, name),
+        key: `relogin:${name}:${changed.expired_at.toISOString()}`,
+      };
+      // A lost notice does not stop the run. The console Inbox still shows the wait.
+      await notify(changed.owner_id as AccountId, notice).catch((error: unknown) => {
+        writeLine(out, 'browser', 'warn', 'The browser module did not send the re-login notice.', { connection: name, error: (error as Error).message });
+      });
     },
 
     async markActive(name, version) {
@@ -609,6 +636,10 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     useRelogins(runtime) {
       relogins = runtime;
       runtime.setRuleSource(reloginRule);
+    },
+
+    useNotices(chat) {
+      notify = chat;
     },
 
     async acquire(name, purpose, signal, holder) {

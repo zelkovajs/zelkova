@@ -13,7 +13,7 @@ sources:
 flowchart LR
     platform["Chat platform, such as Slack"]
     subgraph service["Chat service adapter"]
-        sub["Subclass: start, send, sendRich"]
+        sub["Subclass: start, send, sendRich, sendNotice"]
         subgraph kit["ConversationalAdapter"]
             queues["One queue for each thread"]
             tokens["Action tokens"]
@@ -125,7 +125,7 @@ sequenceDiagram
     participant Z as Zelkova
     participant P as Platform
     loop until stop()
-        K->>Z: GET /v1/adapter/outbox?after=posted&wait=30
+        K->>Z: GET /v1/adapter/outbox?after=posted&wait=30, and kinds=notice with sendNotice
         Z-->>K: items
         loop each item
             K->>P: post, with backoff, at most maxDeliveryAttempts
@@ -135,6 +135,10 @@ sequenceDiagram
 ```
 
 The loop posts the items one at a time, so a failed item holds back each later item. After `maxDeliveryAttempts` failures, the kit logs the failure and acknowledges the item. The kit keeps the ID of the last posted item in memory. It skips an item at or below that ID, and it uses that ID as the `after` cursor. A failed outbox call waits with a backoff of up to 30 seconds, or for `Retry-After`. A failed ack goes again at the next turn of the loop.
+
+### Notices
+
+A subclass with `sendNotice` gets the notice items: the kit adds `kinds=notice` to the outbox call. The kit gives each notice to `sendNotice` with the platform user, the text and the link. The retries of a thread apply to a notice too. A subclass without `sendNotice` gets no notice item. If one arrives anyway, the kit logs it and goes on.
 
 ### Stop
 

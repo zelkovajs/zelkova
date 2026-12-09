@@ -190,6 +190,25 @@ with `non_retryable`, because the tool can have done its action already.
 An operation with `onSourceFailure: 'partial'` also waits for the login. It does not
 return a partial result for a failed session check.
 
+### The re-login notice
+
+When a session expires, Zelkova sends one notice to the owner of the connection in
+each linked chat service. The Slack adapter sends it as a direct message:
+"Log in to <connection> again.", with a button that opens the login view.
+
+- Zelkova sends one notice for each expiry. More runs that fail on the same expired
+  session send no more notices.
+- An owner with no linked chat account gets no notice. A suspended owner and a
+  connection with no owner get no notice either.
+- A connection that never had a session gets no notice.
+- The notice holds no session data. A reply to the notice in the chat does not end
+  the wait. The person logs in through the login view or the command line.
+- If a run started in a chat thread, the thread also gets the question with the link.
+  A text in that thread gets a reply that points to the link.
+
+The console Inbox shows each re-login wait of the owner too. If the instance stops
+before it sends the notice, Zelkova loses the notice. The Inbox still shows the wait.
+
 ### Browser contexts
 
 Many sites end the other sessions of one account. So the instance limits the live
