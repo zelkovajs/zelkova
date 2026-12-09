@@ -1,8 +1,11 @@
 # 0007. OpenAI-compatible APIs for a model adapter
 
-- Issue: #478
-- Date: 2026-12-07. The manual run: 2026-12-08.
-- Status: decided. The manual run against OpenAI, Ollama and vLLM passed.
+- Issue: #478. The manual run with the package: #547.
+- Date: 2026-12-07. The manual run: 2026-12-08. The manual run with the package:
+  2026-12-09.
+- Status: decided. The manual run against OpenAI, Ollama and vLLM passed. The manual
+  run with the package `@zelkovajs/model-openai` passed the tool call and the
+  structured output on each runtime.
 
 ## Question
 
@@ -36,7 +39,9 @@ from this record.
 
 The automated checks pass. They check the prototype mapping against the reply shapes
 that each runtime documents. The manual run against the real runtimes passed each part.
-The part "The manual run" below states its answers and its limits.
+The part "The manual run" below states its answers and its limits. The part "The manual
+run with the package" states the second run, which used the package in place of
+`chat.mjs`.
 
 ## Versions
 
@@ -425,6 +430,13 @@ rule and the reasoning rule of SPECS. It shows these gaps:
     `num_ctx` and `contextTokens`. Without them, the default is 31 times the real
     context.
 
+**A gap that the manual run with the package shows.**
+
+17. The rule "Structured output" of the part "OpenAI-compatible" states that strict
+    mode refuses `minLength` and `default`. OpenAI, Ollama and vLLM accepted each of
+    these keywords with `strict: true`. #562 decides the keyword list of the adapter
+    and corrects SPECS.
+
 ## The manual run
 
 `trials/0007-openai-compatible/README.md` states the steps. On 2026-12-08, the user ran
@@ -567,8 +579,138 @@ RESULT vllm: 2 parts failed
 - A vLLM server without a tool parser, and a vLLM server with `--api-key`.
 - The package `@zelkovajs/model-openai`. The run used `chat.mjs`.
 
-#547 runs the package against the three runtimes, and checks the keywords of strict
-mode.
+#547 ran the package against the three runtimes, and checked two keywords of strict
+mode. The next part states the result.
+
+## The manual run with the package
+
+`trials/0007-openai-compatible/README.md`, section "The package mode", states the
+steps. On 2026-12-09, `manual.mjs` ran with `TRIAL_ADAPTER=package` against the three
+runtimes. The user ran it against OpenAI `gpt-5-mini`. On the same computer as the
+first run, it ran against Ollama 0.40.21 with `qwen3:1.7b` on the GPU. It also ran
+against vLLM 0.35.0 with `Qwen/Qwen3-1.7B`. The vLLM server had the flags of the first
+run: `--max-model-len 6144` and `xgrammar` with `disable_any_whitespace`.
+
+In this mode, the package `@zelkovajs/model-openai` 0.8.0 does parts `m1`, `m4`, `m5`,
+`m6`, `m9` and `m10`. The script resolves the package from
+`examples/monthly-sales-report`, so the run used the built `packages/model-openai/dist`.
+Parts `m2`, `m3`, `m7` and `m8` and each probe with `strict: true` send a raw request.
+Each output line names the mode, and a line of a raw request has `raw` in the brackets.
+
+The answers:
+
+- One tool call and one structured output gave `PASS` through the package on each
+  runtime (parts `m5` and `m6`). This run meets Done-when item 2 of #488.
+- OpenAI, Ollama and vLLM accepted a schema with `minLength` and `strict: true`. They
+  also accepted a schema with `default` and `strict: true`.
+- The package sent a schema with `minLength` and `default` with `strict: false`. Each
+  runtime gave JSON that fits the schema.
+- So `NOT_STRICT_KEYWORDS` in `packages/model-openai/src/openai.ts` is more cautious
+  than each tested runtime needs. This change does not change the adapter. Gap 17
+  states the follow-up, #562.
+- OpenAI still refused an optional field with `strict: true`, as in the first run.
+- The package chose `max_completion_tokens` for OpenAI and `max_tokens` for Ollama
+  and vLLM. Each call of the package to Ollama then had an output limit.
+- Through the package, vLLM gave `invalid_input` with `context_too_long` for a
+  too-long request. Ollama cut the prompt to 2050 tokens and gave no error, as in the
+  first run.
+- The run did not show whether OpenAI obeys `minLength` in strict mode, or only
+  accepts it. The run did not send the other keywords of `NOT_STRICT_KEYWORDS`.
+
+| Part | OpenAI `gpt-5-mini` | Ollama 0.40.21 | vLLM 0.35.0 |
+| --- | --- | --- | --- |
+| `m1` the model list (package) | `PASS`, `contextTokens` 128,000 | `PASS`, `contextTokens` 128,000 | `PASS`, `contextTokens` 6144 from `max_model_len` |
+| `m2` a plain completion (raw) | `PASS` | `PASS` | `PASS` |
+| `m3` the token field (raw) | `max_completion_tokens` only | `max_tokens` only | Both |
+| `m4` `temperature: 0` (package) | Refused: `400`, `unsupported_value` | Accepted | Accepted |
+| `m5` a tool call (package) | `PASS`, no reasoning | `PASS`, the reasoning sent back | `PASS`, the reasoning sent back |
+| `m6` `json_schema` (package) | `PASS` | `PASS` | `PASS` |
+| `m6` an optional field with `strict: true` (raw) | Refused: `400` | Accepted | Accepted |
+| `m6` `minLength` with `strict: true` (raw) | Accepted | Accepted | Accepted |
+| `m6` `default` with `strict: true` (raw) | Accepted | Accepted | Accepted |
+| `m6` `minLength` and `default` (package, `strict: false`) | `PASS` | `PASS` | `PASS` |
+| `m7` cached tokens of the second call (raw) | 4736 of 4813 | `FAIL`: `cancelled` after 300,000 ms | 6016 of 6028 |
+| `m8` `POST /responses` (raw) | `completed` | `completed` | `completed` |
+| `m9` a too-long request (package) | Not run, as the README states | No error. Ollama cut the prompt to 2050 tokens. | `PASS`: `invalid_input`, `context_too_long` |
+| `m10` a wrong key (package) | `source_unavailable`, `credential_rejected` | Accepted | Accepted, without `--api-key` |
+
+**The `FAIL` of Ollama part `m7`.** Part `m7` is a raw part, and it is not a
+Done-when item of #547. In this run, its body came from `toBody` of `chat.mjs`, with
+`max_completion_tokens: 256`. Ollama ignores that field. In part `m3` of the same log,
+`max_completion_tokens=5` gave 2332 tokens. So the thinking model wrote with no limit,
+and the call stopped at the timeout of the script. The package sends `max_tokens` to
+Ollama since #546, so the package does not have this fault. This change makes the raw
+request of part `m7` use the token field of the package. In part `m3`, `max_tokens=5`
+stopped Ollama at 5 tokens, so part `m7` will probably stop at 256 tokens. No run
+checked this change. Part `m7` of the first run gave `cached_tokens` for Ollama.
+
+These are the `PASS`, `FAIL` and `RESULT` lines of the three runs, without the detail
+at the end of each line:
+
+```text
+PASS openai [package] m1: GET /models lists the model
+PASS openai [package raw] m2: a plain completion gives text
+PASS openai [package] m5: the model calls lookup_customer with the email
+PASS openai [package] m5: the next turn reads the tool result, with the reasoning sent back
+PASS openai [package] m6: response_format json_schema gives JSON that fits the schema
+PASS openai [package] m6: a schema with minLength and default gives JSON that fits the schema
+RESULT openai [package]: all parts passed
+PASS ollama [package] m1: GET /models lists the model
+PASS ollama [package raw] m2: a plain completion gives text
+PASS ollama [package] m5: the model calls lookup_customer with the email
+PASS ollama [package] m5: the next turn reads the tool result, with the reasoning sent back
+PASS ollama [package] m6: response_format json_schema gives JSON that fits the schema
+PASS ollama [package] m6: a schema with minLength and default gives JSON that fits the schema
+FAIL ollama [package raw] m7: cached tokens
+RESULT ollama [package]: 1 parts failed
+PASS vllm [package] m1: GET /models lists the model
+PASS vllm [package raw] m2: a plain completion gives text
+PASS vllm [package] m5: the model calls lookup_customer with the email
+PASS vllm [package] m5: the next turn reads the tool result, with the reasoning sent back
+PASS vllm [package] m6: response_format json_schema gives JSON that fits the schema
+PASS vllm [package] m6: a schema with minLength and default gives JSON that fits the schema
+PASS vllm [package] m9: a too-long request gives invalid_input with context_too_long
+RESULT vllm [package]: all parts passed
+```
+
+These lines hold the detail for the answers above:
+
+```text
+INFO openai [package] the adapter package {"file":"packages/model-openai/dist/index.js","version":"0.8.0"}
+PASS openai [package] m5: the model calls lookup_customer with the email {"stopReason":"tool_calls","toolCall":{"type":"tool_call","id":"call_Jk6WuPEcTEWffBenIVEZh5Ey","name":"lookup_customer","input":{"email":"ada@example.com"}},"usage":{"inputTokens":154,"outputTokens":217,"cachedInputTokens":0}}
+PASS openai [package] m6: response_format json_schema gives JSON that fits the schema {"text":"{\"name\":\"Ada Lovelace\",\"score\":10}"}
+INFO openai [package raw] m6: a schema with an optional field, strict true {"accepted":false,"code":"invalid_input","message":"The runtime refused the request: Invalid schema for response_format 'response': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.","details":{"status":400,"type":"invalid_request_error","code":null}}
+INFO openai [package raw] m6: a schema with minLength, strict true {"accepted":true}
+INFO openai [package raw] m6: a schema with default, strict true {"accepted":true}
+PASS openai [package] m6: a schema with minLength and default gives JSON that fits the schema {"strict":false,"text":"{\"name\":\"Ada\"}"}
+INFO openai [package] m10: a wrong key {"accepted":false,"code":"source_unavailable","message":"The runtime rejected the API key.","details":{"status":401,"type":"invalid_request_error","code":"invalid_api_key","reason":"credential_rejected"}}
+```
+
+```text
+INFO ollama [package raw] m1: Ollama /api/show and /api/version {"version":"0.40.21","capabilities":["completion","tools","thinking"],"contextLength":40960,"numCtx":null}
+INFO ollama [package raw] m3: max_completion_tokens=5 {"accepted":true,"finish":"stop","completionTokens":2332}
+INFO ollama [package raw] m3: max_tokens=5 {"accepted":true,"finish":"length","completionTokens":5}
+PASS ollama [package] m5: the next turn reads the tool result, with the reasoning sent back {"stopReason":"end","text":"The customer with the email address ada@example.com is named **Ada Lovelace**.","reasoningSentBack":true}
+INFO ollama [package raw] m6: a schema with minLength, strict true {"accepted":true}
+INFO ollama [package raw] m6: a schema with default, strict true {"accepted":true}
+PASS ollama [package] m6: a schema with minLength and default gives JSON that fits the schema {"strict":false,"text":"{ \"name\": \"Ada\" }"}
+FAIL ollama [package raw] m7: cached tokens {"code":"cancelled","message":"The model call stopped because its signal aborted.","details":null}
+INFO ollama [package] m9: the too-long request {"error":null,"promptTokens":2050,"answer":"","words":20000}
+```
+
+```text
+PASS vllm [package] m1: GET /models lists the model {"capabilities":{"tools":true,"structuredOutput":true,"contextTokens":6144}}
+INFO vllm [package raw] m1: vLLM /version {"version":"0.35.0"}
+PASS vllm [package] m5: the next turn reads the tool result, with the reasoning sent back {"stopReason":"end","text":"\n\nThe customer with the email address ada@example.com is named **Ada Lovelace**, who joined the company on March 1, 2024","reasoningSentBack":true}
+PASS vllm [package] m6: response_format json_schema gives JSON that fits the schema {"text":"{\"name\":\": Ada Lovelace\",\"score\":9}"}
+INFO vllm [package raw] m6: a schema with minLength, strict true {"accepted":true}
+INFO vllm [package raw] m6: a schema with default, strict true {"accepted":true}
+PASS vllm [package] m6: a schema with minLength and default gives JSON that fits the schema {"strict":false,"text":"{\"name\":\"Ada\"}"}
+PASS vllm [package] m9: a too-long request gives invalid_input with context_too_long {"code":"invalid_input","message":"The request is longer than the context of the model.","details":{"status":400,"type":"BadRequestError","code":400,"reason":"context_too_long"}}
+```
+
+In part `m6` of vLLM, the value of `name` again starts with the extra text `: `, as in
+the first run.
 
 ## Consequences
 
@@ -577,5 +719,8 @@ mode.
 - #479 makes the SPECS changes of the list above.
 - The manual checklist of milestone 5 sets `num_ctx` for the self-hosted model.
 - `tokenField` stays. #546 decides the output limit of an Ollama model.
-- #547 runs the manual run with the package, and checks the keywords of strict mode.
+- #547 ran the manual run with the package, and checked two keywords of strict mode.
+  The tool call and the structured output passed through the package on each runtime.
+- #562 decides whether `minLength` and `default` leave `NOT_STRICT_KEYWORDS`, and
+  corrects SPECS (gap 17).
 - #548 states the vLLM whitespace setting in SPECS and in the guide.

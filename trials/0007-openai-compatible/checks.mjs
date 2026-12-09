@@ -1,13 +1,16 @@
 // Trial 0007: the automated checks of issue #478. They run the prototype `chat.mjs` and
 // the `openai` SDK against a local fake server. The fake gives the reply shapes that the
 // documentation of OpenAI, Ollama and vLLM states. `manual.mjs` checks the real runtimes.
+// Item 8 runs `manual.mjs` in the prototype mode and in the package mode against a fake.
 //
 // Run: node checks.mjs
 // The script prints one PASS, FAIL or INFO line for each result, and a RESULT line.
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import OpenAI from 'openai';
 import { complete, isStrictSchema, openModel, TrialError, toBody, VENDOR } from './chat.mjs';
 
@@ -307,6 +310,64 @@ for (const field of ['reasoning', 'reasoning_content']) {
   const size = (path) => statSync(path).isDirectory() ? readdirSync(path).reduce((sum, name) => sum + size(join(path, name)), 0) : statSync(path).size;
   const pkg = JSON.parse(await (await import('node:fs/promises')).readFile(join(root, 'package.json'), 'utf8'));
   info('item 7: the openai package', { version: pkg.version, license: pkg.license, dependencies: Object.keys(pkg.dependencies ?? {}).length, bytes: size(root) });
+}
+
+// ---------------------------------------------------------------- item 8: manual.mjs against a fake
+
+{
+  // This fake answers from the request, not from a queue: a tool call, the text after the
+  // tool result, JSON for a response_format and plain text for each other request.
+  const fake = createServer((req, res) => {
+    let text = '';
+    req.on('data', (chunk) => { text += chunk; });
+    req.on('end', () => {
+      const body = text === '' ? {} : JSON.parse(text);
+      const answer = (value) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(value));
+      };
+      if (req.url === '/v1/models') return answer({ object: 'list', data: [{ id: 'trial-model', object: 'model' }] });
+      if (req.url === '/v1/responses') return answer({ status: 'completed', output: [{ type: 'message' }], usage: null });
+      const answered = body.messages?.some((m) => m.role === 'tool');
+      if (body.tools !== undefined && !answered) {
+        return answer(chat({ content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup_customer', arguments: '{"email":"ada@example.com"}' } }] }, { finish: 'tool_calls' }));
+      }
+      const properties = body.response_format?.json_schema?.schema?.properties;
+      const content = properties === undefined ? (answered ? 'The name is Ada Lovelace.' : 'Hello.')
+        : JSON.stringify('score' in properties ? { name: 'Ada Lovelace', score: 9 } : { name: 'Ada' });
+      return answer(chat({ content }));
+    });
+  });
+  await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  const env = { ...process.env, TRIAL_RUNTIME: 'other', TRIAL_BASE_URL: `http://127.0.0.1:${fake.address().port}/v1`, TRIAL_MODEL: 'trial-model' };
+  delete env.TRIAL_API_KEY;
+  delete env.TRIAL_CONTEXT_WORDS;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const run = (mode) => new Promise((resolve) => {
+    execFile(process.execPath, [join(here, 'manual.mjs')], { env: { ...env, TRIAL_ADAPTER: mode }, encoding: 'utf8' }, (error, stdout, stderr) => {
+      resolve({ code: error === null ? 0 : error.code, out: stdout + stderr });
+    });
+  });
+
+  let modes = ['prototype', 'package'];
+  try {
+    createRequire(join(here, '..', '..', 'examples', 'monthly-sales-report', 'package.json')).resolve('@zelkovajs/model-openai');
+  } catch {
+    modes = ['prototype'];
+    info("item 8: the package mode did not run. In the repository root, run \"pnpm install\", then \"pnpm --filter '@zelkovajs/model-openai...' build\"", null);
+  }
+  for (const mode of modes) {
+    const { code, out } = await run(mode);
+    const lines = out.split('\n').filter((l) => l !== '');
+    const has = (prefix) => lines.some((l) => l.startsWith(prefix));
+    check(`item 8: manual.mjs in the ${mode} mode passes m5, m6 and the strict keywords against the fake; each line names the mode`,
+      code === 0 && !has('FAIL') && lines.every((l) => l.includes(`[${mode}`))
+        && has(`PASS other [${mode}] m5: the next turn`) && has(`PASS other [${mode}] m6: a schema with minLength and default`)
+        && has(`INFO other [${mode} raw] m6: a schema with minLength, strict true`) && has(`INFO other [${mode} raw] m6: a schema with default, strict true`)
+        && (mode === 'prototype' || out.includes('packages/model-openai/dist/index.js')),
+      { code, other: lines.filter((l) => !/^(PASS|INFO|RESULT)/.test(l)) });
+  }
+  fake.close();
 }
 
 server.close();
