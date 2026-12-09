@@ -585,6 +585,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           logger,
           secrets: store.secrets,
           bindings: registries.adapters.bindings(),
+          settings: values.access,
           ...clockOption,
           ...quiet,
         });

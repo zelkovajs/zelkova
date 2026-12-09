@@ -90,9 +90,18 @@ The instance reads a value again at these events:
   `store.secretCheckInterval` sets the time between two checks. The default is
   `15m`.
 
-A new model key takes effect without a restart. The LLM provider opens a new model
-adapter with the new key. A new connection password takes effect at the next start of
-the instance.
+A new value takes effect without a restart. The LLM provider opens a new model
+adapter with a new model key. Access management opens a new data or storage adapter
+with a new connection credential. An adapter that had no value becomes available
+when its value arrives.
+
+The change does not stop the work in progress. Each operation that runs on the old
+adapter finishes on it, and each later operation uses the new adapter. The old adapter
+closes after its last operation, or after `access.credentialDrainTimeout`. The default
+is `30s`. For a model, `llm.credentialDrainTimeout` sets the same limit.
+
+If the new adapter does not open, the old adapter stays in use. The instance prints an
+error line, and `GET /v1/admin/connections` shows the code of the error.
 
 ## The internal keys
 

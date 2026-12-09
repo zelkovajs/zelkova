@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { ACCESS_SETTING_DEFAULTS } from './access/index.js';
+import type { AccessSettingsInput } from './access/index.js';
 import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
 import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
@@ -49,6 +51,7 @@ export interface ZelkovaConfigInput {
   identity?: Omit<IdentitySettingsInput, 'publicUrl'>;
   runtime?: Omit<RuntimeSettingsInput, 'startRate'>;
   router?: { startRate?: number };
+  access?: AccessSettingsInput;
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
   data?: DataSettingsInput;
@@ -197,6 +200,12 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   router: z.strictObject({
     startRate: optional(count, 'The most runs that one account can start in one minute on one instance.'),
+  }),
+  access: z.strictObject({
+    credentialDrainTimeout: optional(
+      duration,
+      'The longest time that an old data or storage adapter stays open for its operations after a credential changes.',
+    ),
   }),
   llm: z.strictObject({
     defaultModel: optional(z.string(), 'The registered model that a call uses when it names no model.'),
@@ -385,6 +394,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['runtime.defaultRetention', 'string'],
   ['runtime.maxInputBytes', 'number'],
   ['router.startRate', 'number'],
+  ['access.credentialDrainTimeout', 'string'],
   ['llm.defaultModel', 'string'],
   ['llm.defaultMaxOutputTokens', 'number'],
   ['llm.defaultMaxTurns', 'number'],
@@ -440,6 +450,7 @@ export function moduleDefaults(): Record<string, unknown> {
     identity: IDENTITY_SETTING_DEFAULTS,
     runtime,
     router: { startRate },
+    access: ACCESS_SETTING_DEFAULTS,
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
     data: DATA_SETTING_DEFAULTS,
