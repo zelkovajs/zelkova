@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
@@ -17,10 +18,10 @@ import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/a
 import { putSecret } from '../../support/secrets.js';
 import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
-import { createAccess, defineRoles } from '../../../src/access/index.js';
+import { accessContribution, createAccess, defineRoles } from '../../../src/access/index.js';
 import { DataContext, Operation, createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
 import { createTools, defineTools, fromOperation } from '../../../src/tools/index.js';
-import type { RunningAccess } from '../../../src/access/index.js';
+import type { ConnectionBinding, RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
 import { createLlm, llmContribution } from '../../../src/llm/index.js';
@@ -172,10 +173,17 @@ export interface Person {
   inviteToken: string;
 }
 
+/** The value of the CRM password in the secret store when the instance starts. */
+export const CRM_PASSWORD = 'crm-password-1';
+
 export interface Instance {
   /** The public URL, for example `http://localhost:41234`. */
   url: string;
   pg: PGlite;
+  /** The fake secret store. A reference is a key of its map, for example `vault/connection.crm-db`. */
+  secretStore: FakeSecretStore;
+  /** Runs an operation of the adapter `crm-db` as Alice, and returns the credential that its open instance uses. */
+  crmCredential(): Promise<string | null>;
   identity: IdentityModule;
   server: RunningServer;
   /** The fake sign-in of each chat service of `identity.linkProviders`. */
@@ -256,7 +264,19 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   const url = `http://localhost:${port}`;
 
   const pg = await newPglite();
-  const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution, llmContribution(MODELS)];
+  // Two connections for the Adapters page and the Secrets page. The secret of `files` does not exist, so it is unavailable.
+  const bindings: ConnectionBinding[] = [
+    { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', open: async (credential) => ({ credential }), close: async () => {} },
+    { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+  ];
+  const contributions = [
+    loggerContribution,
+    identityContribution,
+    runtimeContribution,
+    schedulerContribution,
+    llmContribution(MODELS),
+    accessContribution(bindings),
+  ];
   const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
@@ -300,11 +320,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     identity: identity.roles,
     logger,
     secrets: store.secrets,
-    // Two connections for the Adapters page. The secret of `files` does not exist, so it is unavailable.
-    bindings: [
-      { adapter: 'crm-db', kind: 'postgres', secret: null, open: async () => ({}), close: async () => {} },
-      { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
-    ],
+    bindings,
     out: () => {},
   });
   // The admin methods of identity, for the People page, check each permission through access management.
@@ -411,6 +427,13 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   for (const provider of ['slack', 'discord', 'oidc']) {
     await putSecret({ store, secretStore }, `identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET, alice.id);
   }
+  // The put of the CRM password opens `crm-db`, with no restart. The tests start after it opens.
+  await putSecret({ store, secretStore }, 'connection.crm-db', 'connection', CRM_PASSWORD, alice.id);
+  for (let attempt = 0; access.connections().find((c) => c.adapter === 'crm-db')?.status !== 'available'; attempt += 1) {
+    if (attempt === 100) throw new Error('The adapter crm-db did not open.');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const aliceCaller = { accountId: alice.id, accountKind: 'person', via: { kind: 'session' } } as const;
 
   const queued = (id: RunId | string): QueuedRun => {
     const run = executor.enqueued.find((item) => item.runId === id);
@@ -424,6 +447,11 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   return {
     url,
     pg,
+    secretStore,
+    crmCredential() {
+      const crmFind = { context: 'crm', operation: 'customerByEmail', requires: [], adapters: ['crm-db'] };
+      return access.scope(() => access.operation(aliceCaller, crmFind, async (adapters) => adapters.get<{ credential: string | null }>('crm-db').credential));
+    },
     identity,
     server,
     oidc,

@@ -214,6 +214,43 @@ export interface LinkCode {
 }
 
 /**
+ * One secret in `GET /v1/admin/secrets`, without its value. The system store owns it.
+ * `ref` is the reference in the secret store. A reference is not a secret.
+ */
+export interface SecretView {
+  name: string;
+  kind: 'connection' | 'model' | 'adapter';
+  ref: string;
+  /** The modules that use the secret, for example `adapter:crm-db`. */
+  usedBy: string[];
+  updatedAt: Timestamp;
+  updatedBy: AccountId;
+  /** True if this instance holds a value for the name. */
+  hasValue: boolean;
+  /** The last read on this instance. `code` is `null` after a good read. */
+  lastRead: { at: Timestamp; code: ErrorCode | null } | null;
+}
+
+/** The ID of the secret store adapter and the result of its last call. `none` for a store with no adapter. */
+export interface SecretStoreView {
+  id: string;
+  state: 'ok' | 'unavailable' | 'unknown';
+  code: ErrorCode | null;
+  at: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/secrets`. */
+export interface SecretList {
+  items: SecretView[];
+  store: SecretStoreView;
+}
+
+/** The body of `POST /v1/admin/secrets/reload`: the names whose value changed on this instance. */
+export interface SecretReload {
+  changed: string[];
+}
+
+/**
  * One data or storage adapter and the state of its connection, in
  * `GET /v1/admin/connections`. Access management owns it.
  */

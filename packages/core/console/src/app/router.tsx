@@ -27,6 +27,7 @@ import { RolesPage } from './pages/roles.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
 import { SchedulesPage } from './pages/schedules.js';
+import { SecretsPage } from './pages/secrets.js';
 import { SignInPage } from './pages/sign-in.js';
 import { WorkflowPage } from './pages/workflow.js';
 import { WorkflowsPage } from './pages/workflows.js';
@@ -190,6 +191,8 @@ const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/
 
 const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
 
+const secretsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/secrets', component: SecretsPage });
+
 const rolesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/roles', component: RolesPage });
 
 const contextsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/contexts', component: ContextsPage });
@@ -205,7 +208,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, contextsRoute, modelsRoute, logsRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

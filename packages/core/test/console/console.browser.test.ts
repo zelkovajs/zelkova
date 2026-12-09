@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CONSOLE_LINKS,
   CONSOLE_TITLE,
+  CRM_PASSWORD,
   OAUTH_CLIENTS,
   OAUTH_REDIRECT_URI,
   PASSWORD,
@@ -21,6 +22,7 @@ import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
 import { totpCode } from '../identity/support/factors.js';
+import { FAKE_CLIENT_SECRET } from '../identity/support/oidc.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
 // instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
@@ -438,7 +440,7 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs', 'Administrators'];
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -827,7 +829,7 @@ describe('console in the browser', () => {
     await adminRow.getByText('Show').click();
     expect(await adminRow.getByLabel(`Details of ${adminEntry}`).textContent()).toContain('keys.rewrap');
 
-    await page.getByLabel('Kind').selectOption('request');
+    await page.getByLabel('Kind', { exact: true }).selectOption('request');
     await page.getByRole('button', { name: 'Apply' }).click();
     await page.locator(`[data-log-id="${requestEntry}"]`).waitFor();
     await expect.poll(() => adminRow.count()).toBe(0);
@@ -1078,7 +1080,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-9)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Data contexts', 'Models', 'Logs', 'Administrators']);
+    expect(items.slice(-10)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'Administrators']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1571,6 +1573,112 @@ describe('console in the browser', () => {
       expect(await page.getByRole('form').count()).toBe(0);
       expect(await page.getByRole('table').count()).toBe(0);
     }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 2: a person without zelkova:secrets opens /admin/secrets and sees the message that names it, after a 403', async () => {
+    // Each built-in administrator holds zelkova:secrets, and an application role grants no
+    // zelkova: permission. So the test uses a member. The API refuses each caller without it the same way.
+    const { page, problems } = await signedIn(instance.bob);
+    const answer = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/admin/secrets');
+    await page.goto('/admin/secrets');
+    expect((await answer).status()).toBe(403);
+    await page.getByText('This needs a permission that you do not have: zelkova:secrets.').waitFor();
+    expect(await navLinks(page).allTextContents()).not.toContain('Secrets');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 6: an owner changes the reference of the CRM password, no response or page holds a value, and the next CRM operation uses the new password with no restart', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    const NEW_PASSWORD = 'crm-password-2';
+    expect(await instance.crmCredential()).not.toBe(NEW_PASSWORD);
+    instance.secretStore.set('vault/crm-db-rotated', NEW_PASSWORD);
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await navLinks(page).getByText('Secrets', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    const row = page.locator('[data-secret="connection.crm-db"]');
+    await row.getByText('Connection', { exact: true }).waitFor();
+    expect(await row.locator('[data-secret-users]').textContent()).toBe('adapter:crm-db');
+    await row.getByRole('button', { name: 'Change the reference of connection.crm-db' }).click();
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
+    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
+    await page.getByLabel('Reference', { exact: true }).fill('vault/crm-db-rotated');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the reference of connection.crm-db.').waitFor();
+    await row.getByText('vault/crm-db-rotated').waitFor();
+    // The page sent the reference, not a value.
+    expect(puts).toEqual([{ kind: 'connection', ref: 'vault/crm-db-rotated' }]);
+
+    // The next operation of the CRM connection uses the new password. Nothing restarted.
+    await expect.poll(() => instance.crmCredential()).toBe(NEW_PASSWORD);
+    await page.reload();
+    await row.locator('[data-last-read="ok"]').waitFor();
+
+    // No network response and no page holds a value of the secret store.
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const value of [CRM_PASSWORD, NEW_PASSWORD, FAKE_CLIENT_SECRET]) {
+      expect(texts.filter((text) => text.includes(value)), value).toEqual([]);
+      expect(content, value).not.toContain(value);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('secrets: an owner sees the secret store, reloads after a change in it, sees a failed read, and deletes a secret only when no module uses it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    expect(await page.locator('[data-store-id]').textContent()).toBe('fake');
+    await page.locator('[data-store-state="ok"]').waitFor();
+    // Each row names who changed the secret last.
+    expect(await page.locator('[data-secret="identity.link.slack"]').textContent()).toContain(instance.alice.id);
+
+    // A new secret whose reference has no value yet shows the code of the failed read.
+    await page.getByLabel('Name', { exact: true }).fill('model.extra');
+    await page.getByLabel('Kind', { exact: true }).selectOption('model');
+    await page.getByLabel('Reference', { exact: true }).fill('vault/model.extra');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const extra = page.locator('[data-secret="model.extra"]');
+    await extra.locator('[data-last-read="failed"]').getByText('not_found').waitFor();
+    await extra.getByText('This instance has no value.').waitFor();
+    expect(await extra.locator('[data-secret-users]').textContent()).toBe('Not used');
+
+    // The value appears in the secret store. Reload reads it, and the page names the changed secret.
+    instance.secretStore.set('vault/model.extra', 'model-key-1');
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    await page.getByText('The value of these secrets changed on this instance: model.extra.').waitFor();
+    await extra.locator('[data-last-read="ok"]').waitFor();
+
+    // The value goes away. The old value stays in use, and the page says so.
+    instance.secretStore.delete('vault/model.extra');
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    await page.getByText('No value changed on this instance.').waitFor();
+    await extra.getByText('The old value stays in use.').waitFor();
+    expect(await extra.locator('[data-last-read="failed"]').textContent()).toContain('not_found');
+
+    // The store refuses to delete a secret in use, and the page names its users.
+    await page.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
+    const inUse = page.getByRole('dialog', { name: 'Delete connection.crm-db?' });
+    await inUse.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
+    await page.getByText('Zelkova cannot delete connection.crm-db, because these modules use it: adapter:crm-db.').waitFor();
+    expect(await page.locator('[data-secret="connection.crm-db"]').count()).toBe(1);
+
+    // A delete needs the confirmation that names the secret. Cancel deletes nothing.
+    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete model.extra?' });
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => confirm.count()).toBe(0);
+    expect(await extra.count()).toBe(1);
+    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await confirm.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await page.getByText('Zelkova deleted the secret model.extra.').waitFor();
+    await expect.poll(() => extra.count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
