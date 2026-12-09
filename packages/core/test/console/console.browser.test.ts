@@ -1036,6 +1036,35 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('restricted models: the run page shows the models of a run that read a restricted context', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await page.locator('[data-run-status="queued"]').waitFor();
+    expect(await page.locator('[data-run-restriction]').count()).toBe(0);
+
+    // The same columns that RunHooks.restrictModels sets at the first read of crm.
+    const restrict = (models: string) =>
+      instance.pg.query(
+        `update runs set restricted_models = $2::text[],
+           restricted_contexts = jsonb_build_array(jsonb_build_object('name', 'crm', 'models', to_jsonb($2::text[]))) where id = $1`,
+        [id, models],
+      );
+    await restrict('{default}');
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    const restriction = page.locator('[data-run-restriction]');
+    await restriction.waitFor();
+    expect(await restriction.getAttribute('data-run-restriction')).toBe('default');
+    expect(await page.getByText('Restricted to models').count()).toBe(1);
+    expect(await restriction.textContent()).toBe('default');
+
+    // An empty list: the run can use no model.
+    await restrict('{}');
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await expect.poll(() => restriction.textContent()).toBe('The run can use no model');
+    expect(await restriction.getAttribute('data-run-restriction')).toBe('');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('people: an owner invites a person, sees the invitation URL once, and assigns and removes roles', async () => {
     const tab = await newTab();
     const { page } = tab;

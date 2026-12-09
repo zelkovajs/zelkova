@@ -72,7 +72,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
@@ -564,6 +564,7 @@ The console takes the type of the wait from the core contracts with `import type
 ```
  Run run_01...
  Status: Running                  Cancel reason: (only for a cancelled run)
+ Restricted to models: [private]  (only after a read of a restricted context)
  [Cancel run]                     <- only for the starter and an administrator
  Steps
  Step    | Status    | Attempts | Started | Finished | Result
@@ -576,6 +577,7 @@ The console takes the type of the wait from the core contracts with `import type
 - The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
 - A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
 - The cancel reason shows from the catalog for `user`, `admin`, `account-suspended` and `upgrade`. Each other reason shows as text.
+- The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
 
 ```mermaid
 sequenceDiagram
@@ -694,6 +696,8 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 ### Build and tests
 
 Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The My account tests get a token with `requestAccessToken` of the testing module, revoke the grant after the confirmation, and check that the token then gets `401`. They also check that Bob does not see a grant of Alice, and that a hostile client name stays text in the list and in the dialog. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
+
+A different run page test sets the restricted models of a run and opens the page. It checks a list with one model and an empty list.
 
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
