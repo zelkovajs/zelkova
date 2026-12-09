@@ -22,7 +22,7 @@ Modules are specified in this order, because each depends on the ones before it.
 6. Tools, data contexts, and adapters
 7. LLM provider
 8. Entry points: web API, MCP server, and MCP Tasks
-9. Chat session manager and scheduled tasks
+9. Chat session manager and scheduled tasks. From milestone 7, browser connections follow them
 10. Console
 11. Application: the application module, configuration, startup order, and the command line. It wires every module together, so its interfaces are fixed early and its code is finished last
 12. Testing module, built alongside the modules it tests
@@ -48,7 +48,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`. Milestone 7 adds a twelfth package, `@zelkovajs/secrets-1password` (#500).
+Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`. Milestone 7 adds a twelfth package, `@zelkovajs/secrets-1password` (#500), and a thirteenth, `@zelkovajs/adapter-browser`.
 
 | Package | Holds |
 | --- | --- |
@@ -64,6 +64,7 @@ Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai
 | `@zelkovajs/secrets-1password` | The 1Password secret store adapter (milestone 7) |
 | `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a chat service adapter |
 | `@zelkovajs/adapter-slack` | The Slack chat service adapter |
+| `@zelkovajs/adapter-browser` | The browser adapter, the command `zelkova-browser` and its test helpers (milestone 7) |
 
 ### Compatibility of the public interfaces
 
@@ -192,6 +193,8 @@ export interface InternalRequest {
   idempotencyKey?: string;
   /** For chat: where questions and results are relayed. */
   thread?: { adapterId: AdapterRegistrationId; threadId: string };
+  /** Milestone 7: set by the scheduler for a record that a module keeps. */
+  managedBy?: 'browser';
 }
 ```
 
@@ -275,7 +278,7 @@ create table run_waits (
   status              text not null check (status in ('open','answered','timed_out','cancelled')),
   question_enc        bytea not null,
   answer_schema       jsonb not null,             -- JSON Schema generated from the zod schema
-  answerable_by       jsonb not null,             -- {"starter":true} or {"permission":"...","excludeStarter":bool}, plus optional "humanOnly":bool
+  answerable_by       jsonb not null,             -- {"starter":true}, {"permission":"...","excludeStarter":bool} or, from milestone 7, {"account":"acc_..."}; plus optional "humanOnly":bool
   default_answer_enc  bytea,
   timeout_at          timestamptz,
   answer_enc          bytea,
@@ -1585,7 +1588,8 @@ import type { StoreContribution } from '@zelkovajs/store';
 export type RoleDefinition = readonly Permission[] | { description?: string; grants: readonly Permission[] };
 export function defineRoles<const R extends Record<string, RoleDefinition>>(roles: R): R;
 
-/** Supplied by the runtime registry at startup: every permission a workflow, tool, operation, or model declares. */
+/** Supplied by the runtime registry at startup: every permission a workflow, tool, operation, or model declares.
+ *  From milestone 7, also connections:<name> for each browser connection. */
 export interface DeclaredPermissions {
   all(): ReadonlyMap<Permission, readonly string[]>; // e.g. 'crm:read' -> ['tool:crm-search', 'operation:crm.findAccounts']
 }
@@ -1609,7 +1613,8 @@ export interface AdapterSet { get<T>(adapter: string): T }
 
 /** Matches run_waits.answerable_by. */
 export type AnswerRule =
-  ({ starter: true } | { permission: Permission; excludeStarter?: boolean })
+  ({ starter: true } | { permission: Permission; excludeStarter?: boolean }
+   | { account: AccountId })  // milestone 7: the re-login wait of a browser connection
   & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
 
 export interface AccessManagement extends AccessCheck {
@@ -1683,6 +1688,10 @@ The cache lives in an `AsyncLocalStorage` scope opened by `scope()`, so a role c
 2. Every adapter in `op.adapters` must be available; otherwise `source_unavailable` with `details.source` set to the adapter's name.
 3. Call `fn` with an `AdapterSet` that returns only those adapters. Asking it for any other adapter throws `internal`.
 
+**Browser operations (milestone 7).** The browser module declares the permission `connections:<name>` for each browser connection. Before each browser operation, the browser module calls `require(caller, ['connections:<name>'])` itself, with the caller of the current operation. Access management does not wrap the browser module. Section Browser connections, part 4, states the call.
+
+Adapter instances stay inside access management, with one exception for a browser adapter. At startup step 6, access management calls `bind` of the adapter with the port of the browser module and the worker settings, just before `open(null)`. It gives the `BrowserDriver` that `bind` returns to the browser module, never the instance.
+
 Adapter instances exist only inside access management. What a data context receives through `@DataSource` is a client that holds no adapter: each call looks up the current operation's `AdapterSet`, so a call made outside an operation, or to an adapter the context did not declare, throws `internal`. Tools and workflows cannot receive adapter clients at all. The tools and data contexts spec defines these clients.
 
 **Connection credentials.** When a `connection.*` secret changes, the system store's notification reaches every instance. Access management opens a new adapter instance with the new credential and routes new operations to it; the old instance closes once its operations finish, or after 30 seconds. If the new instance fails to open, the old one stays in use and an error is logged. Credentials never leave access management except as the argument to `open`.
@@ -1693,6 +1702,7 @@ From milestone 7, the `onChange` listener of the secret store starts this swap (
 
 - `{ starter: true }`: the caller is the run's starter and the account is active.
 - `{ permission, excludeStarter }`: the caller holds the permission, and is not the starter when `excludeStarter` is set.
+- `{ account }` (milestone 7): the caller is that account, and the account is active. The runtime gives this rule to the re-login wait of a browser connection, for its owner. The caller does not need to be the starter.
 - `zelkova:runs-all` lets an administrator read and cancel any run but never answer one for someone else.
 
 **Approvals come from people.** When `humanOnly` is true, the caller must also come through a session or a chat service adapter. An OAuth client grant, a service credential or a schedule cannot answer. An MCP client is often a model, and it could otherwise approve the action call that it just made. The runtime sets `humanOnly` on every approval wait for an action tool; a workflow may set it on its own waits too. Through MCP, the client still sees such a wait as `input_required`. Its message tells where a person can answer it.
@@ -1835,7 +1845,8 @@ export interface RunView {
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly { name: string; models: readonly string[] }[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
-           timeoutAt: Timestamp | null; mayAnswer: boolean };
+           timeoutAt: Timestamp | null; mayAnswer: boolean;
+           relogin?: { connection: string; loginViewUrl: string } }; // milestone 7: a re-login wait; the console shows a link, not a form
 }
 
 export interface Router {
@@ -1867,7 +1878,19 @@ export interface Runs {
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }
 
-export interface RuntimeModule { router: Router; runs: Runs; store: StoreContribution }
+export interface RuntimeModule { router: Router; runs: Runs; store: StoreContribution;
+  relogins: Relogins }                // milestone 7
+
+/** Milestone 7: the browser module uses it for the re-login wait. */
+export interface Relogins {
+  /** The browser module sets it at startup. null: the name is not a browser connection. 'retry': a newer session exists, so no wait opens.
+   *  The source locks the connection row in tx, so a save cannot pass between this call and the insert of the wait. */
+  setRuleSource(source: (connection: string, sessionVersion: number, tx: Transaction<Database>) =>
+    Promise<AnswerRule | 'retry' | null>): void;
+  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx.
+   *  After the commit, it wakes each run. */
+  answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
+}
 ```
 
 ### 3. Data
@@ -1920,7 +1943,7 @@ create table instances (
 
 **Admitting a request.** `router.submit` runs these checks in order and stops at the first failure:
 
-1. The workflow exists in this instance's code; otherwise `not_found`.
+1. The workflow exists in this instance's code; otherwise `not_found`. Milestone 7: a built-in workflow, such as `zelkova.browser.check-session`, counts only for a request with the `managedBy` value of its own module. Only the tick of the scheduler sets `managedBy`, from the record. For each other caller, it is `not_found`, and `router.startable` never lists it. A built-in name starts with `zelkova.`, so it does not match the name pattern of an application workflow.
 2. `access.require(caller, workflow.permissions)`.
 3. The input is at most `runtime.maxInputBytes` and passes the workflow's zod schema; otherwise `invalid_input` with the zod issues in `details.issues`.
 4. The caller has not started more than `router.startRate` runs in the last minute on this instance; otherwise `rate_limited` with `details.retryAfter`. The count is kept in memory per instance, so the deployment-wide limit is approximate.
@@ -1955,7 +1978,7 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | `NonRetryableError`, or a `ZelkovaError` whose code is not retried | Permanent |
 | Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
 
-**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name.
+**Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name. From milestone 7, a wait name that starts with `relogin:` also throws `invalid_input`, because the re-login wait uses that prefix.
 
 The workflow declares each permission that a wait names in `from: { permission }`. The permission must be in `permissions` or in `answerPermissions`. Otherwise `ctx.waitForInput` throws `internal`, the message names `answerPermissions`, and the wait does not open. A role can grant only a declared permission, so a wait with an undeclared permission has no person who can answer it. An approval wait that the runtime opens for a tool does not have this check.
 
@@ -1982,6 +2005,21 @@ If the instance stops between steps 4 and 5, the sweeper sends the message later
 **Model calls and approvals.** A step never pauses, so a model call is not a step. Workflow code calls `llm.generate(name, request)` at the workflow level. Inside a step, the call throws `internal`. The tool loop saves each model turn and each tool call as a step of its own, through `RunHooks.subStep`. Each of these steps has a name under the name of the call. `RunHooks.subStep` is `ctx.step` with that name. When the model calls an action tool, the approval is an ordinary wait between two of those steps. The loop opens it through `RunHooks.approval`, with `humanOnly: true` and the starter as the default `from`. After the answer, or after a restart, the loop gets the saved turns and does not call the model again.
 
 **Tools that must never repeat.** Before a tool declared `repeatSafe: false` runs, `RunHooks.markUnsafe` inserts a row for the run and step into `run_unsafe_calls` and commits. If the insert finds a row already there, an earlier attempt started this tool and did not finish, or another instance is running the same step; either way the tool is not called, and the run fails with `non_retryable` and the step's name, so a person can check whether the action happened. A step that used such a tool is never retried, whatever its error. This guard is Zelkova's own and does not depend on how DBOS recovers a run.
+
+**Re-login waits (milestone 7).** A failed session check of a browser adapter does not use a retry of the step. The runtime opens a re-login wait outside the attempt, and then runs the step again. Decision 0008, check 8, states the trial. In the attempt loop of `ctx.step`, a failed attempt opens a re-login wait when each of these conditions holds:
+
+- The error is `source_unavailable` with `details.reason = 'credential_rejected'` and a `details.connection` for which the rule source gives a rule.
+- No `run_unsafe_calls` row exists for the step. A step that started a `repeatSafe: false` tool fails as the paragraph above states.
+- The step ran fewer than 3 `#open` steps of re-login waits. A `'retry'` result also counts. After the third one, the error is an ordinary retryable error.
+
+The step `$wait:<name>#open` asks the rule source with the transaction of the insert and `details.sessionVersion`. The browser module locks the connection row with `for share` and compares the version. If a newer session exists, the source gives `'retry'`. The runtime then opens no wait, and runs the next attempt at once, which still counts as a re-login. A save of a session updates the same row, so it waits for the insert of the wait and then answers the new wait.
+
+The wait has the name `relogin:<connection>:<k>`. `k` counts the `#open` steps of re-login waits in the run, from 1, in the order of the code. It also grows after a `'retry'` result, so no two waits share a name. A replay gives each wait the same name. The question is "Log in to <connection> again.", with the link to the login view. The answer schema is an empty object, and `answerable_by` is the rule of the browser module, with `humanOnly`. The timeout is `runtime.defaultWaitTimeout`, with no default answer. The wait has the engine steps of each other wait: `$wait:<name>#open`, `#read-<n>` and `#close`.
+
+- `Relogins.answer` answers the wait. `runs.answer` refuses a re-login wait with `invalid_input` and `details.reason = 'login_required'`, so a form or a chat answer cannot end it.
+- After the answer, the loop runs attempt `n + 1`. The retry limit compares `n` minus the count of re-login waits of the step with `attempts`. The `retry` field of the step log, the metric of retries and the backoff use the same difference.
+- A wait that times out fails the run with `timeout`, as each wait without a default does.
+- `RunView.wait.relogin` marks the wait. The MCP server and the chat relays treat it as a `humanOnly` wait: they give the console link, not a form.
 
 **Timeouts.**
 
@@ -2046,6 +2084,8 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | `ctx.waitForInput` or `llm.generate` inside a step | `internal` |
 | A wait names in `from: { permission }` a permission that the workflow does not declare in `permissions` or `answerPermissions` | `internal`, naming `answerPermissions`; the wait does not open |
 | A step that started a `repeatSafe: false` tool fails or is interrupted | The run fails with `non_retryable` and `error_step`; the tool is never called again |
+| A step fails the session check of a browser adapter (milestone 7) | The run opens a re-login wait and runs the step again after the login; the attempt does not count as a retry |
+| A wait name that starts with `relogin:`, or an answer through `runs.answer` for a re-login wait (milestone 7) | `invalid_input` |
 | An answer for a wait that is no longer open, or a second answer | `conflict` |
 | An answer from someone the wait's rule does not allow, or from an OAuth client for a `humanOnly` wait | `permission_denied` |
 | An answer recorded, but the instance stopped before it sent the message to the run | The sweeper sends the message |
@@ -2327,6 +2367,7 @@ Restricted reads change two columns. The first restricted context that a run tou
 **Startup.** The module builds the adapters, then the contexts, then the tools, and refuses to start on the first layer with problems, listing all of them:
 
 - Adapters: each name in the application module's `adapters` is unique and valid, and each class carries `@DatabaseAdapter` or `@StorageAdapter`. Each becomes a `ConnectionBinding` for access management, with secret `connection.<credentials>` when the adapter's config has `credentials`.
+- Browser adapters (milestone 7): a class can also carry `@BrowserAdapter`. It is a database adapter for a data context. Section Browser connections states its other rules.
 - Contexts: names are unique; every `@DataSource` names a registered adapter of the right kind; every `@Operation` has an input schema; a `fileContext` route names a storage adapter and `writeTo` is one of its routes' adapters; every model in `restricted.models` is registered with the LLM provider.
 - Tools: names are unique and valid; every `fromOperation` names an existing operation; `@Context` names an existing context; a read tool declares `repeatSafe` only as true; every schema converts to JSON Schema.
 - Placement: `@DataSource` outside a `@DataContext` constructor, or `@Context` outside a `@Tool` constructor, fails startup. This is what keeps workflows away from contexts and everything but contexts away from adapters.
@@ -2369,6 +2410,8 @@ Direct calls from workflow code need no approval, whatever the effect.
 Operations of one context may call each other through `this`; those calls are part of the outer operation and are not checked again. A context may not call another context.
 
 **Failure policy.** With `onSourceFailure: 'partial'`, an adapter client call that fails with `source_unavailable`, `timeout`, or `rate_limited` does not throw: a data adapter call returns `null`, a file `get` returns `null`, and a `list` returns no items. The operation's return value is wrapped as `PartialResult`, with `incomplete: true` and the failed adapters in `unavailable`; when every call succeeded, `incomplete` is false. Any other error still fails the operation. With `'fail'`, the first adapter error fails the operation.
+
+From milestone 7, `'partial'` does not catch a `source_unavailable` failure of a browser adapter with `details.reason = 'credential_rejected'`. The operation fails with it, so the step can open a re-login wait. Section Browser connections, part 4, states the reason.
 
 **File contexts.** A `fileContext` routes each path to the adapter with the longest matching prefix; a path no route matches is `not_found`. `get` and `list` work on every route. `put` and `delete` work only on paths routed to `writeTo`; on other routes they fail with `invalid_input` naming the route as read-only, so a file is always read back from where it was written. `get` and `list` need the context's `read` permission and are reads; `put` and `delete` need `write` and are writes.
 
@@ -2777,7 +2820,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 - Every response carries `Zelkova-Request-Id`, the `req_` ID also stored on the run and in logs, and `Cache-Control: no-store`.
 - Lists return `{ "items": [...], "next": "<cursor>" }`; `next` is absent on the last page. `limit` defaults to 50 and is at most 200.
 - Errors use the body from the core contracts, with the HTTP status from the error table. `rate_limited` adds a `Retry-After` header.
-- Credentials, in the order that the server tries them. First, `Authorization: Bearer zka_...` with `Zelkova-Platform-User`: a chat service adapter, optionally with `Zelkova-Verified-Email`. The outbox endpoints take that credential alone. Second, any other `Authorization: Bearer` token: a client grant or a service credential, for the resource `api`. Third, the session cookie. A request with none is `unauthenticated`.
+- Credentials, in the order that the server tries them. First, `Authorization: Bearer zka_...` with `Zelkova-Platform-User`: a chat service adapter, optionally with `Zelkova-Verified-Email`. The outbox endpoints take that credential alone. Second, any other `Authorization: Bearer` token: a client grant or a service credential, for the resource `api`. Third, the session cookie. A request with none is `unauthenticated`. From milestone 7, the routes of a browser connection that section Browser connections names also take `Zelkova-Upload-Code`, with no other credential.
 - A cookie-authenticated request that is not `GET` or `HEAD` must carry an `Origin` header equal to `server.publicUrl` or listed in `server.allowedOrigins`; otherwise `permission_denied` with `details.reason = 'origin'`. This, with `SameSite=Lax` cookies, is the CSRF protection.
 
 **Endpoints.** "Session" means the endpoint refuses callers that are not signed in with a session, because it needs `zelkova:` permissions.
@@ -2817,6 +2860,8 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /v1/admin/secrets/reload` (milestone 7) | Session, `zelkova:secrets` | `secrets.reload`: reads each reference on every instance. Answers `200` with `{ "changed": string[] }`, the names whose value changed on this instance |
 | `GET /v1/admin/logs` | Session | The logger's query; filters `kind`, `account`, `run`, `workflow` (milestone 5), `since`, `until` |
 | `/v1/admin/schedules` | Session | Specified with scheduled tasks |
+| `GET /v1/browser-connections`; `GET`, `PATCH /v1/browser-connections/{name}`; `PUT`, `DELETE /v1/browser-connections/{name}/session`; `POST /v1/browser-connections/{name}/upload-codes` (milestone 7) | As section Browser connections, part 2, states | `BrowserConnections` (#409, #412). `GET` of one connection and `PUT .../session` also take the header `Zelkova-Upload-Code` in place of a session |
+| `GET /v1/browser-connections/{name}/login-view` (milestone 7) | Session; the owner or `zelkova:adapters` | A WebSocket upgrade for the login view, with `@fastify/websocket` (#417). The route checks `Origin` itself, because no CORS rule protects a WebSocket |
 | `GET /v1/openapi.json` | Any caller | The OpenAPI description, listing only the workflows the caller may start |
 | `/auth/*`, `/.well-known/*` | Public | `identity.httpHandler` |
 | `GET /healthz`, `GET /readyz` | Public | Liveness and readiness |
@@ -3008,13 +3053,18 @@ export interface ChatSessionManager {
   /** For a platform user identity reports as not linked. */
   handleUnlinked(thread: ThreadRef, platformUserId: string, message: IncomingMessage): Promise<Reply>;
   /** Relays waiting for one adapter, oldest first, for the outbox endpoint. */
-  outbox(adapterId: AdapterRegistrationId, after: string | null, waitMs: number): Promise<{ items: OutboxItem[]; cursor: string | null }>;
+  /** Milestone 7: `notices` true also gives the notice items. Without it, the outbox skips them. */
+  outbox(adapterId: AdapterRegistrationId, after: string | null, waitMs: number, options?: { notices?: boolean }): Promise<{ items: OutboxItem[]; cursor: string | null }>;
   ack(adapterId: AdapterRegistrationId, upTo: string): Promise<void>;
+  /** Milestone 7: one notice for the account on each adapter where it has a linked identity. A second call with the key adds nothing. */
+  notify(accountId: AccountId, notice: { text: string; url: string; key: string }): Promise<void>;
   store: StoreContribution;
 }
 
-/** Something the adapter should post to a thread. */
-export interface OutboxItem {
+/** Something the adapter should post to a thread, or from milestone 7 a notice to one person. */
+export type OutboxItem = RunOutboxItem | NoticeOutboxItem;
+
+export interface RunOutboxItem {
   id: string;                          // the cursor value of this item
   thread: string;
   runId: RunId;
@@ -3022,13 +3072,23 @@ export interface OutboxItem {
   text: string;
   question?: { waitId: WaitId; answerSchema: object; humanOnly: boolean; consoleUrl: string };
 }
+
+/** Milestone 7: a direct message to one linked person, outside a run thread, such as the re-login notice. */
+export interface NoticeOutboxItem {
+  id: string;
+  kind: 'notice';
+  account: AccountId;
+  platformUser: string;                // the external ID of the linked identity on this adapter
+  text: string;
+  url: string;                         // a console link, such as the login view
+}
 ```
 
 **Changes to the entry points.** The chat endpoint, `POST /v1/threads/{thread}/messages`, accepts session callers as well as chat service adapters, so a web app can offer a chat box. The account scopes each session thread. Two new endpoints are for adapters. Each one takes the adapter's credential without a platform user:
 
 | Method and path | Calls |
 | --- | --- |
-| `GET /v1/adapter/outbox?after=<cursor>&wait=<seconds>` | `chat.outbox`, waiting up to 30 seconds when empty |
+| `GET /v1/adapter/outbox?after=<cursor>&wait=<seconds>` | `chat.outbox`, waiting up to 30 seconds when empty. From milestone 7, `&kinds=notice` also asks for the notice items |
 | `POST /v1/adapter/outbox/ack` with `{ "upTo": "<cursor>" }` | `chat.ack` |
 
 With the outbox, an adapter makes one long poll for all its threads instead of polling each run, and nothing is lost if it restarts: unacknowledged items are delivered again.
@@ -3077,7 +3137,15 @@ create table chat_outbox (
   unique (run_id, event)                         -- every instance sees each change; only one item is kept
 );
 create index chat_outbox_pending on chat_outbox (adapter_id, seq) where acked_at is null;
+
+-- milestone 7: a notice has no thread and no run
+alter table chat_outbox alter column thread drop not null, alter column run_id drop not null;
+create unique index chat_outbox_one_notice on chat_outbox (adapter_id, event) where run_id is null;
 ```
+
+A notice row has the `event` `notice:<key>`, and `item_enc` holds the `NoticeOutboxItem`. Its `EncContext` is `{ table: 'chat_outbox', column: 'item_enc', rowId: '<adapter_id>:<event>' }`. A run row keeps the `rowId` `<run_id>:<event>`.
+
+The migration only drops two `not null` rules, so an old instance can still write its run rows during a rolling restart. An old instance cannot decrypt a notice row. So its outbox read for that adapter fails with `internal`. The kit tries the read again, and a new instance answers it. The release notes of milestone 7 state this limit of the rolling restart.
 
 A session row exists only while a conversation is open: starting the run deletes it, and so does expiry. Retention removes `chat_runs` rows a day after their run finishes and acknowledged outbox items after 7 days; unacknowledged items expire after 7 days too.
 
@@ -3112,6 +3180,7 @@ Starting is deterministic and makes no model call. The manager submits an `Inter
 **Relays.** The manager subscribes to `runs.onChange`. For a run in `chat_runs` with an adapter, it inserts one outbox item for each event, `on conflict do nothing`, so the many instances that all see the change keep a single item:
 
 - The run opens a wait: a `question` item with the question text. For a `humanOnly` wait, the item carries a console link, and adapters should render buttons only when they can send a structured `answer`.
+- From milestone 7, a re-login wait gives a `question` item with no `question` field. Its text holds the login view link, so an adapter shows no answer form for it.
 - The run succeeds: a `result` item. If the result is an object with a string `message`, that is the text; a string result is the text; anything else is shown as JSON, cut at `chat.maxResultChars`. Every result item ends with a link to the run in the console.
 - The run fails or is cancelled: a `failed` or `cancelled` item with the error code and, when the starter may read it, the message.
 
@@ -3126,6 +3195,10 @@ Items go to the thread the run started in, so everyone in that thread sees them.
 - Anyone in the thread who may answer can, through their own account; the run still acts as its starter.
 
 **Unlinked people.** `handleUnlinked` makes no model call. Six digits alone are passed to `links.confirmFromChannel`, and the reply says whether the link was made. Anything else gets a `link` reply with the URL from `links.startFromChannel`.
+
+**Notices (milestone 7).** `notify` finds each linked identity of the account with `links.list`. For each active adapter registration with the same provider and tenant, it inserts one `notice` item, `on conflict do nothing`. So a second call with the same key adds nothing. An account with no linked identity gets no item, and `notify` does not fail. A suspended account gets no item. The browser module calls `notify` for the re-login notice.
+
+An adapter gets the notice items only with the query value `kinds=notice`. An older adapter does not send it, so it never gets an item with no thread. The cursor still moves past each skipped item. So the change needs no new major version of the kit or of an adapter, and no breaking change.
 
 **Outbox delivery.** `outbox` returns unacknowledged items for the adapter after the cursor, in `seq` order, at most 100, waiting up to the given time on a notification when there are none. `ack` marks every item up to the cursor. An adapter that crashes before acknowledging gets the same items again, so adapters must tolerate posting a message twice, or remember the last `seq` they posted.
 
@@ -3215,6 +3288,15 @@ export interface Schedule extends Required<Omit<ScheduleInput, 'when'>> {
   nextDueAt: Timestamp | null;
   pausedReason: 'account-suspended' | null;
   lastRunId: RunId | null;
+  managedBy: 'browser' | null;         // milestone 7: a record that a module keeps
+}
+
+/** Milestone 7: the records that a module keeps, such as the session check of a browser connection.
+ *  No admin check and no admin entry: the module writes its own admin entry for the change that caused it. */
+export interface ManagedSchedules {
+  /** Creates or replaces the record with this name. It is enabled, except while the runAs account is suspended: then it stays disabled with paused_reason 'account-suspended'. */
+  put(module: 'browser', input: ScheduleInput, tx?: Transaction<Database>): Promise<Schedule>;
+  remove(module: 'browser', name: string, tx?: Transaction<Database>): Promise<void>;
 }
 
 export interface Firing {
@@ -3276,6 +3358,8 @@ create table schedule_firings (
 
 Firings are kept for `scheduler.historyRetention`. A schedule's input is encrypted like a run's.
 
+Milestone 7 adds the nullable column `schedules.managed_by`, for a record that a module keeps.
+
 The code adds three columns. `schedules.queued_due_at` holds the due time that waits for the previous run, for `overlap: 'queue'`. `schedule_firings.seq` is the row ID of the retention job. `schedule_firings.purge_after` is `created_at` plus `scheduler.historyRetention`.
 
 The route `GET /{id}` calls `get(actor, id)`. This method is an addition to `SchedulerAdmin`.
@@ -3323,6 +3407,10 @@ A change that keeps `when` and `enabled` keeps `next_due_at`, so a due time that
 
 **Suspended accounts.** On `account.suspended`, the scheduler disables every schedule that runs as that account and sets `paused_reason = 'account-suspended'`, with an admin log entry. Reactivating the account does not re-enable them; an administrator does that, or reassigns them.
 
+**Records of a module (milestone 7).** The browser module keeps one record for each session check through `ManagedSchedules`. `SchedulerAdmin.list` and `get` show such a record with `managedBy`, and the Schedules page marks it. `update`, `remove` and `fireNow` refuse it with `conflict`, and the message names the module. A person changes it only through its module. `SchedulerAdmin.create` refuses a built-in workflow with `invalid_input`, as an unknown workflow.
+
+`ManagedSchedules.put` checks the cron expression, the time zone and the input, as `create` does. It skips the name rule, because the name `browser:<connection>` holds a `:`. It also skips the check that `runAs` may start the workflow, because the router hides a built-in workflow. The tick submits such a record with its `managedBy` value in the `InternalRequest`. The tick fires it as each other record, also with the overlap policy and the rule for a suspended account. A record that a suspension paused turns on again at the next `put` while its account is active. The browser module calls `put` at `setCheck`, at `setOwner` and at startup.
+
 **Fire now.** `fireNow` fires once with the current time as the due time, regardless of the overlap policy, and does not move `next_due_at`.
 
 ### 5. Errors and edge cases
@@ -3365,6 +3453,494 @@ Test 1 needs several instances at once, so it is not automated in v0; see the Te
 
 The opt-in test `packages/core/test/scheduler-postgres.test.ts` checks test 1 with two instances on a local PostgreSQL server.
 
+## Browser connections
+
+Milestone 7 adds this module. Decision record 0008 states the trial behind it.
+
+### 1. Responsibility
+
+The browser module reaches websites that have no API. It is a module of its own in the outbound group, beside the database module and the storage module. It keeps the record and the session of each browser connection. It gives each browser adapter the session, the session check and a context lease. With the runtime, it runs the re-login wait. With the scheduler, it runs the session check on a schedule. It also serves the login view and the CLI login.
+
+These names have the sense of WHITEPAPER.md, section "Browser module":
+
+- **Browser adapter**: the data adapter for one website, in `@zelkovajs/adapter-browser`. It declares a session check and its operations as Playwright scripts.
+- **Browser worker**: the container with Playwright `run-server` on the official Playwright image. The core connects to it over WebSocket.
+- **Browser connection**: the record of one website login. The code declares its name, its browser adapter and its allowed origins. The record holds the owner, the status, the last check time, the check setting and the session.
+- **Session**: the Playwright `storageState` of the connection, after the filter of the allowed origins.
+- **Session check**: the `isLoggedIn(page)` function of the browser adapter.
+- **Re-login wait**: the wait that a run opens when the session check fails. A saved session answers it.
+- **Check setting**: a cron expression and a time zone on the connection record. The scheduler runs the session check at these times.
+- **Re-login notice**: the message to the owner after the session expires.
+- **CLI login** and **login view**: the two ways in which a person gives a new session.
+
+This part adds two names. A **context lease** is the right of one browser context to exist for a connection. An **upload code** is the one-time code with which the CLI login reaches the API.
+
+The browser module calls access management itself before each browser operation, as each other outbound module does. Access management does not wrap the browser module. The whitepaper sentence about one gate for each path out names this check, not a wrapper.
+
+The module does not decide permissions (access management), run steps or waits (the runtime), or fire schedules (the scheduler). The core has no Playwright dependency: the adapter package holds Playwright, and it gives the core a `BrowserDriver`.
+
+**Limits.** Milestone 7 leaves out these parts:
+
+- a session for each person;
+- a model that drives the browser;
+- stealth and anti-bot bypass;
+- a login view for Firefox and WebKit;
+- a full browser profile directory;
+- a pool of browser workers across hosts.
+
+`storageState` does not hold `sessionStorage`, so a site that needs it does not work.
+
+### 2. Public interface
+
+The contracts between the core and the adapter package are in `@zelkovajs/adapter-kit/contracts`, so the adapter package does not depend on the core.
+
+```ts
+// @zelkovajs/adapter-kit/contracts (browser.ts), milestone 7
+/** The Playwright storageState, with IndexedDB, after the filter of the allowed origins. */
+export interface StorageState {
+  cookies: ReadonlyArray<Record<string, unknown>>;
+  origins: ReadonlyArray<{ origin: string; localStorage: ReadonlyArray<{ name: string; value: string }>; indexedDB?: readonly unknown[] }>;
+}
+
+export type BrowserStatus = 'needs-login' | 'active' | 'expired';
+
+/** The port that the core gives each browser adapter (#409). */
+export interface BrowserSessions {
+  /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
+  lease(name: string, signal: AbortSignal): Promise<BrowserLease>;
+  /** The session and its version; null when the connection has no session. */
+  read(name: string): Promise<{ state: StorageState; version: number } | null>;
+  /** Stores the state only if the stored version is still `version`; otherwise throws conflict. */
+  write(name: string, state: StorageState, version: number): Promise<{ version: number }>;
+  /** From 'active', only while the stored version is still `version`; 'needs-login' stays. */
+  markExpired(name: string, version: number): Promise<void>;
+  /** From 'expired', only while the stored version is still `version`. */
+  markActive(name: string, version: number): Promise<void>;
+}
+export interface BrowserLease { release(): Promise<void> }
+
+/** What the adapter package gives the core for each connection (#410). */
+export interface BrowserDriver {
+  /** Opens a context with the state, runs isLoggedIn, and closes the context. Gives the filtered state when the check passes. */
+  check(state: StorageState | null): Promise<StorageState | null>;
+  /** Opens a context with the state at the loginUrl, for the login view (#417). */
+  openLoginView(state: StorageState | null, viewport: { width: number; height: number }): Promise<LoginViewPage>;
+}
+export interface LoginViewPage {
+  /** One CDP call on the page, e.g. Page.startScreencast or Input.insertText. */
+  send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  onFrame(listener: (frame: { data: string; sessionId: number }) => void): void; // Page.screencastFrame
+  onNavigate(listener: () => void): void;
+  /** Runs isLoggedIn on a second page of the same context. Gives the filtered state when it passes. */
+  loggedIn(): Promise<StorageState | null>;
+  close(): Promise<void>;
+}
+
+/** Each browser adapter instance is a DataAdapter with these additions. */
+export interface BrowserConnectionAdapter extends DataAdapter {
+  readonly browser: { connection: string; origins: readonly string[]; loginUrl: string; maxContexts: number };
+  /** Access management calls it once at startup step 6, just before open(null), and gives the driver to the browser module. */
+  bind(sessions: BrowserSessions, worker: { url: string; secret: string }): BrowserDriver;
+}
+```
+
+The adapter package gives the developer these parts. WHITEPAPER.md, section "Writing adapters", shows an example.
+
+```ts
+// @zelkovajs/adapter-browser
+import type { Page } from 'playwright-core';
+
+export function BrowserAdapter(options: { kind: string }): ClassDecorator;   // the class also has isLoggedIn(page): Promise<boolean>
+export function BrowserOperation(options: { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }): MethodDecorator;
+
+/** The third argument of each operation method: (page: Page, input, ctx) => Promise<unknown>. */
+export interface BrowserOperationContext {
+  readonly signal: AbortSignal;
+  readonly idempotencyKey: string;
+  /** Runs the action that starts a download, and gives the bytes. The worker keeps no copy. */
+  download(action: () => Promise<void>): Promise<{ body: Uint8Array; contentType: string | null; fileName: string }>;
+}
+
+/** The static configure of each @BrowserAdapter class. */
+export interface BrowserAdapterConfig {
+  connection: string;               // the name of the browser connection; ^[a-z][a-z0-9-]{0,62}$
+  origins: readonly string[];       // the allowed origins, e.g. 'https://portal.supplier.example'
+  loginUrl: string;                 // on an allowed origin; the CLI login and the login view open it
+  maxContexts?: number;             // the limit of live browser contexts across all instances; default 1
+}
+```
+
+The core module:
+
+```ts
+// @zelkovajs/browser (packages/core/src/browser/), milestone 7
+export interface BrowserConnection {
+  name: string; adapter: string; origins: string[]; loginUrl: string;
+  owner: AccountId | null; status: BrowserStatus;
+  inUse: boolean;                   // false when the code no longer declares the connection
+  check: { cron: string; timezone: string } | null;
+  lastCheck: { at: Timestamp; ok: boolean } | null;
+  expiredAt: Timestamp | null;
+  session: { updatedAt: Timestamp; updatedBy: AccountId | null } | null; // never the session itself
+}
+
+export interface BrowserConnections {
+  /** The connections that the caller owns; each connection for zelkova:adapters in a session. */
+  list(caller: Caller): Promise<BrowserConnection[]>;
+  get(caller: Caller | UploadCode, name: string): Promise<BrowserConnection>;
+  /** zelkova:adapters in a session. Each change writes an admin entry. The owner must be an active person; otherwise invalid_input. */
+  setOwner(caller: Caller, name: string, owner: AccountId | null): Promise<BrowserConnection>;
+  setCheck(caller: Caller, name: string, check: { cron: string; timezone?: string } | null): Promise<BrowserConnection>;
+  /** The owner or zelkova:adapters, in a session. Deletes the session; the status becomes needs-login. */
+  logOut(caller: Caller, name: string): Promise<void>;
+  /** The owner or zelkova:adapters, in a session. The code shows once. */
+  createUploadCode(caller: Caller, name: string): Promise<{ code: string; expiresAt: Timestamp }>;
+  /** The CLI login: checks the state on the worker, then saves it. */
+  upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
+  /** The login view (#417). */
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }): Promise<LoginView>;
+}
+export type UploadCode = { uploadCode: string };
+
+export interface LoginView {
+  onFrame(listener: (jpeg: Buffer) => void): void;
+  onState(listener: (state: { kind: 'saved' } | { kind: 'closed'; reason: 'cancelled' | 'timeout' | 'error' }) => void): void;
+  input(event: LoginViewInput): Promise<void>;   // the events of decision 0008, check 6
+  close(): Promise<void>;
+}
+
+export interface BrowserModule {
+  connections: BrowserConnections;
+  sessions: BrowserSessions;        // given to each browser adapter through bind
+  store: StoreContribution;
+}
+```
+
+**Routes.** Section Entry points lists them. "Session" means a caller signed in with a session.
+
+| Method and path | Who | Calls |
+| --- | --- | --- |
+| `GET /v1/browser-connections` | Any caller | `list`. The body is `{ items: BrowserConnection[] }` |
+| `GET /v1/browser-connections/{name}` | The owner, `zelkova:adapters` in a session, or an upload code | `get`. The body holds `origins` and `loginUrl` |
+| `PATCH /v1/browser-connections/{name}` | Session, `zelkova:adapters` | `setOwner` and `setCheck`. The body is `{ "owner"?, "check"? }`. A body with `origins` is `invalid_input`, because the code declares them |
+| `PUT /v1/browser-connections/{name}/session` | The owner or `zelkova:adapters`, in a session; or an upload code | `upload`. The body is the `storageState` JSON. Answers `200` with the connection |
+| `DELETE /v1/browser-connections/{name}/session` | The owner or `zelkova:adapters`, in a session | `logOut`. Answers `204` |
+| `POST /v1/browser-connections/{name}/upload-codes` | The owner or `zelkova:adapters`, in a session | `createUploadCode`. Answers `201` with `{ "code", "expiresAt" }` |
+| `GET /v1/browser-connections/{name}/login-view` | The owner or `zelkova:adapters`, in a session | A WebSocket upgrade for the login view |
+
+A route for a caller who is not the owner and has no `zelkova:adapters` answers `403 permission_denied`. The code declares the names of the connections, so a name is not a secret. An unknown name answers `404`. No reply holds the session.
+
+### 3. Data
+
+```sql
+create table browser_connections (
+  name                text primary key,             -- from the code
+  adapter             text not null,                -- the adapter name in the application module
+  origins             text[] not null,              -- from the code at each startup; the API cannot change them
+  login_url           text not null,                -- from the code
+  owner_id            text references accounts(id),
+  status              text not null check (status in ('needs-login','active','expired')),
+  expired_at          timestamptz,                  -- set at the change from 'active' to 'expired'
+  in_use              boolean not null default true,
+  check_cron          text,
+  check_timezone      text,
+  last_check_at       timestamptz,
+  last_check_ok       boolean,
+  session_enc         bytea,                        -- the session; null when there is none
+  session_version     bigint not null default 0,    -- +1 for each write and each log out
+  session_updated_at  timestamptz,
+  session_updated_by  text references accounts(id), -- null for the write-back of a run
+  updated_at          timestamptz not null default now(),
+  check ((check_cron is null) = (check_timezone is null))
+);
+
+create table browser_leases (
+  id           text primary key,                    -- blz_...
+  connection   text not null references browser_connections(name) on delete cascade,
+  purpose      text not null check (purpose in ('operation','check','login-view')),
+  instance_id  text not null,                       -- the instance ID of Router and runs
+  run_id       text,
+  account_id   text references accounts(id),        -- the person of a login view or an upload
+  expires_at   timestamptz not null,                -- the holder renews it every browser.leaseTtl / 3
+  created_at   timestamptz not null default now()
+);
+create index browser_leases_by_connection on browser_leases (connection, expires_at);
+create unique index browser_leases_one_view on browser_leases (connection) where purpose = 'login-view';
+
+create table browser_upload_codes (
+  code_hash    bytea primary key,                   -- SHA-256 of the code
+  connection   text not null references browser_connections(name) on delete cascade,
+  created_by   text not null references accounts(id),
+  expires_at   timestamptz not null,                -- created_at + 10 minutes
+  used_at      timestamptz,
+  created_at   timestamptz not null default now(),
+  purge_after  timestamptz not null                 -- expires_at + 1 day
+);
+```
+
+`session_enc` uses the `EncContext` `{ table: 'browser_connections', column: 'session_enc', rowId: name }`. A data key under the master key encrypts it, as each `_enc` column. The secret store adapter only reads, so it cannot hold a session that Zelkova writes. Section System store, part 1, states this exception.
+
+**Retention.** The retention job deletes each upload code after its `purge_after`. The module deletes a lease when the holder releases it. An expired lease does not count, and the next lease of the connection deletes it. A connection row stays when the code no longer declares the connection. Its `in_use` becomes false, and its session stays until a person logs it out.
+
+The module also owns one schedule record for each connection with a check setting, through the scheduler (part 4). The runtime owns the re-login waits.
+
+### 4. Behavior
+
+**Startup.** At step 2 of the application startup, the module reads each browser adapter of the application module. It refuses to start for each of these problems, and lists all of them:
+
+- Two adapters name one connection, or a connection name does not match `^[a-z][a-z0-9-]{0,62}$`. The name has no `_`, because the permission `connections:<name>` must match the permission pattern.
+- An origin is not an `http` or `https` origin, or it has a path, a query or a user.
+- The `loginUrl` is not on an allowed origin.
+- The application has a browser adapter, and it has no `browser.workerUrl`. `zelkova dev` starts a local worker instead.
+
+The module declares the permission `connections:<name>` for each connection in `DeclaredPermissions`. So a role can grant it, and the startup checks of access management apply to it. The module also registers the built-in workflow `zelkova.browser.check-session` with the runtime.
+
+At the start of step 7, before the executor and the scheduler start, the module sets the rule source of the runtime. It also adds a row with the status `needs-login` for each new connection. For each other declared connection, it writes the origins, the `loginUrl` and the adapter from the code, and sets `in_use`. It sets `in_use` to false on each other row. Then it makes the check schedule records agree with the rows.
+
+**A run through a browser operation.** A workflow calls a tool, the tool calls a data context, and the data context calls the browser adapter through `@DataSource`. Section "Tools, data contexts, and adapters" states this part. The adapter then does these steps:
+
+1. It calls `sessions.lease(name, signal)`. The port first calls `access.require(caller, ['connections:<name>'])` with the caller of the current operation. A caller without the permission gets `permission_denied` that names it, and no context opens.
+2. The lease waits for a free context, as "The context limit" below states.
+3. It reads the session. With no session, it does steps 6 and 9 with no context.
+4. It opens a new browser context on the worker with the session as `storageState`. The context uses the filter proxy of the allowed origins.
+5. It runs the session check `isLoggedIn(page)`.
+6. If the check fails, it calls `markExpired` with the version that it read. It then fails with `source_unavailable`, `details.reason = 'credential_rejected'`, `details.connection = <name>` and `details.sessionVersion`. The operation script does not start. With no session, the version is the current `session_version`.
+7. If the check passes, it calls `markActive` with the version that it read. It then runs the operation script with the page, the input and a `BrowserOperationContext`.
+8. After a script that succeeds, it reads `storageState({ indexedDB: true })` and keeps only the allowed origins. If the state differs from the session that it read, it writes the state back with the version that it read.
+9. It closes the context and releases the lease. It does this also after an error and after an abort of the signal.
+
+The session check fails only when `isLoggedIn` returns false. If `isLoggedIn` throws, the adapter maps the error as a script error below, and the status does not change. After a script error, the adapter runs the session check again on a new page of the same context. If that check returns false, the error is `credential_rejected`, as in step 6. Otherwise the adapter maps the script error:
+
+- A Playwright `TimeoutError` is `timeout`.
+- A network error of the page, with a message that starts with `net::ERR_`, is `source_unavailable` with `connection_failed`. So a site that is down gives a retry, not a re-login wait.
+- A closed page or browser is `source_unavailable` with `connection_failed`.
+- A `ZelkovaError` of the script stays as it is.
+- Each other error is `internal`.
+
+Each run gets its own browser context, so runs never share live browser state. No operation sees the page of a different run.
+
+**The allowed origins.** Each context sends each request through a filter proxy in the worker container (decision 0008, check 5). `context.route` alone does not see the second request of a redirect or a WebSocket, so the adapter does not depend on it.
+
+- The proxy user name is the list of the allowed origins as base64url JSON. The password is an HMAC-SHA256 of the user name with the worker secret. So a page cannot choose its own list.
+- The proxy compares the host and the port of each request with the list. It ignores the scheme. A blocked request gets `403`, and the page gets no reply from that origin.
+- The context sets `bypass: '<-loopback>'`, so a request to `127.0.0.1` also goes through the proxy.
+- The worker sets the WebRTC policy `disable_non_proxied_udp` of Chromium on its own side, because WebRTC goes around an HTTP proxy.
+- A site that logs in through a second origin, such as a single sign-on page, lists both origins.
+
+**The filter of a session.** Before each save, the module and the adapter keep only the state of the allowed origins. They keep each entry of `origins` whose origin is on the list, after `new URL(...).origin` of each list item. They keep each cookie whose domain matches the host name of an allowed origin, with the domain match of RFC 6265. A cookie names a host, not a port or a scheme, so the filter compares host names only.
+
+**The write-back with a version check.** `write(name, state, version)` updates the row only if `session_version` still equals `version`. It then adds 1 to the version. If the version differs, a different run or a login saved a session first. The write then fails with `conflict`, and the adapter keeps the stored session. The operation result still stands, and the adapter writes a `conflict` log entry with the connection name. A write-back never answers a re-login wait.
+
+**The context limit and its queue.** `maxContexts` limits the live browser contexts of one connection across all instances. The default is 1, because many sites end the other sessions of one account. An operation, a session check, an upload check and a login view each take a context lease.
+
+1. In a transaction, the lease takes the advisory lock `zelkova.browser.lease.<name>`. It deletes the expired leases of the connection and counts the others.
+2. If the count is below the limit, it inserts the lease with `expires_at = now() + browser.leaseTtl`, and commits.
+3. Otherwise it commits and waits for `NOTIFY zelkova_browser_leases` or one second, and then tries again.
+4. After `browser.queueTimeout`, it fails with `source_unavailable` and `details.reason = 'context_limit'`. The step then retries.
+
+While a `login-view` lease of the connection is live, a lease waits up to `browser.loginViewTimeout` in place of `browser.queueTimeout`. So a run waits for a login in progress, and then uses the new session. The step timeout still aborts the lease, so a login that takes longer uses one attempt of the step.
+
+The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` deletes the row and sends `NOTIFY zelkova_browser_leases` with the name. A lease of a lost instance ends at its `expires_at`. The queue has no strict order.
+
+**The browser worker.** The adapter package connects with `chromium.connect(browser.workerUrl, { headers: { Authorization: 'Bearer <secret>' } })`. It keeps one connection for each instance, and its adapters share it.
+
+- A gate in the worker container passes on only a WebSocket upgrade with the right secret. `run-server` listens on `127.0.0.1` of the container, without `--unsafe` and behind the gate. The worker is on a private network with the core, with no published port.
+- `@zelkovajs/adapter-browser` pins `playwright-core` to one minor version, 1.65 in milestone 7. The tag of the worker image has the same minor version. A different minor version fails the connection with `428`.
+- At the `disconnected` event, the adapter drops its browser object and connects again at the next call. An operation in progress fails at once. A worker that is down or that ends gives `source_unavailable` with `details.reason = 'connection_failed'`, and the step retries. The instance continues.
+- No log entry, no error and no standard output line holds the worker secret.
+
+**The re-login wait.** When an attempt of a step fails with `source_unavailable`, `credential_rejected` and the `details.connection` of a browser connection, the runtime opens a re-login wait. Section Router and runs, "Re-login waits", states the steps in the runtime. The browser module gives the runtime the answer rule:
+
+- `'retry'` when `session_version` is newer than the version in the error, because a person saved a session after the failed check;
+- `{ account: <owner>, humanOnly: true }` when the connection has an owner whose account is active;
+- `{ permission: 'zelkova:adapters', humanOnly: true }` otherwise. The `wait` log entry then holds `meta.noOwner = true`.
+
+The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. A saved session from a person answers each open re-login wait of the connection. A CLI upload, a login view and `completeLogin` of the testing module save such a session. The module calls `runtime.relogins.answer(connection, account, tx)` in the transaction of the save, so the save and the answer commit together. After the commit, the runtime wakes each run. If the instance stops before that, sweeper task 3 wakes the runs.
+
+These three rules settle the open items of decision 0008:
+
+- *A `repeatSafe: false` tool.* A step that started a `repeatSafe: false` tool gets no re-login wait. The run fails with `non_retryable`, as for each such step. The error keeps `details.reason = 'credential_rejected'` and `details.connection`, so a person sees the cause. The connection is still `expired`, and the owner gets the re-login notice. Reason: such a tool can call two browser operations, and the first one can have an effect before the second one fails its check. The core cannot tell, so it does not run the step again.
+- *`onSourceFailure: 'partial'`.* The re-login wait comes first. The failure policy `'partial'` does not catch a `credential_rejected` failure of a browser adapter. The operation fails, and the step opens the re-login wait. Reason: WHITEPAPER.md puts the re-login wait before the `onSourceFailure` policy. A run then gets the full data after one login, not an incomplete result.
+- *A limit on re-login waits.* One step opens at most 3 re-login waits. After the third one, a `credential_rejected` failure is an ordinary `source_unavailable` failure under the retry rule of the step. Reason: a site that refuses each new session in the worker would ask the owner again after each login. For example, a site can bind a session to the IP address of the browser.
+
+A browser operation has no flag of its own for an unsafe write. The tool that calls such an operation declares `repeatSafe: false`, as for each other adapter.
+
+**The re-login notice.** At the change of a connection from `active` to `expired`, `markExpired` sets `expired_at`. A `markExpired` with an old version changes nothing, so a session that a person saved after the failed check stays `active`. After the commit, the module calls `chat.notify` for the owner (section Chat session manager). The text is "Log in to <connection> again.", with the link to the login view. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs. The console Inbox shows each re-login wait of the owner too.
+
+- A connection with no owner, or with a suspended owner, gets no notice. Its re-login waits go to the administrators.
+- A connection with the status `needs-login` gets no notice, because it never had a session.
+- If the instance stops between the commit and the call, Zelkova loses the notice. The Inbox still shows the wait.
+- The console Inbox of the owner lists each `expired` connection of the owner, with or without a wait. So an expiry in a step with a `repeatSafe: false` tool reaches the Inbox too.
+
+**The session check on a schedule.** The check setting is a cron expression and a time zone, such as `0 7 * * *` in `Asia/Seoul`. For each connection with a check setting and an owner, the module keeps one schedule record through `scheduler.managed` (section Scheduled tasks):
+
+- The record has the name `browser:<connection>`, the workflow `zelkova.browser.check-session` and the input `{ connection }`. It runs as the owner, with `missed: 'skip'` and `overlap: 'skip'`.
+- `setCheck` and `setOwner` create, change or remove the record in their transaction. A connection with no owner has no record, because a schedule runs as an account.
+- `setCheck` refuses a check setting on a connection with no owner with `invalid_input`. `setOwner(null)` keeps the check setting and removes the record. The connection page then shows that the check does not run.
+- A person cannot change the record through `/v1/admin/schedules`. The Schedules page marks it as a record of the browser module.
+
+The built-in workflow `zelkova.browser.check-session` has one step, `check`. The router admits it only from its own schedule record (section Router and runs). The step does these actions:
+
+1. It takes a context lease with the purpose `check` and reads the session.
+2. It calls `BrowserDriver.check(state)`.
+3. If the check passes, it writes the filtered state back with the version check, and ignores a `conflict`. It sets `last_check_at` and `last_check_ok = true`. It calls `markActive` with the new version after a write, or with the version that it read. After a `conflict`, it does not call `markActive`.
+4. If the check fails, it sets `last_check_at` and `last_check_ok = false`, and calls `markExpired` with the version that it read. It then fails with `source_unavailable`, `credential_rejected`, `details.connection` and `details.sessionVersion`. So the run opens a re-login wait for the owner, and the next login ends the run.
+
+If `BrowserDriver.check` throws, for example because the site is down, the step fails with the mapped error and retries. The status does not change.
+
+The check run is not a browser operation of a data context, so it needs no `connections:<name>`. It runs only the session check of the adapter.
+
+**The CLI login (#412).** The owner, or an administrator, logs in on their own computer:
+
+1. The person creates an upload code on the Connections page. The page shows it once.
+2. The person runs `zelkova-browser login <connection> --url <instance URL>`. The command asks for the code with hidden input, so the shell history does not keep it.
+3. The command calls `GET /v1/browser-connections/{name}` with the code, and reads `loginUrl` and `origins`.
+4. It opens a headed Chromium of `playwright-core` on the computer at `loginUrl`. The person logs in, with 2FA if the site asks for it, and presses Enter in the terminal.
+5. The command reads `storageState({ indexedDB: true })`, keeps the allowed origins, and sends the state with `PUT /v1/browser-connections/{name}/session`. After `503`, it asks the person to press Enter to send again. It closes the browser after each other answer and prints the new status.
+
+The server then does these steps:
+
+1. It marks the code used before anything else.
+2. It takes a context lease with the purpose `check`, and calls `BrowserDriver.check(state)` on the worker.
+3. If the check fails, it stores nothing, and answers `400 invalid_input`. If it gets no lease or no worker, it marks the code unused again, and answers `503 source_unavailable` with `context_limit` or `connection_failed`.
+4. If the check passes, it saves the filtered state as the new session and adds 1 to the version. The status becomes `active`, and `session_updated_by` is the account of the person.
+5. In the same transaction, it answers each open re-login wait of the connection and writes a `browser.session-saved` admin entry with `via: 'cli'`.
+
+The command keeps no copy of the session in a file. No error and no output line holds a cookie, a storage value or the code. A save from a person has no version check, because a login replaces each older session. It still adds 1 to the version, so the write-back of a run that read the old version loses.
+
+**The upload code.** The code is `zbu_` with 32 random bytes as base64url. The server stores only its SHA-256.
+
+- The code is valid for 10 minutes, for one connection and for one `PUT`. `GET` of its own connection does not use it up.
+- The request sends it in the header `Zelkova-Upload-Code`, with no other credential.
+- At each use, the account that created the code must be active. It must also still be the owner, or still hold `zelkova:adapters` through its system role.
+- An unknown, used or expired code, a different connection, or a creator that lost the right gives `401 unauthenticated`.
+- The `upload-code.create` admin entry and the `browser.session-saved` entry name the account that created the code. They never hold the code.
+
+**The login view (#417).** The owner, or an administrator, logs in through the console:
+
+1. The page `/connections/<name>/login` opens a WebSocket to `GET /v1/browser-connections/{name}/login-view`. The upgrade route checks the session and the `Origin` header, as `server/authenticate.ts` does for a `POST`. It also checks that the person is the owner or holds `zelkova:adapters`.
+2. The module takes a context lease with the purpose `login-view` and the account of the person. If a different person has the login view open, the server sends `{ "type": "busy", "by": <display name> }` and closes the WebSocket.
+3. It calls `BrowserDriver.openLoginView` with the stored session or `null`, and a viewport of at most 1280 × 720. The context uses the filter proxy of the allowed origins.
+4. It calls `Page.startScreencast` with JPEG, quality 70. It acknowledges each frame with `Page.screencastFrameAck`, and sends each frame as one binary WebSocket message.
+5. It sends each input event of the view to the page with the `Input` domain of CDP. Decision 0008, check 6, gives the table of the events.
+6. After each navigation of the page, and at most once every 5 seconds, it calls `loggedIn()`. When the check passes, it saves the session as the CLI login does, with `via: 'login-view'`. It then sends `{ "type": "saved" }`, closes the context and releases the lease.
+7. After `browser.loginViewTimeout`, or when the WebSocket closes, it closes the context and saves nothing.
+
+The view draws each frame on a canvas with `createImageBitmap`, and takes the keys in a hidden `textarea`. During an input method composition, the view sends no key. At `compositionend` and at a paste, it sends the text with `Input.insertText`. So the view needs no change of the Content-Security-Policy of the console. The login view works only with Chromium, because the screencast is a Chromium feature.
+
+The login view is a path out of the core that does not go through the outbound group (WHITEPAPER.md, "One gate for each path out"). Only the owner and administrators can open it. Each start and each end writes a `browser.login-view` admin entry with the result: `saved`, `cancelled`, `timeout` or `error`. No entry holds a frame, a key or the session.
+
+**A download.** `ctx.download(action)` runs the action and waits for the download event. It reads `download.createReadStream()` into memory, up to `browser.maxDownloadBytes`. It then calls `download.delete()`, so the worker keeps no copy. A larger file stops the read and fails with `invalid_input` and `details.reason = 'download_too_large'`. The operation returns the bytes. A context does not call a different context, so the tool that calls the operation writes the bytes to a file context.
+
+**Log out.** `logOut` deletes the session, adds 1 to the version, and sets the status `needs-login`. It writes a `browser.log-out` admin entry.
+
+**The secrecy of the session.** The session never appears in a log entry, a run result, an error or an API reply. Only the port and the driver carry it, between the core and the adapter. The operation script gets the page, not the state. So a developer must not return cookies or storage values from a script, as for each other credential.
+
+### 5. Errors and edge cases
+
+| Situation | Result |
+| --- | --- |
+| A caller without `connections:<name>` calls an operation | `permission_denied` with `details.missing = ['connections:<name>']`; an `access.denied` entry; no lease and no context |
+| The session check fails before the script | The status becomes `expired`; `source_unavailable` with `credential_rejected` and `details.connection`; the step opens a re-login wait |
+| The connection has no session | The same, with no context; the status stays `needs-login` |
+| Two writes with the same version | The first one wins. The second one gets `conflict`; the adapter keeps the stored session, the operation result stands, and a `conflict` entry names the connection |
+| No free context within `browser.queueTimeout` | `source_unavailable` with `details.reason = 'context_limit'`; the step retries |
+| The worker is down, or it ends during an operation | `source_unavailable` with `details.reason = 'connection_failed'`; the next call connects again; the instance continues |
+| A wrong worker secret, or a `playwright-core` minor version that differs from the worker | `source_unavailable` with `connection_failed`; an error line names `browser.workerUrl` and the status, `401` or `428`, never the secret |
+| A browser adapter and no `browser.workerUrl` | Startup stops at step 2 and names the setting. `zelkova dev` starts a local worker |
+| The session check fails in a step that started a `repeatSafe: false` tool | The run fails with `non_retryable`, with `credential_rejected` and the connection; no re-login wait; the owner gets the notice |
+| An operation with `onSourceFailure: 'partial'` gets `credential_rejected` from a browser adapter | The operation fails, and the step opens a re-login wait |
+| A fourth `credential_rejected` in one step | An ordinary `source_unavailable` failure under the retry rule of the step |
+| A re-login wait times out | The run fails with `timeout`, as for each wait without a default |
+| A form answer for a re-login wait | `invalid_input` with `details.reason = 'login_required'` |
+| An uploaded session fails the check | `400 invalid_input`; the session and the status stay as they were; the code is used |
+| An upload gets no free context or no worker | `503 source_unavailable` with `context_limit` or `connection_failed`; the code stays valid, and the command can send again |
+| An upload code that is used, expired, for a different connection, or of a creator that lost the right | `401 unauthenticated` |
+| A suspended owner | The owner has no permissions, so the owner cannot log in. The scheduler pauses the check record, and the runtime cancels the check runs of the owner. New re-login waits go to `zelkova:adapters`. The Inbox of an administrator lists the `expired` connection, so a login can also end the old waits. The connection page shows that the check does not run |
+| The owner changes while a re-login wait is open | The wait keeps the old owner as its rule. A login of any person answers it |
+| A second login view for one connection | The server sends `busy` with the name of the person, and closes the WebSocket |
+| A request to an origin that is not on the list | The proxy answers `403`; the page gets no reply from that origin; the script fails at its next step |
+| A download over `browser.maxDownloadBytes` | `invalid_input` with `download_too_large`; the worker keeps no copy |
+| The code no longer declares a connection | The row stays with `in_use` false; its schedule record goes; the API shows it, and a person can log it out |
+| An uploaded session over `server.maxBodyBytes` | `413 invalid_input` |
+
+### 6. Configuration
+
+| Setting | Type | Default | Source |
+| --- | --- | --- | --- |
+| `browser.workerUrl` | `ws` or `wss` URL of the browser worker | required when the application has a browser adapter | Config file |
+| `ZELKOVA_BROWSER_WORKER_SECRET` | 32 random bytes as hex; a bootstrap secret | required with `browser.workerUrl` | Environment |
+| `browser.queueTimeout` | duration | `2m` | Config file |
+| `browser.leaseTtl` | duration, at least `15s` | `60s` | Config file |
+| `browser.loginViewTimeout` | duration | `10m` | Config file |
+| `browser.maxDownloadBytes` | integer | 100 MiB | Config file |
+| `maxContexts` | integer, at least 1, for each connection | 1 | The code: `configure({ maxContexts })` |
+
+The worker secret is a bootstrap secret, as `OP_SERVICE_ACCOUNT_TOKEN` is. The worker container needs the same value before it starts, so the platform's secret manager gives it to both containers. The secret store adapter only reads, and an administrator sets each reference through a running instance. So the secret store cannot give the worker container its value. `zelkova config` prints `<secret>` in place of the value. `zelkova dev` writes a new secret into `.zelkova/` for its local worker.
+
+The upload code is valid for 10 minutes. No setting changes this value, as the user decided on 2026-12-04.
+
+### 7. Acceptance tests
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| 1 | An application with the connections `portal` and `crm-web`, and an empty database | The instance starts | Both rows exist with `needs-login`; `connections:portal` is a declared permission (#409) |
+| 2 | A saved session with a cookie value as a marker | The raw row is read | The marker is in no column; `session_enc` decrypts only with its own `EncContext` (#409) |
+| 3 | A session at version 4 | Two writes with version 4 run | The first one wins with version 5; the second one gets `conflict` (#409) |
+| 4 | `maxContexts: 1` and one lease | A second lease is asked for, then the first one is released | The second lease waits and then succeeds; with no release, it fails after `browser.queueTimeout` with `context_limit` (#409) |
+| 5 | A lease of an instance that stopped | `browser.leaseTtl` passes | A new lease succeeds (#409) |
+| 6 | `maxContexts: 1` and an open login view | An operation asks for a lease, and the view saves a session after 3 minutes | The lease waits past `browser.queueTimeout`, and the operation then runs with the new session (#409) |
+| 7 | A member without `connections:portal` | A tool calls a `portal` operation | `permission_denied` that names `connections:portal`; no lease and no context (#409) |
+| 8 | A member who is not the owner | The member calls `PUT .../session` | `403` (#409) |
+| 9 | An upload code for `portal` | It is used for a `PUT`, then again; a new code for `portal` is used for `crm-web`; a new code is used after 10 minutes | The first `PUT` works; each other use gets `401`; the table holds only hashes (#409) |
+| 10 | A session with a marker value | The connection is listed, read, uploaded, logged out and used by a run | The marker is in no log entry, no API reply, no run result and no error (#409) |
+| 11 | An administrator | The administrator sends `PATCH` with `origins` | `invalid_input`, and the origins do not change (#409) |
+| 12 | A connection that the code no longer declares | The instance starts | The row stays with `inUse: false`, and its schedule record is gone (#409) |
+| 13 | An administrator and a service account | The administrator sets the service account as the owner of `portal` | `invalid_input`; the owner does not change (#409) |
+| 14 | The browser adapter on a local `run-server` and the fake site | The database adapter conformance suite runs | It passes. For a browser adapter, the suite replaces the check of `open` with a bad credential: `open(null)` succeeds, and a bad session through the port gives `credential_rejected` (#410) |
+| 15 | A page with a redirect, an image and a WebSocket to an origin that is not on the list | An operation opens it | That origin gets no request (#410) |
+| 16 | A site that refreshes its cookie on each page | An operation runs | The stored session holds the new cookie, and the version grew by 1 (#410) |
+| 17 | A site that ended the session | An operation runs | `source_unavailable` with `credential_rejected` and `details.connection`; the script never started; the status is `expired` (#410) |
+| 18 | A worker that stops during an operation | The operation runs, then the worker starts again and a second call runs | The first call fails with `connection_failed`; the second one succeeds; the process kept running (#410) |
+| 19 | An operation script that throws | It runs | The worker has no open context after the error (#410) |
+| 20 | `browser.maxDownloadBytes` of 1 MiB | An operation downloads 512 KiB, then 4 MiB | The first gives the same bytes; the second fails with `download_too_large`; the worker holds no file (#410) |
+| 21 | A site that ends the session while the script runs | The script fails at a locator | `source_unavailable` with `credential_rejected`, not `internal`; the step opens a re-login wait (#410) |
+| 22 | An `active` connection to a site that refuses each connection | An operation runs | `source_unavailable` with `connection_failed`; the status stays `active`; no re-login wait opens (#410) |
+| 23 | An `expired` connection, and a log-out after a run read the session | The run passes the check and calls `markActive` | The status stays `needs-login` (#410) |
+| 24 | The worker image with its gate | A client connects without the secret, then with it | The first connect fails with `401`; the second one gets a browser (#411) |
+| 25 | An application with a browser adapter and no `browser.workerUrl` | `zelkova start` runs, then `zelkova dev` runs | `zelkova start` exits with code 2 and names the setting; `zelkova dev` starts a worker and stops it at its end (#411) |
+| 26 | `startTestInstance`, the fake site and an upload code | `zelkova-browser login` runs with a scripted login | The status is `active`; the admin entry names the account that created the code (#412) |
+| 27 | An `active` connection | A session that fails the check is uploaded | `invalid_input`; the stored session and the status are as before (#412) |
+| 28 | A run whose operation fails with `credential_rejected` | The run executes | The run is `waiting` on `relogin:portal:1`; the owner sees it in `GET /v1/runs?waiting=mine`; a different member does not (#413) |
+| 29 | That run | The owner saves a session | The run continues; the step result is the result of attempt 2; the step used no retry. The test runs on the in-memory engine and on DBOS on PGlite (#413) |
+| 30 | That run | The owner answers through `POST /v1/runs/{id}/answer` | `invalid_input` with `login_required`; the wait stays open (#413) |
+| 31 | Three runs that wait on `portal` | One login saves a session | All three runs continue (#413) |
+| 32 | A step that fails with `source_unavailable` and no `credential_rejected` | The run executes | The step uses its retries as before (#413) |
+| 33 | A step that started a `repeatSafe: false` tool, whose operation fails the session check | The run executes | The run fails with `non_retryable` and `credential_rejected`; no wait opened (#413) |
+| 34 | An operation with `onSourceFailure: 'partial'` over a browser adapter with an expired session | The run executes | The run waits on a re-login wait; no partial result came back (#413) |
+| 35 | A site that refuses each new session | The owner logs in three times | The step opens no fourth wait; it uses its retries and then fails (#413) |
+| 36 | A connection with no owner | A run fails the session check | The wait has the rule `{ permission: 'zelkova:adapters' }`; a login of an administrator answers it (#413) |
+| 37 | A run that failed the check at version 4 | A person saves version 5 before the step opens its wait | The run opens no wait and runs the next attempt (#413) |
+| 38 | A workflow | It calls `ctx.waitForInput({ name: 'relogin:x', ... })` | `invalid_input` (#413) |
+| 39 | A connection with the check `0 7 * * *` in `Asia/Seoul` | The clock advances 2 days | Two check runs started, each at 07:00 Seoul time; each good check set `lastCheck` and kept `active` (#414) |
+| 40 | A check run whose session check fails | It runs, then the owner logs in | The status was `expired` and the owner had a re-login wait; the login ended the check run (#414) |
+| 41 | A connection with a check | The owner changes, then the check is removed; a person also sends `PATCH /v1/admin/schedules/{id}` for its record | `runAs` changed, then the record is gone; the `PATCH` got `conflict` (#414) |
+| 42 | A member with a session, and an administrator | The member starts `zelkova.browser.check-session` and lists `GET /v1/workflows`; the administrator creates a schedule for it | The start gets `not_found`, the list does not hold the workflow, and the create gets `invalid_input` (#414) |
+| 43 | An owner linked to one Slack registration | Three runs wait on one expiry | The outbox of that registration has one `notice` item; a different registration sees none (#415) |
+| 44 | The kit with `fakeZelkova`, and the Slack adapter with fake Slack clients | A `notice` item arrives | The handler gets it; Slack gets one direct message with the link (#415) |
+| 45 | A `notice` item for a registration | The adapter reads the outbox without `kinds=notice`, then reads again | It gets no `notice` item, and its cursor moves past the item (#415) |
+| 46 | A run that started in a Slack thread | It opens a re-login wait | The outbox `question` item has no `question` field, and its text holds the login view link (#415) |
+| 47 | The console | The owner opens `/connections`; an administrator creates an upload code; a member who owns nothing opens `/connections` | The owner sees the status; the code shows once and no later response holds it; the member sees a message that names `zelkova:adapters` (#416) |
+| 48 | A run with a re-login wait | The starter opens the run page | The page shows the question and a "Log in" link, and no answer form (#416) |
+| 49 | A run that waits on a re-login wait of `portal`, and an owner who is then suspended | An administrator opens the Inbox and logs in | The Inbox lists `portal`, and the login ends the wait (#416) |
+| 50 | The fake site with a one-time code, and a run that waits on a re-login wait | The owner types the user name, the password and the code in the login view | The session is saved, the status is `active`, and the run continues (#417) |
+| 51 | A member who is not the owner, and a page on a different origin | Each one opens the login view WebSocket | Both get `403` (#417) |
+| 52 | An open login view | A second person opens it, then the first person cancels | The second person gets `busy`; after the cancel, nothing is saved and the worker has no open context (#417) |
+| 53 | A login view session | It runs to the end | No log entry and no reply holds a frame, a key or the session (#417) |
+| 54 | `startFakeSite` and `startTestWorker` | An operation test and a workflow test through `startTestInstance` run; `expireSession` and then `completeLogin` run | The run waits after `expireSession` and continues after `completeLogin`; no process or open port stays after the test (#418) |
+
+Tests 4 and 5 need several instances at once to show the limit across instances. #409 runs them on one instance with two leases, and the test states that reason.
+
 ## Console
 
 ### 1. Responsibility
@@ -3388,7 +3964,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
-| Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine` |
+| Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine`. From milestone 7, also `GET /v1/browser-connections`: each connection of the person with the status `expired`, with a "Log in" link. A person with `zelkova:adapters` also sees each `expired` connection with no active owner (#416) |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `POST /v1/me/links` for the button "Connect Slack for chat", `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor. Milestone 5: if `GET /auth/passkey/generate-register-options` answers `403` with the code `fresh_session_required`, the page asks the person to sign in again, then returns to `/account` |
 | People | `/admin/people` | `zelkova:accounts` | `/v1/admin/accounts`, `/v1/admin/service-accounts`, credentials, role assignment, the links of a person, and the list of the blocks of the link by email with a removal button on each |
 | Roles | `/admin/roles` | `zelkova:roles` | `GET /v1/admin/roles` |
@@ -3396,6 +3972,8 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Chat services | `/admin/chat-services` | `zelkova:adapters` | `/v1/admin/adapters` |
 | Adapters | `/admin/adapters` | `zelkova:adapters` | `GET /v1/admin/connections` |
 | Secrets (milestone 7, #490) | `/admin/secrets` | `zelkova:secrets` | `/v1/admin/secrets` |
+| Connections (milestone 7, #416) | `/connections`, `/connections/<name>` | The owner of a browser connection, and `zelkova:adapters` | `/v1/browser-connections`. The list shows the name, the adapter, the allowed origins, the owner, the status, the last check and the check setting. An administrator changes the owner and the check setting. "Log out" and "Log in with the command line" |
+| Login view (milestone 7, #417) | `/connections/<name>/login` | The owner of the connection, and `zelkova:adapters` | `GET /v1/browser-connections/<name>/login-view` |
 | Data contexts | `/admin/contexts` | Any administrator | `GET /v1/admin/contexts` |
 | Models | `/admin/models` | `zelkova:models` | `/v1/admin/models`, `/v1/admin/budgets`, `/v1/admin/usage` |
 | Logs | `/admin/logs` | `zelkova:logs` | `GET /v1/admin/logs`, with a workflow control for the `workflow` filter (milestone 5) |
@@ -3486,7 +4064,7 @@ The console has no tables and stores nothing in the browser except what the brow
 - each step with its attempts and, for the starter and administrators, its saved result;
 - the result or error;
 - the restricted models of the run, when it has them (milestone 5);
-- an open wait as a form built from its answer schema, shown only when the wait's `mayAnswer` is true. For an approval, the form shows the tool, its description, and the input it will run with;
+- an open wait as a form built from its answer schema, shown only when the wait's `mayAnswer` is true. For an approval, the form shows the tool, its description, and the input it will run with. From milestone 7, a re-login wait shows its question and a "Log in" link to the login view, and no form;
 - the run's logs.
 
 Lists refresh every 15 seconds while visible, and not at all in a hidden tab.
@@ -3505,7 +4083,13 @@ From milestone 7 (#490), the Secrets page never sees a value. These rules replac
 
 **Credentials shown once.** Invitation URLs, adapter credentials, and service account secrets are shown once in a dialog with a copy button and a warning, and are not kept after the dialog closes.
 
+From milestone 7, the upload code of a browser connection follows this rule. Its dialog also shows the command `zelkova-browser login <name> --url <publicUrl>`.
+
+**Connections and the login view (milestone 7).** The navigation shows Connections to a person who owns a connection or holds `zelkova:adapters`. The "Log in" button opens the login view. The login view draws the frames on a canvas and takes the keys in a hidden `textarea`, as section Browser connections, part 4, states. So it needs no change of the Content-Security-Policy below. A "Cancel" button closes the view. When the session saves, the page says that the login is complete and opens the connection page.
+
 **Destructive actions.** Suspending an account, revoking a grant, credential, or adapter, deleting a secret or schedule, changing a system role, and cancelling a run each need a confirmation that names the thing affected.
+
+From milestone 7, the log out of a browser connection needs one too.
 
 **Security.**
 
@@ -3654,7 +4238,7 @@ export interface ZelkovaApplication {
 | Command | Does |
 | --- | --- |
 | `zelkova start` | Runs the built application; the same as running `main` |
-| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production`. From milestone 7, it uses the `env` secret store unless `ZELKOVA_SECRET_STORE` names a different one |
+| `zelkova dev` | Runs from source and restarts on changes. It compiles with SWC so decorator metadata is kept; runners built on esbuild, such as tsx, drop it. It applies pending migrations itself, uses a master key it creates in `.zelkova/dev.key`, and on a database with no owner prints an owner invitation URL. It sets `ZELKOVA_DEV=1` for the application, so each new model is allowed, as the LLM provider's startup states. It refuses to run when `NODE_ENV` is `production`. From milestone 7, it uses the `env` secret store unless `ZELKOVA_SECRET_STORE` names a different one. Also from milestone 7, for an application with a browser adapter and no `browser.workerUrl`, it starts a local browser worker and stops it at its end (#411). It writes the worker secret into `.zelkova/`. If it cannot start the worker, it prints what the person must install |
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
@@ -3664,9 +4248,13 @@ export interface ZelkovaApplication {
 | `zelkova accounts reset-factors --email` | Issues a new invitation for an active account and prints its URL. The acceptance deletes the passkeys and the TOTP factor of the account. It is the recovery of a sole owner who lost each factor (milestone 5, #485) |
 | `zelkova config` | Prints the configuration in effect and where each value came from; it never prints a secret. From milestone 7, it prints `ZELKOVA_SECRET_STORE`, and `<secret>` in place of `OP_SERVICE_ACCOUNT_TOKEN` |
 
+Milestone 7 adds the command `zelkova-browser login <connection> --url <instance URL>` in `@zelkovajs/adapter-browser` (#412). It is the CLI login of a browser connection. It reads no configuration of the project, and section Browser connections, part 4, states it.
+
 ### 3. Data
 
 None. The module owns no tables. It fixes the order in which `zelkova migrate` applies each module's `StoreContribution`: system store, logger, identity, runtime, LLM provider, chat session manager, scheduler. Upgrade hooks run in the same order after all migrations.
+
+From milestone 7, the browser module comes last in this order.
 
 ### 4. Behavior
 
@@ -3679,6 +4267,9 @@ None. The module owns no tables. It fixes the order in which `zelkova migrate` a
 The bootstrap variables `ZELKOVA_DATABASE_URL` and the master key settings are read from the environment only. Every module contributes a zod schema for its section; the merged result is validated once. An unknown key, a wrong type, or an invalid duration stops startup with every problem listed. Configuration is fixed for the life of the process, and it never holds a secret: a value that looks like one, by the rule that keys named `password`, `secret`, `token`, or `key` must be secret names, is rejected.
 
 From milestone 7, `ZELKOVA_SECRET_STORE` and the variables of the secret store package, such as `OP_SERVICE_ACCOUNT_TOKEN`, are bootstrap variables too. Zelkova reads them only from the environment.
+
+From milestone 7, `ZELKOVA_BROWSER_WORKER_SECRET` is a bootstrap secret too. Section Browser connections, part 6, states the reason. `zelkova config` prints `<secret>` in place of its value.
+Step 1 refuses a `browser.workerUrl` with no `ZELKOVA_BROWSER_WORKER_SECRET`. `zelkova check` applies this rule only when it reads the bootstrap variables. So CI needs no worker secret.
 
 **Dependency injection.** The container creates one instance of each class and fills each constructor parameter by its type, which it reads from TypeScript's decorator metadata. An application therefore compiles with the TypeScript settings experimentalDecorators and emitDecoratorMetadata turned on, using tsc or SWC, and every dependency it injects by type is a class: an interface leaves no type behind at runtime, which is why LlmClient is an abstract class. A class may receive only what its kind allows, and anything else stops startup:
 
@@ -3694,16 +4285,18 @@ From milestone 7, `ZELKOVA_SECRET_STORE` and the variables of the secret store p
 
 1. Load and validate configuration.
 2. Read the application module and build the registries: adapters, models, contexts, tools, workflows, and roles. Each owning module runs its own checks, and all problems are collected.
-3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
+3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. From milestone 7, add `connections:<name>` for each browser connection. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
 4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
-7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager.
+7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module first in this step. It sets the rule source of the runtime, and it syncs its rows and its schedule records. Access management binds each browser adapter at step 6. Its checks of the application module run at step 2.
 8. Start the entry points. `/readyz` answers `200` only now.
 
 `zelkova check` runs steps 1 to 3 and exits. It connects to no database and to no key service. If no bootstrap variable is set, it does not read the bootstrap variables, so CI needs none. If one bootstrap variable is set, it reads all of them with the rules of step 1. Then each problem stops the check at step 1, as it stops startup. A missing variable is a problem.
 
 **Shutdown.** On `SIGTERM` or `SIGINT`, in order: the entry points stop accepting requests; the scheduler stops ticking; the runtime hands back its runs; the logger flushes; adapters close; the store closes. The whole sequence is limited to `app.shutdownTimeout`, after which the process exits with code 1. A second signal exits at once.
+
+From milestone 7, the browser module closes each login view and releases its leases before the adapters close.
 
 **Metrics.** When `telemetry.otlpEndpoint` is set, each instance exports this fixed set of OpenTelemetry metrics every `telemetry.interval` (default `30s`); when it is not set, nothing is exported. v0 has no tracing: the logs already record each run step by step.
 
@@ -3840,7 +4433,18 @@ export interface TestInstanceOptions {
 export interface TestInstance {
   readonly url: string;                 // the public URL, for example http://localhost:41234
   readonly app: StartedApplication;     // app.modules() gives the modules, for example identity
+  readonly browser: TestBrowserConnections; // milestone 7
   close(): Promise<void>;
+}
+
+/** Milestone 7 (#418): the sessions of the browser connections, for a test. */
+export interface TestBrowserConnections {
+  /** Sets the owner and the session with no check on the worker; the status becomes active. */
+  seed(name: string, options: { owner?: TestCaller | AccountId; state: StorageState }): Promise<void>;
+  /** Replaces the session with an empty state, so the next session check fails. The status does not change. */
+  expireSession(name: string): Promise<void>;
+  /** Saves the state, or the last seeded state, as a login of the owner does: active, and each re-login wait answered. */
+  completeLogin(name: string, options?: { state?: StorageState; as?: TestCaller | AccountId }): Promise<void>;
 }
 /** Starts the application module on a free local port, for a test through HTTP. */
 export function startTestInstance(appModule: Constructor, options?: TestInstanceOptions): Promise<TestInstance>;
@@ -3921,6 +4525,8 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Secret stores (milestone 7).** A test gives `fakeSecretStore()` of `@zelkovajs/adapter-kit/testing` with the option `secretStore` of `startTestInstance` or `Zelkova.create`. The test puts a value in the fake, and puts the reference with `PUT /v1/admin/secrets/{name}`. The fake makes no network call, and process variables have no effect on it. A test changes a value with `set`, and makes the store unreachable with `reachable = false`. Section Adapter kit states the fake.
 
+**Browser connections (milestone 7, #418).** `@zelkovajs/adapter-browser/testing` exports two helpers. `startFakeSite({ pages, login })` starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and a file to download. The test can end each session of the site. `startTestWorker()` starts a local `run-server` with the local Chromium of `playwright-core`, and gives its URL and secret. Each helper stops at its `close()` and leaves no process and no open port. `instance.browser` seeds and changes the sessions, so a workflow test can make a run wait on a re-login wait and then continue. A workflow test with `fakeContext` in place of the browser data context needs no browser.
+
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 
 **Conformance suites.** Each function registers a group of tests with the test runner. An adapter package calls it from its own tests, against a local emulator or an in-process fake of its system, never the real one. The model suite takes that fake as its second argument, so that it can choose each vendor reply; the PostgreSQL adapter's suite runs on an embedded PostgreSQL. v0 makes no exception to the rule that tests face no real system, so what only the real system shows, such as how it rejects a credential or throttles, is not tested automatically and is checked by hand before an adapter ships. The suites check the behavior the adapter specs require: the storage suite checks put then get, paged listing, delete, a missing file as `null`, and path handling; the database suite checks that only listed operations run and that inputs are validated; the model suite checks a plain completion, a tool call round trip, and token counts. All three check error mapping, that an aborted signal stops a call, and that `open` with a bad credential fails with `source_unavailable`.
@@ -3978,7 +4584,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 The kit keeps no state on disk. Everything durable lives in Zelkova.
 
-The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). Milestone 7 adds the secret store adapter, which reads each secret from a store outside Zelkova (decision 0009). The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A chat service adapter does not load that entry point.
+The kit also holds the contracts of the other adapter kinds: a database adapter, a storage adapter and a model adapter. Milestone 5 adds the key provider, which keeps the master key of the system store in a key service (decision 0006). Milestone 7 adds the secret store adapter, which reads each secret from a store outside Zelkova (decision 0009). Milestone 7 also adds the browser contracts of section Browser connections, part 2. The entry point `@zelkovajs/adapter-kit/contracts` exports them. Each adapter package imports them from there and does not depend on `@zelkovajs/core`. A chat service adapter does not load that entry point.
 
 The core imports the decorators, `modelAdapterKindOf` and `ZelkovaError` from the kit. So the core reads the kind that the decorator of an adapter records. An error that an adapter throws is a `ZelkovaError` in the core too. The kit does not depend on the core. The core keeps the conformance suites in `@zelkovajs/core/testing`, so only the tests of an adapter use the core.
 
@@ -4015,6 +4621,8 @@ export abstract class ConversationalAdapter {
   abstract send(thread: string, text: string): Promise<void>;
   /** Optional: post text with buttons and a link. Without it, the kit calls send with a text version. */
   sendRich?(thread: string, message: OutgoingMessage): Promise<void>;
+  /** Milestone 7, optional: send a notice as a direct message to one platform user. Without it, the kit logs the notice and acknowledges it. */
+  sendNotice?(platformUser: string, message: OutgoingMessage): Promise<void>;
   /** Returns as soon as the event is queued, so platform acknowledgement deadlines are met. */
   protected receive(event: IncomingEvent): void;
   /** Starts the adapter and the outbox loop; resolves when stop() is called. */
@@ -4095,10 +4703,11 @@ None on disk. In memory the kit holds one queue of pending events per thread and
 
 **Action tokens.** A button's `action` is an opaque string the kit creates and later decodes: it encodes either a confirmation (the chat session ID and yes or no) or an answer (the run ID, wait ID, and value). Tokens are at most 200 characters, so they fit platform limits. The adapter passes a pressed button's token back unchanged, with the user who pressed it, and Zelkova checks whether that user may give the answer. A token grants nothing by itself.
 
-**The outbox loop.** The kit calls `GET /v1/adapter/outbox?after=<cursor>&wait=30` in a loop and posts each item in order:
+**The outbox loop.** The kit calls `GET /v1/adapter/outbox?after=<cursor>&wait=30` in a loop and posts each item in order. From milestone 7, an adapter with `sendNotice` adds `&kinds=notice`.
 
 - A `question` whose answer schema is a single boolean, or one choice from up to five values, gets a button per choice. Any other question is posted as text asking for a typed reply, which the chat session manager parses and confirms. Approval questions always carry a link to the run in the console as well.
 - `result`, `failed`, and `cancelled` items are posted as their text.
+- From milestone 7, the kit gives a `notice` item to `sendNotice`, with its text and its `url` as the link. The retry rule of a thread applies to the platform user of the notice.
 
 After an item is posted, the kit acknowledges up to it. If posting fails, the kit retries that item with backoff, holding back later items for the same thread; after `maxDeliveryAttempts` it logs the failure and acknowledges the item, so one deleted channel cannot block the rest. After a crash, unacknowledged items arrive again, so a message can be posted twice; the kit skips items at or below the last cursor it acknowledged in this process.
 
@@ -4167,6 +4776,7 @@ This section is a catalog, not a seven-part spec: each adapter implements an int
 | Google Cloud KMS (milestone 5) | `@zelkovajs/key-gcp-kms` | Key provider | None: Application Default Credentials of Google Cloud |
 | 1Password (milestone 7) | `@zelkovajs/secrets-1password` | Secret store | The token of a 1Password service account, in `OP_SERVICE_ACCOUNT_TOKEN` |
 | Slack | `@zelkovajs/adapter-slack` | Chat service adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
+| Browser (milestone 7) | `@zelkovajs/adapter-browser` | Database, for a website with no API | The session of its browser connection, which only the browser module writes. No secret of the secret store |
 
 **PostgreSQL.** Config: `host`, `port`, `database`, `user`, `ssl`, `credentials`, `poolMax` (default 5), `statementTimeout` (default `30s`), and `operations`.
 
@@ -4328,4 +4938,12 @@ The tests of the package use a fake SDK client, which the package takes as an op
 | 5 | A fake client that does not answer | `read` runs | Each attempt times out, and the call fails within 30 seconds (#500) |
 | 6 | A fake client whose error message holds the token | `read` fails | The message holds no token (#500) |
 
-**Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.
+**Browser (milestone 7).** The package `@zelkovajs/adapter-browser` gives `@BrowserAdapter`, `@BrowserOperation`, the command `zelkova-browser` and the test helpers of `@zelkovajs/adapter-browser/testing`. Section Browser connections states its contracts and its behavior. Decision record 0008 states the trial.
+
+- *The dependency.* It depends on `playwright-core`, pinned to one minor version, 1.65 in milestone 7. The core has no Playwright dependency. The worker image `mcr.microsoft.com/playwright:v1.65.1-noble` has the same minor version, with `playwright-core` 1.65.1 installed.
+- *The credential.* The credential is the session of the browser connection. Only the browser module writes it, through the CLI login, the login view and the write-back of a run. The application module names the connection, not a secret: `configure({ connection, origins, loginUrl })`.
+- *The worker.* The adapter connects to the browser worker with `chromium.connect`, and opens one browser context for each operation. The worker is plain `run-server`, not Steel Browser.
+- *Errors.* A failed session check is `source_unavailable` with `credential_rejected` and `details.connection`. A worker that is down is `source_unavailable` with `connection_failed`. A context limit that stays full is `source_unavailable` with `context_limit`. No error holds a cookie, a storage value or the content of a page.
+- *No stealth.* The adapter has no stealth mode, changes no user agent, and has no anti-bot bypass and no CAPTCHA solver. A person solves a CAPTCHA in the login view. WHITEPAPER.md, "Deliberate omissions", gives the reason.
+
+**Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. From milestone 7, it sends a `notice` item as a direct message to the linked Slack user, with a button that opens the link (#415). v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.

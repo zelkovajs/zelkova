@@ -336,8 +336,8 @@ The browser module is a module of its own in the outbound group, beside the data
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
 - **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
-- **Browser connection.** A browser connection is the record of one website login. It holds a name, the adapter, the allowed origins, the owner account, the status, the last check time, the check setting and the session secret. The status is `needs-login`, `active` or `expired`.
-- **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova stores it like every connection credential, encrypted with a data key under the master key.
+- **Browser connection.** A browser connection is the record of one website login. The code declares its name, its adapter and its allowed origins. The record holds the owner account, the status, the last check time, the check setting and the session. The status is `needs-login`, `active` or `expired`.
+- **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova writes each new session itself, so the read-only secret store cannot hold it. Zelkova keeps it in its own database, encrypted with a data key under the master key.
 - **Session check.** Each browser adapter declares an `isLoggedIn(page)` function. The function is cheap and opens one page.
 
 **One session for each connection.** The organization owns each browser connection, and the connection has one shared session. The owner account gets the re-login notices. A permission, such as `connections:supplier-portal`, decides whose runs can use the connection. A session for each person is future work.
@@ -351,7 +351,7 @@ The browser module is a module of its own in the outbound group, beside the data
 
 Each operation runs in a durable step, so it runs at least once. If a tool calls a write operation that is unsafe to repeat, the tool declares `repeatSafe: false`. A retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
 
-**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again.
+**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again. Two cases fail the run instead. A step that started a tool with `repeatSafe: false` does not wait, and one step waits at most three times.
 
 **Check before a run.** The check setting of a connection, such as each morning, makes the scheduler run the session check. The setting is part of the connection record, not code, because schedules are records. If the check fails, the status changes to `expired` and the owner gets a re-login notice. The owner can then log in before the next run needs the session.
 
@@ -942,10 +942,14 @@ export class SupplierPortalAdapter {
 The application module names the browser connection, not a secret:
 
 ```ts
-'supplier-portal': SupplierPortalAdapter.configure({ connection: 'supplier-portal' }),
+'supplier-portal': SupplierPortalAdapter.configure({
+  connection: 'supplier-portal',
+  origins: ['https://portal.supplier.example'],
+  loginUrl: 'https://portal.supplier.example/login',
+}),
 ```
 
-The connection record holds the allowed origins, the owner and the check setting, so a change to them needs no deploy.
+The code declares the allowed origins, so a change to them goes through a review and a deploy. The connection record holds the owner and the check setting, so a change to them needs no deploy.
 
 ### Declaring roles
 
