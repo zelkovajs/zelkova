@@ -1,0 +1,242 @@
+import { execFile, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import type { Server } from 'node:http';
+import { connect as netConnect, createServer as createNetServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { chromium } from 'playwright-core';
+import type { Browser } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { workerProxy } from '../src/index.js';
+
+const run = promisify(execFile);
+const WORKER_DIR = fileURLToPath(new URL('../worker/', import.meta.url));
+const WORKER = `${WORKER_DIR}worker.mjs`;
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> };
+
+async function freePort(): Promise<number> {
+  const server = createNetServer();
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+/** Connects until the worker answers, or until the time limit. */
+async function connect(url: string, secret: string | null, limitMs = 60_000): Promise<Browser> {
+  const started = Date.now();
+  for (;;) {
+    try {
+      return await chromium.connect(url, { timeout: 10_000, ...(secret === null ? {} : { headers: { Authorization: `Bearer ${secret}` } }) });
+    } catch (error) {
+      if (secret === null || Date.now() - started > limitMs) throw error;
+      await new Promise((done) => setTimeout(done, 300));
+    }
+  }
+}
+
+describe('the version of the worker image', () => {
+  it('uses the minor version of the playwright-core dependency for the image tag and the server', () => {
+    const version = pkg.dependencies['playwright-core'];
+    const dockerfile = readFileSync(`${WORKER_DIR}Dockerfile`, 'utf8');
+    expect(dockerfile).toContain(`FROM mcr.microsoft.com/playwright:v${version}-noble`);
+    expect(dockerfile).toContain(`playwright-core@${version}`);
+  });
+});
+
+describe('the worker process', () => {
+  it('refuses to start without a valid secret, and prints no secret', async () => {
+    const short = 'ab'.repeat(16);
+    const result = await run(process.execPath, [WORKER], { env: { ZELKOVA_BROWSER_WORKER_SECRET: short } }).catch((error: { code: number; stdout: string; stderr: string }) => error);
+    expect((result as { code: number }).code).toBe(2);
+    expect((result as { stderr: string }).stderr).toContain('ZELKOVA_BROWSER_WORKER_SECRET must hold 32 random bytes as hex');
+    expect(`${result.stdout}${result.stderr}`).not.toContain(short);
+  });
+});
+
+// The worker runs on this computer with the Chromium of playwright-core. Without that
+// Chromium, run `npx playwright-core install chromium`.
+describe.skipIf(!existsSync(chromium.executablePath()))('the gate and the filter proxy, on a local worker', () => {
+  const secret = randomBytes(32).toString('hex');
+  let worker: ChildProcess;
+  let output = '';
+  let url: string;
+  let proxyServer: string;
+  let browser: Browser;
+  let allowed: Server;
+  let blocked: Server;
+  const origin = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  beforeAll(async () => {
+    const [port, proxyPort, serverPort] = [await freePort(), await freePort(), await freePort()];
+    url = `ws://127.0.0.1:${port}/`;
+    proxyServer = `http://127.0.0.1:${proxyPort}`;
+    worker = spawn(process.execPath, [WORKER], {
+      env: {
+        ...process.env,
+        ZELKOVA_BROWSER_WORKER_SECRET: secret,
+        ZELKOVA_WORKER_HOST: '127.0.0.1',
+        ZELKOVA_WORKER_PORT: String(port),
+        ZELKOVA_WORKER_PROXY_PORT: String(proxyPort),
+        ZELKOVA_WORKER_SERVER_PORT: String(serverPort),
+      },
+    });
+    worker.stdout!.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    worker.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    browser = await connect(url, secret);
+    const site = (text: string): Promise<Server> =>
+      new Promise((done) => {
+        const server = createServer((_req, res) => res.end(text));
+        server.listen(0, '127.0.0.1', () => done(server));
+      });
+    allowed = await site('the allowed site');
+    blocked = await site('the other site');
+  }, 90_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    allowed?.close();
+    blocked?.close();
+    if (worker !== undefined && worker.exitCode === null) {
+      const ended = new Promise((done) => worker.once('exit', done));
+      worker.kill('SIGTERM');
+      await ended;
+    }
+  });
+
+  it('gives a browser to a client with the secret, and refuses a client without it or with a wrong one', async () => {
+    expect(browser.version()).toMatch(/^\d+\./);
+    await expect(connect(url, null)).rejects.toThrow(/401/);
+    await expect(connect(url, randomBytes(32).toString('hex'), 0)).rejects.toThrow(/401/);
+  });
+
+  it('answers each plain HTTP request with 404, also GET /json', async () => {
+    expect((await fetch(url.replace('ws:', 'http:'))).status).toBe(404);
+    expect((await fetch(`${url.replace('ws:', 'http:')}json`)).status).toBe(404);
+  });
+
+  it('passes on the requests to an allowed origin, and blocks each other origin with 403', async () => {
+    const context = await browser.newContext({ proxy: workerProxy([origin(allowed)], secret, proxyServer) });
+    try {
+      const page = await context.newPage();
+      const good = await page.goto(origin(allowed));
+      expect(good?.status()).toBe(200);
+      expect(await page.textContent('body')).toBe('the allowed site');
+      const bad = await page.goto(origin(blocked));
+      expect(bad?.status()).toBe(403);
+      expect(await page.textContent('body')).not.toContain('the other site');
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('refuses a list of origins without the right password', async () => {
+    // A plain HTTP proxy request, so the answer of the proxy itself is visible.
+    const ask = (proxy: { username: string; password: string }): Promise<number> =>
+      new Promise((done, fail) => {
+        const target = origin(allowed);
+        const { port } = new URL(proxyServer);
+        const credentials = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
+        const req = request({ host: '127.0.0.1', port, path: `${target}/`, headers: { host: new URL(target).host, 'proxy-authorization': `Basic ${credentials}` } }, (res) => {
+          res.resume();
+          done(res.statusCode ?? 0);
+        });
+        req.on('error', fail);
+        req.end();
+      });
+    expect(await ask(workerProxy([origin(allowed)], secret, proxyServer))).toBe(200);
+    expect(await ask(workerProxy([origin(allowed)], 'ff'.repeat(32), proxyServer))).toBe(407);
+  });
+
+  it('checks the list of origins for a CONNECT request too, as HTTPS and WebSocket traffic uses', async () => {
+    const connectTo = (target: string, proxy: { username: string; password: string }): Promise<string> =>
+      new Promise((done, fail) => {
+        const socket = netConnect(Number(new URL(proxyServer).port), '127.0.0.1', () => {
+          const credentials = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
+          socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${credentials}\r\n\r\n`);
+        });
+        socket.once('data', (chunk) => {
+          done(chunk.toString().split('\r\n')[0]!);
+          socket.destroy();
+        });
+        socket.on('error', fail);
+      });
+    const allowedHost = new URL(origin(allowed)).host;
+    const blockedHost = new URL(origin(blocked)).host;
+    expect(await connectTo(allowedHost, workerProxy([origin(allowed)], secret, proxyServer))).toMatch(/ 200 /);
+    expect(await connectTo(blockedHost, workerProxy([origin(allowed)], secret, proxyServer))).toMatch(/ 403 /);
+    expect(await connectTo(allowedHost, workerProxy([origin(allowed)], 'ff'.repeat(32), proxyServer))).toMatch(/ 407 /);
+  });
+
+  it('prints no secret', () => {
+    expect(output).toContain('The browser worker is ready');
+    expect(output).not.toContain(secret);
+  });
+});
+
+// Acceptance test 24 of SPECS.md, section "Browser connections". The test builds the
+// image, so it needs Docker and the Playwright image of about 1 GB. Set
+// ZELKOVA_TEST_DOCKER=1 to run it.
+describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', () => {
+  const secret = randomBytes(32).toString('hex');
+  const name = `zelkova-test-worker-${randomBytes(4).toString('hex')}`;
+  const image = `${name}:test`;
+  let url: string;
+
+  beforeAll(async () => {
+    await run('docker', ['build', '-q', '-t', image, WORKER_DIR], { maxBuffer: 16 * 1024 * 1024 });
+    // The test publishes the port on 127.0.0.1 only, so this computer can reach it.
+    await run('docker', ['run', '-d', '--rm', '--init', '--name', name, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
+      env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
+    });
+    const { stdout } = await run('docker', ['port', name, '3000/tcp']);
+    url = `ws://${stdout.trim().split('\n')[0]}/`;
+  }, 600_000);
+
+  afterAll(async () => {
+    await run('docker', ['rm', '-f', name]).catch(() => {});
+    await run('docker', ['image', 'rm', image]).catch(() => {});
+  }, 60_000);
+
+  it('acceptance 24: a connect without the secret fails with 401, and a connect with it gets a browser', async () => {
+    const browser = await connect(url, secret);
+    try {
+      await expect(connect(url, null)).rejects.toThrow(/401/);
+      expect(browser.version()).toMatch(/^\d+\./);
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  it('gives WebRTC no path around the proxy, and prints no secret', async () => {
+    const browser = await connect(url, secret);
+    try {
+      const page = await browser.newPage();
+      // The page code is a string, because the tests have no DOM types.
+      const candidates = await page.evaluate(`(async () => {
+        const connection = new RTCPeerConnection();
+        connection.createDataChannel('probe');
+        const found = [];
+        connection.onicecandidate = (event) => {
+          if (event.candidate !== null && event.candidate.candidate !== '') found.push(event.candidate.candidate);
+        };
+        await connection.setLocalDescription(await connection.createOffer());
+        await new Promise((done) => setTimeout(done, 2000));
+        connection.close();
+        return found;
+      })()`);
+      expect(candidates).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+    const { stdout, stderr } = await run('docker', ['logs', name]);
+    expect(stdout).toContain('The browser worker is ready');
+    expect(`${stdout}${stderr}`).not.toContain(secret);
+  }, 120_000);
+});

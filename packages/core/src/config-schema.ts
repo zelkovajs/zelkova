@@ -61,7 +61,14 @@ export interface ZelkovaConfigInput {
   chat?: ChatSettingsInput;
   scheduler?: SchedulerSettingsInput;
   telemetry?: TelemetrySettingsInput;
+  browser?: BrowserSettingsInput;
   app?: AppSettingsInput;
+}
+
+/** The settings of the browser worker (milestone 7, #411). */
+export interface BrowserSettingsInput {
+  /** `browser.workerUrl`: the `ws` or `wss` URL of the browser worker. */
+  workerUrl?: string;
 }
 
 /** The configuration after the merge and the validation. `server.publicUrl` is then set. */
@@ -313,6 +320,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     ),
     interval: positive.describe('The time between two exports of the metrics.'),
   }),
+  browser: z.strictObject({
+    workerUrl: optional(
+      z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
+      'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
+    ),
+  }),
   // Each other key under `app` belongs to the application.
   app: z.looseObject({
     shutdownTimeout: duration.describe('The limit of the whole shutdown. A longer shutdown ends the process with the exit code 1.'),
@@ -438,6 +451,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['scheduler.historyRetention', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
+  ['browser.workerUrl', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
@@ -460,6 +474,7 @@ export function moduleDefaults(): Record<string, unknown> {
     chat: CHAT_SETTING_DEFAULTS,
     scheduler: SCHEDULER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
+    browser: {},
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;
 }

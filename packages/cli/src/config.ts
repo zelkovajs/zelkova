@@ -61,6 +61,12 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
     secret: 'always',
     description: 'The token of the 1Password service account, for the `1password` secret store.',
   },
+  {
+    variable: 'ZELKOVA_BROWSER_WORKER_SECRET',
+    secret: 'always',
+    description:
+      'The secret of the browser worker: 32 random bytes as hex. The instance and the worker container need the same value. `browser.workerUrl` needs it. `zelkova dev` makes one for its local worker.',
+  },
   // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
   {
     variable: 'OTEL_EXPORTER_OTLP_HEADERS',

@@ -25,7 +25,8 @@ import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js'
 import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
-import { checkStoreEnvironment, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
+import { browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
+import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
@@ -187,6 +188,8 @@ export const Zelkova = {
       ...(options.consoleRoot !== undefined ? { consoleRoot: options.consoleRoot } : {}),
     });
     const access = await storeAccess(config, env, options, cwd);
+    const workerProblems = browserWorkerProblems(config, env);
+    if (workerProblems.length > 0) throw new StartupError(1, workerProblems);
     const secretStore = options.secretStore ?? (await secretStoreOf(env, cwd));
     const instanceId = instanceIdOf(cwd, env);
 
@@ -244,6 +247,7 @@ export async function checkApplication(moduleOptions: ZelkovaModuleOptions, opti
   // Step 1.
   const config = await loadConfig({ cwd, env, ...(options.config !== undefined ? { values: options.config } : {}) });
   const bootstrapProblems = await checkStoreEnvironment(env, cwd);
+  if (readsBootstrapVariables(env)) bootstrapProblems.push(...browserWorkerProblems(config, env));
   if (bootstrapProblems.length > 0) throw new StartupError(1, bootstrapProblems);
   instanceIdOf(cwd, env);
   // Steps 2 and 3.
@@ -343,6 +347,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     problems.push(`The setting chat.model names "${chatModel}", which is not a registered model.`);
   }
   attempt(() => resolveSchedulerSettings(config.values.scheduler));
+  problems.push(...browserAdapterProblems(adapterInput, config));
 
   const container = new Container({
     workflows: workflowClasses,

@@ -1,0 +1,48 @@
+{
+  "name": "@zelkovajs/adapter-browser",
+  "version": "0.8.0",
+  "description": "The browser adapter of Zelkova: Playwright scripts for a website with no API, and the browser worker container.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/adapter-browser"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/adapter-browser#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "worker",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  },
+  "peerDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

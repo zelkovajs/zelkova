@@ -8,3 +8,4 @@ export * from './adapters.js';
 export * from './model.js';
 export * from './key-provider.js';
 export * from './secret-store.js';
+export * from './browser.js';

@@ -337,6 +337,84 @@ export OTEL_EXPORTER_OTLP_HEADERS='authorization=Bearer%20<token>'
 The exporter reads the two variables once, at startup. `zelkova config` prints
 `<secret>` in place of their values.
 
+## 8. Run a browser worker
+
+An application with a browser adapter of `@zelkovajs/adapter-browser` needs a browser
+worker. The worker is a separate container with Chromium on the official Playwright
+image. The instances connect to it over WebSocket. Without `browser.workerUrl`, an
+instance with a browser adapter stops at startup with the exit code 2.
+
+Build the image from the installed package:
+
+```sh
+docker build -t zelkova-browser-worker node_modules/@zelkovajs/adapter-browser/worker
+```
+
+Make a worker secret of 32 random bytes as hex:
+
+```sh
+openssl rand -hex 32
+```
+
+Give the same secret to the worker container and to each instance, in the variable
+`ZELKOVA_BROWSER_WORKER_SECRET`. Use the secret manager of your platform for it. The
+secret store of Zelkova cannot give it, because the worker starts without Zelkova.
+`zelkova config` prints `<secret>` in place of the value.
+
+Set `browser.workerUrl` on each instance, for example `ws://browser-worker:3000/`.
+An instance with `browser.workerUrl` and no secret stops at startup with the exit
+code 2.
+
+### The private network
+
+Put the worker on a private network with the instances. Publish no port of the worker.
+
+- A gate in the container accepts only a WebSocket connection with the worker secret.
+  Each other request gets `401` or `404`.
+- The gate chooses the browser and its launch options. A client cannot change them.
+- A filter proxy in the container passes on only the requests to the allowed origins
+  of a browser connection.
+- Chromium in the worker sends no WebRTC traffic past that proxy.
+
+A process on the Docker host can reach a container on a private network. So keep the
+secret also on a single host.
+
+`compose.yaml` of a new project shows the instance, PostgreSQL and the worker on one
+private network. Only the instance publishes a port, on `127.0.0.1`:
+
+<<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
+
+### Memory and the init process
+
+- Give the worker 2 GiB of memory and a shared memory of 1 GiB. Chromium needs the
+  shared memory. One browser context with one page took about 25 MiB in a test.
+- Start the worker with an init process: `docker run --init`, or `init: true` in
+  Compose. The init process collects the ended Chromium processes.
+- `maxContexts` of each browser connection limits the live contexts on the worker.
+
+### The version rule
+
+The worker and `@zelkovajs/adapter-browser` must use the same minor version of
+Playwright. A different minor version fails each connection with the status `428`.
+So build the image again from the package after each upgrade of the package. Then
+restart the worker.
+
+### A restart of the worker
+
+A restart of the worker ends each browser operation in progress. The operation fails
+with `source_unavailable`, and its step tries again. The instance continues, and it
+connects again at the next operation. So restart the worker at any time, for example
+with a restart policy of your platform.
+
+### The local worker of `zelkova dev`
+
+`zelkova dev` starts a local worker in Docker when two conditions are true. The
+project depends on `@zelkovajs/adapter-browser`, and the configuration has no `browser.workerUrl`.
+The command builds the image, and it writes a new secret to
+`.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
+At its end, it stops the worker. Without Docker, the command stops and tells you to
+install Docker.
+
 ## Upgrade to a new version
 
 The migrations of a version stay compatible with the version before it. So the old
