@@ -6,8 +6,9 @@ results.
 - `key-gcp-kms.mjs` is a sketch of the package `@zelkovajs/key-gcp-kms`.
 - `load-provider.mjs` is a sketch of the code in the core that finds the provider.
 - `fake-kms.mjs` is a fake Cloud KMS and a fake metadata server on `127.0.0.1`.
-- `checks.mjs` does the automated checks 1 to 7. It needs no network and no secret.
+- `checks.mjs` does the automated checks 1 to 8. It needs no network and no secret.
 - `manual.mjs` does the manual check 8 against a real Cloud KMS key. A person runs it.
+  It tests the sketch or the package. The part "Test the package" below states how.
 
 The trial has its own `package.json` and its own lockfile, outside the pnpm workspace.
 Run each command below in this directory, `trials/0006-gcp-kms`.
@@ -20,6 +21,11 @@ Run each command below in this directory, `trials/0006-gcp-kms`.
 
 The script prints one `PASS`, `FAIL` or `INFO` line for each result. The last line is
 `RESULT: all checks passed`, or the number of failed checks.
+
+Check 8 runs `manual.mjs` against the fake KMS, in the sketch mode and in the package
+mode. The package mode needs the built package. If the package has no build, check 8
+prints an `INFO` line and does only the sketch mode. The part "Test the package" below
+states how to build it.
 
 ## The manual run with Cloud KMS
 
@@ -113,7 +119,8 @@ If a part fails, wait 3 more minutes, and run that part again.
 
 ### 6. Record the result
 
-Copy the output of the three runs into a comment on issue #477. The output holds no
+Copy the output of the three runs into a comment on the issue of the run: #477 for the
+sketch, #552 for the package. The output holds no
 token and no key material. Then remove the keys:
 
     gcloud kms keys versions destroy 1 --key master-a --keyring zelkova-trial --location europe-west3
@@ -126,3 +133,43 @@ enabled and no disabled version costs nothing. A key ring costs nothing.
 If you gave the role to a service account, remove its binding with
 `gcloud kms keys remove-iam-policy-binding`. Use the same arguments as the binding
 in step 2.
+
+### Test the package
+
+By default, `manual.mjs` tests the sketch `key-gcp-kms.mjs`. To test the package
+`@zelkovajs/key-gcp-kms`, set `TRIAL_PROVIDER=package`.
+
+1. Build the package and the packages that it needs. Run these commands in the
+   repository root, not in the trial directory:
+
+       pnpm install
+       pnpm --filter '@zelkovajs/key-gcp-kms...' build
+
+2. Set the mode in the shell of the run:
+
+       export TRIAL_PROVIDER=package
+
+3. Do steps 1 to 6 above. Keep `TRIAL_PROVIDER` set for all three runs.
+
+If the keys exist from an earlier run, skip step 1. KMS cannot delete a key, so the
+version numbers of `master-a` then start after the earlier run. Part `8b` prints the
+version of its wrap. In step 5, disable that version, not version 1. In step 6,
+destroy each version of `master-a` and `master-b` that KMS has not destroyed.
+
+The script finds the package as the core does it. It resolves the package from the
+project `examples/monthly-sales-report`, which depends on the package. In the workspace,
+that name points to `packages/key-gcp-kms`, and the script loads its `dist/index.js`.
+The first line of each run names that file and the version of the package.
+
+Each line of the output starts with the mode, for example `PASS [package]`. The state
+file holds the mode. Part `8h` and part `8i` stop if the state file is from the other
+mode.
+
+The package does not tell the key version of a wrap, and it does not tell
+`usedPrimary`. So in the package mode, parts `8b` and `8h` get these two facts with
+direct KMS calls. A direct encrypt of one byte gives the primary version. A direct
+decrypt of a wrap gives `usedPrimary`. In part `8h`, the new wrap passes if its
+`usedPrimary` is true and the primary version is not the version of part `8b`.
+
+In the package mode, a failure is a `ZelkovaError`. The script reads `status` and
+`attempts` from its `details`.
