@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 
 import { MODELS_PERMISSION } from '../api.js';
 import type { ConnectionList } from '../api.js';
-import { LIST_REFRESH_MS, api, meQuery } from '../client.js';
+import { LIST_REFRESH_MS, api, browserConnectionsQuery, meQuery } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
@@ -42,6 +42,16 @@ function LastErrorCell({ code, at }: { code: string | null; at: string | null })
   );
 }
 
+/** The link of a browser adapter to the page of its browser connection. */
+function BrowserLink({ name }: { name: string | undefined }) {
+  if (name === undefined) return null;
+  return (
+    <Link to="/connections/$name" params={{ name }} className="ml-2 text-xs font-normal underline underline-offset-4">
+      {t('adapters.connection.browserLink', { name })}
+    </Link>
+  );
+}
+
 /**
  * `/admin/adapters`: the state of each data and storage adapter of the application, from
  * `GET /v1/admin/connections`. The Models section only links to the Models page, and
@@ -56,6 +66,8 @@ export function AdaptersPage() {
     queryFn: async ({ signal }) => api.request<ConnectionList>('/v1/admin/connections', { signal }),
     refetchInterval: LIST_REFRESH_MS,
   });
+  // The browser connection of each browser adapter, by adapter name. An application with no browser module answers 404.
+  const browserConnections = new Map((useQuery(browserConnectionsQuery).data ?? []).map((item) => [item.adapter, item.name]));
   if (connections.isPending) return <Loading />;
   // A failed refresh keeps the last list, and shows the error above it.
   if (connections.data === undefined) {
@@ -81,7 +93,10 @@ export function AdaptersPage() {
       <TableBody>
         {adapters.map((connection) => (
           <TableRow key={connection.adapter} data-connection={connection.adapter}>
-            <TableCell className="font-medium">{connection.adapter}</TableCell>
+            <TableCell className="font-medium">
+              {connection.adapter}
+              <BrowserLink name={browserConnections.get(connection.adapter)} />
+            </TableCell>
             <TableCell>{connection.kind}</TableCell>
             <TableCell className="font-mono text-xs">
               {connection.secret ?? <span className="font-sans text-muted-foreground">{t('adapters.connection.noSecret')}</span>}

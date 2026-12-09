@@ -15,10 +15,11 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
 | Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
-| Inbox | `/inbox` | The runs that wait for your answer |
+| Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
+| Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
@@ -37,9 +38,10 @@ The header starts with the name of the console. The name links to `/`. The heade
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
-Inbox, Workflows and Runs. The group **Administration** holds People, Roles,
-Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, System and
-Administrators. The sidebar marks the page that is open.
+Inbox, Workflows and Runs. It also holds Connections when you see a browser connection.
+The group **Administration** holds People, Roles, Schedules, Chat services, Adapters,
+Secrets, Data contexts, Models, Logs, System and Administrators. The sidebar marks the
+page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Roles only to a
@@ -918,6 +920,53 @@ The page of a cancelled run shows the cancel reason:
 A reason of a different value shows as text. The page sends
 `POST /v1/runs/<id>/cancel` with the body `{}`.
 
+## Connections
+
+The Connections page shows the browser connections of the application.
+[Browser connections](./secrets-and-connections.md#browser-connections) explains them.
+The owner of a connection sees it. A person with `zelkova:adapters` sees each
+connection. The sidebar shows the page only to a person who sees a connection. If a
+person who owns no connection opens `/connections`, the page names `zelkova:adapters`.
+
+A row holds the name, the adapter, the allowed origins, the owner and the status. It
+also holds the last check and the check setting. The status is **Needs login**,
+**Active** or **Expired**. Click the name of a connection to open its page. The page of
+an expired connection also shows the time of the expiry.
+
+### Log in with the command line
+
+The owner and a person with `zelkova:adapters` can log a connection in again:
+
+1. Open the page of the connection.
+2. Click **Log in with the command line**.
+3. Copy the command and the upload code from the dialog.
+4. Run the command on your computer, and type the code when the command asks.
+
+The dialog shows the code only once. The console does not keep it after the dialog
+closes. The code works for one upload in the next 10 minutes. The login view in the
+browser comes in a later version.
+
+### Log out
+
+Click **Log out** to delete the session of a connection. The console asks for a
+confirmation that names the connection. The status then becomes **Needs login**.
+
+### The owner and the check setting
+
+A person with `zelkova:adapters` also sees the forms **Owner** and **Check setting**
+on the page of a connection. The owner must be an active person. The check setting is
+a cron expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. A
+connection without an owner cannot get a check setting. If an administrator removes
+or suspends the owner, the check setting stays. The page then shows that the check
+does not run.
+
+The Adapters page links each browser adapter to the page of its connection.
+
+The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.
+It sends `PATCH /v1/browser-connections/<name>`,
+`POST /v1/browser-connections/<name>/upload-codes` and
+`DELETE /v1/browser-connections/<name>/session`.
+
 ## Answer a question
 
 A workflow can stop and ask a person a question, for example an approval. The rule of
@@ -936,6 +985,13 @@ answer**. The run then continues.
   open the run again.
 - If a different person answered first, the server refuses the second answer. The page
   then reads the run again and tells you.
+
+A re-login wait asks a person to log in to a browser connection again. The page of the
+run shows its question and a **Log in** link to the login view, and no form. If you
+are not the owner and do not have `zelkova:adapters`, the page names the connection and
+shows no link. Only a new session ends the wait. The Inbox also lists each expired connection that you own,
+with a **Log in** link. A person with `zelkova:adapters` also sees each expired
+connection with no active owner.
 
 The page reads `GET /v1/runs?waiting=mine` and sends `POST /v1/runs/<id>/answer`.
 [Workflows and runs](./workflows-and-runs.md#answer-a-wait) states the request.

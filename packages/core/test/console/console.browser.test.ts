@@ -440,14 +440,16 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
+    // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
     // On a wide screen the sidebar shows both groups, and the header has no menu button.
     const nav = page.getByRole('navigation', { name: 'Main' });
+    await navLinks(page).getByText('Connections', { exact: true }).waitFor();
     expect(await navLinks(page).allTextContents()).toEqual(all);
-    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(4));
+    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(5));
     expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
     expect(await menuButton.isVisible()).toBe(false);
     const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];
@@ -2852,6 +2854,238 @@ describe('console in the browser: the factor rule for administrators', () => {
     await page.getByText('Your account signs in with a passkey. Use your passkey.').waitFor();
     await page.getByRole('button', { name: 'Use a passkey' }).click();
     await landingHeading(page).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// SPECS.md, section "Browser connections", part "7. Acceptance tests", tests 47 to 49, and
+// section "Console". No browser adapter runs. The tests set each status through the
+// browser module of the instance.
+describe('console in the browser: browser connections', () => {
+  let alice: Caller;
+  let dana: Person;
+
+  /** A session of the site. No page or response may hold its cookie value. */
+  const SESSION = {
+    cookies: [{ name: 'sid', value: 'cookie-4d1c', domain: 'portal.example.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+    origins: [],
+  };
+
+  /** Saves a session for the connection as Alice, then lets the session check fail. The status becomes `expired`. */
+  async function expire(name: string): Promise<void> {
+    await instance.browser.connections.upload(alice, name, SESSION);
+    const session = await instance.browser.sessions.read(name);
+    if (session === null) throw new Error(`The connection ${name} has no session.`);
+    await instance.browser.sessions.markExpired(name, session.version);
+  }
+
+  /** Alice starts `monthly-sales-report`, and the run opens a re-login wait of the connection. */
+  async function aliceReloginRun(connection: string): Promise<{ id: string; waitId: WaitId }> {
+    const cookie = await instance.sessionCookie(instance.alice);
+    const response = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
+      method: 'POST',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { month: '2026-11' } }),
+    });
+    expect(response.status).toBe(202);
+    const { id } = (await response.json()) as { id: string };
+    await instance.start(id);
+    return { id, waitId: await instance.openRelogin(id, connection) };
+  }
+
+  beforeAll(async () => {
+    alice = { accountId: instance.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    const { account, inviteUrl } = await instance.identity.admin.invite(alice, { email: 'dana@example.com', displayName: 'Dana' });
+    dana = { id: account.id, email: 'dana@example.com', displayName: 'Dana', inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+    await instance.activate(dana);
+    await instance.browser.connections.setOwner(alice, 'portal', dana.id);
+    await expire('portal');
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: the owner sees the status of her connection, and an expired connection shows a clear expired state', async () => {
+    const { page, problems } = await signedIn(dana);
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    const row = page.locator('[data-browser-connection="portal"]');
+    await row.locator('[data-browser-status="expired"]').waitFor();
+    expect(await row.textContent()).toContain('Expired');
+    expect(await row.textContent()).toContain('https://portal.example.test');
+    expect(await row.textContent()).toContain('Dana');
+    // Dana owns only portal.
+    expect(await page.locator('[data-browser-connection]').count()).toBe(1);
+
+    await row.getByRole('link', { name: 'portal' }).click();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.locator('[data-connection-expired]').getByText('The session of portal expired at', { exact: false }).waitFor();
+    // The owner logs out and creates an upload code. Only an administrator changes the owner and the check setting.
+    expect(await page.getByRole('button', { name: 'Log in with the command line' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Log out' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Save the owner' }).count()).toBe(0);
+    // The login view comes with #417, so the page has no "Log in" button yet.
+    expect(await page.getByRole('button', { name: 'Log in', exact: true }).count()).toBe(0);
+
+    // The Inbox lists the expired connection with a link to its login view.
+    await navLinks(page).getByText('Inbox', { exact: true }).click();
+    const listed = page.locator('[data-inbox-connection="portal"]');
+    await listed.waitFor();
+    expect(await listed.getByRole('link', { name: 'Log in to portal' }).getAttribute('href')).toBe('/connections/portal/login');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: a member who owns no connection opens /connections and sees a message that names zelkova:adapters', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/connections');
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    await page.locator('[data-connections-empty]').getByText('zelkova:adapters', { exact: false }).waitFor();
+    expect(await page.locator('[data-browser-connection]').count()).toBe(0);
+    expect(await navLinks(page).allTextContents()).not.toContain('Connections');
+    // The API refuses the page of a connection that Bob does not own.
+    await page.goto('/connections/portal');
+    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: an administrator changes the owner and the check setting, and the page shows that a check with no owner does not run', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/connections');
+    // An administrator sees each connection.
+    await page.locator('[data-browser-connection="crm-web"]').waitFor();
+    expect(await page.locator('[data-browser-connection]').count()).toBe(2);
+    await page.locator('[data-browser-connection="crm-web"]').getByRole('link', { name: 'crm-web' }).click();
+    await page.getByRole('heading', { name: 'crm-web', level: 1 }).waitFor();
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent()).toBe('No owner');
+
+    await page.getByLabel('New owner').selectOption({ label: 'Dana (dana@example.com)' });
+    await page.getByRole('button', { name: 'Save the owner' }).click();
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent()).toBe('Dana');
+    expect((await instance.browser.connections.get(alice, 'crm-web')).owner).toBe(dana.id);
+
+    await page.getByLabel('Cron expression').fill('0 7 * * *');
+    await page.getByLabel('Time zone').fill('Asia/Seoul');
+    await page.getByRole('button', { name: 'Save the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('0 7 * * * (Asia/Seoul)');
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul' });
+
+    // A wrong cron expression shows the error of the API, and nothing changes.
+    await page.getByLabel('Cron expression').fill('not a cron');
+    await page.getByRole('button', { name: 'Save the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-notice]').count()).toBe(0);
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul' });
+
+    // With no owner, the check setting stays, and the page shows that the check does not run.
+    await page.getByLabel('New owner').selectOption({ label: 'No owner' });
+    await page.getByRole('button', { name: 'Save the owner' }).click();
+    await page.locator('[data-connection-check]').getByText('The check does not run', { exact: false }).waitFor();
+    await page.getByRole('button', { name: 'Remove the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('None');
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ owner: null, check: null });
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: the Adapters page links a browser adapter to the page of its connection', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    await page.locator('[data-connection="portal-site"]').getByRole('link', { name: 'Open the connection portal' }).click();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/connections/portal');
+    expect(await page.locator('[data-connection="crm-db"]').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: an administrator creates an upload code, it shows once, and no later network response holds it; a log out needs a confirmation', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const bodies: Promise<string>[] = [];
+    let recording = false;
+    page.on('response', (response) => {
+      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
+    });
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/browser-connections/portal/upload-codes') recording = true;
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await landingHeading(page).waitFor();
+    await page.goto('/connections/portal');
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+
+    await page.getByRole('button', { name: 'Log in with the command line' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Upload code for portal' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console does not show it again.', { exact: false }).count()).toBe(1);
+    const code = await dialog.getByLabel('Upload code', { exact: true }).inputValue();
+    expect(code).toMatch(/^zbu_[A-Za-z0-9_-]+$/);
+    expect(await dialog.getByLabel('Command', { exact: true }).inputValue()).toBe(`zelkova-browser login portal --url ${instance.url}`);
+    await dialog.getByRole('button', { name: 'Copy the upload code' }).click();
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()')).toBe(code);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await page.content()).not.toContain(code);
+
+    // A reload and the list refresh read the connection again. No response holds the code.
+    await page.reload();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.goto('/connections');
+    await page.locator('[data-browser-connection="portal"]').waitFor();
+    expect(await page.content()).not.toContain(code);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of await Promise.all(bodies)) expect(body).not.toContain(code.slice('zbu_'.length));
+
+    // The log out needs a confirmation that names the connection. Cancel changes nothing.
+    await page.goto('/connections/portal');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Log out portal?' });
+    await confirm.waitFor();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    expect((await instance.browser.connections.get(alice, 'portal')).status).toBe('expired');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await page.getByRole('dialog', { name: 'Log out portal?' }).getByRole('button', { name: 'Log out portal' }).click();
+    await page.locator('[data-browser-status="needs-login"]').waitFor();
+    expect(await instance.browser.connections.get(alice, 'portal')).toMatchObject({ status: 'needs-login', session: null });
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 48: the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {
+    await instance.browser.connections.setOwner(alice, 'crm-web', instance.alice.id);
+    await expire('crm-web');
+    const { id } = await aliceReloginRun('crm-web');
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await page.locator('[data-wait-question]').getByText('Log in to crm-web again.', { exact: false }).waitFor();
+    expect(await page.locator('[data-relogin-link]').getAttribute('href')).toBe('/connections/crm-web/login');
+    expect(await page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 49: after the owner is suspended, an administrator finds the connection in the Inbox, and her login ends the wait', async () => {
+    await expire('portal');
+    const { id, waitId } = await aliceReloginRun('portal');
+    // The wait keeps Dana as its rule. Then Dana is suspended.
+    await instance.identity.admin.suspend(alice, dana.id, 'Left the team.');
+
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Inbox', { exact: true }).click();
+    const listed = page.locator('[data-inbox-connection="portal"]');
+    await listed.waitFor();
+    expect(await listed.getByRole('link', { name: 'Log in to portal' }).getAttribute('href')).toBe('/connections/portal/login');
+    // The rule of the wait names Dana, but the run page also gives the administrator the "Log in" link.
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    expect(await page.locator('[data-relogin-link]').getAttribute('href')).toBe('/connections/portal/login');
+
+    // Alice logs in with the command line: the upload of a new session.
+    const cookie = await instance.sessionCookie(instance.alice);
+    const response = await fetch(`${instance.url}/v1/browser-connections/portal/session`, {
+      method: 'PUT',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify(SESSION),
+    });
+    expect(response.status).toBe(200);
+    expect(await waitRow(waitId)).toEqual({ status: 'answered', answered_by: instance.alice.id });
+    // The connection is active, so the Inbox no longer lists it.
+    await page.goto('/inbox');
+    await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
+    await expect.poll(() => listed.count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });
