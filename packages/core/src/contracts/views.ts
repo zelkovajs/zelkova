@@ -251,6 +251,14 @@ export interface SecretReload {
 }
 
 /**
+ * The body of `GET /v1/admin/system`. The system store owns it. `masterKeyProvider` is
+ * the ID of the provider, for example `env` or `gcp-kms`, and never a key or a key reference.
+ */
+export interface SystemInfo {
+  masterKeyProvider: string;
+}
+
+/**
  * One data or storage adapter and the state of its connection, in
  * `GET /v1/admin/connections`. Access management owns it.
  */

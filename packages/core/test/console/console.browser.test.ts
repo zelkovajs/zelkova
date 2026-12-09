@@ -1636,6 +1636,8 @@ describe('console in the browser', () => {
     await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
     expect(await page.locator('[data-store-id]').textContent()).toBe('fake');
     await page.locator('[data-store-state="ok"]').waitFor();
+    // The instance opens the store with the env provider. The page shows its ID, not a key.
+    expect(await page.locator('[data-master-key-provider="env"]').textContent()).toBe('env');
     // Each row names who changed the secret last.
     expect(await page.locator('[data-secret="identity.link.slack"]').textContent()).toContain(instance.alice.id);
 

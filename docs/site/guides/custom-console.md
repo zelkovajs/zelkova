@@ -257,6 +257,7 @@ the body type of each `/v1` route that a console reads:
 | `GET /v1/admin/roles` | `RoleList`, a list of `RoleView` |
 | `GET /v1/admin/accounts/<id>/links` | `LinkedIdentityList`, a list of `LinkedIdentity` |
 | `GET /v1/admin/link-blocks` | `LinkBlockPage`, a list of `LinkBlock` |
+| `GET /v1/admin/system` | `SystemInfo` |
 
 Import them with `import type`. Then the build of the console takes no server code.
 The example console keeps no copy of these types:

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { ApiError } from '../api.js';
-import type { SecretList, SecretReload, SecretView } from '../api.js';
+import type { SecretList, SecretReload, SecretView, SystemInfo } from '../api.js';
 import { LIST_REFRESH_MS, api } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
@@ -124,6 +124,13 @@ export function SecretsPage() {
     refetchInterval: LIST_REFRESH_MS,
   });
 
+  // The master key provider does not change while the instance runs, so the page reads it once.
+  const system = useQuery({
+    queryKey: ['admin-system'],
+    queryFn: async ({ signal }) => api.request<SystemInfo>('/v1/admin/system', { signal }),
+    staleTime: Infinity,
+  });
+
   const changed = async (message: string): Promise<void> => {
     setActionError(null);
     setNotice(message);
@@ -218,6 +225,10 @@ export function SecretsPage() {
             </Badge>
             {store.code !== null && <span className="ml-2 font-mono">{store.code}</span>}
             {store.at !== null && <span className="ml-2 text-xs text-muted-foreground">{formatTime(store.at)}</span>}
+          </dd>
+          <dt className="text-muted-foreground">{t('secrets.masterKey')}</dt>
+          <dd className="font-mono" data-master-key-provider={system.data?.masterKeyProvider}>
+            {system.data?.masterKeyProvider ?? (system.isError ? <ErrorMessage error={system.error} /> : '…')}
           </dd>
         </dl>
         <p className="mb-2">{t('secrets.reloadText')}</p>

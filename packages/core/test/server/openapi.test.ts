@@ -108,7 +108,7 @@ describe('GET /v1/openapi.json', () => {
     const h = await open();
     const owner = operations(await documentOf(h.server, h.alice.cookie));
     const member = operations(await documentOf(h.server, h.bob.cookie));
-    for (const operation of ['GET /v1/admin/accounts', 'GET /v1/admin/secrets', 'GET /v1/admin/logs', 'GET /v1/admin/roles', 'GET /v1/admin/contexts']) {
+    for (const operation of ['GET /v1/admin/accounts', 'GET /v1/admin/secrets', 'GET /v1/admin/logs', 'GET /v1/admin/roles', 'GET /v1/admin/contexts', 'GET /v1/admin/system']) {
       expect(owner, operation).toContain(operation);
       expect(member, operation).not.toContain(operation);
     }

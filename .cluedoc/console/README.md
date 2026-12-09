@@ -81,7 +81,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
 | `/admin/adapters` | Adapters: the data and storage connections, and a link to the Models page | `GET /v1/admin/connections` |
-| `/admin/secrets` | Secrets: the secret store, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets` |
+| `/admin/secrets` | Secrets: the secret store and the master key provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
@@ -244,7 +244,7 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
 
 ```
  Secrets (/admin/secrets, pages/secrets.tsx)
- +-- Secret store: ID fake   Status OK   [Reload]
+ +-- Secret store: ID fake   Status OK   Master key provider env   [Reload]
  +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
  +-- Secrets
      Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
@@ -256,9 +256,9 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
 - "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
 - A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
 - A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.
-- The page does not show the master key provider. No route gives it yet.
+- The section Secret store also shows the master key provider. The page reads it once from `GET /v1/admin/system`, which gives only the ID of the provider, such as `env`. It never holds a key or a key reference.
 
-The console imports `SecretList`, `SecretReload` and `SecretView` from `contracts/views.ts`, and `zelkova:secrets` from `contracts/values.ts`. The server types its secret routes with the same types.
+The console imports `SecretList`, `SecretReload`, `SecretView` and `SystemInfo` from `contracts/views.ts`, and `zelkova:secrets` from `contracts/values.ts`. The server types its secret routes with the same types.
 
 ### The Models page
 

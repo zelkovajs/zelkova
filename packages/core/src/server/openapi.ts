@@ -303,6 +303,11 @@ const SCHEMAS: Json = {
     required: ['changed'],
     properties: { changed: { type: 'array', items: { type: 'string' }, description: 'The names whose value changed on this instance.' } },
   },
+  SystemInfo: {
+    type: 'object',
+    required: ['masterKeyProvider'],
+    properties: { masterKeyProvider: { type: 'string', description: 'The ID of the master key provider, for example env or gcp-kms.' } },
+  },
   AdminAccount: {
     allOf: [
       { $ref: '#/components/schemas/Account' },

@@ -45,6 +45,7 @@ export type {
   StartableWorkflow,
   StepList,
   StepView,
+  SystemInfo,
   ToolsDescription,
   UsageReport,
   UsageRow,
