@@ -153,3 +153,36 @@ export async function completeInvitation(deps: IdentityDeps, invitation: OpenInv
     });
   });
 }
+
+/**
+ * Undoes `completeInvitation` after a credential write failed. In one transaction, it
+ * marks the invitation not used, sets an invited account back to `invited`, and writes
+ * the `invitation.reopen` admin entry. The person can then accept the invitation again.
+ * The factors and the sessions that a reset deleted stay deleted.
+ */
+export async function reopenInvitation(deps: IdentityDeps, invitation: OpenInvitation): Promise<void> {
+  await deps.store.transaction(async (tx) => {
+    const reopened = await tx
+      .updateTable('invitations')
+      .set({ used_at: null })
+      .where('id', '=', invitation.id)
+      .where('used_at', 'is not', null)
+      .returning('id')
+      .executeTakeFirst();
+    if (reopened === undefined) return;
+    if (invitation.status === 'invited') {
+      await tx
+        .updateTable('accounts')
+        .set({ status: 'invited', updated_at: deps.clock.now() })
+        .where('id', '=', invitation.accountId)
+        .where('status', '=', 'active')
+        .execute();
+    }
+    await deps.logger.writeInTx(tx, {
+      kind: 'admin',
+      accountId: invitation.accountId,
+      outcome: 'ok',
+      meta: { action: 'invitation.reopen', target: invitation.accountId, invitation: invitation.id, before: 'active', after: invitation.status },
+    });
+  });
+}

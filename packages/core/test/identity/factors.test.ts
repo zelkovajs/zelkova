@@ -364,6 +364,35 @@ describe('passkeys and two-factor', () => {
     expect((await h.identity.accounts.get(account.id)).status).toBe('invited');
   });
 
+  it('a passkey write that fails after the acceptance reopens the invitation, and the person can accept it again (#528)', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+    const token = tokenOf(inviteUrl);
+    // A trigger makes the insert of the passkey row fail, as a database error does.
+    await h.pg.exec(`
+      create function fail_passkey() returns trigger language plpgsql as $$ begin raise exception 'test failure'; end $$;
+      create trigger fail_passkey before insert on auth_passkeys for each row execute function fail_passkey();
+    `);
+
+    const failed = await registerPasskey(h, new SoftPasskey(), { context: `invite:${token}` });
+    expect(failed.status).toBe(500);
+    expect(cookiesOf(failed)).not.toContain('session_token');
+    expect((await h.identity.accounts.get(account.id)).status).toBe('invited');
+    expect((await send(h.identity, 'GET', `/auth/invite/${token}`)).status).toBe(200);
+    expect(await rows(h, 'select id from auth_passkeys')).toEqual([]);
+
+    await h.pg.exec('drop trigger fail_passkey on auth_passkeys');
+    const registered = await registerPasskey(h, new SoftPasskey(), { context: `invite:${token}` });
+    expect(registered.status, await registered.clone().text()).toBe(200);
+    expect((await h.identity.accounts.get(account.id)).status).toBe('active');
+    expect((await entries(h, account.id)).map((e) => e['action'])).toEqual([
+      'invitation.accept',
+      'invitation.reopen',
+      'invitation.accept',
+      'factor.add',
+    ]);
+  });
+
   it('a person lists and removes a passkey on My account, and each change writes an admin entry', async () => {
     const h = await open();
     const alice = await activeAlice(h);

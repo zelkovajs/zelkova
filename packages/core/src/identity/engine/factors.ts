@@ -11,7 +11,8 @@ import { MIGRATE_ACTOR } from '../../contracts/index.js';
 import type { AccountId, SystemRole } from '../../contracts/index.js';
 
 import type { IdentityDeps } from '../deps.js';
-import { completeInvitation, findOpenInvitation } from '../invitations.js';
+import { completeInvitation, findOpenInvitation, reopenInvitation } from '../invitations.js';
+import type { OpenInvitation } from '../invitations.js';
 import { snakeCase } from './oauth.js';
 
 /** A signed-in person adds a passkey only with a session younger than this (SPECS.md, Identity, part 4). */
@@ -31,6 +32,12 @@ const ENROLL_COOKIE = 'enroll';
 
 /** The prefix of the identifier of the verification row of an enrollment. */
 const ENROLL_PREFIX = 'enroll-';
+
+/**
+ * The invitation that `acceptWithPasskey` accepted, for the after hook of the same
+ * request. Better Auth gives the endpoint and its hooks the same `ctx.context` object.
+ */
+const acceptedInvitations = new WeakMap<object, OpenInvitation>();
 
 /**
  * The paths that prove a factor. Only these paths start a session for an owner or an
@@ -324,6 +331,9 @@ async function registrationUser(options: FactorPluginOptions, ctx: AnyContext, c
  * Runs after the check of the attestation, before the plugin writes the passkey. For an
  * invitation it does step 3 of the invitation flow: the user row with the account ID,
  * then the transaction that marks the invitation used and the account active.
+ *
+ * Better Auth gets no transaction from the store, so the passkey write commits apart. If
+ * that write or the session fails, the after hook reopens the invitation (#528).
  */
 async function acceptWithPasskey(
   options: FactorPluginOptions,
@@ -357,6 +367,7 @@ async function acceptWithPasskey(
       );
     }
     await completeInvitation(options.deps, invitation);
+    acceptedInvitations.set(ctx.context, invitation);
     return { userId: invitation.accountId };
   } catch (error) {
     throw options.toApiError(error);
@@ -484,9 +495,16 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
       after: [
         {
           // The response holds the new passkey row, also for the first passkey of an invitation.
+          // An error after the acceptance reopens the invitation. If the endpoint stops
+          // with an error that is not an `APIError`, this hook does not run. The plugin
+          // turns each error of the write into an `APIError`.
           matcher: (ctx) => ctx.path === '/passkey/verify-registration',
           handler: createAuthMiddleware(async (ctx) => {
-            const userId = fieldOf(succeeded(ctx), 'userId');
+            const invitation = acceptedInvitations.get(ctx.context);
+            acceptedInvitations.delete(ctx.context);
+            const returned = succeeded(ctx);
+            if (returned === null && invitation !== undefined) await reopenInvitation(deps, invitation);
+            const userId = fieldOf(returned, 'userId');
             if (typeof userId === 'string') await writeFactorEntry(deps, userId, 'factor.add', 'passkey');
           }),
         },
