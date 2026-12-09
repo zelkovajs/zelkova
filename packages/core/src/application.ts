@@ -701,6 +701,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           executor,
           settings: { ...values.runtime, ...values.router },
           publicUrl: values.server.publicUrl,
+          reloginRule: browser.reloginRule,
           metrics,
           instance: { id: parts.instanceId, host: hostname(), version: parts.version },
           instanceClock: options.instanceLockClock ?? options.clock ?? systemClock,
@@ -708,8 +709,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         started.runtime = runtime;
-        // The executor started inside createRuntime. A recovered run that fails a session
-        // check before this line gets an ordinary retry, and its next attempt opens the wait.
+        // createRuntime got the rule source before its executor started. From now on, each
+        // save of a session also answers the re-login waits of its connection.
         browser.useRelogins(runtime.relogins);
         // A suspension cancels each unfinished run of the account (SPECS.md, "Cancellation").
         // Identity emits the event after the commit, on the instance that suspended the account.

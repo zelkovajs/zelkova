@@ -19,7 +19,7 @@ import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
 import { deleteOldInstancesTask, failEndedRunsTask, recoverInstancesTask, startSweeper, wakeWaitingRunsTask } from './sweeper.js';
 import type { Sweeper, SweeperTask } from './sweeper.js';
-import type { RuntimeModule } from './types.js';
+import type { ReloginRuleSource, RuntimeModule } from './types.js';
 
 const LISTEN_RETRY_MS = 5_000;
 const STATUSES: ReadonlySet<string> = new Set(RUN_STATUSES);
@@ -38,6 +38,11 @@ export interface RuntimeOptions {
   settings?: RuntimeSettingsInput;
   /** `server.publicUrl`, for the link to the login view of a re-login wait. The default is no host: the link starts with `/`. */
   publicUrl?: string;
+  /**
+   * The rule source of the re-login waits, from the browser module. The runtime sets it
+   * before the executor starts, so a run that the engine recovers at its start sees it.
+   */
+  reloginRule?: ReloginRuleSource;
   clock?: Clock;
   /** Makes the run IDs. The default takes the ULID time from the clock. */
   ids?: IdGenerator;
@@ -156,6 +161,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   };
   const publicUrl = (options.publicUrl ?? '').replace(/\/+$/, '');
   const relogins = createRelogins({ store, logger, clock, send, out });
+  if (options.reloginRule !== undefined) relogins.setRuleSource(options.reloginRule);
   const router = createRouter({
     store,
     records,

@@ -543,7 +543,9 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
 
       const failure = 'error' in outcome ? outcome.error : undefined;
       const rule = failure === undefined ? undefined : ERROR_RULES[failure.code].retry;
-      // A failed session check that can open a re-login wait is not a retry.
+      // A failed session check that can open a re-login wait is not a retry. If the rule
+      // source then gives null, the step retries after all. Only a browser adapter gives a
+      // connection in the error, so the source gives null only for an undeclared name.
       const willRetry =
         failure !== undefined &&
         failure.scope !== 'run' &&

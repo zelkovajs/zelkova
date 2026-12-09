@@ -9,7 +9,7 @@ import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } fr
 import { currentOperationCaller } from '../access/index.js';
 import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
-import type { Relogins } from '../runtime/index.js';
+import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
@@ -174,6 +174,8 @@ export interface RunningBrowser extends BrowserModule {
    * transaction, and wakes their runs after the commit.
    */
   useRelogins(relogins: Relogins): void;
+  /** The rule source of the re-login waits, for `createRuntime` before its executor starts. */
+  reloginRule: ReloginRuleSource;
   /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
   acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
   /** Releases each lease of this instance. The application calls it before the adapters close. */
@@ -601,6 +603,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       });
       await leases.start();
     },
+
+    reloginRule,
 
     useRelogins(runtime) {
       relogins = runtime;
