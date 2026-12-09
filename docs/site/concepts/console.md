@@ -610,13 +610,24 @@ permission.
 ### Allow a model
 
 The section **Models** shows each registered model with its kind, its price, its
-status and its allowed setting. A new model shows **Not allowed**, and each call of it
-fails with `model_not_allowed`. Click **Allow** in the row of the model to allow it.
-Click **Disallow** to stop it. The change applies to the next model call of each run.
+adapter and its allowed setting. A run can use a model only when both of these states
+are correct:
 
-A model is **Unavailable** when the secret store has no key for it, or its adapter did
-not open. The status then shows the last error code with its time. To change a model
-key, send `PUT /v1/admin/secrets/<name>` through the API.
+| Column | State | Meaning |
+| --- | --- | --- |
+| Adapter | **Connected** | The adapter of the model opened. This state does not allow the model |
+| Adapter | **Not connected** | The secret store has no key for the model, or its adapter did not open |
+| Allowed | **Allowed** | An administrator allowed the model |
+| Allowed | **Not allowed** | Each call of the model fails with `model_not_allowed` |
+
+A new model shows **Not allowed**, with a red badge. If an administrator did not allow
+one or more models, a notice at the top of the section names them. Click **Allow** in the row of
+the model to allow it. Click **Disallow** to stop it. The change applies to the next
+model call of each run.
+
+For a model with the state **Not connected**, the adapter column also shows the last
+error code with its time. To change a model key, send `PUT /v1/admin/secrets/<name>` through the
+API.
 
 ### Set a budget
 

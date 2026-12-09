@@ -242,9 +242,10 @@ The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova
 ```
  Models (/admin/models, pages/models.tsx)
  +-- Models
- |   Model   | Kind      | Price per million tokens  | Status      | Allowed     | Actions
- |   default | anthropic | Input $3.00, output $15.00 | Available   | Not allowed | [Allow]
- |   fast    | openai    | No price                  | Unavailable | Not allowed | [Allow]
+ |   ! Runs cannot use some models: default, fast        (only when a model is not allowed)
+ |   Model   | Kind      | Price per million tokens  | Adapter       | Allowed     | Actions
+ |   default | anthropic | Input $3.00, output $15.00 | Connected     | Not allowed | [Allow]
+ |   fast    | openai    | No price                  | Not connected | Not allowed | [Allow]
  +-- Budgets
  |   Scope                | Target       | Limit  | Changed by | Changed | Actions
  |   Account, each month  | * (default)  | $10.00 | acc_...    | 10:02   | [Remove]
@@ -255,6 +256,7 @@ The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova
 ```
 
 - Allow and Disallow send `PUT /v1/admin/models/<name>` with `{ "allowed" }`. The page then reads the models again.
+- A new instance allows no model. The section then shows a destructive alert at its top. The alert names each model that an administrator did not allow. It states that each run that uses one of them fails with `model_not_allowed`. The `Not allowed` badge also uses the destructive style. The adapter column says `Connected`, not `Available`, so that it does not read as "runs can use the model".
 - The budget form sends `PUT /v1/admin/budgets/<scope>/<target>` with `{ "limitUsd" }`. The target `*` goes as it is. A `404` shows that no account or workflow has the target. Remove sends `DELETE` with no confirmation, because the form can set the budget again.
 - The usage reads `GET /v1/admin/usage?groupBy=<group>&month=<month>`. The month starts at the current month in UTC. A row with the key `null` is chat, with no workflow.
 - `formatUsd` in `format.ts` shows an amount with two to six decimals. The store keeps a cost with six decimals.
