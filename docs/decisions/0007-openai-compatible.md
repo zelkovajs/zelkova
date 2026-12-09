@@ -640,8 +640,9 @@ Done-when item of #547. In this run, its body came from `toBody` of `chat.mjs`, 
 `max_completion_tokens=5` gave 2332 tokens. So the thinking model wrote with no limit,
 and the call stopped at the timeout of the script. The package sends `max_tokens` to
 Ollama since #546, so the package does not have this fault. This change makes the raw
-request of part `m7` use the token field of the package. A later run then does not
-reach the timeout. Part `m7` of the first run gave `cached_tokens` for Ollama.
+request of part `m7` use the token field of the package. In part `m3`, `max_tokens=5`
+stopped Ollama at 5 tokens, so part `m7` will probably stop at 256 tokens. No run
+checked this change. Part `m7` of the first run gave `cached_tokens` for Ollama.
 
 These are the `PASS`, `FAIL` and `RESULT` lines of the three runs, without the detail
 at the end of each line:
