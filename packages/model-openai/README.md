@@ -28,7 +28,7 @@ The configuration has these fields:
 | `tools` | Optional. Whether the model supports tool calls. The default is `true` |
 | `structuredOutput` | Optional. Whether the model supports `response_format: json_schema`. The default is `true` |
 | `contextTokens` | Optional. The context size. The default is `max_model_len` of `GET /models`, else 128,000 |
-| `tokenField` | Optional. `max_completion_tokens`, the default, or `max_tokens` |
+| `tokenField` | Optional. `max_completion_tokens` or `max_tokens`. The default is `max_completion_tokens` for the OpenAI API and `max_tokens` for each other `baseUrl` |
 
 Without `baseUrl`, the adapter calls OpenAI, and it needs a key. No runtime reports
 its support of tools and of structured output, so the configuration holds them.

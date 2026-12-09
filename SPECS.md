@@ -4019,7 +4019,7 @@ export interface OpenAIConfig extends ModelConfig {
   tools?: boolean;                   // default true
   structuredOutput?: boolean;        // default true
   contextTokens?: number;            // default: max_model_len of GET /models, else 128,000
-  tokenField?: 'max_completion_tokens' | 'max_tokens'; // default max_completion_tokens
+  tokenField?: 'max_completion_tokens' | 'max_tokens'; // default: by baseUrl, see Tokens
 }
 ```
 
@@ -4032,7 +4032,7 @@ export interface OpenAIConfig extends ModelConfig {
 - *Tool replies.* A message with a tool call gives the stop reason `tool_calls`, also with `finish_reason: "stop"`. Arguments that are not JSON stay a string as `input`. The tool check refuses them with `invalid_input`, and the next turn sends the original text back.
 - *Structured output.* The adapter sends `response_format: { type: 'json_schema', json_schema: { name: 'response', schema, strict } }`. `strict` is true only for a schema in which each object has `additionalProperties: false` and requires each of its properties. The schema must also use no keyword that strict mode refuses, such as `minLength` or `default`. Otherwise `strict` is false, and the zod check of the tool loop applies as for each model.
 - *A schema with a different root.* OpenAI needs an object at the root of the schema. For each other root, such as an array or an enum, the adapter puts the schema into the property `value` of an object. It then takes the value out of the reply, so the tool loop sees the JSON of the original schema.
-- *Tokens and temperature.* The adapter sends `maxOutputTokens` as `max_completion_tokens`, or as `max_tokens` with `tokenField: 'max_tokens'`. It sends `temperature` only when the request has it.
+- *Tokens and temperature.* The adapter sends `maxOutputTokens` in the field that `tokenField` names. Without `tokenField`, it sends `max_completion_tokens` when the configuration has no `baseUrl` or the origin of `baseUrl` is `https://api.openai.com`. For each other `baseUrl`, it sends `max_tokens` (#546). It sends `temperature` only when the request has it.
 - *Usage.* `inputTokens` is `usage.prompt_tokens` minus `usage.prompt_tokens_details.cached_tokens`, and `cachedInputTokens` is `cached_tokens`. A missing `cached_tokens` counts as 0. A reply without `usage` gives zero tokens.
 - *Reasoning.* The fields `reasoning` and `reasoning_content` of a reply become a `vendor` part with the vendor `openai` and the data `{ field, text }`. `field` is the name that the reply used. The next turn sends the text back on the assistant message, in the same field.
 - *Idempotency.* The adapter sends `ctx.idempotencyKey` as the header `Idempotency-Key`. A runtime ignores a header that it does not know.
@@ -4056,7 +4056,7 @@ The adapter reads an error body in three forms: `{ error: { message, type, param
 
 Ollama gives no error for a request that is longer than its context: it cuts the prompt. So for Ollama, the adapter cannot give `context_too_long`. The administrator sets the context of the Ollama model with `OLLAMA_CONTEXT_LENGTH` or with `PARAMETER num_ctx` in a Modelfile, and puts the same value in `contextTokens`.
 
-The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. The manual run showed that Ollama ignores `max_completion_tokens` and OpenAI refuses `max_tokens`, so `tokenField` stays.
+The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. The manual run showed that Ollama ignores `max_completion_tokens` and OpenAI refuses `max_tokens`. vLLM obeys both. So `tokenField` stays, and its default depends on `baseUrl`.
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
@@ -4066,6 +4066,7 @@ The tests of the package use an in-process HTTP fake of the API. The conformance
 | 4 | `429` with `code: 'insufficient_quota'` | The adapter maps it | `source_unavailable` with `quota_exceeded`, not `rate_limited` (#488) |
 | 5 | A reply with `reasoning_content` before a tool call | The next turn goes out | The assistant message holds the same text in `reasoning_content` (#488) |
 | 6 | A configuration with a `baseUrl` and no `credentials` | The adapter calls the runtime | The request has no `Authorization` header (#488) |
+| 7 | No `tokenField`, and a `baseUrl` that is not on `https://api.openai.com` | The adapter calls the runtime | The request has `max_tokens` and no `max_completion_tokens`. Without `baseUrl`, it has `max_completion_tokens`. A set `tokenField` wins (#546) |
 
 **Google Cloud KMS (milestone 5).** The package `@zelkovajs/key-gcp-kms` keeps the master key in a Cloud KMS key. Its provider ID is `gcp-kms`. It exports `keyProvider`, a `KeyProviderModule`, with a `default` export condition. Decision record 0006 states the trial. The manual run against a real key is still to do.
 

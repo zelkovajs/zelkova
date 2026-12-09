@@ -71,6 +71,8 @@ Each failure at open becomes "source unavailable", and the model is then unavail
 
 The adapter changes a model request into one request body. The system prompt becomes the first message. The adapter sends the temperature only when the request has it. It sends the idempotency key of the turn as a header.
 
+The runtimes read the output limit from different fields. OpenAI refuses the older field for a reasoning model, and Ollama ignores the newer field. So without a field name in the configuration, the adapter sends the newer field to OpenAI and the older field to each other runtime.
+
 | Zelkova part | Chat Completions field | Direction |
 | --- | --- | --- |
 | text | the text content of a message | both |

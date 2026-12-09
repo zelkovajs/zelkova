@@ -26,7 +26,29 @@ OpenAI model and one Ollama model:
 | `tools` | Optional. Set it to `false` for a model without tool calls. The default is `true` |
 | `structuredOutput` | Optional. Set it to `false` for a model without `response_format: json_schema`. The default is `true` |
 | `contextTokens` | Optional. The context size in tokens. The default is `max_model_len` from vLLM, else 128,000 |
-| `tokenField` | Optional. The name of the output limit: `max_completion_tokens`, the default, or `max_tokens` |
+| `tokenField` | Optional. The name of the output limit: `max_completion_tokens` or `max_tokens`. The default depends on `baseUrl`. The next part states it |
+
+## The output limit
+
+Each runtime reads the output limit from a different field. The adapter sends the limit
+in one field only. Without `tokenField`, the adapter chooses the field from `baseUrl`:
+
+- Without `baseUrl`, or with a `baseUrl` on `https://api.openai.com`, it sends
+  `max_completion_tokens`.
+- With each other `baseUrl`, it sends `max_tokens`.
+
+A check by hand on 2026-12-08 sent each field with a limit of 5 tokens:
+
+| Runtime | `max_completion_tokens` | `max_tokens` |
+| --- | --- | --- |
+| OpenAI, `gpt-5-mini` | Obeys | Refuses the request |
+| Ollama 0.40.21 | Ignores the limit | Obeys |
+| vLLM 0.35.0 | Obeys | Obeys |
+
+A different runtime possibly needs `max_completion_tokens`. If it refuses `max_tokens`,
+the call fails with `invalid_input`, and the message names the field. Then set
+`tokenField: 'max_completion_tokens'` for that model. A `tokenField` in the
+configuration always wins.
 
 ## The key
 

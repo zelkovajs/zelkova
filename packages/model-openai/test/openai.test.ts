@@ -165,7 +165,6 @@ describe('the OpenAI-compatible adapter', () => {
     expect(body?.tools).toEqual([{ type: 'function', function: { name: 'lookup_customer', description: 'Finds a customer by email.', parameters: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'], additionalProperties: false } } }]);
     expect(body).not.toHaveProperty('tool_choice');
     expect(body?.temperature).toBe(0.2);
-    expect(body?.max_completion_tokens).toBe(256);
     expect((body?.messages as Array<{ role: string }>).map((m) => m.role)).toEqual(['system', 'user']);
     await adapter.close();
   });
@@ -175,6 +174,27 @@ describe('the OpenAI-compatible adapter', () => {
     expect(body.max_tokens).toBe(256);
     expect(body).not.toHaveProperty('max_completion_tokens');
     expect(body).not.toHaveProperty('temperature');
+  });
+
+  // The fake runs on 127.0.0.1. For the OpenAI API, each test points the adapter at the
+  // fake after the constructor, so the request does not leave this machine.
+  it.each([
+    ['no baseUrl', {}, 'max_completion_tokens'],
+    ['the OpenAI baseUrl', { baseUrl: 'https://api.openai.com/v1/' }, 'max_completion_tokens'],
+    ['a different baseUrl, such as Ollama or vLLM', { baseUrl: 'http://ollama.internal:11434/v1' }, 'max_tokens'],
+    ['no baseUrl and tokenField max_tokens', { tokenField: 'max_tokens' }, 'max_tokens'],
+    ['a different baseUrl and tokenField max_completion_tokens', { baseUrl: 'http://ollama.internal:11434/v1', tokenField: 'max_completion_tokens' }, 'max_completion_tokens'],
+  ] as const)('acceptance test 7: sends the output limit for %s in the field $2', async (_name, config, field) => {
+    fake.reset();
+    const adapter = new OpenAIModel({ model: MODEL, ...config });
+    Object.assign(adapter, { baseUrl: fake.baseUrl });
+    await adapter.open(fake.credential);
+    fake.reply({ kind: 'text', text: 'Hi' });
+    await adapter.complete(base, ctx());
+    const [body] = fake.bodies();
+    expect(body?.[field]).toBe(256);
+    expect(Object.keys(body ?? {}).filter((key) => key.startsWith('max_'))).toEqual([field]);
+    await adapter.close();
   });
 
   it('acceptance test 2: an optional field goes with strict false, and an array root goes inside value', async () => {
