@@ -55,6 +55,7 @@ Issue #472 moved the adapter contracts from the core into the kit. So an adapter
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a storage adapter.
 - [LLM provider](../llm-provider/README.md) — the core side of a model adapter.
 - [System store](../system-store/README.md) — the core side of a key provider.
+- [1Password secret store](../system-store/1password-secret-store/README.md) — the first secret store adapter on the contract of the kit.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
 - [Slack adapter](./slack-adapter/README.md) — the child paper: the first chat service adapter on the kit.
 
@@ -75,7 +76,7 @@ flowchart LR
         types["DataAdapter, FileAdapter, ModelAdapter, helpers"]
         keys["KeyProvider, KeyProviderModule"]
     end
-    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic, model-openai, key-gcp-kms"] -->|"imports"| kitc
+    adapters["adapter-postgres, adapter-http, adapter-gdrive, model-anthropic, model-openai, key-gcp-kms, secrets-1password"] -->|"imports"| kitc
     core["@zelkovajs/core"] -->|"imports"| kitc
     adapters -.->|"tests only: conformance suites"| core
 ```

@@ -1,0 +1,47 @@
+{
+  "name": "@zelkovajs/secrets-1password",
+  "version": "0.8.0",
+  "description": "The 1Password secret store of Zelkova: it reads each secret from 1Password with a service account.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelkovajs/zelkova.git",
+    "directory": "packages/secrets-1password"
+  },
+  "homepage": "https://github.com/zelkovajs/zelkova/tree/main/packages/secrets-1password#readme",
+  "bugs": {
+    "url": "https://github.com/zelkovajs/zelkova/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@1password/sdk": "0.6.0"
+  },
+  "peerDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:^"
+  },
+  "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*",
+    "@zelkovajs/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

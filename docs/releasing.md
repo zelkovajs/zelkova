@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 11 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 12 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -28,7 +28,7 @@ shows each such dependency.
 | `@zelkovajs/adapter-kit` | No other Zelkova package |
 | `@zelkovajs/core` | `@zelkovajs/adapter-kit` |
 | `@zelkovajs/cli` | `@zelkovajs/core` |
-| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `model-anthropic`, `model-openai`, `key-gcp-kms` | `@zelkovajs/adapter-kit`, as a peer dependency |
+| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `model-anthropic`, `model-openai`, `key-gcp-kms`, `secrets-1password` | `@zelkovajs/adapter-kit`, as a peer dependency |
 | `@zelkovajs/adapter-slack` | `@zelkovajs/adapter-kit` |
 | `create-zelkova` | No other Zelkova package. It writes the versions into a new project. |
 
@@ -179,6 +179,12 @@ release. In step 7, publish `./tarballs/zelkovajs-key-gcp-kms-<version>.tgz`.
 It imports `@zelkovajs/adapter-kit/contracts`, and the adapter kit of `0.8.0` has no
 such entry point. So publish its first version with these steps at the next release.
 In step 7, publish `./tarballs/zelkovajs-model-openai-<version>.tgz` too.
+
+`@zelkovajs/secrets-1password` (issue #500) is also such a package. It is new after
+`v0.8.0`. It imports `SecretStoreModule` of `@zelkovajs/adapter-kit/contracts`, and the
+adapter kit of `0.8.0` does not have it. So publish its first version with these steps
+at the next release. In step 7, publish
+`./tarballs/zelkovajs-secrets-1password-<version>.tgz` too.
 
 Approve the core before step 7. The new package depends on the same version of the
 core. If you publish it first, `npm install` of the new package fails until npm has
