@@ -76,6 +76,12 @@ class MoreAdapter {
     throw new Error('The script failed.');
   }
 
+  @BrowserOperation({ input: z.object({}), output: z.object({ ok: z.literal(true) }), effect: 'read' })
+  async wrongOutput(page: Page) {
+    await page.goto(`${portal}/account`);
+    return { ok: false };
+  }
+
   @BrowserOperation({ input: z.object({}), effect: 'read' })
   async mixed(page: Page) {
     await page.goto(`${portal}/mixed`);
@@ -215,6 +221,16 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     const made = await adapter(port);
     site.refresh = true;
     await expect(call(made, 'orders', {})).resolves.toEqual({ rows: 1 });
+    expect(port.version).toBe(2);
+    expect(port.session?.cookies.map((cookie) => cookie['value'])).toEqual([site.lastCookie]);
+  });
+
+  it('saves a refreshed session also when the result does not match the output schema', async () => {
+    const port = memoryPort(site.login());
+    const made = await adapter(port, {}, More);
+    site.refresh = true;
+    // The data context checks the output after the call, so the adapter returns the result.
+    await expect(call(made, 'wrongOutput', {})).resolves.toEqual({ ok: false });
     expect(port.version).toBe(2);
     expect(port.session?.cookies.map((cookie) => cookie['value'])).toEqual([site.lastCookie]);
   });

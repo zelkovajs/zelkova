@@ -51,7 +51,9 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       loggedIn = false;
     }
     const headers: Record<string, string> = { 'content-type': 'text/html' };
-    if (loggedIn && site.refresh) {
+    // Chromium asks for the icon after a page loads. That request does not refresh the
+    // session, so the last cookie of the site is the one that the page got.
+    if (loggedIn && site.refresh && url.pathname !== '/favicon.ico') {
       sessions.delete(sid!);
       const next = randomBytes(8).toString('hex');
       sessions.add(next);

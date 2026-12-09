@@ -165,13 +165,8 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
               }
               throw scriptError(error, connection, browser.isConnected());
             }
-            if (spec.output !== undefined && !spec.output.safeParse(value).success) {
-              throw new ZelkovaError('internal', `The result of the browser operation "${operation}" does not match its output schema.`, {
-                connection,
-                operation,
-                reason: 'output_mismatch',
-              });
-            }
+            // The data context checks the result against the output schema after the call.
+            // So a result that does not match still saves the new session of the site.
             const fresh = filterStorageState(await context.storageState({ indexedDB: true }), this.browser.origins);
             if (JSON.stringify(fresh) !== JSON.stringify(state)) {
               try {
