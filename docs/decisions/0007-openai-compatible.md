@@ -223,7 +223,7 @@ export interface OpenAIConfig extends ModelConfig {
   tools?: boolean;                   // default true
   structuredOutput?: boolean;        // default true
   contextTokens?: number;            // default: max_model_len of GET /models, else 128,000
-  tokenField?: 'max_completion_tokens' | 'max_tokens'; // default max_completion_tokens
+  tokenField?: 'max_completion_tokens' | 'max_tokens'; // default: by baseUrl, see below
 }
 ```
 
@@ -235,9 +235,9 @@ the configuration has no `contextTokens`. `open` does not call `/api/show`, beca
 that route is Ollama only.
 
 **The token field.** OpenAI refuses `max_tokens` for its reasoning models, and asks for
-`max_completion_tokens`. The Ollama documentation lists only `max_tokens`. So the
-adapter sends `max_completion_tokens` by default, and `tokenField` changes the name.
-Part `m3` of the manual run shows which name each runtime obeys:
+`max_completion_tokens`. The Ollama documentation lists only `max_tokens`.
+`tokenField` names the field that the adapter sends. Part `m3` of the manual run shows
+which name each runtime obeys:
 
 | Runtime | `max_completion_tokens: 5` | `max_tokens: 5` |
 | --- | --- | --- |
@@ -245,8 +245,14 @@ Part `m3` of the manual run shows which name each runtime obeys:
 | Ollama 0.40.21 | Accepts and ignores: 1383 tokens on the GPU, 1709 on the CPU, `finish_reason: "stop"` | Obeys: 5 tokens, `finish_reason: "length"` |
 | vLLM 0.35.0 | Obeys: 5 tokens, `finish_reason: "length"` | Obeys: 5 tokens, `finish_reason: "length"` |
 
-No one name works on all three runtimes. So `tokenField` stays. With the default
-`tokenField`, an Ollama model has no output limit. #546 decides the fix for Ollama.
+No one name works on all three runtimes. So `tokenField` stays. At first, the default
+was `max_completion_tokens`, so an Ollama model had no output limit. PR #550 (#546)
+changed the default. Without `tokenField`, the adapter chooses the field from
+`baseUrl`:
+
+- No `baseUrl`, or a `baseUrl` with the origin `https://api.openai.com`: the adapter
+  sends `max_completion_tokens`.
+- Each other `baseUrl`: the adapter sends `max_tokens`.
 
 **The temperature.** Some OpenAI reasoning models refuse a `temperature` that is not
 the default. The adapter sends `temperature` only when the request has it. Such a
