@@ -1,5 +1,5 @@
-import { adapterMetaOf, isZodSchema } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterKind, ConfiguredAdapter, DataAdapter, FileAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { adapterMetaOf, isBrowserAdapter, isZodSchema } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterKind, BrowserConnectionAdapter, ConfiguredAdapter, DataAdapter, FileAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { ZelkovaError, isValidName } from '../contracts/index.js';
 import type { ConnectionBinding } from '../access/index.js';
@@ -36,9 +36,15 @@ export interface AdapterDefinition {
 export interface AdapterRegistry {
   get(name: string): AdapterDefinition | undefined;
   all(): readonly AdapterDefinition[];
-  /** One binding for each adapter. Give them to `createAccess` as `bindings`. */
-  bindings(): readonly ConnectionBinding[];
+  /**
+   * One binding for each adapter. Give them to `createAccess` as `bindings`. Each open
+   * of a browser adapter calls `bindBrowser` on the new instance, just before `open`.
+   */
+  bindings(bindBrowser?: BindBrowser): readonly ConnectionBinding[];
 }
+
+/** Gives a new browser adapter instance its port and its worker: `bind` at startup step 6. */
+export type BindBrowser = (connection: string, instance: BrowserConnectionAdapter) => void;
 
 /**
  * Runs the startup checks for the adapters of SPECS.md, section "Tools, data contexts,
@@ -49,7 +55,7 @@ export interface AdapterRegistry {
 export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapter>>): AdapterRegistry {
   const problems: string[] = [];
   const byName = new Map<string, AdapterDefinition>();
-  const bindings: ConnectionBinding[] = [];
+  const bindings: Array<(bindBrowser: BindBrowser | undefined) => ConnectionBinding> = [];
 
   for (const [name, configured] of Object.entries(adapters)) {
     if (!isValidName(name)) {
@@ -70,7 +76,8 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
     const secret = credentials === undefined ? null : `connection.${credentials}`;
     const definition: AdapterDefinition = { name, kind: meta.kind, system: meta.system, secret };
     byName.set(name, definition);
-    bindings.push({
+    const browser = isBrowserAdapter(target);
+    bindings.push((bindBrowser) => ({
       adapter: name,
       kind: meta.system,
       secret,
@@ -78,13 +85,20 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
         const instance = new target(configured.config);
         if (meta.kind === 'database') checkOperations(name, instance as DataAdapter);
         else checkFileMethods(name, instance as FileAdapter);
+        if (browser) {
+          if (typeof (instance as Partial<BrowserConnectionAdapter>).bind !== 'function') {
+            throw new ZelkovaError('internal', `The browser adapter "${name}" has no method "bind".`, { adapter: name, method: 'bind' });
+          }
+          // The key of `browser.drivers` is the connection name, which can differ from the adapter name.
+          bindBrowser?.((configured.config as { connection: string }).connection, instance as BrowserConnectionAdapter);
+        }
         await instance.open(credential);
         return instance;
       },
       async close(instance) {
         await (instance as DataAdapter | FileAdapter).close();
       },
-    });
+    }));
   }
 
   if (problems.length > 0) {
@@ -94,7 +108,7 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
   return {
     get: (name) => byName.get(name),
     all: () => all,
-    bindings: () => bindings,
+    bindings: (bindBrowser) => bindings.map((binding) => binding(bindBrowser)),
   };
 }
 

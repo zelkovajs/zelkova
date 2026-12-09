@@ -1,5 +1,5 @@
 import { DatabaseAdapter, configureAdapter, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterCallContext, AdapterOperation, BrowserConnectionConfig, BrowserSessions, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterOperation, BrowserConnectionConfig, BrowserDriver, BrowserSessions, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -32,6 +32,16 @@ const port: { sessions: BrowserSessions | null } = { sessions: null };
 @DatabaseAdapter({ kind: 'fake-stale-browser' })
 class StaleBrowser implements DataAdapter {
   constructor(private readonly config: BrowserConnectionConfig) {}
+  /** Startup step 6 gives the port here (#410). */
+  bind(sessions: BrowserSessions): BrowserDriver {
+    port.sessions = sessions;
+    return {
+      check: async () => null,
+      openLoginView: async () => {
+        throw new Error('The fake has no login view.');
+      },
+    };
+  }
   operations(): Record<string, AdapterOperation> {
     return { visit: { input: z.object({}), effect: 'read' } };
   }
@@ -43,8 +53,8 @@ class StaleBrowser implements DataAdapter {
     const lease = await sessions.lease(name, ctx.signal);
     try {
       const session = await sessions.read(name);
-      const version = session?.version ?? 0;
-      if (session === null || session.state.cookies[0]?.value === STALE) {
+      const version = session.version;
+      if (session.state === null || session.state.cookies[0]?.value === STALE) {
         await sessions.markExpired(name, version);
         throw new ZelkovaError('source_unavailable', `The session check of ${name} failed.`, {
           reason: 'credential_rejected',

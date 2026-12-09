@@ -60,6 +60,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Write an action tool', link: '/guides/action-tools' },
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
+      { text: 'Automate a website', link: '/guides/browser-adapter' },
       { text: 'Use an OpenAI-compatible model', link: '/guides/openai-compatible' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Write a chat service adapter', link: '/guides/chat-service-adapter' },

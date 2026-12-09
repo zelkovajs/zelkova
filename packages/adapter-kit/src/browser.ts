@@ -20,8 +20,11 @@ export type BrowserStatus = 'needs-login' | 'active' | 'expired';
 export interface BrowserSessions {
   /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
   lease(name: string, signal: AbortSignal): Promise<BrowserLease>;
-  /** The session and its version; null when the connection has no session. */
-  read(name: string): Promise<{ state: StorageState; version: number } | null>;
+  /**
+   * The session and its version. `state` is null when the connection has no session.
+   * The version is then the current session_version, for `markExpired` and the error.
+   */
+  read(name: string): Promise<{ state: StorageState | null; version: number }>;
   /** Stores the state only if the stored version is still `version`; otherwise throws conflict. */
   write(name: string, state: StorageState, version: number): Promise<{ version: number }>;
   /** From 'active', only while the stored version is still `version`; 'needs-login' stays. */
@@ -48,11 +51,29 @@ export interface LoginViewPage {
   close(): Promise<void>;
 }
 
+/** The browser worker of the instance: `browser.workerUrl` and `ZELKOVA_BROWSER_WORKER_SECRET`. */
+export interface BrowserWorker {
+  url: string;
+  secret: string;
+  /**
+   * The filter proxy as the browser in the worker reaches it. The default is
+   * `http://127.0.0.1:3128`, the proxy in the worker container. A local test worker
+   * gives its own port.
+   */
+  proxy?: string;
+}
+
+/** The settings of the browser module that a browser adapter reads. */
+export interface BrowserAdapterSettings {
+  /** `browser.maxDownloadBytes`: the largest download of one operation. */
+  maxDownloadBytes: number;
+}
+
 /** Each browser adapter instance is a DataAdapter with these additions. */
 export interface BrowserConnectionAdapter extends DataAdapter {
   readonly browser: { connection: string; origins: readonly string[]; loginUrl: string; maxContexts: number };
   /** Access management calls it once at startup step 6, just before open(null), and gives the driver to the browser module. */
-  bind(sessions: BrowserSessions, worker: { url: string; secret: string }): BrowserDriver;
+  bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver;
 }
 
 /**

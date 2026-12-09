@@ -4,7 +4,8 @@ An adapter connects Zelkova to an outside system. Zelkova ships adapters for
 PostgreSQL, REST APIs, a local file system, Google Drive and the Anthropic API. For a
 different system, write your own adapter. This guide shows how to write, test,
 register and publish one. [Read an HTTP API](./http-api.md) shows the adapter for a
-REST API.
+REST API. [Automate a website](./browser-adapter.md) shows the browser adapter for a
+website that has no API.
 
 Zelkova has three kinds of adapter:
 
@@ -263,6 +264,7 @@ abort stops a call.
 | `missing` | An operation that the adapter does not list, and an input |
 | `credential` | The credential that opens the adapter. Default `null` |
 | `rejectedCredential` | Optional. A credential that the system rejects |
+| `rejectedSession` | Optional, for a browser adapter. `{ make, call }`: a factory of an adapter whose session the site refuses, and a call. The call must fail with `credential_rejected` |
 | `invalidInput` | Optional. An input that fails the schema of `read`. By default, the suite tries a few values |
 | `slow` | Optional. A call that runs for some seconds. The suite aborts it |
 | `errors` | Optional. Calls that fail, and the code of each error |

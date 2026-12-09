@@ -6,7 +6,7 @@ sources:
   - packages/core/src/contracts/browser.ts  # the wire types of /v1/browser-connections
   - packages/core/src/access/current.ts  # the caller of the current operation
   - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
-  - packages/core/src/application.ts  # the checks at step 2 and the start at step 7
+  - packages/core/src/application.ts  # the checks at step 2, the bind at step 6 and the start at step 7
   - SPECS.md  # section "Browser connections"
   - docs/decisions/0008-browser-worker-and-login-view.md
 ---
@@ -49,11 +49,12 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the scheduled check and the login view come later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The scheduled check and the login view come later.
 
 ## Related Work
 
 - [Zelkova](../README.md) — the parent paper: the whole core.
+- [Browser adapter](./browser-adapter/README.md) — the child paper: the adapter package that calls the port.
 - [Access management](../access-management/README.md) — the check of the permission of the connection before each browser operation.
 - [System store](../system-store/README.md) — the data keys that encrypt the session, the advisory locks and the retention job.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a browser adapter is a database adapter of a data context.
@@ -97,7 +98,7 @@ stateDiagram-v2
 
 ### The version of the session
 
-Each save adds 1 to the version of the session. A write-back from a run gives the version that it read. If a different run or a login saved first, the write fails with a conflict, and the stored session stays. A save from a person has no version check, because a login replaces each older session. A log out also adds 1, so a run that read the old session cannot mark the connection active again.
+Each save adds 1 to the version of the session. A write-back from a run gives the version that it read. If a different run or a login saved first, the write fails with a conflict, and the stored session stays. The port writes a conflict log entry with the connection name. A save from a person has no version check, because a login replaces each older session. A log out also adds 1, so a run that read the old session cannot mark the connection active again.
 
 ### The filter of a session
 

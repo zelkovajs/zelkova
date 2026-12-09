@@ -3514,8 +3514,8 @@ export type BrowserStatus = 'needs-login' | 'active' | 'expired';
 export interface BrowserSessions {
   /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
   lease(name: string, signal: AbortSignal): Promise<BrowserLease>;
-  /** The session and its version; null when the connection has no session. */
-  read(name: string): Promise<{ state: StorageState; version: number } | null>;
+  /** The session and its version. With no session, state is null and version is the current session_version. */
+  read(name: string): Promise<{ state: StorageState | null; version: number }>;
   /** Stores the state only if the stored version is still `version`; otherwise throws conflict. */
   write(name: string, state: StorageState, version: number): Promise<{ version: number }>;
   /** From 'active', only while the stored version is still `version`; 'needs-login' stays. */
@@ -3542,11 +3542,15 @@ export interface LoginViewPage {
   close(): Promise<void>;
 }
 
+/** browser.workerUrl and the worker secret. proxy is for a local test worker; the default is the proxy in the worker container. */
+export interface BrowserWorker { url: string; secret: string; proxy?: string }
+export interface BrowserAdapterSettings { maxDownloadBytes: number }
+
 /** Each browser adapter instance is a DataAdapter with these additions. */
 export interface BrowserConnectionAdapter extends DataAdapter {
   readonly browser: { connection: string; origins: readonly string[]; loginUrl: string; maxContexts: number };
   /** Access management calls it once at startup step 6, just before open(null), and gives the driver to the browser module. */
-  bind(sessions: BrowserSessions, worker: { url: string; secret: string }): BrowserDriver;
+  bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver;
 }
 ```
 
@@ -3557,6 +3561,8 @@ The adapter package gives the developer these parts. WHITEPAPER.md, section "Wri
 import type { Page } from 'playwright-core';
 
 export function BrowserAdapter(options: { kind: string }): ClassDecorator;   // the class also has isLoggedIn(page): Promise<boolean>
+// The decorator gives back a data adapter class. Each adapter instance makes one instance of the
+// decorated class with no constructor argument, and calls isLoggedIn and the operation methods on it.
 export function BrowserOperation(options: { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }): MethodDecorator;
 
 /** The third argument of each operation method: (page: Page, input, ctx) => Promise<unknown>. */
@@ -3735,7 +3741,7 @@ Each run gets its own browser context, so runs never share live browser state. N
 
 **The filter of a session.** Before each save, the module and the adapter keep only the state of the allowed origins. They keep each entry of `origins` whose origin is on the list, after `new URL(...).origin` of each list item. They keep each cookie whose domain matches the host name of an allowed origin, with the domain match of RFC 6265. A cookie names a host, not a port or a scheme, so the filter compares host names only.
 
-**The write-back with a version check.** `write(name, state, version)` updates the row only if `session_version` still equals `version`. It then adds 1 to the version. If the version differs, a different run or a login saved a session first. The write then fails with `conflict`, and the adapter keeps the stored session. The operation result still stands, and the adapter writes a `conflict` log entry with the connection name. A write-back never answers a re-login wait.
+**The write-back with a version check.** `write(name, state, version)` updates the row only if `session_version` still equals `version`. It then adds 1 to the version. If the version differs, a different run or a login saved a session first. The write then fails with `conflict`, and the adapter keeps the stored session. The operation result still stands. The port writes a `conflict` log entry with the connection name, because the adapter has no logger. A write-back never answers a re-login wait.
 
 **The context limit and its queue.** `maxContexts` limits the live browser contexts of one connection across all instances. The default is 1, because many sites end the other sessions of one account. An operation, a session check, an upload check and a login view each take a context lease.
 
@@ -3837,7 +3843,7 @@ The view draws each frame on a canvas with `createImageBitmap`, and takes the ke
 
 The login view is a path out of the core that does not go through the outbound group (WHITEPAPER.md, "One gate for each path out"). Only the owner and administrators can open it. Each start and each end writes a `browser.login-view` admin entry with the result: `saved`, `cancelled`, `timeout` or `error`. No entry holds a frame, a key or the session.
 
-**A download.** `ctx.download(action)` runs the action and waits for the download event. It reads `download.createReadStream()` into memory, up to `browser.maxDownloadBytes`. It then calls `download.delete()`, so the worker keeps no copy. A larger file stops the read and fails with `invalid_input` and `details.reason = 'download_too_large'`. The operation returns the bytes. A context does not call a different context, so the tool that calls the operation writes the bytes to a file context.
+**A download.** `ctx.download(action)` runs the action and waits for the download event. It reads `download.createReadStream()` into memory, up to `browser.maxDownloadBytes`. It then calls `download.delete()`, so the worker keeps no copy. A larger file stops the read and fails with `invalid_input` and `details.reason = 'download_too_large'`. If the reply of the site states a larger `content-length`, the adapter cancels the download on the worker before the read. The operation returns the bytes. A context does not call a different context, so the tool that calls the operation writes the bytes to a file context.
 
 **Log out.** `logOut` deletes the session, adds 1 to the version, and sets the status `needs-login`. It writes a `browser.log-out` admin entry.
 
@@ -3904,7 +3910,7 @@ The upload code is valid for 10 minutes. No setting changes this value, as the u
 | 11 | An administrator | The administrator sends `PATCH` with `origins` | `invalid_input`, and the origins do not change (#409) |
 | 12 | A connection that the code no longer declares | The instance starts | The row stays with `inUse: false`, and its schedule record is gone (#409) |
 | 13 | An administrator and a service account | The administrator sets the service account as the owner of `portal` | `invalid_input`; the owner does not change (#409) |
-| 14 | The browser adapter on a local `run-server` and the fake site | The database adapter conformance suite runs | It passes. For a browser adapter, the suite replaces the check of `open` with a bad credential: `open(null)` succeeds, and a bad session through the port gives `credential_rejected` (#410) |
+| 14 | The browser adapter on a local `run-server` and the fake site | The database adapter conformance suite runs | It passes. For a browser adapter, the suite replaces the check of `open` with a bad credential: `open(null)` succeeds, and a bad session through the port gives `credential_rejected`. The sample field `rejectedSession` gives that adapter and its call (#410) |
 | 15 | A page with a redirect, an image and a WebSocket to an origin that is not on the list | An operation opens it | That origin gets no request (#410) |
 | 16 | A site that refreshes its cookie on each page | An operation runs | The stored session holds the new cookie, and the version grew by 1 (#410) |
 | 17 | A site that ended the session | An operation runs | `source_unavailable` with `credential_rejected` and `details.connection`; the script never started; the status is `expired` (#410) |
@@ -4296,7 +4302,7 @@ Step 1 refuses a `browser.workerUrl` with no `ZELKOVA_BROWSER_WORKER_SECRET`. `z
 4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
 6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
-7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module first in this step. It sets the rule source of the runtime, and it syncs its rows and its schedule records. Access management binds each browser adapter at step 6. Its checks of the application module run at step 2.
+7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module first in this step. It sets the rule source of the runtime, and it syncs its rows and its schedule records. Access management binds each browser adapter at step 6, so the browser module exists from step 6, before access management. It calls access management only in a call after startup. Its checks of the application module run at step 2.
 8. Start the entry points. `/readyz` answers `200` only now.
 
 `zelkova check` runs steps 1 to 3 and exits. It connects to no database and to no key service. If no bootstrap variable is set, it does not read the bootstrap variables, so CI needs none. If one bootstrap variable is set, it reads all of them with the rules of step 1. Then each problem stops the check at step 1, as it stops startup. A missing variable is a problem.
