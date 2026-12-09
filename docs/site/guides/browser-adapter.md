@@ -111,6 +111,34 @@ the message of an `internal` error names only the kind of the error.
 - A site that needs `sessionStorage` does not work, because the session does not
   hold it.
 
+## Log in with the command line
+
+A person logs in to the site on their own computer. The command `zelkova-browser login`
+then sends the session to the instance. The owner of the connection or an
+administrator can do this. Do these steps:
+
+1. Create an upload code for the connection on the Connections page of the console.
+   The page shows the code once. The code is valid for 10 minutes.
+2. Run the command on your own computer:
+
+   ```sh
+   npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com
+   ```
+
+3. Paste the upload code, and press Enter. The terminal does not show the code.
+4. Log in to the site in the Chromium window that opens. Give the 2FA code if the
+   site asks for it.
+5. Press Enter in the terminal.
+
+The command sends the session of the allowed origins, closes the window and prints
+the new status. The instance runs `isLoggedIn` on the session before it saves it. If
+the check fails, the stored session does not change. Then create a new code, and log
+in again.
+
+If no browser context is free, the command asks you to press Enter to send again.
+The command keeps no copy of the session in a file. [The zelkova-browser
+command](../reference/zelkova-browser.md) states its options and its exit codes.
+
 ## Test the adapter
 
 Run the database adapter conformance suite against a local worker and a fake site.

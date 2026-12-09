@@ -1,0 +1,202 @@
+import { createInterface } from 'node:readline';
+import type { Interface } from 'node:readline';
+
+import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
+import { chromium } from 'playwright-core';
+import type { Browser } from 'playwright-core';
+
+// The command `zelkova-browser login` of SPECS.md, section "Browser connections",
+// part 4, "The CLI login". The person logs in on their own computer, and the command
+// sends the session to the instance with a one-time upload code. The command keeps no
+// copy of the session in a file. No error and no output line holds a cookie, a storage
+// value or the code.
+
+/** The standard streams of the command. */
+export interface LoginStreams {
+  /** The standard output: the new status. */
+  out: (text: string) => void;
+  /** The standard error: the prompts and the errors. */
+  err: (text: string) => void;
+  /** The standard input: the upload code and each press of Enter. */
+  in: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+}
+
+export interface LoginOptions {
+  /** Opens the browser of the login. The default is a headed Chromium of playwright-core. A test gives a headless one. */
+  launch?: () => Promise<Browser>;
+  fetch?: typeof fetch;
+}
+
+export const LOGIN_USAGE = 'Usage: zelkova-browser login <connection> --url <instance URL>\n';
+
+/** The header of the upload code. */
+const CODE_HEADER = 'Zelkova-Upload-Code';
+
+/** An error with a message that the command prints as it is. */
+class LoginError extends Error {}
+
+function readArgs(args: readonly string[]): { connection: string; url: string } | undefined {
+  const [command, connection, ...rest] = args;
+  if (command !== 'login' || connection === undefined || connection.startsWith('-')) return undefined;
+  if (rest.length !== 2 || rest[0] !== '--url' || rest[1] === undefined) return undefined;
+  return { connection, url: rest[1] };
+}
+
+/**
+ * The base URL of the instance, with a `/` at the end. Plain `http` is only for this
+ * computer, because the code and the session go over the connection.
+ */
+function instanceUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new LoginError(`The instance URL "${value}" is not a URL.`);
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new LoginError('The instance URL must use https. Plain http is only for localhost.');
+  }
+  url.search = '';
+  url.hash = '';
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
+}
+
+/** Reads the lines of the input. The upload code comes with hidden input on a terminal. */
+function terminal(input: LoginStreams['in']) {
+  let lines: Interface | null = null;
+  let iterator: AsyncIterator<string> | null = null;
+  const line = async (): Promise<string> => {
+    lines ??= createInterface({ input, terminal: false });
+    iterator ??= lines[Symbol.asyncIterator]();
+    const next = await iterator.next();
+    if (next.done === true) throw new LoginError('The standard input ended.');
+    return next.value;
+  };
+  return {
+    line,
+    /** One line that the terminal does not show, so the shell history does not keep it. */
+    hidden(): Promise<string> {
+      if (input.isTTY !== true || typeof input.setRawMode !== 'function' || lines !== null) return line();
+      const setRawMode = input.setRawMode.bind(input);
+      return new Promise((resolve, reject) => {
+        let text = '';
+        const end = (): void => {
+          input.off('data', onData);
+          setRawMode(false);
+          input.pause();
+        };
+        const onData = (chunk: Buffer | string): void => {
+          for (const char of chunk.toString()) {
+            if (char === '\r' || char === '\n') {
+              end();
+              resolve(text);
+              return;
+            }
+            if (char === '\u0003' || char === '\u0004') {
+              end();
+              reject(new LoginError('The command stopped.'));
+              return;
+            }
+            if (char === '\u007f' || char === '\b') text = text.slice(0, -1);
+            else text += char;
+          }
+        };
+        setRawMode(true);
+        input.on('data', onData);
+        input.resume();
+      });
+    },
+    close: () => lines?.close(),
+  };
+}
+
+interface Connection {
+  name: string;
+  status: string;
+  loginUrl: string;
+  origins: string[];
+}
+
+/** The message of an API error reply. The API puts no cookie and no code in a message. */
+async function apiError(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  const message = body?.error?.message ?? `The instance answered with the status ${response.status}.`;
+  if (response.status === 401) return `${message} Create a new upload code on the Connections page, and run the command again.`;
+  return message;
+}
+
+/**
+ * The command `zelkova-browser`. The subcommand `login` asks for the upload code, opens
+ * Chromium at the `loginUrl` of the connection, and waits for Enter. It then sends the
+ * session of the allowed origins, and prints the new status.
+ * @returns the exit code: 0 for a saved session, 1 for an error, 2 for a usage error.
+ */
+export async function main(args: readonly string[], streams: LoginStreams, options: LoginOptions = {}): Promise<number> {
+  const parsed = readArgs(args);
+  if (parsed === undefined) {
+    streams.err(LOGIN_USAGE);
+    return 2;
+  }
+  const { connection: name } = parsed;
+  const request = options.fetch ?? fetch;
+  const launch = options.launch ?? (() => chromium.launch({ headless: false }));
+  const input = terminal(streams.in);
+  let browser: Browser | null = null;
+  try {
+    const base = instanceUrl(parsed.url);
+    const target = new URL(`v1/browser-connections/${encodeURIComponent(name)}`, base);
+    streams.err('Paste the upload code from the Connections page, and press Enter: ');
+    const code = (await input.hidden()).trim();
+    if (streams.in.isTTY === true) streams.err('\n');
+    const call = (method: 'GET' | 'PUT', url: URL, body?: unknown): Promise<Response> =>
+      request(url, {
+        method,
+        headers: { [CODE_HEADER]: code, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      }).catch(() => {
+        throw new LoginError(`The command cannot reach the instance at ${base.origin}.`);
+      });
+
+    const read = await call('GET', target);
+    if (!read.ok) throw new LoginError(await apiError(read));
+    const connection = (await read.json()) as Connection;
+
+    browser = await launch().catch(() => {
+      throw new LoginError('The command cannot start Chromium. Run "npx playwright-core install chromium", and run the command again.');
+    });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(connection.loginUrl).catch(() => {
+      throw new LoginError(`The browser cannot open ${connection.loginUrl}.`);
+    });
+    streams.err(`Log in to ${name} in the browser window. Then press Enter here: `);
+    await input.line();
+
+    for (;;) {
+      const state = await context.storageState({ indexedDB: true }).catch(() => {
+        throw new LoginError('The browser closed before the command read the session. Run the command again.');
+      });
+      const sent = await call('PUT', new URL(`${target.pathname}/session`, base), filterStorageState(state, connection.origins));
+      // 503: no free browser context or no browser worker. The code stays valid.
+      if (sent.status === 503) {
+        streams.err(`${await apiError(sent)}\nPress Enter to send the session again: `);
+        await input.line();
+        continue;
+      }
+      if (!sent.ok) throw new LoginError(await apiError(sent));
+      const saved = (await sent.json()) as Connection;
+      streams.out(`The status of ${name} is ${saved.status}.\n`);
+      return 0;
+    }
+  } catch (error) {
+    // Only the messages of the command itself. The error of a library can quote a value.
+    const message = error instanceof LoginError ? error.message : `The login failed with an unexpected ${error instanceof Error ? error.name : 'error'}.`;
+    streams.err(`${message}\n`);
+    return 1;
+  } finally {
+    await browser?.close().catch(() => {});
+    input.close();
+  }
+}

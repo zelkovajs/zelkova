@@ -36,7 +36,8 @@ class StaleBrowser implements DataAdapter {
   bind(sessions: BrowserSessions): BrowserDriver {
     port.sessions = sessions;
     return {
-      check: async () => null,
+      // An upload runs this check. A state passes, as a valid session does.
+      check: async (state) => state,
       openLoginView: async () => {
         throw new Error('The fake has no login view.');
       },

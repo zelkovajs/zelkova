@@ -3806,7 +3806,7 @@ The check run is not a browser operation of a data context, so it needs no `conn
 **The CLI login (#412).** The owner, or an administrator, logs in on their own computer:
 
 1. The person creates an upload code on the Connections page. The page shows it once.
-2. The person runs `zelkova-browser login <connection> --url <instance URL>`. The command asks for the code with hidden input, so the shell history does not keep it.
+2. The person runs `zelkova-browser login <connection> --url <instance URL>`. The command asks for the code with hidden input, so the shell history does not keep it. The instance URL must use `https`, except for `localhost`, `127.0.0.1` and `[::1]`.
 3. The command calls `GET /v1/browser-connections/{name}` with the code, and reads `loginUrl` and `origins`.
 4. It opens a headed Chromium of `playwright-core` on the computer at `loginUrl`. The person logs in, with 2FA if the site asks for it, and presses Enter in the terminal.
 5. The command reads `storageState({ indexedDB: true })`, keeps the allowed origins, and sends the state with `PUT /v1/browser-connections/{name}/session`. After `503`, it asks the person to press Enter to send again. It closes the browser after each other answer and prints the new status.

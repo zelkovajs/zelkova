@@ -4,7 +4,9 @@ sources:
   - packages/adapter-browser/src/adapter.ts  # the decorators, the call of an operation and the driver
   - packages/adapter-browser/src/worker.ts  # the shared connection to the worker and the proxy credentials
   - packages/adapter-browser/src/errors.ts  # the map of the errors
+  - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
   - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
+  - packages/adapter-browser/test/login.test.ts  # acceptance tests 26 and 27
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
   - packages/core/src/application.ts  # the browser module before access management at step 6
   - SPECS.md  # section "Browser connections", parts 2 and 4
@@ -38,7 +40,7 @@ sequenceDiagram
 
 ## Abstract
 
-The browser adapter package turns a class with a session check and Playwright scripts into a data adapter. Each call runs in a new browser context on the browser worker, with the session of its connection. The package also gives the core a driver for the checks and the login view.
+The browser adapter package turns a class with a session check and Playwright scripts into a data adapter. Each call runs in a new browser context on the browser worker, with the session of its connection. The package also gives the core a driver for the checks and the login view. Its command line login lets a person log in on their own computer.
 
 ## Introduction
 
@@ -84,6 +86,35 @@ A failed session check marks the connection expired and gives `credential_reject
 ### Downloads
 
 `ctx.download` reads the file into memory up to `browser.maxDownloadBytes`, and then deletes it on the worker. The content type comes from the reply of the site, because Playwright gives none.
+
+### The command line login
+
+The command `zelkova-browser login` runs on the computer of the person. It uses the one-time upload code, not a session cookie.
+
+```mermaid
+sequenceDiagram
+    participant U as Person
+    participant C as Command
+    participant B as Local Chromium
+    participant I as Instance
+    U->>C: the upload code, with hidden input
+    C->>I: read the connection with the code
+    I-->>C: the login address and the allowed origins
+    C->>B: open a headed window at the login address
+    U->>B: log in, with 2FA if the site asks
+    U->>C: press Enter
+    C->>B: read the session
+    C->>I: send the session of the allowed origins
+    alt 503
+        I-->>C: no free context or no worker
+        U->>C: press Enter to send again
+    else other reply
+        I-->>C: the new status, or the error
+        C->>B: close the window
+    end
+```
+
+The command keeps no copy of the session in a file. It prints only its own messages and the messages of the instance, so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
 
 ## Conclusion
 

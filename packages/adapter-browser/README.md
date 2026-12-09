@@ -15,6 +15,13 @@ saved session of its browser connection.
 The guide "Automate a website" of the Zelkova documentation states how to write one:
 <https://zelkovajs.com/guides/browser-adapter.html>.
 
+## The command line login
+
+The command `zelkova-browser login <connection> --url <instance URL>` lets a person log
+in to the site on their own computer. It asks for the upload code from the console,
+opens Chromium at the login page and sends the session to the instance. The guide
+"Automate a website" states the steps.
+
 ## The browser worker
 
 The directory `worker/` holds the container definition of the browser worker. The

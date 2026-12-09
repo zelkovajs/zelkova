@@ -74,10 +74,11 @@ const sidebar: DefaultTheme.Sidebar = [
   {
     text: 'Reference',
     link: '/reference/',
-    // The build generates these pages from the code: docs/site/scripts/generate-reference.ts.
+    // The build generates the first two pages from the code: docs/site/scripts/generate-reference.ts.
     items: [
       { text: 'Configuration', link: '/reference/configuration' },
       { text: 'The zelkova command', link: '/reference/cli' },
+      { text: 'The zelkova-browser command', link: '/reference/zelkova-browser' },
     ],
   },
 ];

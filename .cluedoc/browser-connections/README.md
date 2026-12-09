@@ -22,6 +22,7 @@ flowchart LR
         sync["Start: sync the rows"]
         api["Connection records: list, read, change, log out"]
         codes["Upload codes: hash only, 10 minutes, one use"]
+        check["Upload check: lease, then session check"]
         port["Port: lease, read, write, mark"]
         leases["Context leases: limit and queue"]
     end
@@ -34,7 +35,8 @@ flowchart LR
     code --> sync --> rows
     person -->|"/v1/browser-connections"| api --> rows
     person --> codes --> codeRows
-    cli -->|"code in its own header"| api
+    cli -->|"code in its own header"| check --> api
+    check -->|"driver of the adapter"| adapter
     adapter --> port
     port -->|"permission check"| access
     port --> leases --> leaseRows
@@ -132,6 +134,22 @@ A lease waits up to the queue timeout. While a login view of the connection is o
 ### The upload code
 
 The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
+
+### The check of an upload
+
+The module saves an uploaded session only after the session check of the adapter passes on the browser worker. Each upload goes through the check, with a code or in a session.
+
+```mermaid
+flowchart TD
+    up["An upload arrives"] --> used["Mark the code used"]
+    used --> lease["Take a check lease for the person"]
+    lease -->|"no free context or no worker"| back["Make the code valid again: 503"]
+    lease --> run["Session check on the worker"]
+    run -->|"fails"| bad["Save nothing: 400 invalid_input"]
+    run -->|"passes"| save["Save the filtered state, answer the re-login waits"]
+```
+
+A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. A connection that the code no longer declares has no session check, so its upload is invalid.
 
 ### The re-login wait
 

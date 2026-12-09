@@ -1,0 +1,35 @@
+# The zelkova-browser command
+
+The package `@zelkovajs/adapter-browser` gives the command `zelkova-browser`. It has
+one subcommand, `login`. [Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
+states the steps of a login.
+
+```sh
+zelkova-browser login <connection> --url <instance URL>
+```
+
+| Argument | What it does |
+| --- | --- |
+| `<connection>` | The name of the browser connection, for example `portal` |
+| `--url` | The public URL of the instance. Use `https`. Plain `http` works only for `localhost`, `127.0.0.1` and `[::1]` |
+
+The command reads no configuration file and no environment variable. It asks for the
+upload code on the standard input. On a terminal, the command does not show the code.
+
+The command opens a headed Chromium of `playwright-core`. If Chromium is not on the
+computer, run `npx playwright-core install chromium` first.
+
+## What the command prints
+
+- The standard error holds the prompts and each error.
+- The standard output holds one line with the new status, for example
+  `The status of portal is active.`
+- No line holds a cookie, a storage value or the upload code.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The instance saved the session. |
+| `1` | An error: a refused code, a session that failed the check, or no connection to the instance. |
+| `2` | The arguments are not valid. The command prints the usage. |
