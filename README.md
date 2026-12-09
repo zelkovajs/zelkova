@@ -93,18 +93,31 @@ application module.
 
 ## Examples
 
-`examples/monthly-sales-report` is the example project of milestones 1 to 3. Its
+`examples/monthly-sales-report` is the example project of milestones 1 to 5. Its
 `monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
 the report. The model can look up a customer and ask for an invoice reminder, which the
 starter approves. A report approver approves the report, and then the run saves it as
-a file.
+a file. An administrator can schedule the report every night, and a person can ask for
+it in Slack. The CRM data goes only to a self-hosted model. An administrator can set a
+model budget for each person.
 
-`docs/milestones/1-first-run.md`, `docs/milestones/2-approval.md` and
-`docs/milestones/3-from-an-ai-assistant.md` state how to run the example by hand,
-against a real instance and a real model.
-`examples/monthly-sales-report/test/scenario.test.ts` runs the same scenarios as a
-test. `examples/monthly-sales-report/test/mcp-scenario.test.ts` runs the milestone 3
-scenario over MCP.
+These checklists state how to run the example by hand, against a real instance and a
+real model:
+
+- `docs/milestones/1-first-run.md`
+- `docs/milestones/2-approval.md`
+- `docs/milestones/3-from-an-ai-assistant.md`
+- `docs/milestones/4-every-night-and-from-slack.md`
+- `docs/milestones/5-safe-with-real-data.md`
+
+These tests in `examples/monthly-sales-report/test/` run the same scenarios:
+
+| Test | Milestones | Uses in place of a real service |
+| --- | --- | --- |
+| `scenario.test.ts` | 1, 2 and 3 | a model script and PGlite |
+| `mcp-scenario.test.ts` | 3, over MCP | a model script and PGlite |
+| `chat-scenario.test.ts` | 4 | a chat platform in memory, a model script and PGlite |
+| `safe-scenario.test.ts` | 5 | a fake KMS, a fake model runtime, a model script, a software passkey and PGlite |
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The
