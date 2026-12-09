@@ -390,6 +390,11 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         if (caller.accountId !== starter) return false;
         return (await snapshotOf(caller.accountId)).active;
       }
+      // The re-login wait of a browser connection: only that account, also when it did not start the run.
+      if ('account' in rule) {
+        if (caller.accountId !== rule.account) return false;
+        return (await snapshotOf(caller.accountId)).active;
+      }
       if (rule.excludeStarter === true && caller.accountId === starter) return false;
       // `zelkova:runs-all` does not let an administrator answer, so only the permission of the rule counts.
       return (await resolve(caller)).effective.has(rule.permission);

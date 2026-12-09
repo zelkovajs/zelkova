@@ -40,6 +40,8 @@ unique in the run.
 Do not start a step name with `$`. Zelkova keeps names that start with `$` for its own
 steps. A step name or a wait name that starts with `$` fails the run with
 `invalid_input`.
+Zelkova also keeps the prefix `relogin:` for the waits of its browser connections. A
+wait name that starts with `relogin:` fails the run with `invalid_input`.
 
 A model call through `LlmClient` saves its result as a step too. So do not put a model
 call inside `ctx.step`.

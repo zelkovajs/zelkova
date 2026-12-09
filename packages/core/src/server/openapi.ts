@@ -127,6 +127,12 @@ const SCHEMAS: Json = {
           answerSchema: { type: 'object', description: 'The schema of the answer, as a JSON Schema.' },
           timeoutAt: nullableTimestamp,
           mayAnswer: { type: 'boolean' },
+          relogin: {
+            type: 'object',
+            required: ['connection', 'loginViewUrl'],
+            properties: { connection: { type: 'string' }, loginViewUrl: { type: 'string' } },
+            description: 'Only on a re-login wait of a browser connection. A saved session ends the wait, so the client shows this link and no answer form.',
+          },
         },
       },
     },

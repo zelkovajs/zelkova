@@ -3,13 +3,15 @@ import type { AdapterCallContext, AdapterOperation, BrowserConnectionConfig, Bro
 import { z } from 'zod';
 
 import { DataContext, DataSource, Operation, Workflow, ZelkovaModule, defineRoles, fromOperation } from '../../src/index.js';
+import { ZelkovaError } from '../../src/contracts/index.js';
 import type { DataAdapterClient, WorkflowContext } from '../../src/index.js';
 import type { Clock } from '../../src/contracts/index.js';
 import { systemClock } from '../../src/contracts/index.js';
 
 // A fake browser adapter for the tests of the browser module. The adapter package of
 // #410 gets the port through `bind`. Until then, the test gives the port to the fake
-// through `port.sessions` after the start.
+// through `port.sessions` after the start. With no session, the fake fails its session
+// check, as a browser adapter does: `markExpired`, then `credential_rejected`.
 
 /** The port of the started instance. A test sets it after `app.start()`. */
 export const port: { sessions: BrowserSessions | null } = { sessions: null };
@@ -41,8 +43,17 @@ export class FakeBrowser implements DataAdapter {
     calls.leased += 1;
     try {
       const session = await sessions.read(this.config.connection);
+      if (session === null) {
+        // The row of a new connection has the version 0.
+        await sessions.markExpired(this.config.connection, 0);
+        throw new ZelkovaError('source_unavailable', `The session check of ${this.config.connection} failed.`, {
+          reason: 'credential_rejected',
+          connection: this.config.connection,
+          sessionVersion: 0,
+        });
+      }
       // A real script reads the page, not the state. The result holds no cookie.
-      return { hasSession: session !== null, version: session?.version ?? null };
+      return { hasSession: true, version: session.version };
     } finally {
       await lease.release();
     }
@@ -58,6 +69,11 @@ export class PortalContext {
   visit(input: Record<string, never>) {
     return this.site.execute('visit', input);
   }
+
+  @Operation({ input: z.object({}), permissions: ['portal:use'], onSourceFailure: 'partial' })
+  visitPartial(input: Record<string, never>) {
+    return this.site.execute('visit', input);
+  }
 }
 
 @Workflow({ name: 'visit-portal', description: 'Visits the portal.', input: z.object({}), version: 1, permissions: ['portal:use'] })
@@ -67,11 +83,21 @@ export class VisitPortal {
   }
 }
 
+@Workflow({ name: 'visit-portal-partial', description: 'Visits the portal with a partial result.', input: z.object({}), version: 1, permissions: ['portal:use'] })
+export class VisitPortalPartial {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return ctx.step('visit', () => ctx.tools.call('portal_visit_partial', {}));
+  }
+}
+
 const portal = { connection: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login' };
 const crmWeb = { connection: 'crm-web', origins: ['https://crm.example.test'], loginUrl: 'https://crm.example.test/' };
 const shared = {
-  workflows: [VisitPortal],
-  tools: [fromOperation('portal.visit', { name: 'portal_visit', description: 'Visits the portal.' })],
+  workflows: [VisitPortal, VisitPortalPartial],
+  tools: [
+    fromOperation('portal.visit', { name: 'portal_visit', description: 'Visits the portal.' }),
+    fromOperation('portal.visitPartial', { name: 'portal_visit_partial', description: 'Visits the portal, with a partial result.' }),
+  ],
   contexts: [PortalContext],
 };
 
