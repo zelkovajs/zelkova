@@ -248,7 +248,10 @@ await part('m6: a schema with minLength and default gives JSON that fits the sch
 // m7: the cached tokens. The same long prompt goes twice. OpenAI caches a prompt of 1024 tokens or more.
 await part('m7: cached tokens', async () => {
   const facts = Array.from({ length: 300 }, (_, i) => `Fact ${i + 1}: the customer number ${1000 + i} lives in city ${i % 17}.`).join('\n');
-  const body = toBody(model, { system: facts, messages: [{ role: 'user', content: [{ type: 'text', text: 'Say OK.' }] }], maxOutputTokens: 256 });
+  // Part m7 sends the token field that the package chooses for baseUrl. Ollama ignores
+  // max_completion_tokens, so a thinking model then writes until the timeout.
+  const tokenField = new URL(baseUrl).origin === 'https://api.openai.com' ? 'max_completion_tokens' : 'max_tokens';
+  const body = toBody(model, { system: facts, messages: [{ role: 'user', content: [{ type: 'text', text: 'Say OK.' }] }], maxOutputTokens: 256 }, { tokenField });
   const first = await raw(body);
   const second = await raw(body);
   info('m7: the usage of the first and the second call', { first: first.usage ?? null, second: second.usage ?? null }, 'raw');

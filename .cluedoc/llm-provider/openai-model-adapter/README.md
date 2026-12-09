@@ -126,3 +126,5 @@ The adapter reads three forms of error body, because OpenAI, vLLM and Ollama use
 The adapter lets one configuration shape serve a hosted model and a self-hosted model. The automated tests use an HTTP fake of the API.
 
 On 2026-12-08, a manual run against OpenAI, Ollama and vLLM passed. Decision record 0007 states its results. The run used the prototype of the trial, not the package. It showed that Ollama obeys only the older field for the output limit, and OpenAI obeys only the newer field. It also showed the vLLM whitespace problem with a small model.
+
+On 2026-12-09, a second manual run used the package. The tool call and the structured output passed on each runtime. Each runtime accepted `minLength` and `default` in strict mode. So the list of keywords that the adapter keeps out of strict mode is more cautious than the tested runtimes need. #562 decides that list.

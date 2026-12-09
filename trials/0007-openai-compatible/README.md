@@ -65,7 +65,9 @@ that send a raw request.
 
 The adapter of the package chooses the token field from `baseUrl`. For the OpenAI API,
 it sends `max_completion_tokens`. For each other `baseUrl`, it sends `max_tokens`. The
-prototype always sends `max_completion_tokens`.
+prototype always sends `max_completion_tokens`. The raw request of part `m7` uses the
+token field of the package in both modes. Ollama ignores `max_completion_tokens`, so
+without this rule a thinking model writes until the timeout of the script.
 
 ### 1. OpenAI
 
@@ -166,7 +168,7 @@ The script checks these parts:
 | `m5` | One tool call, and the turn after it. The reasoning of the first turn goes back in the second turn. | adapter |
 | `m6` | Structured output with `response_format: json_schema`. Also a schema with an optional field, with `strict: false` and with `strict: true`. | adapter; raw for each `strict: true` probe |
 | `m6` | The strict keywords: a schema with `minLength` and a schema with `default`, each with `strict: true`. Then one schema with both keywords through the adapter. | raw for each probe; adapter for the last check |
-| `m7` | The usage of the same long prompt, twice. It shows `cached_tokens`. | raw |
+| `m7` | The usage of the same long prompt, twice. It shows `cached_tokens`. | raw, with the token field of the package |
 | `m8` | If `POST /responses` works. | raw |
 | `m9` | A request that is longer than the context: an error or a cut prompt. | adapter |
 | `m10` | If the runtime refuses a wrong key. | adapter |
