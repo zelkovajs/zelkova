@@ -57,9 +57,11 @@ function cookieAllowed(cookie, hosts) {
 /** Keeps only the state of the allowed origins. Check 4 records this rule. */
 export function keepAllowed(state, allowedOrigins) {
   const hosts = allowedOrigins.map((origin) => new URL(origin).hostname);
+  // `new URL().origin` drops a trailing slash and a default port, as the state does.
+  const origins = allowedOrigins.map((origin) => new URL(origin).origin);
   return {
     cookies: state.cookies.filter((cookie) => cookieAllowed(cookie, hosts)),
-    origins: state.origins.filter((entry) => allowedOrigins.includes(entry.origin)),
+    origins: state.origins.filter((entry) => origins.includes(entry.origin)),
   };
 }
 
@@ -417,6 +419,7 @@ try {
     // A cross-origin fetch fails in each case, so the page result alone proves nothing.
     // The blocked line shows that the request went to the proxy, not straight to the port.
     const loopbackLine = `blocked GET http://127.0.0.1:${port}`;
+    await sleep(500); // docker logs can lag behind the process.
     check('check 5: proxy with <-loopback>: the proxy blocks a request of a page to a port on 127.0.0.1 of the worker', (await blockedLines()).includes(loopbackLine), { result: loopback, expected: loopbackLine });
     await g.context.close();
 

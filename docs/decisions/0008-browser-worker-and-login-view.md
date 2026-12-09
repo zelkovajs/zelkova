@@ -40,7 +40,7 @@ WHITEPAPER.md, section Milestones, part 7, and issue #407 state the checks.
 | 5. The allowed origins | **A filter proxy in the worker container, one list for each context.** `context.route` does not see the second request of a redirect or a WebSocket. The proxy saw each HTTP request and each WebSocket of the trial. WebRTC goes around it. |
 | 6. The screencast | **Pass.** About 60 frames each second with an animation, and none on a still page. From an input in the view to the next frame, the median was 26 to 72 ms on one computer. Korean text with `Input.insertText` reaches the page and shows correctly. |
 | 7. The transport | **`@fastify/websocket`.** The delay of the two transports was the same within the noise. The WebSocket sends binary frames and keeps the input in order on one connection. |
-| 8. The step after a re-login wait | **Pass on both engines.** The attempt after the wait is `<step>#<n+1>`. The retry limit compares the attempts minus the re-login waits with `attempts`. |
+| 8. The step after a re-login wait | **Pass on DBOS and on an in-memory engine with the rules of `memory-executor.ts`.** The attempt after the wait is `<step>#<n+1>`. The retry limit compares the attempts minus the re-login waits with `attempts`. |
 | 9. A download | **Pass.** `download.createReadStream()` gives the bytes. After `download.delete()` or `context.close()`, the worker holds no copy. |
 | 10. Steel Browser | **Not chosen.** Its API has no credential, it keeps one live session, it changes the user agent, and a download over CDP gave 0 bytes. |
 
@@ -88,8 +88,11 @@ own lockfile, outside the pnpm workspace. `README.md` there states how to run it
 - `steel.mjs` runs check 10.
 - `checks.mjs` runs the four scripts.
 
-The trial uses no real website and no real account. Each port of each container binds
-127.0.0.1 only. The trial changes no file in `packages/`.
+The trial uses no real website and no real account. Each published port of each
+container binds 127.0.0.1 only. The worker of the private network in check 3 publishes
+no port. It listens on its address in that network. For check 10, the test site
+listens on the address of the Docker bridge on the host. The trial changes no file in
+`packages/`.
 
 ## Evidence
 
@@ -396,7 +399,9 @@ trial did not measure one.
 
 **The rule to keep only the allowed origins:**
 
-- Keep each entry of `origins` whose `origin` is on the list.
+- Keep each entry of `origins` whose `origin` is on the list. Compare the
+  `new URL(...).origin` of each list item, because the state has no trailing slash and
+  no default port.
 - Keep each cookie whose domain matches the host name of an allowed origin. Use the
   domain match of RFC 6265: the same host, or a parent domain for a cookie with a
   leading dot.

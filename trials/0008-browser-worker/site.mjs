@@ -140,7 +140,10 @@ export async function startSite({ host = 'localhost', name } = {}) {
       page(
         'sw',
         `<script>
-        navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+        // \`ready\` can come before \`clients.claim()\`. The probe needs a controller.
+        const controlled = () => navigator.serviceWorker.controller ? null
+          : new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+        navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(controlled).then(() => {
           document.body.dataset.sw = 'ready';
         }, (e) => { document.body.dataset.sw = 'error: ' + e.message; });
         </script>`,
