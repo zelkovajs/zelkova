@@ -247,7 +247,7 @@ The store reads the references again at four events:
 | Event | What the store reads |
 | --- | --- |
 | Start of the instance | each reference |
-| An administrator sets a reference | that reference, on each instance, through a database notification |
+| An administrator sets a reference | that reference, once on each instance. The instance of the change reads it at once. Each other instance reads it after a database notification |
 | An administrator asks for a reload | each reference, on each instance, through a database notification |
 | The periodic check finds a new revision of the secret store | each reference |
 | The listener of the notifications connects again | each reference |
