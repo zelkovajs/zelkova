@@ -416,10 +416,10 @@ rule and the reasoning rule of SPECS. It shows these gaps:
     `max_completion_tokens`. Ollama does not obey it, so `tokenField` stays. This change
     corrects that sentence.
 14. SPECS does not state that Ollama ignores `max_completion_tokens`. With the default
-    `tokenField`, an Ollama model has no output limit. #546 owns this gap.
+    `tokenField`, an Ollama model has no output limit. PR #550 closed this gap (#546).
 15. SPECS does not state that a small model on vLLM can give only whitespace for
     `json_schema`. The vLLM server then needs `disable_any_whitespace` with a named
-    backend. #548 owns this gap.
+    backend. PR #556 closed this gap (#548).
 16. The default `contextTokens` of 128,000 does not fit an Ollama model. Ollama 0.40.21
     used 4096 tokens for `qwen3:1.7b`. SPECS already tells the administrator to set
     `num_ctx` and `contextTokens`. Without them, the default is 31 times the real
