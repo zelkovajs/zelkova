@@ -466,7 +466,7 @@ describe('console in the browser', () => {
     await page.keyboard.press('Escape');
     await expect.poll(() => menu.count()).toBe(0);
     // The focus goes back to the button that opened the menu.
-    expect(await menuButton.evaluate((button) => button === document.activeElement)).toBe(true);
+    expect(await page.evaluate("document.activeElement.getAttribute('aria-label')")).toBe('Open the menu');
 
     // A link in the menu opens its page and closes the menu.
     await menuButton.click();
