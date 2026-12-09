@@ -35,7 +35,7 @@ WHITEPAPER.md, section Milestones, part 7, and issue #407 state the checks.
 | --- | --- |
 | 1. Image, versions, start, memory | **`mcr.microsoft.com/playwright:v1.65.1-noble` with `playwright-core` 1.65.1 installed in it.** The client and the server must have the same major and minor version. The worker took 0.7 to 1.5 s from `docker run` to the first connect. One context with one page of the test site took 24 to 26 MiB. |
 | 2. The end of the worker | **Pass.** The operation in progress fails within 0.3 s with `Target page, context or browser has been closed`. The core process continues, and no promise rejection stays unhandled. |
-| 3. The protection of the worker | **A secret path, a private network with no published port, and no `--unsafe`.** A process on the Docker host reaches the private network, so the secret path is necessary too. |
+| 3. The protection of the worker | **A gate with a secret header in front of `run-server`, a private network with no published port, and no `--unsafe`.** A secret `--path` is not enough: `run-server` gives its path to `GET /json`. A process on the Docker host reaches the private network, so the gate is necessary. |
 | 4. `storageState` | **Pass.** With `{ indexedDB: true }`, the state holds the HttpOnly cookie, localStorage and IndexedDB. A filter by cookie domain and by origin keeps only the allowed origins. |
 | 5. The allowed origins | **A filter proxy in the worker container, one list for each context.** `context.route` does not see the second request of a redirect or a WebSocket. The proxy saw each HTTP request and each WebSocket of the trial. WebRTC goes around it. |
 | 6. The screencast | **Pass.** About 60 frames each second with an animation, and none on a still page. From an input in the view to the next frame, the median was 26 to 72 ms on one computer. Korean text with `Input.insertText` reaches the page and shows correctly. |
@@ -82,6 +82,7 @@ own lockfile, outside the pnpm workspace. `README.md` there states how to run it
   `portal.localhost`, `sso.localhost` and `other.localhost`.
 - `worker.mjs` runs checks 1 to 5 and 9 against `run-server` in Docker.
 - `filter-proxy.mjs` is the filter proxy of check 5.
+- `gate.mjs` is the gate of the worker port of check 3.
 - `screencast.mjs` runs checks 6 and 7. A local headless Chromium plays the person.
 - `relogin.mjs` runs check 8 on DBOS on PGlite and on an in-memory engine.
 - `steel.mjs` runs check 10.
@@ -102,8 +103,8 @@ end. `...` marks a cut INFO line:
 == worker.mjs
 INFO check 1: the image {"image":"mcr.microsoft.com/playwright:v1.65.1-noble","bytes":3670146822,"client":"playwright-core 1.65.1"}
 INFO check 1: the browser of the worker {"version":"159.0.8154.6"}
-INFO check 1: the time from docker run to the first connect, playwright-core installed, ms {"runs":[1274,1267,1254]}
-INFO check 1: the time from docker run to the first connect, npx -y playwright-core, ms {"ms":3525}
+INFO check 1: the time from docker run to the first connect, playwright-core installed, ms {"runs":[1490,1345,1359]}
+INFO check 1: the time from docker run to the first connect, npx -y playwright-core, ms {"ms":3576}
 PASS check 1: client 1.65.1 and server 1.65.2 work (the rule: the same major and minor version)
 PASS check 1: client 1.65.1 and server 1.64.1 fail (the rule: the same major and minor version)
 INFO check 1: the RSS of the processes in the worker with five contexts, MiB by command (the node lines are run-server and the filter proxy of check 5) ...
@@ -117,8 +118,16 @@ PASS check 2: the process continues, and no promise rejection is unhandled
 PASS check 3: a connect with a different path fails
 PASS check 3: a connect to / fails
 INFO check 3: a plain HTTP GET of the secret path {"status":200}
+PASS check 3: run-server answers GET /json with its secret path, so the path is not a secret
+PASS check 3: run-server prints its URL with the secret path to stdout
+PASS check 3: gate: a connect with the secret in the Authorization header works
+PASS check 3: gate: a connect without the secret fails
+PASS check 3: gate: a connect with a wrong secret fails
+PASS check 3: gate: GET /json gets 404
+PASS check 3: gate: the stdout of the worker holds no secret
 PASS check 3: run-server without --unsafe ignores the args of a client (no debug port opens)
-INFO check 3: a process on the Docker host connects to the container address on the internal network {"connected":true}
+PASS check 3: a process on the Docker host reaches the container address on the internal network, and gets a browser with the secret
+PASS check 3: a process on the Docker host without the secret does not get a browser
 PASS check 3: a container on the same internal network reaches the worker
 PASS check 3: a container on the default bridge does not reach the worker
 PASS check 4: the state holds the HttpOnly cookie
@@ -168,10 +177,10 @@ PASS check 6 [ws round 1]: Enter submits the form
 PASS check 6 [ws round 1]: a double click with clickCount 2 selects a word
 PASS check 6 [ws round 1]: a drag with mouseMoved selects text
 PASS check 6 [ws round 1]: the wheel with mouseWheel scrolls the page
-INFO check 6 [ws round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":47,"p90":68,"max":81}
+INFO check 6 [ws round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":49,"p90":55,"max":64}
 INFO check 6 [ws round 1]: the time from a mouse event (move, down or up) in the viewer to the next frame on its screen, ms ...
 PASS check 6 [ws round 1]: each click with Input.dispatchMouseEvent reaches the page
-INFO check 6 [ws round 1]: frames on the viewer with an animation {"perSecond":57.7,"meanFrameBytes":19488}
+INFO check 6 [ws round 1]: frames on the viewer with an animation {"perSecond":59.6,"meanFrameBytes":19492}
 INFO check 6 [ws round 1]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
 PASS check 7 [ws round 1]: the viewer works under the Content-Security-Policy of the console, with no violation
 PASS check 6 [sse round 1]: keys with Input.dispatchKeyEvent reach the page ("abc" and Backspace give "ab")
@@ -183,26 +192,26 @@ PASS check 6 [sse round 1]: Enter submits the form
 PASS check 6 [sse round 1]: a double click with clickCount 2 selects a word
 PASS check 6 [sse round 1]: a drag with mouseMoved selects text
 PASS check 6 [sse round 1]: the wheel with mouseWheel scrolls the page
-INFO check 6 [sse round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":49,"p90":60,"max":63}
+INFO check 6 [sse round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":48,"p90":65,"max":71}
 INFO check 6 [sse round 1]: the time from a mouse event (move, down or up) in the viewer to the next frame on its screen, ms ...
 PASS check 6 [sse round 1]: each click with Input.dispatchMouseEvent reaches the page
-INFO check 6 [sse round 1]: frames on the viewer with an animation {"perSecond":58.9,"meanFrameBytes":19667}
+INFO check 6 [sse round 1]: frames on the viewer with an animation {"perSecond":59.2,"meanFrameBytes":19666}
 INFO check 6 [sse round 1]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
 PASS check 7 [sse round 1]: the viewer works under the Content-Security-Policy of the console, with no violation
 PASS check 6 [ws round 2]: keys with Input.dispatchKeyEvent reach the page ("abc" and Backspace give "ab")
 PASS check 6 [ws round 2]: Korean text with Input.insertText reaches the page
-INFO check 6 [ws round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":45,"p90":56,"max":61}
+INFO check 6 [ws round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":46,"p90":60,"max":66}
 INFO check 6 [ws round 2]: the time from a mouse event (move, down or up) in the viewer to the next frame on its screen, ms ...
 PASS check 6 [ws round 2]: each click with Input.dispatchMouseEvent reaches the page
-INFO check 6 [ws round 2]: frames on the viewer with an animation {"perSecond":59.7,"meanFrameBytes":27422}
+INFO check 6 [ws round 2]: frames on the viewer with an animation {"perSecond":59.3,"meanFrameBytes":27424}
 INFO check 6 [ws round 2]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
 PASS check 7 [ws round 2]: the viewer works under the Content-Security-Policy of the console, with no violation
 PASS check 6 [sse round 2]: keys with Input.dispatchKeyEvent reach the page ("abc" and Backspace give "ab")
 PASS check 6 [sse round 2]: Korean text with Input.insertText reaches the page
-INFO check 6 [sse round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":54,"p90":64,"max":70}
+INFO check 6 [sse round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":52,"p90":69,"max":70}
 INFO check 6 [sse round 2]: the time from a mouse event (move, down or up) in the viewer to the next frame on its screen, ms ...
 PASS check 6 [sse round 2]: each click with Input.dispatchMouseEvent reaches the page
-INFO check 6 [sse round 2]: frames on the viewer with an animation {"perSecond":58.5,"meanFrameBytes":27422}
+INFO check 6 [sse round 2]: frames on the viewer with an animation {"perSecond":58.1,"meanFrameBytes":27424}
 INFO check 6 [sse round 2]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
 PASS check 7 [sse round 2]: the viewer works under the Content-Security-Policy of the console, with no violation
 RESULT: all checks passed
@@ -223,15 +232,15 @@ PASS check 8 [DBOS, case B]: the attempts after the wait continue the numbers, w
 RESULT: all checks passed
 == steel.mjs
 INFO check 10: the Steel image ...
-INFO check 10: the time from docker run to /v1/health ok, ms {"ms":3136}
-INFO check 10: the memory of the Steel container, idle, MiB {"idle":382}
+INFO check 10: the time from docker run to /v1/health ok, ms {"ms":3131}
+INFO check 10: the memory of the Steel container, idle, MiB {"idle":385}
 INFO check 10: POST /v1/sessions with no credential ...
 PASS check 10: the Steel API accepts a request with no API key
 INFO check 10: GET /v1/sessions {"count":1}
-INFO check 10: chromium.connectOverCDP {"ms":223,"version":"156.0.8078.129","contexts":1}
+INFO check 10: chromium.connectOverCDP {"ms":164,"version":"156.0.8078.129","contexts":1}
 PASS check 10: storageState over CDP holds the cookie, localStorage and IndexedDB
 INFO check 10: what a page sees in the Steel browser ...
-INFO check 10: the memory of the Steel container with one session and one page, MiB {"used":533}
+INFO check 10: the memory of the Steel container with one session and one page, MiB {"used":542}
 PASS check 10: createReadStream of a download over CDP to Steel gives 0 bytes
 INFO check 10: GET /v1/sessions/{id}/files after the download {"data":[]}
 INFO check 10: the live view sessionViewerUrl with no credential {"url":"/","status":200,"type":"application/json; charset=utf-8"}
@@ -279,9 +288,9 @@ check 5. In an earlier run without the proxy, the first value was 75 MiB.
 | State | MiB |
 | --- | --- |
 | `run-server` and the filter proxy, no client | 91 |
-| One client connection, so one Chromium | 136 |
-| One context with one page of the test site | 162 |
-| Five such contexts | 256 |
+| One client connection, so one Chromium | 135 |
+| One context with one page of the test site | 161 |
+| Five such contexts | 257 |
 | After the close of four contexts | 180 |
 
 One context with one page of the test site took 26 MiB. The next four took 24 MiB
@@ -307,31 +316,48 @@ down.
 ## Check 3: the protection of the worker
 
 `run-server` accepts a WebSocket only on the path of `--path`. A connect to a
-different path, or to `/`, gets `400 Bad Request`.
+different path, or to `/`, gets `400 Bad Request`. **But the path is not a secret.**
+`run-server` answers `GET /json` on its port with `{"wsEndpointPath": "<the path>"}`,
+for each client that asks. It also prints its URL with the path to stdout, so the log
+of the container holds it. The first round of review found this, and the trial then
+checked it.
 
 **The rule for #411:**
 
-1. Start `run-server` with `--path /<secret>`. The secret is 32 random bytes as hex.
-   The worker URL holds the secret, so the core treats the whole URL as a secret
-   setting. No log entry holds it.
-2. Put the worker on a private Docker network with the core. Do not publish its port.
-3. Do not start `run-server` with `--unsafe`.
-4. Run the filter proxy of check 5 in the same container, on 127.0.0.1 only.
+1. Start `run-server` on 127.0.0.1 of the container, with no `--path`. No process
+   outside the container reaches it.
+2. Run a gate on the network port of the container. `gate.mjs` of the trial is the
+   prototype. It passes on only a WebSocket upgrade with the header
+   `Authorization: Bearer <secret>`. Each other request gets `404`, and a wrong secret
+   gets `401`.
+3. The secret is 32 random bytes as hex. The core keeps it in a secret setting of its
+   own, apart from the worker URL. No log entry holds it.
+4. Put the worker on a private Docker network with the core. Do not publish its port.
+5. Do not start `run-server` with `--unsafe`.
+6. Run the filter proxy of check 5 in the same container, on 127.0.0.1 only.
+
+`chromium.connect(url, { headers })` sends the header. The gate sets the `Host` header
+to the loopback address, because `run-server` on 127.0.0.1 refuses a different `Host`
+with `403`.
 
 The trial checked each part:
 
+- Without the header, or with a wrong secret, the connect failed with `401`.
+- With the secret, the connect worked, and a page loaded.
+- `GET /json` on the gate got `404`.
+- The stdout of the worker held no secret.
 - A container on the same `--internal` network reached the worker.
 - A container on the default bridge network did not reach it.
-- A process on the Docker host reached the container address on the internal network.
-  On Linux, the host has a route to each Docker network. So the network alone does
-  not keep out a process on the host, and the secret path is necessary.
+- A process on the Docker host reached the container address on the internal network,
+  and got a browser with the secret. Without the secret, it got `401`. On Linux, the
+  host has a route to each Docker network. So the network alone does not keep out a
+  process on the host, and the gate is necessary.
 - Without `--unsafe`, `run-server` drops the launch options `args`,
   `executablePath`, `ignoreDefaultArgs` and `chromiumSandbox` of a client. A client
   asked for `--remote-debugging-port=9333`, and no port opened.
 
-A plain HTTP `GET` of the secret path gave `200`. The secret travels without TLS on
-the private network. A worker on a different host needs TLS, but milestone 7 leaves
-out a pool of workers across hosts.
+The secret travels without TLS on the private network. A worker on a different host
+needs TLS, but milestone 7 leaves out a pool of workers across hosts.
 
 The worker browser also needs a way to the websites. A Docker `--internal` network has
 no route out. The trial did not check a worker on two networks. Part "Not checked"
@@ -496,13 +522,13 @@ The last run of `checks.mjs` gave these numbers. Each round used a new view:
 
 | Round | Transport | Key, median / 90th percentile / max (ms) | Mouse, median / 90th percentile / max (ms) |
 | --- | --- | --- | --- |
-| 1 | WebSocket | 47 / 68 / 81 | 57 / 71 / 76 |
-| 1 | SSE and `POST` | 49 / 60 / 63 | 63 / 75 / 90 |
-| 2 | WebSocket | 45 / 56 / 61 | 58 / 70 / 77 |
-| 2 | SSE and `POST` | 54 / 64 / 70 | 63 / 114 / 128 |
+| 1 | WebSocket | 49 / 55 / 64 | 56 / 72 / 78 |
+| 1 | SSE and `POST` | 48 / 65 / 71 | 61 / 80 / 86 |
+| 2 | WebSocket | 46 / 60 / 66 | 56 / 77 / 81 |
+| 2 | SSE and `POST` | 52 / 69 / 70 | 67 / 78 / 86 |
 
-A mouse event is a move, a down or an up. Six earlier runs gave medians from 26 to 72
-ms for each transport. In those runs, the
+A mouse event is a move, a down or an up. Seven earlier runs gave medians from 26 to
+72 ms for each transport, and a 90th percentile of up to 114 ms. In those runs, the
 transport that ran first was often the slower one, whichever transport it was. One
 earlier run had a maximum of 225 ms with SSE. Each run had the person, the core and
 the worker on one computer. So these numbers hold no network delay between the person
@@ -614,7 +640,7 @@ So the adapter of #410 reads the stream into memory up to the size limit, then c
 | Part | Plain `run-server` | Steel Browser |
 | --- | --- | --- |
 | Protocol of the client | The Playwright protocol, `chromium.connect` | CDP, `chromium.connectOverCDP` |
-| Credential | The secret path | None. Each request to the API worked with no credential. |
+| Credential | None of its own. The gate of check 3 adds a secret header. | None. Each request to the API worked with no credential. |
 | Sessions | One browser for each connection, many contexts | One live session. After a second `POST /v1/sessions`, the list held one live session. |
 | Live view | None. The core builds the login view. | `/v1/sessions/debug`, with no credential |
 | Browser | Chromium 159.0.8154.6 | Chromium 156.0.8078.129 |
@@ -627,8 +653,8 @@ So the adapter of #410 reads the stream into memory up to the size limit, then c
 | Version | Same version as the client, from Microsoft | 0.5.x, tagged `beta` |
 | Upkeep | 102,177 stars, a push on 2026-12-09 | 8,080 stars, 63 commits in the last 3 months, 99 open issues |
 
-**Decision: plain `run-server`.** Steel would need a gate in front of its API. Its one
-live session does not fit the context limit of a connection. Its fingerprint
+**Decision: plain `run-server`.** Each of the two needs a gate in front of it. The one
+live session of Steel does not fit the context limit of a connection. Its fingerprint
 injection is a step toward stealth, which milestone 7 leaves out. The download over
 CDP did not work in the trial. The trial did not look for the cause.
 
@@ -647,10 +673,11 @@ The core has no Playwright dependency. Only `@zelkovajs/adapter-browser` depends
   filtered `storageState`. For the login view, it also gives a CDP session of the page:
   `send(method, params)` and the event `Page.screencastFrame`. So the core can relay
   the screencast with no Playwright type.
-- **The worker URL** is a setting of the core, in the configuration that #408 states
-  (part 6). It holds the secret path. The core gives it to the driver of the adapter
-  at startup. So the startup check of #411 and `zelkova dev` read one setting. The
-  driver derives the password of the filter proxy from the secret of the URL.
+- **The worker URL and the worker secret** are two settings of the core, in the
+  configuration that #408 states (part 6). The secret is a secret setting. The core
+  gives both to the driver of the adapter at startup. So the startup check of #411 and
+  `zelkova dev` read the same settings. The driver sends the secret in the
+  `Authorization` header. It also derives the password of the filter proxy from it.
 
 ## Not checked
 
@@ -683,8 +710,9 @@ The core has no Playwright dependency. Only `@zelkovajs/adapter-browser` depends
   context uses the filter proxy. A download uses `createReadStream` and `delete()`.
   The end of the worker gives `source_unavailable` with `connection_failed`.
 - #411 builds the worker image from `mcr.microsoft.com/playwright:v1.65.1-noble`, with
-  `playwright-core` 1.65.1 and `filter-proxy.mjs`. It runs `run-server` with a secret
-  path and no `--unsafe`, on a private network with no published port. It also sets
+  `playwright-core` 1.65.1, `filter-proxy.mjs` and the gate. It runs `run-server` on
+  127.0.0.1 with no `--unsafe`, behind the gate, on a private network with no
+  published port. It also sets
   the WebRTC policy `disable_non_proxied_udp` of Chromium on the worker side.
 - #413 opens the re-login wait in the attempt loop of `ctx.step`, as check 8 states,
   and reserves the wait name prefix `relogin:`.

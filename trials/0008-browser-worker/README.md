@@ -13,6 +13,8 @@ holds the results.
 - `site.mjs` is the test site. It serves three origins on `localhost`:
   `portal.localhost`, `sso.localhost` and `other.localhost`.
 - `filter-proxy.mjs` is the filter proxy of check 5. It runs in the worker container.
+- `gate.mjs` is the gate of check 3. It runs in the worker container, in front of
+  `run-server`.
 - `lib.mjs` holds the report lines and the Docker parts.
 
 The trial uses no real website and no real account. Each container of the trial has a

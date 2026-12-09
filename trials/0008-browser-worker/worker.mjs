@@ -202,6 +202,32 @@ try {
     const status = await fetch(`http://127.0.0.1:${port}${path}`).then((r) => r.status, (e) => e.message);
     info('check 3: a plain HTTP GET of the secret path', { status });
 
+    // run-server tells its path to each client that asks, and it prints it.
+    const json = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.text(), (e) => e.message);
+    check('check 3: run-server answers GET /json with its secret path, so the path is not a secret', json.includes(path), { reply: json.replace(path.slice(9), '…') });
+    const logs = await docker('logs', worker.name);
+    check('check 3: run-server prints its URL with the secret path to stdout', logs.includes(path));
+
+    // The gate: run-server on 127.0.0.1 of the container, and gate.mjs on the network port.
+    const gatePort = await freePort();
+    const gateSecret = secretPath().slice(1);
+    const gated = await startWorker({ name: 'gate', port: gatePort, path: '/', gate: { innerPort: await freePort(), secret: gateSecret } });
+    const auth = { headers: { authorization: `Bearer ${gateSecret}` } };
+    const { browser: bg } = await connectWhenReady(`ws://127.0.0.1:${gatePort}/`, { options: auth });
+    const gp = await bg.newPage();
+    await gp.goto(`${site.origin('portal')}/`);
+    check('check 3: gate: a connect with the secret in the Authorization header works', (await gp.textContent('#status')) === 'Logged out');
+    await bg.close();
+    const noSecret = await failureOf(() => chromium.connect(`ws://127.0.0.1:${gatePort}/`, { timeout: 5_000 }));
+    check('check 3: gate: a connect without the secret fails', noSecret !== null, firstLine(noSecret));
+    const wrongSecret = await failureOf(() => chromium.connect(`ws://127.0.0.1:${gatePort}/`, { timeout: 5_000, headers: { authorization: 'Bearer guess' } }));
+    check('check 3: gate: a connect with a wrong secret fails', wrongSecret !== null, firstLine(wrongSecret));
+    const gateJson = await fetch(`http://127.0.0.1:${gatePort}/json`).then((r) => r.status, (e) => e.message);
+    check('check 3: gate: GET /json gets 404', gateJson === 404, { status: gateJson });
+    const gateLogs = await docker('logs', gated.name);
+    check('check 3: gate: the stdout of the worker holds no secret', !gateLogs.includes(gateSecret), gateLogs.split('\n'));
+    await docker('rm', '-f', gated.name);
+
     // Without --unsafe, run-server drops the launch options args and executablePath of a client.
     const b3 = await chromium.connect(endpoint, {
       headers: { 'x-playwright-launch-options': JSON.stringify({ args: ['--remote-debugging-port=9333', '--remote-debugging-address=0.0.0.0'] }) },
@@ -212,21 +238,23 @@ try {
     check('check 3: run-server without --unsafe ignores the args of a client (no debug port opens)', !opened);
     await b3.close();
 
-    // A private network: an internal Docker network, and no published port.
+    // A private network: an internal Docker network, no published port, and the gate.
     await docker('network', 'create', '--internal', `${PREFIX}-net`);
-    const wp = await startWorker({ name: 'private', network: `${PREFIX}-net`, port: 3000, path });
+    const wp = await startWorker({ name: 'private', network: `${PREFIX}-net`, port: 3000, path: '/', gate: { innerPort: 3001, secret: gateSecret } });
     const ip = await docker('inspect', wp.name, '--format', `{{(index .NetworkSettings.Networks "${PREFIX}-net").IPAddress}}`);
-    // Wait until the server listens inside the container.
+    // Wait until the gate and the server listen inside the container.
     const until = Date.now() + 60_000;
     let fromHost = false;
     while (Date.now() < until && !fromHost) {
-      fromHost = await chromium.connect(`ws://${ip}:3000${path}`, { timeout: 3_000 }).then(
+      fromHost = await chromium.connect(`ws://${ip}:3000/`, { timeout: 3_000, ...auth }).then(
         async (b) => (await b.close(), true),
         () => false,
       );
       if (!fromHost) await sleep(500);
     }
-    info('check 3: a process on the Docker host connects to the container address on the internal network', { connected: fromHost });
+    check('check 3: a process on the Docker host reaches the container address on the internal network, and gets a browser with the secret', fromHost);
+    const hostNoSecret = await failureOf(() => chromium.connect(`ws://${ip}:3000/`, { timeout: 5_000 }));
+    check('check 3: a process on the Docker host without the secret does not get a browser', hostNoSecret !== null, firstLine(hostNoSecret));
     const probe = (network) =>
       docker(
         'run', '--rm', '--network', network, '--name', `${PREFIX}-probe-${network.replace(/\W/g, '')}`, PLAYWRIGHT_IMAGE,

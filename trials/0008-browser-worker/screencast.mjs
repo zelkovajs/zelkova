@@ -196,7 +196,15 @@ async function startRelay(cdp) {
       socket.send(Buffer.concat([head, meta, Buffer.from(data, 'base64')]));
     };
     clients.add(client);
-    socket.on('message', (message) => onInput(JSON.parse(String(message))).catch(() => {}));
+    socket.on('message', (message) => {
+      let event;
+      try {
+        event = JSON.parse(String(message));
+      } catch {
+        return;
+      }
+      onInput(event).catch(() => {});
+    });
     socket.on('close', () => clients.delete(client));
     if (lastFrame !== null) client([], lastFrame);
   });

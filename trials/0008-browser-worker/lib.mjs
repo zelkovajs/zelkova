@@ -75,6 +75,9 @@ export function secretPath() {
  * `playwright-core` at each start, as the Playwright documentation shows. `mount` runs
  * the `playwright-core` of this trial from a read-only mount, as an image with the
  * package installed does.
+ *
+ * With `gate`, `run-server` binds 127.0.0.1 of the container on `gate.innerPort` with
+ * the path `/`. The gate of check 3 then listens on `port` and checks the secret.
  */
 export async function startWorker({
   name,
@@ -87,9 +90,13 @@ export async function startWorker({
   memory = '2g',
   extraArgs = [],
   proxy,
+  gate,
 }) {
   const host = network === 'host' ? '127.0.0.1' : '0.0.0.0';
-  const serverArgs = ['run-server', '--host', host, '--port', String(port), '--path', path, ...extraArgs];
+  const serverArgs =
+    gate === undefined
+      ? ['run-server', '--host', host, '--port', String(port), '--path', path, ...extraArgs]
+      : ['run-server', '--host', '127.0.0.1', '--port', String(gate.innerPort), ...extraArgs];
   let shell =
     command === 'npx'
       ? `npx -y playwright-core@${serverVersion} ${serverArgs.join(' ')}`
@@ -101,6 +108,11 @@ export async function startWorker({
     mount.push('-v', `${new URL('./filter-proxy.mjs', import.meta.url).pathname}:/opt/filter-proxy.mjs:ro`);
     env.push('-e', `FILTER_PROXY_SECRET=${proxy.secret}`);
     shell = `node /opt/filter-proxy.mjs ${proxy.port} & ${shell}`;
+  }
+  if (gate !== undefined) {
+    mount.push('-v', `${new URL('./gate.mjs', import.meta.url).pathname}:/opt/gate.mjs:ro`);
+    env.push('-e', `WORKER_SECRET=${gate.secret}`);
+    shell = `node /opt/gate.mjs ${host} ${port} ${gate.innerPort} & ${shell}`;
   }
   const id = await docker(
     'run', '-d', '--rm', '--init', '--shm-size=1g',
