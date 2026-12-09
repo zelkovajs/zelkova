@@ -174,9 +174,10 @@ The script checks these parts:
 | `m10` | If the runtime refuses a wrong key. | adapter |
 
 The adapter is `chat.mjs` in the prototype mode, and the package in the package mode.
-The adapter sends a schema with `minLength` or `default` with `strict: false`, because
-`isStrictSchema` of the package refuses such a schema. The prototype does not check
-these keywords, so it sends `strict: true`. A raw probe always sends `strict: true`.
+The package and the prototype send a schema with `minLength` or `default` with
+`strict: true`. The run of 2026-12-09 used package 0.8.0, and that version sent
+`strict: false`. #562 removed the two keywords from `isStrictSchema`. A raw probe always
+sends `strict: true`.
 
 Parts `m5` and `m6` are the tool call and the structured output of the issue. Parts
 `m1`, `m2`, `m5` and `m6` give `PASS` or `FAIL` lines. Each strict-keyword probe gives an
