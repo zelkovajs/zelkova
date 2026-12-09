@@ -7,18 +7,21 @@
 // 5. `zelkova keys rewrap` from env to gcp-kms, and from one KMS key to another.
 // 6. Timeouts and retries, startup and the health check when KMS is not reachable.
 // 7. A fake provider for the automated tests of the core.
+// 8. manual.mjs, in the sketch mode and in the package mode, against the fake KMS.
 //
 // Run: node checks.mjs
 // The script prints one PASS, FAIL or INFO line for each result, and a RESULT line.
+import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { FAKE_TOKEN, startFakeKms } from './fake-kms.mjs';
-import { KMS_SCOPE, crc32c, createGcpKmsKeyProvider, parseKeyRef } from './key-gcp-kms.mjs';
+import { KMS_ENDPOINT, KMS_SCOPE, crc32c, createGcpKmsKeyProvider, parseKeyRef } from './key-gcp-kms.mjs';
 import { loadKeyProvider } from './load-provider.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -351,6 +354,56 @@ try {
     two.reachable = false;
     check('check 7: a fake provider gives rewrap env -> fake -> fake and an unreachable key service, with no network',
       inMemory.get('dk_1').equals(dataKey) && (await two.check()) === 'unavailable' && (await failureOf(() => two.wrap(dataKey))) !== null);
+  }
+
+  // ------------------------------------------ check 8: manual.mjs against the fake KMS
+  {
+    // A preload sends the calls to the KMS endpoint to the fake. ADC gets its token from
+    // the fake metadata server. TMPDIR keeps the state file of a real run.
+    const preload = join(temp, 'to-fake-kms.mjs');
+    writeFileSync(preload, `const real = globalThis.fetch;
+const endpoint = ${JSON.stringify(KMS_ENDPOINT)};
+globalThis.fetch = (url, init) => real(typeof url === 'string' && url.startsWith(endpoint) ? process.env.TRIAL_FAKE_KMS + url.slice(endpoint.length) : url, init);
+`);
+    const env = { ...process.env, GCE_METADATA_HOST: fake.host, CLOUDSDK_CONFIG: join(temp, 'no-gcloud'), TRIAL_FAKE_KMS: fake.endpoint };
+    delete env.GOOGLE_APPLICATION_CREDENTIALS;
+    const run = (extra, part) => new Promise((resolve) => {
+      const args = ['--import', pathToFileURL(preload).href, join(here, 'manual.mjs'), ...(part === undefined ? [] : [part])];
+      execFile(process.execPath, args, { env: { ...env, ...extra }, encoding: 'utf8' }, (error, stdout, stderr) => {
+        resolve({ code: error === null ? 0 : error.code, out: stdout + stderr });
+      });
+    });
+
+    let packageFile = null;
+    try {
+      packageFile = createRequire(join(here, '..', '..', 'examples', 'monthly-sales-report', 'package.json')).resolve('@zelkovajs/key-gcp-kms');
+    } catch {
+      info("check 8: the package mode did not run. In the repository root, run \"pnpm install\", then \"pnpm --filter '@zelkovajs/key-gcp-kms...' build\"", null);
+    }
+    for (const mode of packageFile === null ? ['sketch'] : ['sketch', 'package']) {
+      const keyA = `projects/trial/locations/europe-west3/keyRings/zelkova/cryptoKeys/manual-${mode}-a`;
+      const keyB = `projects/trial/locations/europe-west3/keyRings/zelkova/cryptoKeys/manual-${mode}-b`;
+      fake.addKey(keyA);
+      fake.addKey(keyB);
+      const dir = join(temp, `manual-${mode}`);
+      mkdirSync(dir);
+      const extra = {
+        TRIAL_PROVIDER: mode, TMPDIR: dir, ZELKOVA_MASTER_KEY_REF: keyA, ZELKOVA_NEW_MASTER_KEY_REF: keyB,
+        ZELKOVA_TRIAL_DENIED_REF: 'projects/denied/locations/europe-west3/keyRings/x/cryptoKeys/y',
+      };
+      const runs = [await run(extra)];
+      fake.rotate(keyA);
+      runs.push(await run(extra, 'after-rotation'));
+      fake.setState(keyA, 1, 'DISABLED');
+      runs.push(await run(extra, 'after-disable'));
+      const out = runs.map((r) => r.out).join('');
+      const lines = out.split('\n').filter((l) => l !== '');
+      const passed = new Set([...out.matchAll(/^PASS \[\w+\] (8[a-i]):/gm)].map((m) => m[1]));
+      check(`check 8: manual.mjs in the ${mode} mode passes parts 8a to 8i against the fake KMS; each line names the mode`,
+        runs.every((r) => r.code === 0) && !/^FAIL/m.test(out) && passed.size === 8 && lines.every((l) => l.includes(`[${mode}]`))
+          && (mode === 'sketch' || out.includes('packages/key-gcp-kms/dist/index.js')),
+        { codes: runs.map((r) => r.code), passed: [...passed], other: lines.filter((l) => !/^(PASS|INFO|RESULT)/.test(l)) });
+    }
   }
 } finally {
   await fake.close();
