@@ -6,7 +6,7 @@ import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } f
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
-import { browserPermissions, createBrowser, defineBrowserConnections } from './browser/index.js';
+import { browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
 import { createChat, resolveChatSettings } from './chat/index.js';
 import type { ChatSessionManager } from './chat/index.js';
@@ -350,6 +350,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     problems.push(`The setting chat.model names "${chatModel}", which is not a registered model.`);
   }
   attempt(() => resolveSchedulerSettings(config.values.scheduler));
+  attempt(() => resolveBrowserSettings(config.values.browser));
 
   const container = new Container({
     workflows: workflowClasses,

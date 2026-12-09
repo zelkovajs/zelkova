@@ -108,6 +108,18 @@ describe('the browser module in an instance', () => {
     expect(problems).toContain('The loginUrl of the browser connection "elsewhere" is not on an allowed origin');
   });
 
+  it('refuses a browser.leaseTtl under 15s at step 2', async () => {
+    const short = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, browser: { leaseTtl: '10s' } }) });
+    try {
+      const failure = await Zelkova.create(TwoConnections, testOptions(db, short.dir)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(StartupError);
+      expect((failure as StartupError).step).toBe(2);
+      expect((failure as StartupError).problems.join('\n')).toContain('browser.leaseTtl must be 15s or more');
+    } finally {
+      await short.remove();
+    }
+  });
+
   it('acceptance 7: a member without connections:portal gets permission_denied that names it, with no lease', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
