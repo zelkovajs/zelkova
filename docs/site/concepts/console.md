@@ -26,6 +26,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Adapters | `/admin/adapters` | The data and storage connections of the application, and a link to the Models page. Only for the permission `zelkova:adapters` |
+| Secrets | `/admin/secrets` | The secret store, and each secret with its reference, its users and its last read. An administrator sets, changes and deletes the reference of a secret, and reloads the secrets. The page never shows a value. Only for the permission `zelkova:secrets`. The section [Secrets](#secrets) states the page |
 | Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
 | Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
@@ -36,13 +37,13 @@ also shows your display name and your email, the link **My account** and **Sign 
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
 Inbox, Workflows and Runs. The group **Administration** holds People, Roles,
-Schedules, Chat services, Adapters, Data contexts, Models, Logs and Administrators. The sidebar marks the page that is open.
+Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs and Administrators. The sidebar marks the page that is open.
 
 The group **Administration** shows only the pages that you can open. It shows People
 only to a person with the permission `zelkova:accounts`. It shows Roles only to a
 person with `zelkova:roles`. It shows Schedules only to a person with
 `zelkova:schedules`. It shows Chat services and Adapters only to a person
-with `zelkova:adapters`. It shows Models only to a person with `zelkova:models`, and
+with `zelkova:adapters`. It shows Secrets only to a person with `zelkova:secrets`. It shows Models only to a person with `zelkova:models`, and
 Logs only to a person with `zelkova:logs`. It shows Administrators only to a person
 with `zelkova:admins`: an owner. It shows Data contexts to each person with
 a `zelkova:` permission. A person without these permissions sees no Administration
@@ -53,8 +54,7 @@ the left of the header to open the sidebar. A click on a link, the close button 
 Escape key closes it.
 
 The Workflows page shows only the workflows that the person may start. The console
-cannot change the roles file, and it has no page for secrets. The `zelkova` command and
-the API do these tasks.
+cannot change the roles file. The application code holds it.
 
 ## Sign in
 
@@ -573,8 +573,8 @@ The section **Data and storage connections** shows each data and storage adapter
 application. A row holds the adapter name, its kind and the name of its connection
 secret. It also holds the status, **Available** or **Unavailable**, and the last error
 code with its time. This section only shows the state. To change a connection
-credential, change it in the secret store. Then send `POST /v1/admin/secrets/reload`, or
-set a new reference with `PUT /v1/admin/secrets/<name>`, through the API.
+credential, change it in the secret store. Then click **Reload** on the
+[Secrets](#secrets) page, or set a new reference there.
 
 ### Models
 
@@ -586,6 +586,59 @@ names `zelkova:models`.
 The page reads `GET /v1/admin/connections`. That route needs a session and
 `zelkova:adapters`. The list refreshes every 15 seconds. If a refresh fails, the page
 keeps the last list and shows the error above it.
+
+## Secrets
+
+The Secrets page shows the secrets of the instance. Zelkova keeps only the reference
+of each secret, for example `op://Zelkova/crm-db/password`. The secret store holds each
+value. The page never sends, receives or shows a value. An owner and an administrator
+have the permission `zelkova:secrets`, so they see the page. If a person without the
+permission opens `/admin/secrets`, the page names the missing permission.
+
+The section **Secret store** shows the ID of the secret store and its status: **OK**,
+**Unavailable** or **Unknown**. After a failed call, it also shows the error code and
+the time. [Secrets and connections](./secrets-and-connections.md) states the secret
+store.
+
+The table **Secrets** shows each secret with these columns:
+
+| Column | What it shows |
+| --- | --- |
+| Name | The name of the secret, for example `connection.crm-db` |
+| Kind | **Connection**, **Model** or **Adapter** |
+| Reference | The reference in the secret store. A reference is not a secret |
+| Used by | The parts that use the secret, for example `adapter:crm-db` |
+| Last change | The ID of the account that changed the secret last, and the time |
+| Last read on this instance | **OK** after a good read. After a failed read, the error code, such as `not_found`. The cell also says if the old value stays in use |
+
+### Set or change a secret
+
+1. Put the value in the secret store.
+2. In the section **Set a secret**, type the name of the secret.
+3. Choose the kind.
+4. Type the reference of the value in the secret store.
+5. Click **Save**.
+
+To change the reference of a secret, click **Change** in its row. The form then holds
+the name, the kind and the reference. Type the new reference, and click **Save**. Each
+instance reads the new reference at once. A part that uses the secret then opens with
+the new value, with no restart.
+
+### Reload the secrets
+
+After a change of a value in the secret store, click **Reload**. Each instance then
+reads each reference again. The page names each secret whose value changed on this
+instance. Without a reload, each instance finds the change at its next check.
+
+### Delete a secret
+
+Click **Delete** in the row of the secret. A dialog names the secret. Click the button
+that names the secret again to delete it. The value stays in the secret store. If a
+part uses the secret, Zelkova refuses the delete, and the page names each part that
+uses it.
+
+The page reads `GET /v1/admin/secrets`. The list refreshes every 15 seconds. The
+console does not show the master key provider yet.
 
 ## Data contexts
 

@@ -57,8 +57,9 @@ itself, for example in the 1Password app.
 
 ## Set a secret
 
-An administrator sets the reference of a secret through the API. Each request needs a
-session and the permission `zelkova:secrets`.
+An administrator sets the reference of a secret on the
+[Secrets](./console.md#secrets) page of the console, or through the API. Each request
+needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |

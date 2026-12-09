@@ -111,8 +111,9 @@ The instance needs two secrets. Each one names its environment variable from ste
 | `connection.app-db` | `connection` | `ZELKOVA_SECRET__APP_DB`, the password of `app_reader` from step 1 |
 | `model.anthropic` | `model` | `ZELKOVA_SECRET__ANTHROPIC`, your Anthropic API key |
 
-The console has no page for secrets. Use the API with the session cookie of the
-owner. Run these commands in the second terminal:
+You can set each secret on the [Secrets](../concepts/console.md#secrets) page of the
+console. This guide uses the API with the session cookie of the owner. Run these
+commands in the second terminal:
 
 ```sh
 curl -s -c cookies.txt -H 'Origin: http://localhost:8080' \
