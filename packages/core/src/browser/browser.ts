@@ -1,0 +1,583 @@
+import { createHash, randomBytes } from 'node:crypto';
+
+import { sql } from 'kysely';
+import type { Selectable } from 'kysely';
+import { z } from 'zod';
+
+import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } from '../contracts/index.js';
+import { currentOperationCaller } from '../access/index.js';
+import type { AccessManagement, DeclaredPermissions } from '../access/index.js';
+import type { Logger } from '../logger/index.js';
+import { checkCron } from '../scheduler/index.js';
+import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
+import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserConnectionConfig, BrowserLease, BrowserSessions, ConfiguredAdapter, StorageState } from '@zelkovajs/adapter-kit/contracts';
+
+import { createLeases } from './leases.js';
+import type { LeaseHolder, LeasePurpose } from './leases.js';
+import { browserMigrations, browserRetention } from './migrations.js';
+import type { BrowserConnectionsTable } from './migrations.js';
+import { resolveBrowserSettings } from './settings.js';
+import type { BrowserSettingsInput } from './settings.js';
+import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
+
+// The browser module of SPECS.md, section "Browser connections". This file holds the
+// connection records, the sessions, the port of the browser adapters and the upload
+// codes. The re-login wait (#413), the scheduled check (#414), the notice (#415) and
+// the login view (#417) come later.
+
+export const BROWSER_MODULE = 'browser';
+
+export const browserContribution: StoreContribution = {
+  module: BROWSER_MODULE,
+  migrations: browserMigrations,
+  retention: browserRetention,
+};
+
+/** The pattern of a connection name. It has no `_`, because `connections:<name>` must match the permission pattern. */
+export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
+/** The prefix of an upload code. */
+export const UPLOAD_CODE_PREFIX = 'zbu_';
+/** The life of an upload code. No setting changes it. */
+export const UPLOAD_CODE_TTL_MS = 10 * 60_000;
+/** How long an upload code row stays after its expiry. */
+const UPLOAD_CODE_PURGE_MS = 24 * 60 * 60_000;
+
+/** One browser connection that the application module declares. */
+export interface BrowserDeclaration {
+  name: string;
+  /** The adapter name in the application module. */
+  adapter: string;
+  origins: string[];
+  loginUrl: string;
+  maxContexts: number;
+}
+
+/** The permission that a browser operation of the connection needs. */
+export function connectionPermission(name: string): Permission {
+  return `connections:${name}`;
+}
+
+/**
+ * The checks of startup step 2 on each browser adapter of the application module.
+ * @throws {ZelkovaError} `invalid_input` with each problem in `details.problems`.
+ */
+export function defineBrowserConnections(adapters: Readonly<Record<string, ConfiguredAdapter>>): BrowserDeclaration[] {
+  const problems: string[] = [];
+  const byName = new Map<string, BrowserDeclaration>();
+  for (const [adapter, configured] of Object.entries(adapters)) {
+    if (typeof configured?.adapter !== 'function' || !isBrowserAdapter(configured.adapter)) continue;
+    const config = (configured.config ?? {}) as Partial<BrowserConnectionConfig>;
+    const name = config.connection;
+    if (typeof name !== 'string' || !CONNECTION_NAME_PATTERN.test(name)) {
+      problems.push(`The browser adapter "${adapter}" has a connection name that does not match ^[a-z][a-z0-9-]{0,62}$.`);
+      continue;
+    }
+    const other = byName.get(name);
+    if (other !== undefined) {
+      problems.push(`The adapters "${other.adapter}" and "${adapter}" name the same browser connection "${name}".`);
+      continue;
+    }
+    const origins: string[] = [];
+    for (const item of Array.isArray(config.origins) ? config.origins : []) {
+      const origin = originOf(item);
+      if (origin === null) problems.push(`The browser connection "${name}" has the origin "${String(item)}", which is not an http or https origin.`);
+      else origins.push(origin);
+    }
+    if (!Array.isArray(config.origins) || config.origins.length === 0) {
+      problems.push(`The browser connection "${name}" has no allowed origin.`);
+    }
+    let loginOrigin: string | null;
+    try {
+      loginOrigin = typeof config.loginUrl === 'string' ? new URL(config.loginUrl).origin : null;
+    } catch {
+      loginOrigin = null;
+    }
+    if (loginOrigin === null || !origins.includes(loginOrigin)) {
+      problems.push(`The loginUrl of the browser connection "${name}" is not on an allowed origin.`);
+    }
+    const maxContexts = config.maxContexts ?? 1;
+    if (!Number.isSafeInteger(maxContexts) || maxContexts < 1) {
+      problems.push(`The browser connection "${name}" has a maxContexts that is not a whole number of 1 or more.`);
+    }
+    byName.set(name, { name, adapter, origins, loginUrl: String(config.loginUrl), maxContexts });
+  }
+  if (problems.length > 0) {
+    throw new ZelkovaError('invalid_input', `The browser connections have problems:\n- ${problems.join('\n- ')}`, { problems });
+  }
+  return [...byName.values()];
+}
+
+/** The origin of an http or https URL with no path, query, fragment or user; otherwise null. */
+function originOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const plain = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.password === '';
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !plain || !/^https?:\/\/[^/?#]+\/?$/.test(value)) return null;
+  return url.origin;
+}
+
+/** `connections:<name>` for each browser connection, for `DeclaredPermissions`. */
+export function browserPermissions(declarations: readonly BrowserDeclaration[]): DeclaredPermissions {
+  const declared = new Map<Permission, string[]>();
+  for (const { name } of declarations) declared.set(connectionPermission(name), [`connection:${name}`]);
+  return { all: () => declared };
+}
+
+/** The `storageState` JSON of an upload. A cookie and an entry of `origins` keep each field of Playwright. */
+const storageStateSchema = z.object({
+  cookies: z.array(z.record(z.string(), z.unknown()).and(z.object({ domain: z.string() }))).max(10_000),
+  origins: z
+    .array(
+      z.looseObject({
+        origin: z.string(),
+        localStorage: z.array(z.object({ name: z.string(), value: z.string() })),
+        indexedDB: z.array(z.unknown()).optional(),
+      }),
+    )
+    .max(1_000),
+});
+
+/** Listens for each save of a session from a person, in the transaction of the save. */
+export type SessionSavedListener = (connection: string, account: AccountId, tx: Transaction) => Promise<void>;
+
+export interface BrowserOptions {
+  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
+  /** The listener of `NOTIFY` for the leases. Without it, a waiting lease tries again each second. */
+  connection?: Pick<StoreConnection, 'listen'>;
+  logger: Pick<Logger, 'writeInTx'>;
+  access: Pick<AccessManagement, 'scope' | 'require' | 'effectivePermissions'>;
+  /** The browser connections of the application module, from `defineBrowserConnections`. */
+  declarations: readonly BrowserDeclaration[];
+  /** The `browser` section of the configuration. */
+  settings?: BrowserSettingsInput;
+  /** The instance ID of Router and runs, for the lease rows. */
+  instanceId: string;
+  clock?: Clock;
+  ids?: IdGenerator;
+  out?: OutputLine;
+}
+
+export interface RunningBrowser extends BrowserModule {
+  /**
+   * Startup step 7: adds a `needs-login` row for each new connection, writes the code
+   * values of each declared connection, and marks each other row as not in use.
+   */
+  start(): Promise<void>;
+  /** Adds a listener for each save of a session from a person. #413 answers the re-login waits from it. */
+  onSessionSaved(listener: SessionSavedListener): () => void;
+  /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
+  acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
+  /** Releases each lease of this instance. The application calls it before the adapters close. */
+  close(): Promise<void>;
+}
+
+type ConnectionRow = Pick<
+  Selectable<BrowserConnectionsTable>,
+  | 'name' | 'adapter' | 'origins' | 'login_url' | 'owner_id' | 'status' | 'in_use' | 'check_cron' | 'check_timezone'
+  | 'last_check_at' | 'last_check_ok' | 'expired_at' | 'session_version' | 'session_updated_at' | 'session_updated_by'
+> & { has_session: boolean };
+
+const VIEW_COLUMNS = [
+  'name', 'adapter', 'origins', 'login_url', 'owner_id', 'status', 'in_use', 'check_cron', 'check_timezone',
+  'last_check_at', 'last_check_ok', 'expired_at', 'session_version', 'session_updated_at', 'session_updated_by',
+] as const;
+
+function encContext(name: string): EncContext {
+  return { table: 'browser_connections', column: 'session_enc', rowId: name };
+}
+
+function notFound(name: string): never {
+  throw new ZelkovaError('not_found', 'The browser connection does not exist.', { connection: name });
+}
+
+function badCode(): never {
+  throw new ZelkovaError('unauthenticated', 'The upload code is not valid. Create a new code.', { reason: 'upload_code' });
+}
+
+function sessionRequired(): never {
+  throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', { reason: 'session_required' });
+}
+
+function viewOf(row: ConnectionRow): BrowserConnection {
+  return {
+    name: row.name,
+    adapter: row.adapter,
+    origins: [...row.origins],
+    loginUrl: row.login_url,
+    owner: row.owner_id as AccountId | null,
+    status: row.status,
+    inUse: row.in_use,
+    check: row.check_cron !== null ? { cron: row.check_cron, timezone: row.check_timezone ?? 'UTC' } : null,
+    lastCheck: row.last_check_at !== null ? { at: row.last_check_at.toISOString(), ok: row.last_check_ok === true } : null,
+    expiredAt: row.expired_at?.toISOString() ?? null,
+    session:
+      row.has_session && row.session_updated_at !== null
+        ? { updatedAt: row.session_updated_at.toISOString(), updatedBy: row.session_updated_by as AccountId | null }
+        : null,
+  };
+}
+
+/** Creates the browser module. `start` runs at startup step 7. */
+export function createBrowser(options: BrowserOptions): RunningBrowser {
+  const settings = resolveBrowserSettings(options.settings);
+  const clock = options.clock ?? systemClock;
+  const ids = options.ids ?? createIdGenerator(clock);
+  const out = options.out ?? standardOutput;
+  const { store, logger, access } = options;
+  const declared = new Map(options.declarations.map((d) => [d.name, d]));
+  const listeners = new Set<SessionSavedListener>();
+
+  const leases = createLeases({
+    store,
+    ...(options.connection !== undefined ? { connection: options.connection } : {}),
+    settings,
+    instanceId: options.instanceId,
+    limitOf: (name) => declared.get(name)?.maxContexts ?? 1,
+    clock,
+    ids,
+    out,
+  });
+
+  const selectRow = (db: Pick<SystemStore, 'db'>['db'] | Transaction) =>
+    db.selectFrom('browser_connections').select([...VIEW_COLUMNS, sql<boolean>`session_enc is not null`.as('has_session')]);
+
+  const rowOf = async (name: string, tx?: Transaction): Promise<ConnectionRow> => {
+    let query = selectRow(tx ?? store.db).where('name', '=', name);
+    if (tx !== undefined) query = query.forUpdate();
+    return (await query.executeTakeFirst()) ?? notFound(name);
+  };
+
+  const audit = (tx: Transaction, actor: AccountId, action: string, name: string, meta: Record<string, string | number | boolean> = {}) =>
+    logger.writeInTx(tx, { kind: 'admin', accountId: actor, outcome: 'ok', meta: { action, target: name, ...meta } });
+
+  /** True if the caller holds zelkova:adapters now. Only a session caller can hold it. */
+  const holdsAdapters = async (caller: Caller): Promise<boolean> =>
+    (await access.scope(() => access.effectivePermissions(caller))).has(ADAPTERS_PERMISSION);
+
+  /**
+   * Resolves for the owner of the connection, or for a caller with zelkova:adapters.
+   * Otherwise access management writes an `access.denied` entry and throws `permission_denied`.
+   */
+  const requireOwnerOrAdmin = async (caller: Caller, row: ConnectionRow, attempt: string): Promise<void> => {
+    if (row.owner_id !== null && row.owner_id === caller.accountId) return;
+    await access.scope(() => access.require(caller, [ADAPTERS_PERMISSION], { attempt }));
+  };
+
+  /**
+   * Checks an upload code for the connection. With `consume`, it marks the code used first,
+   * so a second use fails also after an error.
+   * @returns the account that created the code.
+   * @throws {ZelkovaError} `unauthenticated` for a code that is unknown, used, expired, of a
+   *   different connection, or of a creator that lost the right.
+   */
+  const checkCode = async (code: string, name: string, consume: boolean): Promise<AccountId> => {
+    if (typeof code !== 'string' || !code.startsWith(UPLOAD_CODE_PREFIX)) badCode();
+    const hash = createHash('sha256').update(code, 'utf8').digest();
+    const now = clock.now();
+    const row = consume
+      ? await store.db
+          .updateTable('browser_upload_codes')
+          .set({ used_at: now })
+          .where('code_hash', '=', hash)
+          .where('used_at', 'is', null)
+          .returning(['connection', 'created_by', 'expires_at', 'used_at'])
+          .executeTakeFirst()
+      : await store.db
+          .selectFrom('browser_upload_codes')
+          .select(['connection', 'created_by', 'expires_at', 'used_at'])
+          .where('code_hash', '=', hash)
+          .where('used_at', 'is', null)
+          .executeTakeFirst();
+    if (row === undefined || row.connection !== name || row.expires_at.getTime() <= now.getTime()) badCode();
+    const creator = row.created_by as AccountId;
+    const account = await store.db.selectFrom('accounts').select(['kind', 'status']).where('id', '=', creator).executeTakeFirst();
+    if (account?.status !== 'active') badCode();
+    const connection = await rowOf(name);
+    if (connection.owner_id === creator) return creator;
+    // The right of an administrator comes from the system role, which a session caller holds.
+    if (await holdsAdapters({ accountId: creator, accountKind: account.kind, via: { kind: 'session' } })) return creator;
+    return badCode();
+  };
+
+  /**
+   * Saves a session from a person: no version check, the version grows by 1, and the
+   * status becomes `active`. Each listener runs in the same transaction.
+   */
+  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view'): Promise<ConnectionRow> =>
+    store.transaction(async (tx) => {
+      const row = await rowOf(name, tx);
+      const filtered = filterStorageState(state, row.origins);
+      const now = clock.now();
+      await tx
+        .updateTable('browser_connections')
+        .set({
+          session_enc: await store.crypto.encrypt(filtered, encContext(name)),
+          session_version: sql<number>`session_version + 1` as unknown as number,
+          status: 'active',
+          expired_at: null,
+          session_updated_at: now,
+          session_updated_by: actor,
+          updated_at: now,
+        })
+        .where('name', '=', name)
+        .execute();
+      for (const listener of listeners) await listener(name, actor, tx);
+      await audit(tx, actor, 'browser.session-saved', name, { via });
+      return rowOf(name, tx);
+    });
+
+  /**
+   * The changes of `setOwner` and `setCheck`, in one transaction. A PATCH with both
+   * fields changes both or neither.
+   */
+  const patch = async (
+    caller: Caller,
+    name: string,
+    changes: { owner?: AccountId | null; check?: { cron: string; timezone?: string } | null },
+  ): Promise<BrowserConnection> => {
+    if (caller.via.kind !== 'session') sessionRequired();
+    await rowOf(name);
+    await access.scope(() => access.require(caller, [ADAPTERS_PERMISSION], { attempt: `browser-connection:${name}` }));
+    const row = await store.transaction(async (tx) => {
+      const current = await rowOf(name, tx);
+      const now = clock.now();
+      let owner = current.owner_id as AccountId | null;
+      if (changes.owner !== undefined) {
+        owner = changes.owner;
+        if (owner !== null) {
+          const account = await tx.selectFrom('accounts').select(['kind', 'status']).where('id', '=', owner).executeTakeFirst();
+          if (account?.kind !== 'person' || account.status !== 'active') {
+            throw new ZelkovaError('invalid_input', 'The owner of a browser connection must be an active person.', { field: 'owner' });
+          }
+        }
+        await tx.updateTable('browser_connections').set({ owner_id: owner, updated_at: now }).where('name', '=', name).execute();
+        await audit(tx, caller.accountId, 'browser.set-owner', name, { owner: owner ?? 'none' });
+      }
+      if (changes.check !== undefined) {
+        const check = changes.check;
+        if (check !== null) {
+          if (owner === null) {
+            throw new ZelkovaError('invalid_input', 'A browser connection with no owner cannot have a check setting.', {
+              field: 'check',
+              reason: 'no_owner',
+            });
+          }
+          if (typeof check.cron !== 'string' || (check.timezone !== undefined && typeof check.timezone !== 'string')) {
+            throw new ZelkovaError('invalid_input', 'The check setting needs a cron expression and an optional time zone.', { field: 'check' });
+          }
+          try {
+            checkCron(check.cron, check.timezone ?? 'UTC', now.getTime());
+          } catch (error) {
+            if (!(error instanceof ZelkovaError)) throw error;
+            const field = String(error.details?.['field'] ?? 'when.cron').replace(/^when\./, 'check.');
+            throw new ZelkovaError(error.code, error.message, { ...error.details, field }, { cause: error });
+          }
+        }
+        await tx
+          .updateTable('browser_connections')
+          .set({ check_cron: check?.cron ?? null, check_timezone: check === null ? null : (check.timezone ?? 'UTC'), updated_at: now })
+          .where('name', '=', name)
+          .execute();
+        await audit(tx, caller.accountId, 'browser.set-check', name, check === null ? { cron: 'none' } : { cron: check.cron, timezone: check.timezone ?? 'UTC' });
+      }
+      return rowOf(name, tx);
+    });
+    return viewOf(row);
+  };
+
+  const connections: BrowserConnections = {
+    async list(caller) {
+      let query = selectRow(store.db).orderBy('name');
+      if (!(await holdsAdapters(caller))) query = query.where('owner_id', '=', caller.accountId);
+      return (await query.execute()).map(viewOf);
+    },
+
+    async get(who, name) {
+      if ('uploadCode' in who) {
+        await checkCode(who.uploadCode, name, false);
+        return viewOf(await rowOf(name));
+      }
+      const row = await rowOf(name);
+      await requireOwnerOrAdmin(who, row, `browser-connection:${name}`);
+      return viewOf(row);
+    },
+
+    setOwner: (caller, name, owner) => patch(caller, name, { owner }),
+
+    setCheck: (caller, name, check) => patch(caller, name, { check }),
+
+    update: patch,
+
+    async logOut(caller, name) {
+      if (caller.via.kind !== 'session') sessionRequired();
+      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      await store.transaction(async (tx) => {
+        await rowOf(name, tx);
+        const now = clock.now();
+        await tx
+          .updateTable('browser_connections')
+          .set({
+            session_enc: null,
+            session_version: sql<number>`session_version + 1` as unknown as number,
+            status: 'needs-login',
+            expired_at: null,
+            session_updated_at: now,
+            session_updated_by: caller.accountId,
+            updated_at: now,
+          })
+          .where('name', '=', name)
+          .execute();
+        await audit(tx, caller.accountId, 'browser.log-out', name);
+      });
+    },
+
+    async createUploadCode(caller, name) {
+      if (caller.via.kind !== 'session') sessionRequired();
+      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const code = `${UPLOAD_CODE_PREFIX}${randomBytes(32).toString('base64url')}`;
+      const now = clock.now();
+      const expiresAt = new Date(now.getTime() + UPLOAD_CODE_TTL_MS);
+      await store.transaction(async (tx) => {
+        await tx
+          .insertInto('browser_upload_codes')
+          .values({
+            code_hash: createHash('sha256').update(code, 'utf8').digest(),
+            connection: name,
+            created_by: caller.accountId,
+            expires_at: expiresAt,
+            used_at: null,
+            purge_after: new Date(expiresAt.getTime() + UPLOAD_CODE_PURGE_MS),
+          })
+          .execute();
+        await audit(tx, caller.accountId, 'upload-code.create', name, { expiresAt: expiresAt.toISOString() });
+      });
+      return { code, expiresAt: expiresAt.toISOString() };
+    },
+
+    async upload(who, name, state) {
+      let actor: AccountId;
+      if ('uploadCode' in who) {
+        actor = await checkCode(who.uploadCode, name, true);
+      } else {
+        if (who.via.kind !== 'session') sessionRequired();
+        await requireOwnerOrAdmin(who, await rowOf(name), `browser-connection:${name}`);
+        actor = who.accountId;
+      }
+      const parsed = storageStateSchema.safeParse(state);
+      if (!parsed.success) {
+        // The issues can quote a cookie value, so the error holds only the paths.
+        throw new ZelkovaError('invalid_input', 'The session is not a Playwright storageState.', {
+          issues: parsed.error.issues.map((issue) => ({ path: issue.path.map(String) })),
+        });
+      }
+      return viewOf(await saveFromPerson(name, parsed.data as StorageState, actor, 'cli'));
+    },
+  };
+
+  const sessions: BrowserSessions = {
+    async lease(name, signal) {
+      const caller = currentOperationCaller();
+      if (!declared.has(name)) notFound(name);
+      await access.scope(() => access.require(caller, [connectionPermission(name)], { attempt: `connection:${name}` }));
+      return leases.acquire(name, 'operation', signal);
+    },
+
+    async read(name) {
+      const row = await store.db
+        .selectFrom('browser_connections')
+        .select(['session_enc', 'session_version'])
+        .where('name', '=', name)
+        .executeTakeFirst();
+      if (row === undefined) notFound(name);
+      if (row.session_enc === null) return null;
+      return { state: await store.crypto.decrypt<StorageState>(row.session_enc, encContext(name)), version: Number(row.session_version) };
+    },
+
+    async write(name, state, version) {
+      const row = await rowOf(name);
+      const updated = await store.db
+        .updateTable('browser_connections')
+        .set({
+          session_enc: await store.crypto.encrypt(filterStorageState(state, row.origins), encContext(name)),
+          session_version: sql<number>`session_version + 1` as unknown as number,
+          session_updated_at: clock.now(),
+          session_updated_by: null,
+          updated_at: clock.now(),
+        })
+        .where('name', '=', name)
+        .where('session_version', '=', String(version))
+        .returning('session_version')
+        .executeTakeFirst();
+      if (updated === undefined) {
+        throw new ZelkovaError('conflict', 'A newer session of the browser connection exists. The stored session stays.', { connection: name });
+      }
+      return { version: Number(updated.session_version) };
+    },
+
+    async markExpired(name, version) {
+      const now = clock.now();
+      await store.db
+        .updateTable('browser_connections')
+        .set({ status: 'expired', expired_at: now, updated_at: now })
+        .where('name', '=', name)
+        .where('status', '=', 'active')
+        .where('session_version', '=', String(version))
+        .execute();
+    },
+
+    async markActive(name, version) {
+      await store.db
+        .updateTable('browser_connections')
+        .set({ status: 'active', expired_at: null, updated_at: clock.now() })
+        .where('name', '=', name)
+        .where('status', '=', 'expired')
+        .where('session_version', '=', String(version))
+        .execute();
+    },
+  };
+
+  return {
+    connections,
+    sessions,
+    store: browserContribution,
+
+    async start() {
+      const names = [...declared.keys()];
+      await store.transaction(async (tx) => {
+        const now = clock.now();
+        for (const d of declared.values()) {
+          await tx
+            .insertInto('browser_connections')
+            .values({ name: d.name, adapter: d.adapter, origins: d.origins, login_url: d.loginUrl, status: 'needs-login', updated_at: now })
+            .onConflict((conflict) =>
+              conflict.column('name').doUpdateSet({ adapter: d.adapter, origins: d.origins, login_url: d.loginUrl, in_use: true, updated_at: now }),
+            )
+            .execute();
+        }
+        let stale = tx.updateTable('browser_connections').set({ in_use: false, updated_at: now }).where('in_use', '=', true);
+        if (names.length > 0) stale = stale.where('name', 'not in', names);
+        await stale.execute();
+      });
+      await leases.start();
+    },
+
+    onSessionSaved(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    async acquire(name, purpose, signal, holder) {
+      if (!declared.has(name)) notFound(name);
+      return leases.acquire(name, purpose, signal, holder);
+    },
+
+    close: () => leases.close(),
+  };
+}

@@ -2,6 +2,7 @@ import { Kysely, sql } from 'kysely';
 
 import type { Clock, OutputLine } from './contracts/index.js';
 import { accessContribution } from './access/index.js';
+import { browserContribution } from './browser/index.js';
 import { chatContribution } from './chat/index.js';
 import type { ConnectionBinding } from './access/index.js';
 import { identityContributionFor } from './identity/index.js';
@@ -127,9 +128,9 @@ export interface CustomExecutorRetention {
 /**
  * The store contribution of each module, in the order of SPECS.md, section
  * "Application, configuration, and command line", part "3. Data": system store,
- * logger, identity, runtime, LLM provider, chat session manager and scheduler. The store
- * adds its own contribution first. Access management has no migrations, and it goes after
- * identity.
+ * logger, identity, runtime, LLM provider, chat session manager, scheduler and, from
+ * milestone 7, the browser module. The store adds its own contribution first. Access
+ * management has no migrations, and it goes after identity.
  */
 export function moduleContributions(options: ContributionOptions): StoreContribution[] {
   return [
@@ -140,6 +141,7 @@ export function moduleContributions(options: ContributionOptions): StoreContribu
     llmContribution(options.models ?? {}),
     chatContribution,
     schedulerContribution,
+    browserContribution,
   ];
 }
 

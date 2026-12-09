@@ -168,6 +168,17 @@ const scheduleFields = {
 export const createScheduleBody = z.object(scheduleFields).strict();
 export const updateScheduleBody = z.object(scheduleFields).partial().strict();
 export const listFiringsQuery = z.object({ cursor: z.string().min(1).max(512).optional() });
+// Milestone 7: the browser connections. The browser module checks each value again.
+export const browserConnectionParams = z.object({ name: z.string().min(1).max(128) });
+/** The code declares the origins, so a body with `origins` is `invalid_input`. */
+export const patchBrowserConnectionBody = z
+  .object({
+    owner: z.string().min(1).max(128).nullable().optional(),
+    check: z.object({ cron: z.string().min(1).max(256), timezone: z.string().min(1).max(64).optional() }).strict().nullable().optional(),
+  })
+  .strict();
+/** The Playwright `storageState` JSON. The browser module keeps only the allowed origins. */
+export const storageStateBody = z.looseObject({ cookies: z.array(z.unknown()), origins: z.array(z.unknown()) });
 
 /** A name of a response schema in `components.schemas` of the OpenAPI description. */
 export type ResponseSchema =
@@ -207,6 +218,9 @@ export type ResponseSchema =
   | 'ScheduleList'
   | 'Firing'
   | 'FiringPage'
+  | 'BrowserConnection'
+  | 'BrowserConnectionList'
+  | 'UploadCode'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -603,6 +617,49 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     query: listFiringsQuery,
     status: 200,
     response: 'FiringPage',
+  },
+  'GET /browser-connections': {
+    summary: 'List the browser connections that the caller owns. A caller with `zelkova:adapters` in a session gets each connection. No reply holds a session.',
+    status: 200,
+    response: 'BrowserConnectionList',
+  },
+  'GET /browser-connections/:name': {
+    summary:
+      'Read a browser connection, with its allowed origins and its `loginUrl`. The owner, `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header can read it.',
+    params: browserConnectionParams,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'PATCH /browser-connections/:name': {
+    summary: 'Change the owner or the check setting of a browser connection. The owner must be an active person. The code declares the origins, so a body with `origins` is 400 `invalid_input`.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: browserConnectionParams,
+    body: patchBrowserConnectionBody,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'PUT /browser-connections/:name/session': {
+    summary:
+      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request.',
+    params: browserConnectionParams,
+    body: storageStateBody,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'DELETE /browser-connections/:name/session': {
+    summary: 'Log out a browser connection: delete its session. The status becomes `needs-login`.',
+    session: true,
+    params: browserConnectionParams,
+    status: 204,
+    response: null,
+  },
+  'POST /browser-connections/:name/upload-codes': {
+    summary: 'Create a one-time upload code for the command `zelkova-browser login`. The reply shows the code once. The code is valid for 10 minutes, for one upload to this connection.',
+    session: true,
+    params: browserConnectionParams,
+    status: 201,
+    response: 'UploadCode',
   },
   'POST /threads/:thread/messages': {
     summary:

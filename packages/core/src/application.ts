@@ -6,6 +6,8 @@ import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } f
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
+import { browserPermissions, createBrowser, defineBrowserConnections } from './browser/index.js';
+import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
 import { createChat, resolveChatSettings } from './chat/index.js';
 import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
@@ -149,6 +151,8 @@ export interface RunningModules {
   runtime: RunningRuntime;
   chat: ChatSessionManager;
   scheduler: RunningScheduler;
+  /** Milestone 7: the browser module. */
+  browser: RunningBrowser;
   server: RunningServer;
 }
 
@@ -164,6 +168,8 @@ interface Registries {
   workflows: WorkflowRegistry;
   models: Readonly<Record<string, ConfiguredModel>>;
   roles: Parameters<typeof checkRoles>[0];
+  /** The browser connections of the browser adapters. */
+  browser: BrowserDeclaration[];
   container: Container;
 }
 
@@ -329,6 +335,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     }
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
+  const browser = attempt(() => defineBrowserConnections(adapterInput));
   const contexts = adapters === null ? null : attempt(() =>
     defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses], models: Object.keys(models) }),
   );
@@ -359,11 +366,12 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   if (contexts !== null && workflows !== null) {
     const parts = [workflows.declared(), contexts.declared(), modelPermissions(models)];
     if (tools !== null) parts.push(tools.declared());
+    if (browser !== null) parts.push(browserPermissions(browser));
     const declared = mergeDeclared(...parts);
     problems.push(...checkRoles(roles, declared).problems);
   }
   if (problems.length > 0) throw new StartupError(2, problems);
-  return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, container };
+  return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, browser: browser!, container };
 }
 
 /** Each data and storage adapter of access management, and each model of the LLM provider. */
@@ -580,6 +588,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
             registries.contexts.declared(),
             registries.tools.declared(),
             modelPermissions(registries.models),
+            browserPermissions(registries.browser),
           ),
           identity: identity.roles,
           logger,
@@ -640,9 +649,23 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           started.llm = provider;
         }
 
-        // Step 7: the data contexts, the tools, the runtime with its executor, the chat
-        // session manager and the scheduler.
+        // Step 7: the browser module, the data contexts, the tools, the runtime with its
+        // executor, the chat session manager and the scheduler. The browser module stops
+        // after the runtime, and it releases its leases before the adapters close.
         step = 7;
+        const browser = createBrowser({
+          store,
+          connection: access.connection,
+          logger,
+          access: accessModule,
+          declarations: registries.browser,
+          settings: values.browser,
+          instanceId: parts.instanceId,
+          ...clockOption,
+          ...quiet,
+        });
+        stoppers.push({ name: 'browser', stop: () => browser.close() });
+        await browser.start();
         const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data, restrictModels: runHooks.restrictModels });
         const tools = createTools({
           tools: registries.tools,
@@ -758,6 +781,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           tools,
           chat,
           schedules: scheduler.admin,
+          browser: browser.connections,
           settings: values.server,
           console: values.console,
           mcp: values.mcp,
@@ -772,7 +796,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
 
-        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, server };
+        modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, browser, server };
         state = 'started';
         if (options.handleSignals !== false) removeSignals = handleSignals(app, out);
         writeLine(out, 'app', 'info', 'Zelkova started.', { version: parts.version, instance: parts.instanceId, workflows: registries.workflows.all().length });

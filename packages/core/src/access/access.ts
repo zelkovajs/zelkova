@@ -305,7 +305,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
           return adapters.get(name)?.instance as T;
         },
       };
-      return withAdapterSet(set, fn);
+      return withAdapterSet(set, fn, caller);
     },
 
     async mayAnswer(caller, rule, starter) {

@@ -1,0 +1,139 @@
+---
+title: Browser connections
+sources:
+  - packages/core/src/browser/
+  - packages/adapter-kit/src/browser.ts  # the port, the driver contract and the session filter
+  - packages/core/src/contracts/browser.ts  # the wire types of /v1/browser-connections
+  - packages/core/src/access/current.ts  # the caller of the current operation
+  - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
+  - packages/core/src/application.ts  # the checks at step 2 and the start at step 7
+  - SPECS.md  # section "Browser connections"
+  - docs/decisions/0008-browser-worker-and-login-view.md
+---
+
+# Browser connections
+
+```mermaid
+flowchart LR
+    code["Application module: browser adapters"]
+    person["Owner or administrator"]
+    cli["Command line: upload code"]
+    subgraph module["Browser module"]
+        sync["Start: sync the rows"]
+        api["Connection records: list, read, change, log out"]
+        codes["Upload codes: hash only, 10 minutes, one use"]
+        port["Port: lease, read, write, mark"]
+        leases["Context leases: limit and queue"]
+    end
+    adapter["Browser adapter"]
+    access["Access management: connections:name"]
+    rows[("browser_connections: session encrypted")]
+    leaseRows[("browser_leases")]
+    codeRows[("browser_upload_codes")]
+
+    code --> sync --> rows
+    person -->|"/v1/browser-connections"| api --> rows
+    person --> codes --> codeRows
+    cli -->|"code in its own header"| api
+    adapter --> port
+    port -->|"permission check"| access
+    port --> leases --> leaseRows
+    port -->|"version check"| rows
+```
+
+## Abstract
+
+The browser module keeps the record and the session of each browser connection. A browser connection is one login to a website that has no API. The module gives each browser adapter a port for the session, and it limits the live browser contexts of each connection.
+
+## Introduction
+
+A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
+
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. This paper describes the part of milestone 7 that exists now. The browser adapter package, the worker, the re-login wait, the scheduled check, the notice and the login view come later.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Access management](../access-management/README.md) — the check of the permission of the connection before each browser operation.
+- [System store](../system-store/README.md) — the data keys that encrypt the session, the advisory locks and the retention job.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — a browser adapter is a database adapter of a data context.
+- [Adapter kit](../adapter-kit/README.md) — the shared contracts: the port, the driver and the filter of a session.
+- [Web server](../web-server/README.md) — the routes, and the header of the upload code.
+- [Logger](../logger/README.md) — the admin entries of each change.
+- [Application](../application/README.md) — the checks at startup and the order of the modules.
+
+## Description
+
+### The record of a connection
+
+The code declares the name, the adapter, the allowed origins, the login address and the context limit of each connection. The record adds the owner, the status, the check setting, the last check and the session. A connection name has no underscore, because the permission of the connection must match the permission pattern.
+
+```
+  code (each start)               record (each change)
+  ┌──────────────────────┐        ┌──────────────────────────────┐
+  │ name, adapter        │──sync─►│ owner        status          │
+  │ allowed origins      │        │ check        last check      │
+  │ login address        │        │ session (encrypted), version │
+  └──────────────────────┘        │ in use                       │
+                                  └──────────────────────────────┘
+```
+
+At startup step 2, the module checks each browser adapter: the name, each origin, and the login address on an allowed origin. It declares one permission for each connection, so a role must grant it. At the start of step 7, the module adds a row with the status "needs-login" for each new connection. It marks each row that the code no longer declares as not in use, and it keeps the session of that row.
+
+### The status
+
+```mermaid
+stateDiagram-v2
+    [*] --> needs_login: new connection
+    needs_login --> active: a person saves a session
+    active --> expired: mark expired, same version
+    expired --> active: mark active, same version
+    expired --> active: a person saves a session
+    active --> needs_login: log out
+    expired --> needs_login: log out
+```
+
+### The version of the session
+
+Each save adds 1 to the version of the session. A write-back from a run gives the version that it read. If a different run or a login saved first, the write fails with a conflict, and the stored session stays. A save from a person has no version check, because a login replaces each older session. A log out also adds 1, so a run that read the old session cannot mark the connection active again.
+
+### The filter of a session
+
+Before each save, the module keeps only the state of the allowed origins. It keeps a cookie if the host of an allowed origin matches the cookie domain by the rule of RFC 6265. It keeps a local storage entry if its origin is on the list. The adapter package uses the same filter.
+
+### The context leases
+
+```mermaid
+sequenceDiagram
+    participant A as Browser adapter
+    participant P as Port
+    participant L as Leases
+    participant DB as browser_leases
+    A->>P: lease(connection)
+    P->>P: check connections:name for the caller of the operation
+    loop until a context is free
+        P->>L: try
+        L->>DB: advisory lock, delete expired, count
+        alt count below the limit
+            L->>DB: insert the lease
+        else
+            L-->>L: wait for a release notice or one second
+        end
+    end
+    A->>L: release
+    L->>DB: delete, notify
+```
+
+A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
+
+### The upload code
+
+The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
+
+### The secrecy of the session
+
+The session appears in no log entry, no reply and no error. A reply gives only the time and the account of the last save. An error of a bad state names only the paths of the problems, not the values.
+
+## Conclusion
+
+The browser module is the store and the gate of each website login. Read [Access management](../access-management/README.md) for the permission check, and the section "Browser connections" of the specification for the parts that later issues add.

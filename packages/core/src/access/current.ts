@@ -1,12 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ZelkovaError } from '../contracts/index.js';
+import type { Caller } from '../contracts/index.js';
 
 import type { AdapterSet } from './types.js';
 
-/** The `AdapterSet` of one call of `operation()`. `open` becomes false when the call ends. */
+/** The `AdapterSet` and the caller of one call of `operation()`. `open` becomes false when the call ends. */
 interface OperationFrame {
   adapters: AdapterSet;
+  /** The caller of the operation. The browser module checks `connections:<name>` for it. */
+  caller: Caller | undefined;
   open: boolean;
 }
 
@@ -19,8 +22,8 @@ const storage = new AsyncLocalStorage<OperationFrame>();
  * operation replaces the set until it ends. When `fn` settles, the set closes, so
  * code that `fn` started and that runs later cannot use it.
  */
-export async function withAdapterSet<R>(adapters: AdapterSet, fn: (adapters: AdapterSet) => Promise<R>): Promise<R> {
-  const frame: OperationFrame = { adapters, open: true };
+export async function withAdapterSet<R>(adapters: AdapterSet, fn: (adapters: AdapterSet) => Promise<R>, caller?: Caller): Promise<R> {
+  const frame: OperationFrame = { adapters, caller, open: true };
   try {
     return await storage.run(frame, () => fn(adapters));
   } finally {
@@ -44,4 +47,18 @@ export function currentAdapterSet(): AdapterSet {
     );
   }
   return frame.adapters;
+}
+
+/**
+ * Returns the caller of the current operation. A browser adapter calls the port of the
+ * browser module inside an operation, and the port checks the permission of this caller.
+ * @throws {ZelkovaError} with the code `internal` outside an operation, or after the
+ *   operation ended.
+ */
+export function currentOperationCaller(): Caller {
+  const frame = storage.getStore();
+  if (frame === undefined || !frame.open || frame.caller === undefined) {
+    throw new ZelkovaError('internal', 'A browser adapter asked for a lease outside an operation of its data context.');
+  }
+  return frame.caller;
 }

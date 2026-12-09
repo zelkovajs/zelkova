@@ -1,0 +1,387 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
+import type { AccountId, Caller } from '../../src/contracts/index.js';
+import { browserMigrations, createBrowser } from '../../src/browser/index.js';
+import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
+import type { RunningServer } from '../../src/server/index.js';
+import type { SqlMigration } from '../../src/store/index.js';
+import { PUBLIC_URL, newServerHarness } from '../server/support/harness.js';
+import type { ServerHarness } from '../server/support/harness.js';
+
+import { MARKER, sessionWith, shiftClock } from './support.js';
+import type { ShiftClock } from './support.js';
+
+// The acceptance tests of SPECS.md, section "Browser connections", that name #409 and
+// need no run: the routes, the session at rest, the version check and the leases.
+//
+// Tests 4, 5 and 6 need several instances at once to show the limit across instances.
+// They run on one instance with two leases, because the advisory lock and the lease rows
+// are the same for one instance and for many.
+
+const ids = createIdGenerator(systemClock);
+
+let h: ServerHarness;
+let clock: ShiftClock;
+let browser: RunningBrowser;
+let server: RunningServer;
+let carol: AccountId;
+let service: AccountId;
+
+const DECLARATIONS = [
+  { name: 'portal', adapter: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 },
+  { name: 'crm-web', adapter: 'crm-web', origins: ['https://crm.example.test'], loginUrl: 'https://crm.example.test/', maxContexts: 1 },
+];
+
+beforeAll(async () => {
+  h = await newServerHarness();
+  for (const statement of (browserMigrations[0] as SqlMigration).sql) await h.pg.query(statement);
+  carol = ids('acc');
+  service = ids('acc');
+  await h.pg.query(
+    `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Carol', 'carol@example.com', 'active', 'member')`,
+    [carol],
+  );
+  await h.pg.query(
+    `insert into accounts (id, kind, display_name, service_name, status, system_role) values ($1, 'service', 'CI', 'ci', 'active', 'member')`,
+    [service],
+  );
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await h?.close();
+});
+
+/** Starts a new browser module with the settings, on the same tables. */
+async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> {
+  await browser?.close();
+  clock = shiftClock();
+  browser = createBrowser({
+    store: h.store,
+    logger: h.logger,
+    access: h.access,
+    declarations: DECLARATIONS,
+    settings,
+    instanceId: 'test-instance',
+    clock,
+    out: () => {},
+  });
+  await browser.start();
+  server = h.serverWith({ browser: browser.connections });
+}
+
+beforeEach(async () => {
+  await browser?.close();
+  await h.pg.query('delete from browser_upload_codes');
+  await h.pg.query('delete from browser_leases');
+  await h.pg.query('delete from browser_connections');
+  await startBrowser();
+});
+
+const session = (accountId: AccountId): Caller => ({ accountId, accountKind: 'person', via: { kind: 'session' } });
+
+async function call(method: 'GET' | 'PATCH' | 'PUT' | 'DELETE' | 'POST', url: string, options: { cookie?: string; code?: string; body?: unknown } = {}) {
+  const headers: Record<string, string> = { origin: PUBLIC_URL };
+  if (options.cookie !== undefined) headers['cookie'] = options.cookie;
+  if (options.code !== undefined) headers['zelkova-upload-code'] = options.code;
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  return server.fastify.inject({ method, url, headers, ...(options.body !== undefined ? { payload: JSON.stringify(options.body) } : {}) });
+}
+
+async function setOwner(owner: AccountId | null): Promise<void> {
+  const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { owner } });
+  expect(response.statusCode, response.body).toBe(200);
+}
+
+describe('the routes of /v1/browser-connections', () => {
+  it('list each connection for zelkova:adapters, and only the owned ones for a member', async () => {
+    await setOwner(h.bob.id);
+    const all = await call('GET', '/v1/browser-connections', { cookie: h.alice.cookie });
+    expect(all.json().items.map((c: { name: string }) => c.name)).toEqual(['crm-web', 'portal']);
+    const mine = await call('GET', '/v1/browser-connections', { cookie: h.bob.cookie });
+    expect(mine.json().items.map((c: { name: string }) => c.name)).toEqual(['portal']);
+    const one = await call('GET', '/v1/browser-connections/portal', { cookie: h.bob.cookie });
+    expect(one.json()).toMatchObject({ origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', owner: h.bob.id });
+    expect((await call('GET', '/v1/browser-connections/crm-web', { cookie: h.bob.cookie })).statusCode).toBe(403);
+    expect((await call('GET', '/v1/browser-connections/nothing', { cookie: h.alice.cookie })).statusCode).toBe(404);
+  });
+
+  it('acceptance 8: a member who is not the owner gets 403 on PUT .../session', async () => {
+    const response = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    // The owner saves a session, and the status becomes active.
+    await setOwner(h.bob.id);
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
+  });
+
+  it('acceptance 9: an upload code works once, for one connection, for 10 minutes, and the table holds only its hash', async () => {
+    await setOwner(h.bob.id);
+    const create = async (name: string): Promise<string> => {
+      const response = await call('POST', `/v1/browser-connections/${name}/upload-codes`, { cookie: h.alice.cookie });
+      expect(response.statusCode, response.body).toBe(201);
+      return (response.json() as { code: string }).code;
+    };
+    const code = await create('portal');
+    expect(code).toMatch(/^zbu_[A-Za-z0-9_-]{43}$/);
+    // GET of its own connection does not use it up.
+    expect((await call('GET', '/v1/browser-connections/portal', { code })).statusCode).toBe(200);
+    const first = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('one') });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ status: 'active', session: { updatedBy: h.alice.id } });
+    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('two') })).statusCode).toBe(401);
+
+    const other = await create('portal');
+    expect((await call('PUT', '/v1/browser-connections/crm-web/session', { code: other, body: sessionWith('two') })).statusCode).toBe(401);
+
+    const old = await create('portal');
+    clock.shift(10 * 60_000 + 1);
+    expect((await call('PUT', '/v1/browser-connections/portal/session', { code: old, body: sessionWith('two') })).statusCode).toBe(401);
+
+    // A code with another credential is refused.
+    const mixed = await server.fastify.inject({
+      method: 'GET',
+      url: '/v1/browser-connections/portal',
+      headers: { 'zelkova-upload-code': await create('portal'), authorization: 'Bearer abc' },
+    });
+    expect(mixed.statusCode).toBe(401);
+
+    const { rows } = await h.pg.query<Record<string, unknown>>('select * from browser_upload_codes');
+    expect(rows.length).toBe(4);
+    expect(JSON.stringify(rows)).not.toContain(code.slice(4));
+    expect(rows.every((row) => (row['code_hash'] as Uint8Array).length === 32)).toBe(true);
+  });
+
+  it('acceptance 9: a code of a creator that lost the right gets 401', async () => {
+    await setOwner(h.bob.id);
+    const response = await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie });
+    const { code } = response.json() as { code: string };
+    await setOwner(null);
+    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') })).statusCode).toBe(401);
+  });
+
+  it('acceptance 11: PATCH with origins is invalid_input, and the origins do not change', async () => {
+    const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { origins: ['https://evil.test'] } });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    const { rows } = await h.pg.query('select origins from browser_connections where name = $1', ['portal']);
+    expect(rows).toEqual([{ origins: ['https://portal.example.test'] }]);
+  });
+
+  it('acceptance 13: a service account as the owner is invalid_input, and the owner does not change', async () => {
+    const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { owner: service } });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'owner' } } });
+    expect((await h.pg.query('select owner_id from browser_connections where name = $1', ['portal'])).rows).toEqual([{ owner_id: null }]);
+  });
+
+  it('PATCH needs zelkova:adapters, and a check setting needs an owner and a valid cron expression', async () => {
+    expect((await call('PATCH', '/v1/browser-connections/portal', { cookie: h.bob.cookie, body: { owner: h.bob.id } })).statusCode).toBe(403);
+    const noOwner = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { check: { cron: '0 7 * * *' } } });
+    expect(noOwner.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'no_owner' } } });
+    const bad = await call('PATCH', '/v1/browser-connections/portal', {
+      cookie: h.alice.cookie,
+      body: { owner: carol, check: { cron: '0 7 * * *', timezone: 'Mars/Base' } },
+    });
+    expect(bad.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'check.timezone' } } });
+    // The PATCH changed neither field.
+    expect((await h.pg.query('select owner_id from browser_connections where name = $1', ['portal'])).rows).toEqual([{ owner_id: null }]);
+    const good = await call('PATCH', '/v1/browser-connections/portal', {
+      cookie: h.alice.cookie,
+      body: { owner: carol, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } },
+    });
+    expect(good.json()).toMatchObject({ owner: carol, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
+  });
+
+  it('log out deletes the session, adds 1 to the version and sets needs-login', async () => {
+    await setOwner(h.bob.id);
+    await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
+    const response = await call('DELETE', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(204);
+    const { rows } = await h.pg.query<Record<string, unknown>>('select status, session_enc, session_version from browser_connections where name = $1', [
+      'portal',
+    ]);
+    expect(rows.map((row) => ({ ...row, session_version: Number(row['session_version']) }))).toEqual([
+      { status: 'needs-login', session_enc: null, session_version: 2 },
+    ]);
+    expect(await browser.sessions.read('portal')).toBeNull();
+  });
+});
+
+describe('the session at rest and the port', () => {
+  it('acceptance 2: the raw row holds no cookie value, and session_enc decrypts only with its own EncContext', async () => {
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith(MARKER));
+    const { rows } = await h.pg.query<Record<string, unknown>>('select * from browser_connections where name = $1', ['portal']);
+    const raw = rows[0]!;
+    for (const value of Object.values(raw)) {
+      const text = value instanceof Uint8Array ? Buffer.from(value).toString('latin1') : JSON.stringify(value);
+      expect(text).not.toContain(MARKER);
+    }
+    const blob = Buffer.from(raw['session_enc'] as Uint8Array);
+    const own = await h.store.crypto.decrypt(blob, { table: 'browser_connections', column: 'session_enc', rowId: 'portal' });
+    expect(JSON.stringify(own)).toContain(MARKER);
+    await expect(h.store.crypto.decrypt(blob, { table: 'browser_connections', column: 'session_enc', rowId: 'crm-web' })).rejects.toThrow();
+  });
+
+  it('keeps only the state of the allowed origins', async () => {
+    await browser.connections.upload(session(h.alice.id), 'portal', {
+      cookies: [
+        { name: 'a', value: '1', domain: '.example.test' },
+        { name: 'b', value: '2', domain: 'portal.example.test' },
+        { name: 'c', value: '3', domain: 'tracker.test' },
+      ],
+      origins: [
+        { origin: 'https://portal.example.test', localStorage: [{ name: 'k', value: 'v' }] },
+        { origin: 'https://tracker.test', localStorage: [{ name: 'k', value: 'v' }] },
+      ],
+    });
+    const read = await browser.sessions.read('portal');
+    expect(read?.state.cookies.map((cookie) => cookie['name'])).toEqual(['a', 'b']);
+    expect(read?.state.origins.map((entry) => entry.origin)).toEqual(['https://portal.example.test']);
+  });
+
+  it('acceptance 3: of two writes with version 4, the first one wins with version 5, and the second one gets conflict', async () => {
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('start'));
+    await h.pg.query(`update browser_connections set session_version = 4 where name = 'portal'`);
+    expect(await browser.sessions.write('portal', sessionWith('first'), 4)).toEqual({ version: 5 });
+    await expect(browser.sessions.write('portal', sessionWith('second'), 4)).rejects.toMatchObject({ code: 'conflict' });
+    const read = await browser.sessions.read('portal');
+    expect(read?.version).toBe(5);
+    expect(JSON.stringify(read?.state)).toContain('first');
+  });
+
+  it('markExpired and markActive change the status only while the version is the same', async () => {
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('x'));
+    const status = async () => (await h.pg.query(`select status from browser_connections where name = 'portal'`)).rows[0];
+    await browser.sessions.markExpired('portal', 0);
+    expect(await status()).toEqual({ status: 'active' });
+    await browser.sessions.markExpired('portal', 1);
+    expect(await status()).toEqual({ status: 'expired' });
+    await browser.sessions.markActive('portal', 1);
+    expect(await status()).toEqual({ status: 'active' });
+    // Acceptance 23 of #410: after a log out, markActive leaves needs-login.
+    await browser.sessions.markExpired('portal', 1);
+    await browser.connections.logOut(session(h.alice.id), 'portal');
+    await browser.sessions.markActive('portal', 1);
+    expect(await status()).toEqual({ status: 'needs-login' });
+  });
+
+  it('a lease outside an operation is an internal error', async () => {
+    await expect(browser.sessions.lease('portal', new AbortController().signal)).rejects.toMatchObject({ code: 'internal' });
+  });
+
+  it('acceptance 10: no reply, admin entry or output line holds the session', async () => {
+    await setOwner(h.bob.id);
+    const replies: string[] = [];
+    const save = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith(MARKER) });
+    replies.push(save.body);
+    replies.push((await call('GET', '/v1/browser-connections', { cookie: h.bob.cookie })).body);
+    replies.push((await call('GET', '/v1/browser-connections/portal', { cookie: h.bob.cookie })).body);
+    // A state that fails the form check gives no cookie value in its error.
+    replies.push((await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: { cookies: [{ value: MARKER }], origins: [] } })).body);
+    replies.push((await call('DELETE', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie })).body);
+    expect(replies.join('\n')).not.toContain(MARKER);
+    await h.logger.flush();
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    const actions = logs.items.map((item) => item.meta?.['action']);
+    expect(actions).toContain('browser.session-saved');
+    expect(actions).toContain('browser.log-out');
+    expect(JSON.stringify(logs.items)).not.toContain(MARKER);
+    expect(JSON.stringify(h.lines)).not.toContain(MARKER);
+  });
+});
+
+describe('the context leases', () => {
+  const signal = () => new AbortController().signal;
+  const pending = <T>(promise: Promise<T>) => {
+    const state = { done: false, error: undefined as unknown };
+    promise.then(
+      () => (state.done = true),
+      (error: unknown) => {
+        state.done = true;
+        state.error = error;
+      },
+    );
+    return state;
+  };
+  const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('acceptance 4: with maxContexts 1, a second lease waits for the release; without one, it fails after queueTimeout', async () => {
+    // The test clock jumps, and the holder renews its lease on the timers of Node.js. So the
+    // queue timeout is shorter than the lease TTL, and the jump does not end the live lease.
+    await startBrowser({ queueTimeout: '30s', leaseTtl: '60s' });
+    const first = await browser.acquire('portal', 'operation', signal());
+    const second = browser.acquire('portal', 'operation', signal());
+    const state = pending(second);
+    await tick(300);
+    expect(state.done).toBe(false);
+    await first.release();
+    const lease = await second;
+    // The notice of the release woke the wait before the next try of one second.
+    const third = browser.acquire('portal', 'operation', signal());
+    const thirdState = pending(third);
+    clock.shift(30_001);
+    await tick(1_500);
+    expect(thirdState.done).toBe(true);
+    expect(thirdState.error).toMatchObject({ code: 'source_unavailable', details: { reason: 'context_limit', connection: 'portal' } });
+    await lease.release();
+    expect((await h.pg.query('select id from browser_leases')).rows).toEqual([]);
+  });
+
+  it('acceptance 5: after browser.leaseTtl, the lease of an instance that stopped ends', async () => {
+    await h.pg.query(
+      `insert into browser_leases (id, connection, purpose, instance_id, expires_at) values ($1, 'portal', 'operation', 'stopped', $2)`,
+      [ids('blz'), new Date(clock.now().getTime() + 60_000)],
+    );
+    const waiting = browser.acquire('portal', 'operation', signal());
+    const state = pending(waiting);
+    await tick(300);
+    expect(state.done).toBe(false);
+    clock.shift(60_001);
+    const lease = await waiting;
+    expect((await h.pg.query(`select instance_id from browser_leases`)).rows).toEqual([{ instance_id: 'test-instance' }]);
+    await lease.release();
+  });
+
+  it('acceptance 6: while a login view is open, a lease waits past queueTimeout and then reads the new session', async () => {
+    // The lease TTL is longer than the jump of the test clock, as in acceptance 4.
+    await startBrowser({ queueTimeout: '2m', leaseTtl: '5m', loginViewTimeout: '10m' });
+    const view = await browser.acquire('portal', 'login-view', signal(), { accountId: h.alice.id });
+    await expect(browser.acquire('portal', 'login-view', signal(), { accountId: h.bob.id })).rejects.toMatchObject({
+      code: 'conflict',
+      details: { reason: 'busy' },
+    });
+    const waiting = browser.acquire('portal', 'operation', signal());
+    const state = pending(waiting);
+    clock.shift(3 * 60_000);
+    await tick(1_500);
+    expect(state.done).toBe(false);
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('after-login'));
+    await view.release();
+    const lease = await waiting;
+    expect(JSON.stringify((await browser.sessions.read('portal'))?.state)).toContain('after-login');
+    await lease.release();
+  });
+
+  it('an abort of the signal ends the wait', async () => {
+    const first = await browser.acquire('portal', 'operation', signal());
+    const controller = new AbortController();
+    const waiting = browser.acquire('portal', 'operation', controller.signal);
+    controller.abort(new Error('step timeout'));
+    await expect(waiting).rejects.toThrow('step timeout');
+    await first.release();
+  });
+
+  it('a save of a session calls each listener in its transaction', async () => {
+    const seen: string[] = [];
+    browser.onSessionSaved(async (connection, account, tx) => {
+      const { rows } = await tx.selectFrom('browser_connections').select('status').where('name', '=', connection).execute().then((r) => ({ rows: r }));
+      seen.push(`${connection}:${account}:${rows[0]?.status}`);
+    });
+    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('x'));
+    expect(seen).toEqual([`portal:${h.alice.id}:active`]);
+  });
+});

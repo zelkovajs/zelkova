@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { BROWSER_SETTING_DEFAULTS } from './browser/index.js';
+import type { BrowserSettingsInput } from './browser/index.js';
 import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
 import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
@@ -57,6 +59,7 @@ export interface ZelkovaConfigInput {
   mcp?: McpSettingsInput;
   chat?: ChatSettingsInput;
   scheduler?: SchedulerSettingsInput;
+  browser?: BrowserSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -297,6 +300,11 @@ export const CONFIG_SCHEMA = z.strictObject({
     maxCatchUp: optional(count, 'The most missed due times of a `catch-up` schedule that one tick starts. The other missed due times are skipped.'),
     historyRetention: optional(positive, 'How long the scheduler keeps the record of a firing.'),
   }),
+  browser: z.strictObject({
+    queueTimeout: optional(positive, 'How long a browser operation waits for a free browser context of its connection. Then it fails with `source_unavailable`, and the step retries.'),
+    leaseTtl: optional(positive, 'The life of a context lease that its instance does not renew, for example after a crash. At least `15s`.'),
+    loginViewTimeout: optional(positive, 'The longest life of a login view. While a login view is open, a browser operation waits up to this time for its context.'),
+  }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
       z.url({ protocol: /^https?$/, error: 'Use an http or https URL.' }),
@@ -426,6 +434,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['scheduler.missedGrace', 'string'],
   ['scheduler.maxCatchUp', 'number'],
   ['scheduler.historyRetention', 'string'],
+  ['browser.queueTimeout', 'string'],
+  ['browser.leaseTtl', 'string'],
+  ['browser.loginViewTimeout', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['app.shutdownTimeout', 'string'],
@@ -448,6 +459,7 @@ export function moduleDefaults(): Record<string, unknown> {
     mcp: MCP_SETTING_DEFAULTS,
     chat: CHAT_SETTING_DEFAULTS,
     scheduler: SCHEDULER_SETTING_DEFAULTS,
+    browser: BROWSER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;
