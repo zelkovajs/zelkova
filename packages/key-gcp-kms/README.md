@@ -46,6 +46,14 @@ Behind a proxy, set `NODE_USE_ENV_PROXY=1` too. Without it, `fetch` of Node.js i
 Keep each old key version enabled while a data key uses it. A disabled version stops
 the startup of each instance. A destroyed version loses each data key on it.
 
+Before you disable a version, move its data keys to a different KMS key with
+`zelkova keys rewrap`. A rewrap cannot move them to a new version of the same key.
+
+KMS applies a disabled version some minutes after the change. Until then, an instance
+can still start. So a restart soon after the disable does not prove that the instance
+can start without that version. After the disable, wait some minutes. Then restart one
+instance to check the change.
+
 A test or a script can make a provider with other limits and another endpoint:
 `createGcpKmsKeyProvider({ keyRef, endpoint, auth, timeoutMs, attempts, deadlineMs })`.
 
