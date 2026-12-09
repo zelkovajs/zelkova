@@ -36,7 +36,7 @@ function useExpiredConnections(me: Me | undefined): BrowserConnection[] {
   const admin = permissions.includes(ADAPTERS_PERMISSION);
   // An application with no browser module answers 404. The Inbox then shows no connection, and no error.
   const connections = useQuery(browserConnectionsQuery).data ?? [];
-  const expired = connections.filter((connection) => connection.status === 'expired');
+  const expired = connections.filter((connection) => connection.inUse && connection.status === 'expired');
   const othersOwn = admin && expired.some((connection) => connection.owner !== null && connection.owner !== me?.account.id);
   const suspended = useQuery({
     queryKey: ['inbox-suspended-people'],

@@ -987,8 +987,9 @@ answer**. The run then continues.
   then reads the run again and tells you.
 
 A re-login wait asks a person to log in to a browser connection again. The page of the
-run shows its question and a **Log in** link to the login view, and no form. Only a
-new session ends the wait. The Inbox also lists each expired connection that you own,
+run shows its question and a **Log in** link to the login view, and no form. If you
+are not the owner and do not have `zelkova:adapters`, the page names the connection and
+shows no link. Only a new session ends the wait. The Inbox also lists each expired connection that you own,
 with a **Log in** link. A person with `zelkova:adapters` also sees each expired
 connection with no active owner.
 
