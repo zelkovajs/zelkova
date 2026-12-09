@@ -5,7 +5,8 @@ import type { DataAdapter } from './adapters.js';
 // `@zelkovajs/adapter-browser` gives the driver, so neither package depends on the
 // other. `markBrowserAdapter`, `isBrowserAdapter`, `BrowserConnectionConfig` and
 // `filterStorageState` are additions: the core reads the connection of an adapter
-// class before an instance exists, and the core and the adapter use one filter.
+// class before an instance exists, and the core and the adapter use one filter. Startup
+// step 2 also checks the worker URL for a marked class (#411).
 
 /** The Playwright storageState, with IndexedDB, after the filter of the allowed origins. */
 export interface StorageState {
@@ -70,7 +71,8 @@ const BROWSER_ADAPTERS = new WeakSet<object>();
 /**
  * Marks an adapter class as a browser adapter. `@BrowserAdapter` of
  * `@zelkovajs/adapter-browser` calls it, beside `@DatabaseAdapter`. The core then reads
- * the configuration of the class as a `BrowserConnectionConfig`.
+ * the configuration of the class as a `BrowserConnectionConfig`, and it knows that the
+ * application needs a browser worker.
  */
 export function markBrowserAdapter(target: object): void {
   BROWSER_ADAPTERS.add(target);

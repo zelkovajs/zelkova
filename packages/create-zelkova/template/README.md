@@ -22,6 +22,7 @@ workflow reads notes from a PostgreSQL table, and an Anthropic model writes a su
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
 | `tsconfig.build.json` | The settings of `npm run build`: it compiles `src/` to `dist/` |
+| `compose.yaml` | An example deployment with Docker Compose: the instance, PostgreSQL and a browser worker |
 | `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
 
 ## Install scripts
@@ -56,6 +57,10 @@ and then start the built entry file:
 `npm run build` writes `dist/main.js`, and `zelkova start` reads that file. The
 instance needs the variables of step 3 below. The deploy guide of the Zelkova
 documentation states each step on a server.
+
+`compose.yaml` runs the built project with Docker Compose. Its first lines state the
+commands. The service `browser-worker` starts only with `--profile browser`. It needs
+the package `@zelkovajs/adapter-browser` in the project.
 
 ## Run the instance
 

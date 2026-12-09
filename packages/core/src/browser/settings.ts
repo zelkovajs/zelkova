@@ -3,7 +3,7 @@ import type { Duration } from '../contracts/index.js';
 
 /**
  * The settings of SPECS.md, section "Browser connections", part "6. Configuration",
- * that the browser module reads. `browser.workerUrl` comes with the worker (#411), and
+ * that the browser module reads, and `browser.workerUrl` of the worker (#411).
  * `browser.maxDownloadBytes` comes with the adapter package (#410).
  */
 export interface BrowserSettingsInput {
@@ -13,6 +13,8 @@ export interface BrowserSettingsInput {
   leaseTtl?: Duration;
   /** `browser.loginViewTimeout`: the life of a login view, and the wait of a lease while a login view is open. */
   loginViewTimeout?: Duration;
+  /** `browser.workerUrl`: the `ws` or `wss` URL of the browser worker. No default. */
+  workerUrl?: string;
 }
 
 /** The settings after `resolveBrowserSettings` parsed them. */
@@ -26,7 +28,7 @@ export const BROWSER_SETTING_DEFAULTS = {
   queueTimeout: '2m',
   leaseTtl: '60s',
   loginViewTimeout: '10m',
-} as const satisfies Required<BrowserSettingsInput>;
+} as const satisfies Required<Omit<BrowserSettingsInput, 'workerUrl'>>;
 
 /** The shortest `browser.leaseTtl`. */
 export const MIN_LEASE_TTL_MS = 15_000;

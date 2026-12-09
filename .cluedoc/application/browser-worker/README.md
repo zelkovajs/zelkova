@@ -1,0 +1,113 @@
+---
+title: Browser worker
+sources:
+  - packages/adapter-browser/worker/  # the container definition and the worker process
+  - packages/adapter-browser/src/index.ts  # the proxy credentials of a browser context
+  - packages/core/src/browser-worker.ts  # the startup checks of the worker settings
+  - packages/cli/src/browser-worker.ts  # the local worker of zelkova dev
+  - packages/create-zelkova/template/compose.yaml  # the example deployment
+  - docs/decisions/0008-browser-worker-and-login-view.md  # the trial behind the gate, the proxy and the image
+  - docs/site/guides/deploy.md  # section "8. Run a browser worker", for users
+  - SPECS.md  # section "Browser connections", parts 4 and 6
+---
+
+# Browser worker
+
+```mermaid
+flowchart LR
+    subgraph net["Private network, no published port"]
+        instance["Instance with a browser adapter"]
+        subgraph worker["Browser worker container"]
+            gate["Gate on port 3000: secret check, fixed launch options"]
+            server["Playwright run-server on 127.0.0.1"]
+            chromium["Chromium, channel chromium, WebRTC policy"]
+            proxy["Filter proxy on 127.0.0.1:3128"]
+        end
+        db["PostgreSQL"]
+    end
+    site["Allowed website"]
+
+    instance -->|"WebSocket, Bearer secret"| gate
+    gate --> server --> chromium
+    chromium -->|"each request, with the list of origins"| proxy
+    proxy -->|"allowed host and port only"| site
+    instance --> db
+```
+
+## Abstract
+
+The browser worker is the container in which each browser adapter runs Chromium. One process in it runs a gate, Playwright `run-server` and a filter proxy. The core starts only when an application with a browser adapter has a worker URL. `zelkova dev` starts a local worker in Docker.
+
+## Introduction
+
+A browser adapter must not run Chromium in the process of the instance. A crash of Chromium would then end the instance, and a page could reach the network of the instance. Decision record 0008 tried the parts of the worker on the official Playwright image. This paper states how the worker, its settings and the local worker of the dev command fit together.
+
+## Related Work
+
+- [Application and command line](../README.md) — the parent paper: the startup steps and the dev command.
+- [Access management](../../access-management/README.md) — binds each browser adapter to the worker at step 6.
+- [Adapter kit](../../adapter-kit/README.md) — holds the mark of a browser adapter class that the step 2 check reads.
+
+## Description
+
+### The worker process
+
+`worker/worker.mjs` runs three parts, and it prints no secret:
+
+| Part | Listens on | Does |
+| --- | --- | --- |
+| Gate | `0.0.0.0:3000` | Passes on only a WebSocket upgrade with `Authorization: Bearer <secret>`. Each other upgrade gets `401`, and each plain request gets `404`. It removes the client headers for the browser, the launch options and a client proxy, and it sets its own |
+| `run-server` | `127.0.0.1:3001` | Launches one Chromium for each connection. It runs without `--unsafe`, so a client cannot give Chromium arguments |
+| Filter proxy | `127.0.0.1:3128` | Passes on a request only to a host and a port on the list of the context. The user name is the list as base64url JSON. The password is an HMAC-SHA256 of the user name with the secret |
+
+The gate sets the channel `chromium`. The full Chromium then reads the policy file of the image, which sets the WebRTC policy `disable_non_proxied_udp`. The headless shell does not read a policy file. A test showed that a page then finds no ICE candidate.
+
+The worker removes the secret from its environment before it starts `run-server`. At SIGTERM it sends SIGINT to `run-server`, because `run-server` ignores SIGTERM after its first browser. SIGINT closes each browser and ends the server.
+
+`workerProxy(origins, secret)` of the package gives the `proxy` option of a browser context. The adapter of #410 uses it.
+
+### The image and the version rule
+
+The image is `mcr.microsoft.com/playwright:v1.65.1-noble`, with `playwright-core` 1.65.1 installed. A test checks that the tag and the installed version equal the `playwright-core` dependency of the package. A client of a different minor version gets `428`.
+
+### The settings
+
+| Setting | Step | Rule |
+| --- | --- | --- |
+| `browser.workerUrl` | 1 | A `ws` or `wss` URL |
+| `ZELKOVA_BROWSER_WORKER_SECRET` | 1 | Needed with `browser.workerUrl`; 32 bytes as hex. `zelkova check` applies the rule only when it reads the bootstrap variables |
+| A browser adapter and no `browser.workerUrl` | 2 | Each such adapter is a problem that names the setting. The start exits with the code 2 |
+
+The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@BrowserAdapter` of #410 sets the mark.
+
+### The local worker of the dev command
+
+```
+ zelkova dev
+ 1. setup              the dev key, the migrations, the owner invitation
+ 2. worker?            package.json lists @zelkovajs/adapter-browser,
+                       and the configuration has no browser.workerUrl
+ 3. secret             a new one in .zelkova/browser-worker.secret, mode 0600
+ 4. docker build       the worker/ directory of the installed package
+ 5. docker run         --init, port 127.0.0.1:<free port>:3000, the secret in the environment
+ 6. wait               for the ready line of the worker
+ 7. application        ZELKOVA__BROWSER__WORKER_URL and the secret in its environment
+ 8. end                SIGTERM to docker run, so the container stops and goes away
+```
+
+The dev command does not load the application module, so the dependency in `package.json` marks a browser adapter. Without Docker, the command stops with a message that names Docker.
+
+### A deployment
+
+`compose.yaml` of a new project puts the instance, PostgreSQL and the worker on one network. Only the instance publishes a port, on `127.0.0.1`. The worker service starts only with the profile `browser`, because the template has no browser adapter.
+
+### Tests
+
+- A local worker with the Chromium of `playwright-core` checks the gate, the `404` answers, the filter proxy and the output.
+- The image test builds the image and checks acceptance test 24 and the WebRTC policy. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
+- A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop.
+- A create-zelkova test reads `compose.yaml` with `docker compose config`.
+
+## Conclusion
+
+The worker keeps Chromium out of the instance, and its gate and proxy keep the pages away from the network of the instance. Read the [parent paper](../README.md) for the startup steps, and decision record 0008 for the trial behind each part.

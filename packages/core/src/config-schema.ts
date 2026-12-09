@@ -313,6 +313,10 @@ export const CONFIG_SCHEMA = z.strictObject({
     queueTimeout: optional(positive, 'How long a browser operation waits for a free browser context of its connection. Then it fails with `source_unavailable`, and the step retries.'),
     leaseTtl: optional(positive, 'The life of a context lease that its instance does not renew, for example after a crash. At least `15s`.'),
     loginViewTimeout: optional(positive, 'The longest life of a login view. While a login view is open, a browser operation waits up to this time for its context.'),
+    workerUrl: optional(
+      z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
+      'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
+    ),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -449,6 +453,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['browser.loginViewTimeout', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
+  ['browser.workerUrl', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 

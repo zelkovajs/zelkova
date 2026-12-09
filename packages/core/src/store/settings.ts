@@ -147,6 +147,11 @@ export async function readStoreEnvironment(env: Env = process.env, cwd = process
 
 const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'ZELKOVA_SECRET_STORE'];
 
+/** True if one bootstrap variable is set. `zelkova check` then reads each bootstrap variable. */
+export function readsBootstrapVariables(env: Env = process.env): boolean {
+  return BOOTSTRAP_VARIABLES.some((name) => isSet(env, name));
+}
+
 /**
  * The checks of `zelkova check` on the bootstrap variables. They use the rules of
  * `readStoreEnvironment`, and they connect to nothing. If no bootstrap variable is set,
@@ -156,7 +161,7 @@ const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDE
  * @returns each problem, or an empty list.
  */
 export async function checkStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<string[]> {
-  if (!BOOTSTRAP_VARIABLES.some((name) => isSet(env, name))) return [];
+  if (!readsBootstrapVariables(env)) return [];
   const problems: string[] = [];
   const attempt = async (read: (env: Env) => unknown): Promise<void> => {
     try {

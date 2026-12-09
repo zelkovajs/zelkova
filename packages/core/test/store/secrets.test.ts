@@ -261,6 +261,28 @@ describe('SecretStore', () => {
     }
   });
 
+  it('makes one read for a put on the instance of the put, and still reads the put of a different instance', async () => {
+    harness.secretStore.set('vault/a', 'one');
+    harness.secretStore.set('vault/b', 'two');
+    const reads = (): number => harness.secretStore.calls().filter((call) => call === 'read').length;
+    const other = await openSystemStore(harness.options);
+    other.attachLogger(fakeLogger);
+    try {
+      const before = reads();
+      await store.secrets.put('model.openai', 'model', 'vault/a', admin);
+      await settle();
+      // One read on this instance, and one on the other instance through its listener.
+      expect(reads() - before).toBe(2);
+
+      await other.secrets.put('model.openai', 'model', 'vault/b', admin);
+      await settle();
+      expect(reads() - before).toBe(4);
+      expect(await store.secrets.use('model.openai')).toBe('two');
+    } finally {
+      await other.close();
+    }
+  });
+
   it('reloads every reference on each instance, and the instance of the reload reads once', async () => {
     harness.secretStore.set('vault/a', 'one');
     await store.secrets.put('model.openai', 'model', 'vault/a', admin);

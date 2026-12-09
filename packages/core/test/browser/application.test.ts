@@ -18,11 +18,14 @@ const ids = createIdGenerator(systemClock);
 
 let db: Database;
 let project: Project;
+// FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/' } };
+const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
 const apps: StartedApplication[] = [];
 
 beforeEach(async () => {
   db = await newDatabase();
-  project = await newProject({ 'zelkova.config.ts': configFile(BASE_CONFIG) });
+  project = await newProject({ 'zelkova.config.ts': configFile(CONFIG) });
   await migrated(db, project.dir);
   calls.leased = 0;
 });
@@ -35,7 +38,7 @@ afterEach(async () => {
 });
 
 async function started(appModule: object, engine?: TestEngine): Promise<StartedApplication> {
-  const app = await Zelkova.create(appModule, testOptions(db, project.dir, {}, engine));
+  const app = await Zelkova.create(appModule, testOptions(db, project.dir, WORKER_ENV, engine));
   apps.push(app);
   await app.start();
   port.sessions = app.modules()!.browser.sessions;
@@ -83,7 +86,7 @@ describe('the browser module in an instance', () => {
     // module whose roles do not grant it stops at step 3.
     @ZelkovaModule({ adapters: { portal: configureAdapter(FakeBrowser, { connection: 'portal', origins: ['https://p.test'], loginUrl: 'https://p.test/' }) } })
     class NoRole {}
-    const failure = await Zelkova.create(NoRole, testOptions(db, project.dir)).catch((error: unknown) => error);
+    const failure = await Zelkova.create(NoRole, testOptions(db, project.dir, WORKER_ENV)).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(StartupError);
     expect((failure as StartupError).problems.join('\n')).toContain('No role grants "connections:portal"');
   });
@@ -99,7 +102,7 @@ describe('the browser module in an instance', () => {
       },
     })
     class Bad {}
-    const failure = await Zelkova.create(Bad, testOptions(db, project.dir)).catch((error: unknown) => error);
+    const failure = await Zelkova.create(Bad, testOptions(db, project.dir, WORKER_ENV)).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(StartupError);
     const problems = (failure as StartupError).problems.join('\n');
     expect(problems).toContain('The browser adapter "a" has a connection name that does not match ^[a-z][a-z0-9-]{0,62}$');
@@ -109,9 +112,9 @@ describe('the browser module in an instance', () => {
   });
 
   it('refuses a browser.leaseTtl under 15s at step 2', async () => {
-    const short = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, browser: { leaseTtl: '10s' } }) });
+    const short = await newProject({ 'zelkova.config.ts': configFile({ ...CONFIG, browser: { ...CONFIG.browser, leaseTtl: '10s' } }) });
     try {
-      const failure = await Zelkova.create(TwoConnections, testOptions(db, short.dir)).catch((error: unknown) => error);
+      const failure = await Zelkova.create(TwoConnections, testOptions(db, short.dir, WORKER_ENV)).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(StartupError);
       expect((failure as StartupError).step).toBe(2);
       expect((failure as StartupError).problems.join('\n')).toContain('browser.leaseTtl must be 15s or more');

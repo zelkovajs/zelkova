@@ -11,7 +11,7 @@ import {
   fromOperation,
 } from '@zelkovajs/core';
 import type { DataAdapterClient } from '@zelkovajs/core';
-import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { DatabaseAdapter, configureAdapter, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type { AdapterOperation, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 // The application modules of the `zelkova check` tests. An entry file in a temporary
@@ -95,3 +95,16 @@ Workflow({ name: 'bundled-report', description: 'Drafts a report.', input: z.obj
 
 @ZelkovaModule({ workflows: [BundledReport], roles: defineRoles({ analyst: ['reports:run'] }), providers: [Labels] })
 export class BundledModule {}
+
+/** A browser adapter, as `@BrowserAdapter` of `@zelkovajs/adapter-browser` marks one. */
+@DatabaseAdapter({ kind: 'check-browser' })
+class FakeBrowser extends FakeDatabase {}
+markBrowserAdapter(FakeBrowser);
+
+/**
+ * Acceptance test 25 of section Browser connections: an application with a browser adapter.
+ * Step 2 also checks the connection of the adapter and a role for `connections:portal` (#409).
+ */
+const portal = { connection: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login' };
+@ZelkovaModule({ adapters: { 'portal-web': configureAdapter(FakeBrowser, portal) }, roles: defineRoles({ 'portal-user': ['connections:portal'] }) })
+export class BrowserModule {}

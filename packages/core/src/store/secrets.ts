@@ -70,6 +70,9 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
   const values = new Map<string, { value: string; digest: string }>();
   const lastReads = new Map<string, { at: string; code: ErrorCode | null }>();
   const listeners = new Set<(name: string) => void>();
+  // The row that the last put of this instance wrote, for each name. The listener of this
+  // instance gets the NOTIFY of that put too, and the put reads the reference itself.
+  const ownPuts = new Map<string, { ref: string; at: number }>();
   // The revision of the last read of each reference. `null` makes the next check read.
   let revision: string | null = null;
   // The store runs one read at a time. Otherwise the late answer of an earlier read can put an old value back.
@@ -161,12 +164,24 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
     return changed;
   };
 
-  /** Reads the reference of one name. A name with no row any more loses its value. */
-  const readOne = async (name: string): Promise<string[]> => {
-    const row = await db.selectFrom('secret_refs').select(['name', 'ref']).where('name', '=', name).executeTakeFirst();
+  /**
+   * Reads the reference of one name. A name with no row any more loses its value. With
+   * `notified`, the read skips the row of a put of this instance, because that put reads it.
+   */
+  const readOne = async (name: string, notified = false): Promise<string[]> => {
+    const row = await db
+      .selectFrom('secret_refs')
+      .select(['name', 'ref', 'updated_at'])
+      .where('name', '=', name)
+      .executeTakeFirst();
     if (row === undefined) {
       values.delete(name);
       lastReads.delete(name);
+      return [];
+    }
+    const own = ownPuts.get(name);
+    if (notified && own !== undefined && own.ref === row.ref && own.at === new Date(row.updated_at).getTime()) {
+      ownPuts.delete(name);
       return [];
     }
     try {
@@ -266,7 +281,7 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
         void background(() => readEvery());
         return;
       }
-      void background(() => readOne(payload));
+      void background(() => readOne(payload, true));
     },
 
     readAll: () => background(() => readEvery()),
@@ -288,16 +303,23 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       requireAdapter().validate(ref);
       const logger = requireLogger();
       const now = clock.now();
-      await db.transaction().execute(async (tx) => {
-        await tx
-          .insertInto('secret_refs')
-          .values({ name, kind, ref, updated_at: now, updated_by: actor })
-          .onConflict((oc) => oc.column('name').doUpdateSet({ kind, ref, updated_at: now, updated_by: actor }))
-          .execute();
-        await sql`select pg_notify(${SECRETS_CHANNEL}, ${name})`.execute(tx);
-        await logger.writeInTx(tx, adminEntry('secret.put', actor, { secret: name, secretKind: kind, ref }));
-      });
-      // This instance reads the reference at once. A failed read shows in `list`.
+      // The NOTIFY can reach the listener before the commit returns, so the mark comes first.
+      ownPuts.set(name, { ref, at: now.getTime() });
+      try {
+        await db.transaction().execute(async (tx) => {
+          await tx
+            .insertInto('secret_refs')
+            .values({ name, kind, ref, updated_at: now, updated_by: actor })
+            .onConflict((oc) => oc.column('name').doUpdateSet({ kind, ref, updated_at: now, updated_by: actor }))
+            .execute();
+          await sql`select pg_notify(${SECRETS_CHANNEL}, ${name})`.execute(tx);
+          await logger.writeInTx(tx, adminEntry('secret.put', actor, { secret: name, secretKind: kind, ref }));
+        });
+      } catch (error) {
+        ownPuts.delete(name);
+        throw error;
+      }
+      // This instance reads the reference at once, and its listener skips this row. A failed read shows in `list`.
       await background(() => readOne(name));
     },
 
