@@ -336,7 +336,7 @@ The browser module is a module of its own in the outbound group, beside the data
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
 - **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
-- **Browser connection.** A browser connection is the record of one website login. It holds a name, the adapter, the allowed origins, the owner account, the status, the last check time, the check setting and the session secret. The status is `needs-login`, `active` or `expired`.
+- **Browser connection.** A browser connection is the record of one website login. The code declares its name, its adapter and its allowed origins. The record holds the owner account, the status, the last check time, the check setting and the session. The status is `needs-login`, `active` or `expired`.
 - **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova writes each new session itself, so the read-only secret store cannot hold it. Zelkova keeps it in its own database, encrypted with a data key under the master key.
 - **Session check.** Each browser adapter declares an `isLoggedIn(page)` function. The function is cheap and opens one page.
 
