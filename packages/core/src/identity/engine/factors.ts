@@ -333,7 +333,7 @@ async function registrationUser(options: FactorPluginOptions, ctx: AnyContext, c
  * then the transaction that marks the invitation used and the account active.
  *
  * Better Auth gets no transaction from the store, so the passkey write commits apart. If
- * that write or the session fails, the after hook reopens the invitation (#528).
+ * the account has no passkey after the request, the after hook reopens the invitation (#528).
  */
 async function acceptWithPasskey(
   options: FactorPluginOptions,
@@ -495,16 +495,19 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
       after: [
         {
           // The response holds the new passkey row, also for the first passkey of an invitation.
-          // An error after the acceptance reopens the invitation. If the endpoint stops
-          // with an error that is not an `APIError`, this hook does not run. The plugin
-          // turns each error of the write into an `APIError`.
+          // If the request accepted an invitation and the passkey write failed, the account
+          // has no passkey: the acceptance deleted the old ones. The hook then reopens the
+          // invitation. It reads the table, not the response, because an earlier after hook
+          // can replace a success with an error. The plugin turns each error of the write
+          // into an `APIError`, so this hook runs.
           matcher: (ctx) => ctx.path === '/passkey/verify-registration',
           handler: createAuthMiddleware(async (ctx) => {
             const invitation = acceptedInvitations.get(ctx.context);
             acceptedInvitations.delete(ctx.context);
-            const returned = succeeded(ctx);
-            if (returned === null && invitation !== undefined) await reopenInvitation(deps, invitation);
-            const userId = fieldOf(returned, 'userId');
+            if (invitation !== undefined && (await factorsOf(deps, invitation.accountId)).passkeys === 0) {
+              await reopenInvitation(deps, invitation);
+            }
+            const userId = fieldOf(succeeded(ctx), 'userId');
             if (typeof userId === 'string') await writeFactorEntry(deps, userId, 'factor.add', 'passkey');
           }),
         },

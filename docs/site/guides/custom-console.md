@@ -85,7 +85,7 @@ JSON of the browser.
 | Task | Calls |
 | --- | --- |
 | Sign in with a passkey | `GET /auth/passkey/generate-authenticate-options`. Give the options to `startAuthentication`. Send `POST /auth/passkey/verify-authentication` with `{ "response" }`. A `200` sets the session cookie |
-| Accept an invitation with a passkey | `GET /auth/passkey/generate-register-options?context=invite:<token>`. Give the options to `startRegistration`. Send `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. A `200` sets the session cookie. A `404` means an unknown, used or expired invitation. After a `500`, the invitation stays open, so the person can try again |
+| Accept an invitation with a passkey | `GET /auth/passkey/generate-register-options?context=invite:<token>`. Give the options to `startRegistration`. Send `POST /auth/passkey/verify-registration` with `{ "response", "createSession": true }`. A `200` sets the session cookie. A `404` means an unknown, used or expired invitation. After a `500` with no saved passkey, the invitation stays open, so the person can try again. If the server saved the passkey, the person signs in with it |
 | List the passkeys of the person | `GET /auth/passkey/list-user-passkeys` |
 | Add a passkey | `GET /auth/passkey/generate-register-options`, then `POST /auth/passkey/verify-registration` with `{ "response" }` |
 | Remove a passkey | `POST /auth/passkey/delete-passkey` with `{ "id" }` |

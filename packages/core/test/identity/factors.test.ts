@@ -393,6 +393,51 @@ describe('passkeys and two-factor', () => {
     ]);
   });
 
+  it('a session write that fails after the passkey write keeps the acceptance, and the person signs in with the passkey (#528)', async () => {
+    const h = await open();
+    const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
+    const token = tokenOf(inviteUrl);
+    await h.pg.exec(`
+      create function fail_session() returns trigger language plpgsql as $$ begin raise exception 'test failure'; end $$;
+      create trigger fail_session before insert on auth_sessions for each row execute function fail_session();
+    `);
+    const key = new SoftPasskey();
+
+    const failed = await registerPasskey(h, key, { context: `invite:${token}` });
+    expect(failed.status).toBe(500);
+    expect((await h.identity.accounts.get(account.id)).status).toBe('active');
+    expect((await send(h.identity, 'GET', `/auth/invite/${token}`)).status).toBe(404);
+    expect(await rows(h, 'select credential_id from auth_passkeys')).toEqual([{ credential_id: key.credentialId }]);
+
+    await h.pg.exec('drop trigger fail_session on auth_sessions');
+    const signedIn = await passkeySignIn(h, key);
+    expect(signedIn.status, await signedIn.clone().text()).toBe(200);
+    expect(await sessionOf(h, cookiesOf(signedIn))).toBe(account.id);
+  });
+
+  it('a reopen leaves an invitation used when a reissue made a newer one (#528)', async () => {
+    const h = await open();
+    const alice = await activeAlice(h);
+    await attachAccess(h);
+    const caller: Caller = { accountId: alice.accountId, accountKind: 'person', via: { kind: 'session' } };
+    const { account, inviteUrl } = await h.identity.admin.invite(caller, { email: 'bob@example.com', displayName: 'Bob' });
+    const token = tokenOf(inviteUrl);
+    // A newer invitation of the account stands for a reissue in the window between the
+    // acceptance and the failed passkey write.
+    await h.pg.exec(`
+      insert into invitations (id, account_id, token_hash, expires_at, created_by, created_at)
+        select 'inv_newer', account_id, 'newer', expires_at, null, created_at + interval '1 second'
+        from invitations where account_id = '${account.id}';
+      create function fail_passkey() returns trigger language plpgsql as $$ begin raise exception 'test failure'; end $$;
+      create trigger fail_passkey before insert on auth_passkeys for each row execute function fail_passkey();
+    `);
+
+    const failed = await registerPasskey(h, new SoftPasskey(), { context: `invite:${token}` });
+    expect(failed.status).toBe(500);
+    expect((await send(h.identity, 'GET', `/auth/invite/${token}`)).status).toBe(404);
+    expect((await entries(h, account.id)).map((e) => e['action'])).not.toContain('invitation.reopen');
+  });
+
   it('a person lists and removes a passkey on My account, and each change writes an admin entry', async () => {
     const h = await open();
     const alice = await activeAlice(h);
