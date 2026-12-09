@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
+import { RUNS_ALL } from '../runtime/index.js';
 import type {
   Account,
   AccountId,
@@ -547,7 +548,10 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     // Any administrator may read it. The body holds the ID of the master key provider, and no key or key reference.
     await access.requireAdministrator(caller, { attempt: 'admin:system' });
-    return { masterKeyProvider: (await store.info()).masterKeyProvider };
+    const { masterKeyProvider, lastMigration } = await store.info();
+    // runs.stats needs zelkova:runs-all. Without it, the page shows the rest, and the route writes no access.denied entry.
+    const stats = (await access.effectivePermissions(caller)).has(RUNS_ALL) ? await runs.stats(caller) : null;
+    return { masterKeyProvider, lastMigration, stats };
   });
 
   // The account routes need a session. The admin methods of identity check each other permission.
