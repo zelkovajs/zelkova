@@ -38,7 +38,7 @@ Names match without case. The store refuses a reference with a query, such as
   `vaults.list` call. `status` makes no call.
 - Each attempt of a call has a limit of 10 seconds. A call tries up to 3 times. All
   attempts of one call end within 30 seconds.
-- Only a timeout and a network failure get a retry. A rate limit gets no retry.
+- Only a timeout, a network failure and an unavailable service get a retry. A rate limit gets no retry.
 - An expired session signs in again once.
 - A failed call throws a `ZelkovaError` with `details.source = 'secret-store'`. The code
   is `unauthenticated`, `permission_denied`, `rate_limited`, `source_unavailable`,

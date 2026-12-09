@@ -119,8 +119,8 @@ function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgai
  *
  * Each attempt of a call has a limit of `timeoutMs`. A call tries up to `attempts`
  * times, with exponential backoff from `baseDelayMs` and jitter. All attempts of one call
- * end within `deadlineMs`. Only a timeout and a network failure get a retry. An expired
- * session signs in again once.
+ * end within `deadlineMs`. Only a timeout, a network failure and an unavailable service
+ * get a retry. An expired session signs in again once.
  */
 export function createOnePasswordSecretStore(options: OnePasswordOptions): SecretStoreAdapter {
   const { token } = options;

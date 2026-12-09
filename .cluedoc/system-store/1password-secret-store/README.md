@@ -81,7 +81,7 @@ A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a
            └──────────────────────── all attempts end within 30 s ─────────────────────┘
 ```
 
-- Only a timeout and a network failure get a retry. The wait doubles at each attempt, with jitter.
+- Only a timeout, a network failure and an unavailable service get a retry. The wait doubles at each attempt, with jitter.
 - A rate limit gets no retry, because the hourly window of 1Password resets only after one hour.
 - An expired session signs in again once, and that new attempt does not count.
 - The adapter drops a failed sign-in and a sign-in with no answer. The next attempt signs in again.
@@ -99,7 +99,7 @@ A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a
 
 ### The tests
 
-The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. Two tests start the real system store on the adapter and count the calls of a start and of a check. No person has run the adapter against a real vault yet.
+The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. One test starts the real system store on the adapter. It counts the calls of a start and of a check. No person has run the adapter against a real vault yet.
 
 ## Conclusion
 
