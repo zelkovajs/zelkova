@@ -300,12 +300,15 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
       return;
     }
-    // An upload code comes with no other credential. The browser module checks the code.
+    // An upload code comes with no other credential. The browser module checks the code
+    // here, before the body, and the PUT handler uses it up.
     const code = request.headers[UPLOAD_CODE_HEADER];
     if (code !== undefined && UPLOAD_CODE_ROUTES.has(`${request.method} ${request.routeOptions.url ?? ''}`)) {
       if (typeof code !== 'string' || request.headers.authorization !== undefined) {
         throw new ZelkovaError('unauthenticated', 'Send the upload code alone, with no other credential.', { reason: 'upload_code' });
       }
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      await access.scope(() => browserOf().get({ uploadCode: code }, name));
       uploadCodes.set(request, code);
       return;
     }

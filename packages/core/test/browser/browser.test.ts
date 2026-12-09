@@ -141,6 +141,10 @@ describe('the routes of /v1/browser-connections', () => {
     clock.shift(10 * 60_000 + 1);
     expect((await call('PUT', '/v1/browser-connections/portal/session', { code: old, body: sessionWith('two') })).statusCode).toBe(401);
 
+    // A bad code gets 401 before the server reads the body, so a bad body changes nothing.
+    const early = await call('PUT', '/v1/browser-connections/portal/session', { code: `zbu_${'A'.repeat(43)}`, body: { cookies: 'x', origins: [] } });
+    expect(early.statusCode, early.body).toBe(401);
+
     // A code with another credential is refused.
     const mixed = await server.fastify.inject({
       method: 'GET',
