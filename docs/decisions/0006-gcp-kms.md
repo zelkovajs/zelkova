@@ -317,7 +317,9 @@ On 2026-12-09, one person ran `manual.mjs` against a real key. The run used:
   different project as its quota project.
 
 The run used the sketch `key-gcp-kms.mjs` of the trial, not the package
-`@zelkovajs/key-gcp-kms`. The checklist of #494 uses the package with a real key.
+`@zelkovajs/key-gcp-kms`. The checklist of #494 starts an instance with the package
+and a real key, but it covers only ADC, wrap and unwrap. #552 runs parts `8a` to `8i`
+with the package.
 
 | Part | Result |
 | --- | --- |
@@ -480,7 +482,8 @@ retryable failures. It shows these gaps:
     then start after the disable, and fail at a later restart. #551 owns this gap.
 11. **Shipped adapters, part "Google Cloud KMS".** SPECS asks for the manual run of
     this record before the package ships. The run used the sketch of the trial, not
-    the package. The checklist of #494 runs the package with a real key.
+    the package. #552 runs the parts of the manual run with the package before the
+    first release.
 12. **Shipped adapters, part "Google Cloud KMS".** SPECS states that the manual run is
     still to do. The run is complete. This change corrects that sentence.
 
