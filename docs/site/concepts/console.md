@@ -548,6 +548,9 @@ new credential to the adapter at once.
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
 request of the adapter fails. You cannot undo a revoke.
 
+The list refreshes every 15 seconds. If a refresh fails, the page keeps the last list
+and the values that you typed in the form. It shows the error above them.
+
 The page reads `GET /v1/admin/adapters`. It sends `POST /v1/admin/adapters`,
 `POST /v1/admin/adapters/<id>/rotate` and `DELETE /v1/admin/adapters/<id>`.
 [Identity and roles](./identity-and-roles.md#chat-service-adapters) states the adapter
@@ -576,7 +579,8 @@ The section **Models** shows no models. The Models page shows each model with it
 names `zelkova:models`.
 
 The page reads `GET /v1/admin/connections`. That route needs a session and
-`zelkova:adapters`.
+`zelkova:adapters`. The list refreshes every 15 seconds. If a refresh fails, the page
+keeps the last list and shows the error above it.
 
 ## Data contexts
 

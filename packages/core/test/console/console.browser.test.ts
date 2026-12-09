@@ -1506,6 +1506,38 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('adapters: a failed refresh of the chat services keeps the list and the form, and shows the error above them', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // The fake clock moves the list refresh forward, so the test does not wait for it.
+    await page.clock.install();
+    await page.goto('/admin/chat-services');
+    await registerAdapter(page, 'slack-refresh');
+    await page.getByLabel('Name', { exact: true }).fill('slack-kept');
+
+    // The server stops. Each list refresh fails with a network error.
+    await page.route('**/v1/admin/adapters', (route) => route.abort('failed'));
+    const alert = page.getByRole('alert').filter({ hasText: 'The console cannot reach Zelkova.' });
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return alert.count();
+      })
+      .toBe(1);
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('slack-kept');
+    expect(await page.locator('tr', { hasText: 'slack-refresh' }).count()).toBe(1);
+
+    // The server is back. The next refresh removes the error.
+    await page.unroute('**/v1/admin/adapters');
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return alert.count();
+      })
+      .toBe(0);
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('slack-kept');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const items = await navLinks(page).allTextContents();

@@ -197,7 +197,8 @@ export function ChatServicesPage() {
   };
 
   if (adapters.isPending) return <Loading />;
-  if (adapters.isError) {
+  // A failed refresh keeps the last list and the values of the form, and shows the error above them.
+  if (adapters.data === undefined) {
     return (
       <>
         <PageTitle>{t('chatServices.title')}</PageTitle>
@@ -212,6 +213,7 @@ export function ChatServicesPage() {
   return (
     <>
       <PageTitle>{t('chatServices.title')}</PageTitle>
+      {adapters.isError && <ErrorMessage error={adapters.error} />}
       {actionError !== null && <ErrorMessage error={actionError} />}
 
       <section aria-labelledby="adapters-register">
