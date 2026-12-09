@@ -4068,7 +4068,7 @@ The tests of the package use an in-process HTTP fake of the API. The conformance
 | 6 | A configuration with a `baseUrl` and no `credentials` | The adapter calls the runtime | The request has no `Authorization` header (#488) |
 | 7 | No `tokenField`, and a `baseUrl` that is not on `https://api.openai.com` | The adapter calls the runtime | The request has `max_tokens` and no `max_completion_tokens`. Without `baseUrl`, it has `max_completion_tokens`. A set `tokenField` wins (#546) |
 
-**Google Cloud KMS (milestone 5).** The package `@zelkovajs/key-gcp-kms` keeps the master key in a Cloud KMS key. Its provider ID is `gcp-kms`. It exports `keyProvider`, a `KeyProviderModule`, with a `default` export condition. Decision record 0006 states the trial. The manual run against a real key is still to do.
+**Google Cloud KMS (milestone 5).** The package `@zelkovajs/key-gcp-kms` keeps the master key in a Cloud KMS key. Its provider ID is `gcp-kms`. It exports `keyProvider`, a `KeyProviderModule`, with a `default` export condition. Decision record 0006 states the trial and its manual run against a real key.
 
 - *The key reference.* `ZELKOVA_MASTER_KEY_REF` holds the resource name of the CryptoKey: `projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>`. `create` refuses a name with `/cryptoKeyVersions/` and each other form with `invalid_input`. KMS encrypts with the primary version of the key.
 - *The client.* The package gets tokens with `google-auth-library` and calls `POST https://cloudkms.googleapis.com/v1/<key>:encrypt` and `:decrypt` over HTTP. It does not use `@google-cloud/kms`. The core depends on neither library.
