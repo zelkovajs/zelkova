@@ -164,6 +164,32 @@ session:
 - A used, expired or wrong code gets `401`. A code also stops when the person who made
   it loses the owner role or `zelkova:adapters`.
 
+### A session that expires during a run
+
+A site can end a session at any time. When the session check of a browser adapter
+fails, the step does not use a retry. The run waits for a person to log in again:
+
+- The run opens a re-login wait with the name `relogin:<connection>:<n>`. Its status
+  becomes `waiting`.
+- The owner of the connection sees the run in `GET /v1/runs?waiting=mine`. A
+  connection with no owner, or with a suspended owner, sends the wait to the persons
+  with `zelkova:adapters`.
+- The question gives the link to the login view: `<publicUrl>/connections/<name>/login`.
+  The wait in the run view has `relogin`, with the connection and that link.
+- A saved session ends each open re-login wait of the connection. Each waiting run
+  then runs the step again, and that attempt does not count as a retry.
+- An answer through `POST /v1/runs/<id>/answer` cannot end a re-login wait. It gets
+  `400 invalid_input` with `details.reason = 'login_required'`.
+- If nobody logs in before `runtime.defaultWaitTimeout`, the run fails with `timeout`.
+
+One step opens at most 3 re-login waits. After the third one, a failed session check
+is an ordinary `source_unavailable` error, and the step uses its retries. A step that
+started a tool with `repeatSafe: false` opens no re-login wait. The run then fails
+with `non_retryable`, because the tool can have done its action already.
+
+An operation with `onSourceFailure: 'partial'` also waits for the login. It does not
+return a partial result for a failed session check.
+
 ### Browser contexts
 
 Many sites end the other sessions of one account. So the instance limits the live

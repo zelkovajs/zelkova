@@ -4,11 +4,12 @@ import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 import { z } from 'zod';
 
-import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock } from '../contracts/index.js';
+import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } from '../contracts/index.js';
 import { currentOperationCaller } from '../access/index.js';
-import type { AccessManagement, DeclaredPermissions } from '../access/index.js';
+import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
+import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
@@ -23,8 +24,8 @@ import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
 // The browser module of SPECS.md, section "Browser connections". This file holds the
-// connection records, the sessions, the port of the browser adapters and the upload
-// codes. The re-login wait (#413), the scheduled check (#414), the notice (#415) and
+// connection records, the sessions, the port of the browser adapters, the upload codes
+// and the rule of the re-login wait. The scheduled check (#414), the notice (#415) and
 // the login view (#417) come later.
 
 export const BROWSER_MODULE = 'browser';
@@ -144,9 +145,6 @@ const storageStateSchema = z.object({
     .max(1_000),
 });
 
-/** Listens for each save of a session from a person, in the transaction of the save. */
-export type SessionSavedListener = (connection: string, account: AccountId, tx: Transaction) => Promise<void>;
-
 export interface BrowserOptions {
   store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
   /** The listener of `NOTIFY` for the leases. Without it, a waiting lease tries again each second. */
@@ -170,8 +168,14 @@ export interface RunningBrowser extends BrowserModule {
    * values of each declared connection, and marks each other row as not in use.
    */
   start(): Promise<void>;
-  /** Adds a listener for each save of a session from a person. #413 answers the re-login waits from it. */
-  onSessionSaved(listener: SessionSavedListener): () => void;
+  /**
+   * Startup step 7: sets the rule source of the re-login waits. From then on, each save of
+   * a session from a person answers the open re-login waits of the connection in its
+   * transaction, and wakes their runs after the commit.
+   */
+  useRelogins(relogins: Relogins): void;
+  /** The rule source of the re-login waits, for `createRuntime` before its executor starts. */
+  reloginRule: ReloginRuleSource;
   /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
   acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
   /** Releases each lease of this instance. The application calls it before the adapters close. */
@@ -232,7 +236,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   const out = options.out ?? standardOutput;
   const { store, logger, access } = options;
   const declared = new Map(options.declarations.map((d) => [d.name, d]));
-  const listeners = new Set<SessionSavedListener>();
+  let relogins: Relogins | null = null;
 
   const leases = createLeases({
     store,
@@ -308,10 +312,11 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
   /**
    * Saves a session from a person: no version check, the version grows by 1, and the
-   * status becomes `active`. Each listener runs in the same transaction.
+   * status becomes `active`. The same transaction answers each open re-login wait of the
+   * connection. After the commit, the runtime wakes their runs.
    */
-  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view'): Promise<ConnectionRow> =>
-    store.transaction(async (tx) => {
+  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view'): Promise<ConnectionRow> => {
+    const saved = await store.transaction(async (tx) => {
       const row = await rowOf(name, tx);
       const filtered = filterStorageState(state, row.origins);
       const now = clock.now();
@@ -328,10 +333,41 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         })
         .where('name', '=', name)
         .execute();
-      for (const listener of listeners) await listener(name, actor, tx);
+      await relogins?.answer(name, actor, tx);
       await audit(tx, actor, 'browser.session-saved', name, { via });
       return rowOf(name, tx);
     });
+    // The session and the answers are saved. If the wake fails, sweeper task 3 wakes the runs later.
+    await relogins?.wake(name).catch(() => {
+      writeLine(out, 'browser', 'warn', 'The browser module did not wake the runs after a login. The sweeper wakes them later.', { connection: name });
+    });
+    return saved;
+  };
+
+  /**
+   * The rule of a re-login wait (section "Browser connections", part 4). The lock `for
+   * share` makes a save of a session wait for the insert of the wait. The save then
+   * answers the new wait too.
+   */
+  const reloginRule = async (name: string, sessionVersion: number | null, tx: Transaction): Promise<AnswerRule | 'retry' | null> => {
+    if (!declared.has(name)) return null;
+    const row = await tx
+      .selectFrom('browser_connections')
+      .select(['owner_id', 'session_version'])
+      .where('name', '=', name)
+      .forShare()
+      .executeTakeFirst();
+    if (row === undefined) return null;
+    // A person saved a session after the failed check, so the next attempt can use it.
+    if (sessionVersion !== null && Number(row.session_version) > sessionVersion) return 'retry';
+    const owner =
+      row.owner_id === null
+        ? undefined
+        : await tx.selectFrom('accounts').select('status').where('id', '=', row.owner_id).executeTakeFirst();
+    if (owner?.status === 'active') return { account: row.owner_id as AccountId, humanOnly: true };
+    // No owner, or a suspended owner: the administrators get the wait.
+    return { permission: ADAPTERS_PERMISSION, humanOnly: true };
+  };
 
   /**
    * The changes of `setOwner` and `setCheck`, in one transaction. A PATCH with both
@@ -568,9 +604,11 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       await leases.start();
     },
 
-    onSessionSaved(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+    reloginRule,
+
+    useRelogins(runtime) {
+      relogins = runtime;
+      runtime.setRuleSource(reloginRule);
     },
 
     async acquire(name, purpose, signal, holder) {

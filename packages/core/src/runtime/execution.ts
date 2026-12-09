@@ -4,7 +4,18 @@ import { isDeepStrictEqual } from 'node:util';
 import { sql } from 'kysely';
 import { z } from 'zod';
 
-import { ERROR_RULES, ZelkovaError, createIdGenerator, isErrorCode, noMetrics, parseDuration, toZelkovaError, writeLine } from '../contracts/index.js';
+import {
+  ERROR_RULES,
+  RELOGIN_PREFIX,
+  ZelkovaError,
+  createIdGenerator,
+  isErrorCode,
+  isReloginFailure,
+  noMetrics,
+  parseDuration,
+  toZelkovaError,
+  writeLine,
+} from '../contracts/index.js';
 import type { AccountId, Caller, ErrorCode, OutputLine, RunId, WaitId } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import { withLogScope } from '../logger/index.js';
@@ -14,6 +25,7 @@ import type { ExecutorHost } from './executor.js';
 import type { Restriction, RunHooks, ToolCaller } from './hooks.js';
 import type { InstanceLimiter } from './limiter.js';
 import { FINISHED_STATUSES } from './records.js';
+import { loginViewUrl, reloginQuestion } from './relogins.js';
 import type { WorkflowDefinition } from './registry.js';
 import { fromNonRetryable } from './workflow.js';
 import type { StepOptions, WaitOptions, WorkflowContext, WorkflowInstance } from './workflow.js';
@@ -68,6 +80,12 @@ export const FINISH_STEP = '$finish';
 
 /** The jitter of a retry backoff: ±20%. */
 export const BACKOFF_JITTER = 0.2;
+
+/** The most re-login waits of one step. After them, a failed session check is an ordinary retryable error. */
+export const MAX_RELOGINS = 3;
+
+/** The answer schema of a re-login wait: an empty object. A saved session answers the wait, not a form. */
+const RELOGIN_SCHEMA = z.object({});
 
 /** The queue and the engine workflow of a workflow: `<workflow>@<version>`. */
 export function queueName(workflow: Pick<WorkflowDefinition, 'name' | 'version'>): string {
@@ -388,11 +406,16 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         if (typeof error === 'object' && error !== null) errorSteps.set(error, name);
         throw error;
       };
+      // The re-login waits of this step, with each 'retry' result of the rule source. They do
+      // not count against the retry policy, so `n - relogins` is the attempt for that policy.
+      let relogins = 0;
       for (let n = 1; ; n += 1) {
         checkStopped();
         await boundary().catch(tagged);
         const attemptName = `${name}#${n}`;
-        const outcome = await durable.step(attemptName, () => attempt(name, attemptName, n, attempts, fn, stepTimeoutMs));
+        const tries = n - relogins;
+        const mayRelogin = relogins < MAX_RELOGINS;
+        const outcome = await durable.step(attemptName, () => attempt(name, attemptName, n, tries, attempts, fn, stepTimeoutMs, mayRelogin));
         checkStopped();
         await boundary().catch((error: unknown) => {
           // A run timeout at this boundary overrides a step error, but not a step result.
@@ -408,6 +431,14 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           errorSteps.set(error, name);
           throw error;
         }
+        // A failed session check of a browser adapter waits for a login, and then runs the
+        // step again. A step that started a `repeatSafe: false` tool fails below instead.
+        if (mayRelogin && failure.unsafe !== true && isReloginFailure(failure.code, failure.details)) {
+          if (await relogin(failure.details!)) {
+            relogins += 1;
+            continue;
+          }
+        }
         const message = await store.crypto.decrypt<string>(
           Buffer.from(failure.message, 'base64'),
           stepEncContext(runId, attemptName, 'step-error'),
@@ -422,12 +453,12 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           errorSteps.set(error, name);
           throw error;
         }
-        if (!retryable || n >= attempts || failure.unsafe === true) {
+        if (!retryable || tries >= attempts || failure.unsafe === true) {
           const error = new ZelkovaError(failure.code, message, failure.details);
           errorSteps.set(error, name);
           throw error;
         }
-        await durable.sleep(backoffMs(n, retry.backoff ?? 'exponential', initialMs, maxMs, failure.details));
+        await durable.sleep(backoffMs(tries, retry.backoff ?? 'exponential', initialMs, maxMs, failure.details));
       }
     };
 
@@ -436,9 +467,11 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       name: string,
       attemptName: string,
       n: number,
+      tries: number,
       attempts: number,
       fn: () => Promise<T>,
       stepTimeoutMs: number,
+      mayRelogin: boolean,
     ): Promise<AttemptOutcome> => {
       const controller = new AbortController();
       const onRunAbort = (): void => controller.abort(runController.signal.reason);
@@ -510,11 +543,15 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
 
       const failure = 'error' in outcome ? outcome.error : undefined;
       const rule = failure === undefined ? undefined : ERROR_RULES[failure.code].retry;
+      // A failed session check that can open a re-login wait is not a retry. If the rule
+      // source then gives null, the step retries after all. Only a browser adapter gives a
+      // connection in the error, so the source gives null only for an undeclared name.
       const willRetry =
         failure !== undefined &&
         failure.scope !== 'run' &&
-        n < attempts &&
+        tries < attempts &&
         failure.unsafe !== true &&
+        !(mayRelogin && isReloginFailure(failure.code, failure.details)) &&
         (rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step'));
       // The attempt runs inside the engine step, so a replay does not count the retry again.
       if (willRetry) metrics.stepRetried(workflow.name);
@@ -571,6 +608,11 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       const name = waitOptions.name ?? `wait-${++unnamedWaits}`;
       if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A wait name must be a text that is not empty.');
       refuseEngineName('wait', name);
+      if (name.startsWith(RELOGIN_PREFIX)) {
+        throw new ZelkovaError('invalid_input', `The wait name "${name}" starts with "${RELOGIN_PREFIX}". Zelkova keeps that prefix for its re-login waits.`, {
+          wait: name,
+        });
+      }
       if (waitNames.has(name)) throw new ZelkovaError('internal', `The run uses the wait name "${name}" twice.`, { wait: name });
       waitNames.add(name);
       let answerSchema: object;
@@ -601,7 +643,12 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         }),
       );
       checkStopped();
+      return follow(name, waitId, schema);
+    };
 
+    /** Steps 2 to 5 of "Waits": waits for the answer or the timeout of the open wait, and returns the answer. */
+    const follow = async (name: string, waitId: WaitId, schema: z.ZodTypeAny): Promise<WaitAnswer> => {
+      const prefix = `$wait:${name}`;
       // Steps 2 and 3: read the wait in a step. While it is open, wait for a message or
       // for its timeout. The step decides both, so a replay makes the same calls.
       let read: WaitState;
@@ -627,7 +674,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       mark = clock.now().getTime();
 
       // Step 5: parse the saved answer again with the zod schema of the code.
-      const answer = await waits.answer(waitId as WaitId);
+      const answer = await waits.answer(waitId);
       const parsed = schema.safeParse(answer.value);
       if (!parsed.success) {
         const error = new ZelkovaError('invalid_input', `The answer of the wait "${name}" does not match its schema.`, {
@@ -638,6 +685,45 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         throw error;
       }
       return { value: parsed.data, answeredBy: answer.answeredBy };
+    };
+
+    // The re-login waits of the run, in the order of the code. A replay gives each one the same name.
+    let reloginWaits = 0;
+
+    /**
+     * A re-login wait: SPECS.md, section "Router and runs", part "4. Behavior" (Re-login
+     * waits). The step `#open` asks the rule source of the browser module in the
+     * transaction of the insert. The wait then ends when a person saves a session.
+     * @returns true after the login, or at once if the source gives 'retry'; false if no
+     *   source or no rule exists, so the error stays an ordinary error.
+     */
+    const relogin = async (details: Record<string, unknown>): Promise<boolean> => {
+      const host = options.host.relogins;
+      if (host === undefined) return false;
+      const connection = details['connection'] as string;
+      const version = typeof details['sessionVersion'] === 'number' ? details['sessionVersion'] : null;
+      const name = `${RELOGIN_PREFIX}${connection}:${++reloginWaits}`;
+      waitNames.add(name);
+      const url = loginViewUrl(host.publicUrl, connection);
+      const opened = await durable.step(`$wait:${name}#open`, async () => {
+        const result = await waits.openRelogin(
+          {
+            id: ids('wait'),
+            runId,
+            name,
+            question: reloginQuestion(connection, url),
+            answerSchema: z.toJSONSchema(RELOGIN_SCHEMA, { io: 'input' }) as object,
+            timeoutAtMs: clock.now().getTime() + settings.defaultWaitTimeoutMs,
+          },
+          async (tx) => (await host.rule()?.(connection, version, tx)) ?? null,
+        );
+        // An object, because the engine saves the value of the step as JSON.
+        return { result };
+      });
+      checkStopped();
+      if (opened.result === null) return false;
+      if (opened.result !== 'retry') await follow(name, opened.result, RELOGIN_SCHEMA);
+      return true;
     };
 
     const ctx: WorkflowContext = {
@@ -655,7 +741,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         const { from, humanOnly } = waitOptions ?? {};
         // A role can grant only a declared permission. So an undeclared answer permission
         // gives a wait that no person can answer, and the wait does not open.
-        const permission = from?.permission;
+        const permission = from !== undefined && 'permission' in from ? from.permission : undefined;
         if (permission !== undefined && !workflow.permissions.includes(permission) && !workflow.answerPermissions.includes(permission)) {
           return Promise.reject(
             new ZelkovaError(

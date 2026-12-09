@@ -27,3 +27,15 @@ export interface IssuedUploadCode {
   code: string;
   expiresAt: Timestamp;
 }
+
+/** The prefix of the name of a re-login wait. `ctx.waitForInput` refuses a name with it. */
+export const RELOGIN_PREFIX = 'relogin:';
+
+/**
+ * True for the failed session check of a browser adapter: `source_unavailable` with
+ * `details.reason = 'credential_rejected'` and a `details.connection`. A different
+ * adapter can reject a credential too, but it gives no connection.
+ */
+export function isReloginFailure(code: string, details: Readonly<Record<string, unknown>> | undefined): boolean {
+  return code === 'source_unavailable' && details?.['reason'] === 'credential_rejected' && typeof details['connection'] === 'string';
+}

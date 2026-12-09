@@ -42,7 +42,8 @@ export type { Explanation };
 
 /** Matches run_waits.answerable_by. */
 export type AnswerRule =
-  ({ starter: true } | { permission: Permission; excludeStarter?: boolean })
+  ({ starter: true } | { permission: Permission; excludeStarter?: boolean }
+   | { account: AccountId })  // milestone 7: the re-login wait of a browser connection
   & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
 
 export interface AccessManagement extends AccessCheck {

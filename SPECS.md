@@ -1885,11 +1885,13 @@ export interface RuntimeModule { router: Router; runs: Runs; store: StoreContrib
 export interface Relogins {
   /** The browser module sets it at startup. null: the name is not a browser connection. 'retry': a newer session exists, so no wait opens.
    *  The source locks the connection row in tx, so a save cannot pass between this call and the insert of the wait. */
-  setRuleSource(source: (connection: string, sessionVersion: number, tx: Transaction<Database>) =>
-    Promise<AnswerRule | 'retry' | null>): void;
-  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx.
-   *  After the commit, it wakes each run. */
+  setRuleSource(source: (connection: string, sessionVersion: number | null, tx: Transaction<Database>) =>
+    Promise<AnswerRule | 'retry' | null>): void;   // null: the error has no details.sessionVersion, so no version check
+  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx. */
   answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
+  /** Wakes each waiting run whose re-login wait of the connection has an answer and no delivered_at.
+   *  The caller of answer calls it after the commit of tx, because tx gives the runtime no signal at its commit. */
+  wake(connection: string): Promise<void>;
 }
 ```
 
@@ -3757,7 +3759,7 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 - `{ account: <owner>, humanOnly: true }` when the connection has an owner whose account is active;
 - `{ permission: 'zelkova:adapters', humanOnly: true }` otherwise. The `wait` log entry then holds `meta.noOwner = true`.
 
-The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. A saved session from a person answers each open re-login wait of the connection. A CLI upload, a login view and `completeLogin` of the testing module save such a session. The module calls `runtime.relogins.answer(connection, account, tx)` in the transaction of the save, so the save and the answer commit together. After the commit, the runtime wakes each run. If the instance stops before that, sweeper task 3 wakes the runs.
+The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. A saved session from a person answers each open re-login wait of the connection. A CLI upload, a login view and `completeLogin` of the testing module save such a session. The module calls `runtime.relogins.answer(connection, account, tx)` in the transaction of the save, so the save and the answer commit together. After the commit, the module calls `runtime.relogins.wake(connection)`, and the runtime wakes each run. If the instance stops before that, sweeper task 3 wakes the runs.
 
 These three rules settle the open items of decision 0008:
 

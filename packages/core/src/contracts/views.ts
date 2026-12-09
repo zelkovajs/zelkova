@@ -25,7 +25,8 @@ export interface RunView {
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
-           timeoutAt: Timestamp | null; mayAnswer: boolean };
+           timeoutAt: Timestamp | null; mayAnswer: boolean;
+           relogin?: { connection: string; loginViewUrl: string } }; // milestone 7: a re-login wait; the console shows a link, not a form
 }
 
 /**
