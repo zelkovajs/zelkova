@@ -5,8 +5,15 @@ website that has no API through Playwright scripts on a browser worker.
 
 > Zelkova is before version 1.0. The API can change in each minor version until 1.0.
 
-> This version holds only the browser worker. The adapter itself comes in a later
-> version.
+## The adapter
+
+A browser adapter declares a session check, `isLoggedIn(page)`, and its operations as
+Playwright scripts. `@BrowserAdapter` and `@BrowserOperation` make a data adapter from
+the class. Each call runs in a new browser context on the browser worker, with the
+saved session of its browser connection.
+
+The guide "Automate a website" of the Zelkova documentation states how to write one:
+<https://zelkovajs.com/guides/browser-adapter.html>.
 
 ## The browser worker
 

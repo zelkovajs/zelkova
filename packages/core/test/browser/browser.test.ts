@@ -211,7 +211,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(rows.map((row) => ({ ...row, session_version: Number(row['session_version']) }))).toEqual([
       { status: 'needs-login', session_enc: null, session_version: 2 },
     ]);
-    expect(await browser.sessions.read('portal')).toBeNull();
+    expect(await browser.sessions.read('portal')).toEqual({ state: null, version: 2 });
   });
 });
 
@@ -243,8 +243,8 @@ describe('the session at rest and the port', () => {
       ],
     });
     const read = await browser.sessions.read('portal');
-    expect(read?.state.cookies.map((cookie) => cookie['name'])).toEqual(['a', 'b']);
-    expect(read?.state.origins.map((entry) => entry.origin)).toEqual(['https://portal.example.test']);
+    expect(read.state?.cookies.map((cookie) => cookie['name'])).toEqual(['a', 'b']);
+    expect(read.state?.origins.map((entry) => entry.origin)).toEqual(['https://portal.example.test']);
   });
 
   it('acceptance 3: of two writes with version 4, the first one wins with version 5, and the second one gets conflict', async () => {
@@ -255,6 +255,10 @@ describe('the session at rest and the port', () => {
     const read = await browser.sessions.read('portal');
     expect(read?.version).toBe(5);
     expect(JSON.stringify(read?.state)).toContain('first');
+    // The lost write writes a conflict entry that names the connection (#410).
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ meta: Record<string, string> }>(`select meta from logs where kind = 'conflict'`);
+    expect(rows.map((row) => row.meta['connection'])).toContain('portal');
   });
 
   it('markExpired and markActive change the status only while the version is the same', async () => {

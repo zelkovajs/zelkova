@@ -1,0 +1,404 @@
+import { DatabaseAdapter, ZelkovaError, filterStorageState, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type {
+  AdapterCallContext,
+  AdapterOperation,
+  BrowserAdapterSettings,
+  BrowserConnectionAdapter,
+  BrowserDriver,
+  BrowserSessions,
+  BrowserWorker,
+  StorageState,
+} from '@zelkovajs/adapter-kit/contracts';
+import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
+
+import { abortError, connectionFailed, credentialRejected, scriptError } from './errors.js';
+import { WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
+import type { WorkerUse } from './worker.js';
+
+// The browser adapter of SPECS.md, section "Browser connections". `@BrowserAdapter`
+// turns a class with `isLoggedIn(page)` and `@BrowserOperation` methods into a data
+// adapter. The core gives each instance the port and the worker through `bind`.
+
+/** The third argument of each operation method: `(page: Page, input, ctx) => Promise<unknown>`. */
+export interface BrowserOperationContext {
+  readonly signal: AbortSignal;
+  readonly idempotencyKey: string;
+  /** Runs the action that starts a download, and gives the bytes. The worker keeps no copy. */
+  download(action: () => Promise<void>): Promise<{ body: Uint8Array; contentType: string | null; fileName: string }>;
+}
+
+/** The static configure of each @BrowserAdapter class. */
+export interface BrowserAdapterConfig {
+  /** The name of the browser connection; `^[a-z][a-z0-9-]{0,62}$`. */
+  connection: string;
+  /** The allowed origins, e.g. `'https://portal.supplier.example'`. */
+  origins: readonly string[];
+  /** On an allowed origin. The CLI login and the login view open it. */
+  loginUrl: string;
+  /** The limit of live browser contexts across all instances. Default 1. */
+  maxContexts?: number;
+}
+
+/** What a class of `@BrowserAdapter` has: the session check. */
+export interface BrowserSite {
+  isLoggedIn(page: Page): Promise<boolean>;
+}
+
+const OPERATIONS = new WeakMap<object, Map<string, AdapterOperation>>();
+
+/** Lists a method of a `@BrowserAdapter` class as an operation. The method name is the operation name. */
+export function BrowserOperation(options: AdapterOperation): MethodDecorator {
+  return (target, key) => {
+    if (typeof key !== 'string') throw new TypeError('A browser operation needs a method with a string name.');
+    let operations = OPERATIONS.get(target);
+    if (operations === undefined) {
+      operations = new Map();
+      OPERATIONS.set(target, operations);
+    }
+    const { input, output, effect } = options;
+    operations.set(key, { input, effect, ...(output !== undefined ? { output } : {}) });
+  };
+}
+
+/** The operations of a class and of its base classes. A method of the class wins. */
+function operationsOf(target: { prototype: object }): Readonly<Record<string, AdapterOperation>> {
+  const found: Record<string, AdapterOperation> = {};
+  for (let proto: object | null = target.prototype; proto !== null; proto = Object.getPrototypeOf(proto) as object | null) {
+    for (const [name, spec] of OPERATIONS.get(proto) ?? []) if (!Object.hasOwn(found, name)) found[name] = spec;
+  }
+  return Object.freeze(found);
+}
+
+/**
+ * Marks a class as a browser adapter. The class has `isLoggedIn(page)` and its
+ * `@BrowserOperation` methods. The decorator gives back a data adapter class with a
+ * static `configure(config: BrowserAdapterConfig)`. Each instance makes one instance of
+ * the class with no constructor argument, and calls its methods.
+ */
+export function BrowserAdapter(options: { kind: string }): ClassDecorator {
+  return ((target: new () => BrowserSite) => {
+    const operations = operationsOf(target);
+    const adapter = class implements BrowserConnectionAdapter {
+      readonly browser: BrowserConnectionAdapter['browser'];
+      readonly #site: BrowserSite;
+      #bound: Bound | null = null;
+
+      constructor(config: BrowserAdapterConfig) {
+        this.browser = readConfig(config);
+        this.#site = new target();
+        if (typeof this.#site.isLoggedIn !== 'function') {
+          throw new ZelkovaError('invalid_input', `The browser adapter "${options.kind}" has no method isLoggedIn(page).`, { kind: options.kind });
+        }
+      }
+
+      operations(): Readonly<Record<string, AdapterOperation>> {
+        return operations;
+      }
+
+      bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
+        void this.#bound?.worker.release();
+        this.#bound = { sessions, worker: useWorker(worker), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
+        return driverOf(this.browser, this.#site, this.#bound);
+      }
+
+      /** A browser adapter has no credential. The session comes from the port at each call. */
+      async open(): Promise<void> {}
+
+      async close(): Promise<void> {
+        const bound = this.#bound;
+        this.#bound = null;
+        await bound?.worker.release();
+      }
+
+      async execute(operation: string, input: unknown, ctx: AdapterCallContext): Promise<unknown> {
+        const { connection } = this.browser;
+        const spec = Object.hasOwn(operations, operation) ? operations[operation] : undefined;
+        if (spec === undefined) {
+          throw new ZelkovaError('internal', `The browser adapter of "${connection}" does not list the operation "${operation}".`, { connection, operation });
+        }
+        const parsed = spec.input.safeParse(input);
+        if (!parsed.success) {
+          const fields = parsed.error.issues.map((issue) => issue.path.join('.') || '(input)');
+          throw new ZelkovaError('invalid_input', `The input of the browser operation "${operation}" is not valid.`, { connection, operation, fields });
+        }
+        const bound = this.#bound;
+        if (bound === null) throw new ZelkovaError('internal', `The browser adapter of "${connection}" has no port.`, { connection, operation });
+        if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
+        const lease = await bound.sessions.lease(connection, ctx.signal).catch((error: unknown) => {
+          throw ctx.signal.aborted ? abortError(ctx.signal, connection) : error;
+        });
+        try {
+          const session = await bound.sessions.read(connection);
+          if (session.state === null) {
+            await bound.sessions.markExpired(connection, session.version);
+            throw credentialRejected(connection, session.version);
+          }
+          const { state, version } = session;
+          const result = await withContext(this.browser, bound, state, ctx.signal, null, async (context, page, browser) => {
+            if (!(await checkSession(this.#site, page, browser, connection))) {
+              await bound.sessions.markExpired(connection, version);
+              throw credentialRejected(connection, version);
+            }
+            await bound.sessions.markActive(connection, version);
+            const run = (this.#site as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)[operation]!;
+            const opContext: BrowserOperationContext = {
+              signal: ctx.signal,
+              idempotencyKey: ctx.idempotencyKey,
+              download: (action) => download(page, context, action, bound.settings.maxDownloadBytes, connection),
+            };
+            let value: unknown;
+            try {
+              value = await run.call(this.#site, page, parsed.data, opContext);
+            } catch (error) {
+              if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
+              // The script can fail because the site ended the session. A second check on a
+              // new page of the same context tells this case from the other errors.
+              if (browser.isConnected()) {
+                const again = await context.newPage().then(
+                  (second) => this.#site.isLoggedIn(second),
+                  () => null,
+                ).catch(() => null);
+                if (again === false && browser.isConnected()) {
+                  await bound.sessions.markExpired(connection, version);
+                  throw credentialRejected(connection, version);
+                }
+              }
+              throw scriptError(error, connection, browser.isConnected());
+            }
+            if (spec.output !== undefined && !spec.output.safeParse(value).success) {
+              throw new ZelkovaError('internal', `The result of the browser operation "${operation}" does not match its output schema.`, {
+                connection,
+                operation,
+                reason: 'output_mismatch',
+              });
+            }
+            const fresh = filterStorageState(await context.storageState({ indexedDB: true }), this.browser.origins);
+            if (JSON.stringify(fresh) !== JSON.stringify(state)) {
+              try {
+                await bound.sessions.write(connection, fresh, version);
+              } catch (error) {
+                // A different run or a login saved a session first. The stored session stays,
+                // and the result of the operation stands. The port wrote the conflict entry.
+                if (!(error instanceof ZelkovaError && error.code === 'conflict')) throw error;
+              }
+            }
+            return value;
+          });
+          return result;
+        } finally {
+          await lease.release();
+        }
+      }
+    };
+    Object.defineProperty(adapter, 'name', { value: target.name });
+    DatabaseAdapter({ kind: options.kind })(adapter);
+    markBrowserAdapter(adapter);
+    return adapter;
+  }) as unknown as ClassDecorator;
+}
+
+/** The port, the worker and the settings of a bound instance. */
+interface Bound {
+  sessions: BrowserSessions;
+  worker: WorkerUse;
+  secret: string;
+  proxy: string;
+  settings: BrowserAdapterSettings;
+}
+
+type ConnectionView = BrowserConnectionAdapter['browser'];
+
+/** The connection of the configuration. Startup step 2 of the core checks the same values and lists each problem. */
+function readConfig(config: BrowserAdapterConfig): ConnectionView {
+  const valid =
+    typeof config === 'object' &&
+    config !== null &&
+    typeof config.connection === 'string' &&
+    Array.isArray(config.origins) &&
+    config.origins.every((origin) => typeof origin === 'string' && URL.canParse(origin)) &&
+    typeof config.loginUrl === 'string';
+  if (!valid) throw new ZelkovaError('invalid_input', 'A browser adapter needs a connection, its origins and a loginUrl.');
+  return Object.freeze({
+    connection: config.connection,
+    origins: Object.freeze(config.origins.map((origin) => new URL(origin).origin)),
+    loginUrl: config.loginUrl,
+    maxContexts: config.maxContexts ?? 1,
+  });
+}
+
+/**
+ * Opens a new browser context with the state and the filter proxy, runs `fn`, and
+ * closes the context. It closes the context also after an error and at an abort of the
+ * signal. Each error that is not a `ZelkovaError` becomes a mapped error.
+ */
+async function withContext<T>(
+  view: ConnectionView,
+  bound: Bound,
+  state: StorageState | null,
+  signal: AbortSignal | null,
+  viewport: { width: number; height: number } | null,
+  fn: (context: BrowserContext, page: Page, browser: Browser) => Promise<T>,
+): Promise<T> {
+  const { connection } = view;
+  let browser: Browser | null = null;
+  let context: BrowserContext | null = null;
+  // A second `close` of Playwright does not wait for the first one. So each close here
+  // waits for the same promise, and the call ends only after the context closed.
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> | undefined => (context === null ? undefined : (closing ??= context.close().catch(() => {})));
+  const onAbort = (): void => void close();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    browser = await untilAbort(bound.worker.browser(), signal);
+    context = await newContext(browser, view, bound, state, viewport);
+    if (signal?.aborted) throw abortError(signal, connection);
+    // Playwright does not end a `newPage` when the context closes during it. So the work
+    // also ends at the abort, and the `finally` below waits for the close.
+    const page = await untilAbort(context.newPage(), signal);
+    return await untilAbort(fn(context, page, browser), signal);
+  } catch (error) {
+    if (signal?.aborted) throw abortError(signal, connection);
+    throw scriptError(error, connection, browser?.isConnected() ?? false);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    await close();
+  }
+}
+
+/** A new browser context with the state and the filter proxy of the allowed origins. */
+function newContext(
+  browser: Browser,
+  view: ConnectionView,
+  bound: Bound,
+  state: StorageState | null,
+  viewport: { width: number; height: number } | null,
+): Promise<BrowserContext> {
+  return browser.newContext({
+    proxy: workerProxy(view.origins, bound.secret, bound.proxy),
+    acceptDownloads: true,
+    ...(state !== null ? { storageState: state as unknown as BrowserContextOptions['storageState'] } : {}),
+    ...(viewport !== null ? { viewport } : {}),
+  });
+}
+
+/**
+ * Runs the session check. It is false only when `isLoggedIn` returns false on a
+ * browser that is still connected. A lost browser is `connection_failed`.
+ */
+async function checkSession(site: BrowserSite, page: Page, browser: Browser, connection: string): Promise<boolean> {
+  const result = await site.isLoggedIn(page);
+  if (result === false && !browser.isConnected()) throw connectionFailed(connection, 'lost its browser');
+  return result !== false;
+}
+
+/** The promise, or the reason of the signal when the signal aborts first. */
+function untilAbort<T>(promise: Promise<T>, signal: AbortSignal | null): Promise<T> {
+  if (signal === null) return promise;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason as Error);
+      return;
+    }
+    const onAbort = (): void => reject(signal.reason as Error);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error as Error);
+      },
+    );
+  });
+}
+
+/**
+ * Runs the action, waits for its download, and reads the bytes into memory up to the
+ * limit. Then it deletes the file on the worker, so the worker keeps no copy.
+ * @throws {ZelkovaError} `invalid_input` with `details.reason = 'download_too_large'`
+ *   for a larger file.
+ */
+async function download(
+  page: Page,
+  context: BrowserContext,
+  action: () => Promise<void>,
+  maxBytes: number,
+  connection: string,
+): Promise<{ body: Uint8Array; contentType: string | null; fileName: string }> {
+  // Playwright gives no content type for a download, so the adapter reads it from the reply.
+  const types = new Map<string, string>();
+  const onResponse = (response: { url(): string; headers(): Record<string, string> }): void => {
+    const type = response.headers()['content-type'];
+    if (type !== undefined) types.set(response.url(), type);
+  };
+  context.on('response', onResponse);
+  try {
+    const [file] = await Promise.all([page.waitForEvent('download'), action()]);
+    try {
+      const stream = await file.createReadStream();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of stream as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > maxBytes) {
+          stream.destroy();
+          throw new ZelkovaError('invalid_input', `A download of the browser connection "${connection}" is larger than browser.maxDownloadBytes.`, {
+            reason: 'download_too_large',
+            connection,
+            maxDownloadBytes: maxBytes,
+          });
+        }
+        chunks.push(chunk);
+      }
+      return { body: new Uint8Array(Buffer.concat(chunks)), contentType: types.get(file.url()) ?? null, fileName: file.suggestedFilename() };
+    } finally {
+      await file.delete().catch(() => {});
+    }
+  } finally {
+    context.off('response', onResponse);
+  }
+}
+
+/** The driver of one connection, for the session check, the upload check and the login view of the core. */
+function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): BrowserDriver {
+  const filtered = async (context: BrowserContext): Promise<StorageState> =>
+    filterStorageState(await context.storageState({ indexedDB: true }), view.origins);
+  return {
+    check: (state) =>
+      withContext(view, bound, state, null, null, async (context, page, browser) =>
+        (await checkSession(site, page, browser, view.connection)) ? filtered(context) : null,
+      ),
+
+    async openLoginView(state, viewport) {
+      const browser = await bound.worker.browser();
+      const context = await newContext(browser, view, bound, state, viewport);
+      try {
+        const page = await context.newPage();
+        const cdp = await context.newCDPSession(page);
+        await page.goto(view.loginUrl);
+        return {
+          send: (method, params) => cdp.send(method as never, params as never) as Promise<unknown>,
+          onFrame: (listener) => cdp.on('Page.screencastFrame', (frame) => listener({ data: frame.data, sessionId: frame.sessionId })),
+          onNavigate: (listener) =>
+            page.on('framenavigated', (frame) => {
+              if (frame === page.mainFrame()) listener();
+            }),
+          async loggedIn() {
+            const second = await context.newPage();
+            try {
+              return (await site.isLoggedIn(second)) === false ? null : await filtered(context);
+            } finally {
+              await second.close().catch(() => {});
+            }
+          },
+          close: () => context.close().catch(() => {}),
+        };
+      } catch (error) {
+        await context.close().catch(() => {});
+        throw scriptError(error, view.connection, browser.isConnected());
+      }
+    },
+  };
+}

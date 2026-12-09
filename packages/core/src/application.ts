@@ -13,7 +13,7 @@ import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ContextRegistry } from './data/index.js';
-import type { ConfiguredAdapter, SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserConnectionAdapter, ConfiguredAdapter, SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { createIdentity } from './identity/index.js';
 import type { ClientMetadataFetch, IdentityModule } from './identity/index.js';
 import { checkModels, createLlm, resolveLlmSettings } from './llm/index.js';
@@ -27,7 +27,7 @@ import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js'
 import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
-import { browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
+import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
 import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
@@ -587,6 +587,33 @@ function createApplication(parts: ApplicationParts): StartedApplication {
 
         // Step 6: access management opens the data adapters. Then the LLM provider opens the model adapters.
         step = 6;
+        // Each browser adapter gets the port of the browser module through `bind`, before
+        // its `open`. So the module exists before access management. It reads access
+        // management only in a call, after startup. It starts at step 7.
+        const browser = createBrowser({
+          store,
+          connection: access.connection,
+          logger,
+          access: {
+            scope: (fn) => accessModule.scope(fn),
+            require: (...args) => accessModule.require(...args),
+            effectivePermissions: (caller) => accessModule.effectivePermissions(caller),
+          },
+          declarations: registries.browser,
+          settings: values.browser,
+          instanceId: parts.instanceId,
+          ...clockOption,
+          ...quiet,
+        });
+        const { maxDownloadBytes } = resolveBrowserSettings(values.browser);
+        const bindBrowser = (instance: BrowserConnectionAdapter): void => {
+          const url = values.browser.workerUrl;
+          const secret = env[BROWSER_WORKER_SECRET];
+          // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
+          if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
+          const driver = instance.bind(browser.sessions, { url, secret }, { maxDownloadBytes });
+          browser.drivers.set(instance.browser.connection, driver);
+        };
         const accessModule = await createAccess({
           roles: registries.roles,
           declared: mergeDeclared(
@@ -599,7 +626,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           identity: identity.roles,
           logger,
           secrets: store.secrets,
-          bindings: registries.adapters.bindings(),
+          bindings: registries.adapters.bindings(bindBrowser),
           settings: values.access,
           ...clockOption,
           ...quiet,
@@ -660,17 +687,6 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // executor, the chat session manager and the scheduler. The browser module stops
         // after the runtime, and it releases its leases before the adapters close.
         step = 7;
-        const browser = createBrowser({
-          store,
-          connection: access.connection,
-          logger,
-          access: accessModule,
-          declarations: registries.browser,
-          settings: values.browser,
-          instanceId: parts.instanceId,
-          ...clockOption,
-          ...quiet,
-        });
         stoppers.push({ name: 'browser', stop: () => browser.close() });
         await browser.start();
         const data = createData({ contexts: registries.contexts, access: accessModule, settings: values.data, restrictModels: runHooks.restrictModels });

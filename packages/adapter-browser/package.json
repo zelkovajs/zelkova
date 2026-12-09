@@ -37,7 +37,9 @@
     "@zelkovajs/adapter-kit": "workspace:^"
   },
   "devDependencies": {
-    "@zelkovajs/adapter-kit": "workspace:*"
+    "@zelkovajs/adapter-kit": "workspace:*",
+    "@zelkovajs/core": "workspace:*",
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=24"

@@ -13,6 +13,7 @@ migration or a key rotation.
 | [Write an action tool](./action-tools.md) | Class tools with `@Tool` and `@Context`, the effect check and `repeatSafe` |
 | [Offer tools to a model](./model-tools.md) | The tool loop of `llm.generate`, `maxTurns`, the approval of action tools and `autoApprove` |
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
+| [Automate a website](./browser-adapter.md) | The browser adapter: the session check, the operations, the allowed origins, the downloads and the errors |
 | [Use an OpenAI-compatible model](./openai-compatible.md) | The adapter for OpenAI, Ollama and vLLM: its configuration, the key, the capabilities, the context of Ollama and the errors |
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
 | [Write a chat service adapter](./chat-service-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |

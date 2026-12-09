@@ -1,5 +1,15 @@
 import { DatabaseAdapter, configureAdapter, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterCallContext, AdapterOperation, BrowserConnectionConfig, BrowserSessions, DataAdapter, StorageState } from '@zelkovajs/adapter-kit/contracts';
+import type {
+  AdapterCallContext,
+  AdapterOperation,
+  BrowserAdapterSettings,
+  BrowserConnectionConfig,
+  BrowserDriver,
+  BrowserSessions,
+  BrowserWorker,
+  DataAdapter,
+  StorageState,
+} from '@zelkovajs/adapter-kit/contracts';
 import { z } from 'zod';
 
 import { DataContext, DataSource, Operation, Workflow, ZelkovaModule, defineRoles, fromOperation } from '../../src/index.js';
@@ -7,12 +17,13 @@ import type { DataAdapterClient, WorkflowContext } from '../../src/index.js';
 import type { Clock } from '../../src/contracts/index.js';
 import { systemClock } from '../../src/contracts/index.js';
 
-// A fake browser adapter for the tests of the browser module. The adapter package of
-// #410 gets the port through `bind`. Until then, the test gives the port to the fake
-// through `port.sessions` after the start.
+// A fake browser adapter for the tests of the browser module. Startup step 6 gives it
+// the port through `bind`, as for the adapter of #410.
 
-/** The port of the started instance. A test sets it after `app.start()`. */
+/** The port of the started instance. `bind` sets it. */
 export const port: { sessions: BrowserSessions | null } = { sessions: null };
+/** Each call of `bind`, with the open state of the instance at the call. */
+export const binds: Array<{ connection: string; sessions: BrowserSessions; worker: BrowserWorker; settings: BrowserAdapterSettings; opened: boolean; driver: BrowserDriver }> = [];
 /** The number of operations that got a lease. */
 export const calls = { leased: 0 };
 
@@ -28,11 +39,28 @@ export function sessionWith(value: string, domain = 'portal.example.test'): Stor
 
 @DatabaseAdapter({ kind: 'fake-browser' })
 export class FakeBrowser implements DataAdapter {
+  #opened = false;
   constructor(private readonly config: BrowserConnectionConfig) {}
+  get browser() {
+    return { connection: this.config.connection, origins: this.config.origins, loginUrl: this.config.loginUrl, maxContexts: this.config.maxContexts ?? 1 };
+  }
+  bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
+    port.sessions = sessions;
+    const driver: BrowserDriver = {
+      check: async () => null,
+      openLoginView: async () => {
+        throw new Error('The fake has no login view.');
+      },
+    };
+    binds.push({ connection: this.config.connection, sessions, worker, settings, opened: this.#opened, driver });
+    return driver;
+  }
   operations(): Record<string, AdapterOperation> {
     return { visit: { input: z.object({}), effect: 'read' } };
   }
-  async open(): Promise<void> {}
+  async open(): Promise<void> {
+    this.#opened = true;
+  }
   async close(): Promise<void> {}
   async execute(_operation: string, _input: unknown, ctx: AdapterCallContext): Promise<unknown> {
     const sessions = port.sessions;
@@ -42,7 +70,7 @@ export class FakeBrowser implements DataAdapter {
     try {
       const session = await sessions.read(this.config.connection);
       // A real script reads the page, not the state. The result holds no cookie.
-      return { hasSession: session !== null, version: session?.version ?? null };
+      return { hasSession: session.state !== null, version: session.version };
     } finally {
       await lease.release();
     }

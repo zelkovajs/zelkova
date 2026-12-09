@@ -317,6 +317,7 @@ export const CONFIG_SCHEMA = z.strictObject({
       z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
       'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
     ),
+    maxDownloadBytes: optional(count, 'The largest file that one browser operation downloads, in bytes. A larger download fails with `invalid_input`.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -454,6 +455,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
   ['browser.workerUrl', 'string'],
+  ['browser.maxDownloadBytes', 'number'],
   ['app.shutdownTimeout', 'string'],
 ]);
 

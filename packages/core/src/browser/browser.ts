@@ -12,7 +12,14 @@ import type { Logger } from '../logger/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
-import type { BrowserConnectionConfig, BrowserLease, BrowserSessions, ConfiguredAdapter, StorageState } from '@zelkovajs/adapter-kit/contracts';
+import type {
+  BrowserConnectionConfig,
+  BrowserDriver,
+  BrowserLease,
+  BrowserSessions,
+  ConfiguredAdapter,
+  StorageState,
+} from '@zelkovajs/adapter-kit/contracts';
 
 import { createLeases } from './leases.js';
 import type { LeaseHolder, LeasePurpose } from './leases.js';
@@ -151,7 +158,7 @@ export interface BrowserOptions {
   store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>;
   /** The listener of `NOTIFY` for the leases. Without it, a waiting lease tries again each second. */
   connection?: Pick<StoreConnection, 'listen'>;
-  logger: Pick<Logger, 'writeInTx'>;
+  logger: Pick<Logger, 'write' | 'writeInTx'>;
   access: Pick<AccessManagement, 'scope' | 'require' | 'effectivePermissions'>;
   /** The browser connections of the application module, from `defineBrowserConnections`. */
   declarations: readonly BrowserDeclaration[];
@@ -176,6 +183,11 @@ export interface RunningBrowser extends BrowserModule {
   acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
   /** Releases each lease of this instance. The application calls it before the adapters close. */
   close(): Promise<void>;
+  /**
+   * The driver of each browser adapter, by connection. Startup step 6 sets each one from
+   * `bind`. The upload check (#412), the scheduled check (#414) and the login view (#417) use them.
+   */
+  readonly drivers: Map<string, BrowserDriver>;
 }
 
 type ConnectionRow = Pick<
@@ -496,8 +508,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         .where('name', '=', name)
         .executeTakeFirst();
       if (row === undefined) notFound(name);
-      if (row.session_enc === null) return null;
-      return { state: await store.crypto.decrypt<StorageState>(row.session_enc, encContext(name)), version: Number(row.session_version) };
+      const version = Number(row.session_version);
+      if (row.session_enc === null) return { state: null, version };
+      return { state: await store.crypto.decrypt<StorageState>(row.session_enc, encContext(name)), version };
     },
 
     async write(name, state, version) {
@@ -516,6 +529,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         .returning('session_version')
         .executeTakeFirst();
       if (updated === undefined) {
+        // The adapter keeps the stored session, and the result of its operation stands.
+        logger.write({ kind: 'conflict', outcome: 'error', errorCode: 'conflict', meta: { connection: name } });
         throw new ZelkovaError('conflict', 'A newer session of the browser connection exists. The stored session stays.', { connection: name });
       }
       return { version: Number(updated.session_version) };
@@ -579,5 +594,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     },
 
     close: () => leases.close(),
+
+    drivers: new Map(),
   };
 }
