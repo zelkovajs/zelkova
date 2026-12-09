@@ -622,7 +622,7 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 2. Compares the migrations in its code with `schema_migrations`. If any migration in its code is not applied, it exits and asks for `zelkova migrate`. Applied migrations that its code does not know, written by a newer version, are allowed.
 3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise it unwraps every data key into memory with the key provider. If the provider fails, it exits. After the start, the instance calls the key service only for a new data key and for the health check. So a key service outage stops restarts and rotation. Running work continues, as "Key rotation" states.
 4. Milestone 7: reads the value of each secret reference with the secret store adapter, as part "Secrets" states. A failed read does not stop the instance.
-5. Reports healthy only after these steps succeed.
+5. Reports healthy only after steps 1 to 3 succeed and step 4 ends.
 
 **The key provider.** `ZELKOVA_MASTER_KEY_PROVIDER` selects the key provider: `env` or `gcp-kms`. The environment selects it, not the application module. The store also opens in `zelkova migrate`, `zelkova migrate --status`, `zelkova keys rewrap`, `zelkova accounts create-owner` and `zelkova accounts reset-factors`, and these commands do not read the application module.
 
@@ -679,7 +679,7 @@ Production refuses the `env` store for the same reason that it refuses the `env`
 - `put` stores the name, the kind and the reference in `secret_refs`, and sends a PostgreSQL `NOTIFY zelkova_secrets` with the name. It never takes a value.
 - `put` refuses with `invalid_input` a name that does not match `SECRET_NAME_PATTERN`, the rule that the configuration check uses. A name has one or more parts with a dot between them, and each part matches `NAME_PATTERN`. `use`, `list` and `delete` do not apply the rule. So a row from before the rule stays readable, and an administrator can delete it.
 - `put` calls `validate(ref)` of the adapter first. A reference of a wrong form fails with `invalid_input`, and the store writes nothing. `validate` connects to nothing.
-- `use` gives the last good value from memory, and makes no call to the secret store. A name with no row gives `not_found`. A name with a row but no good read gives the code of its last read, for example `not_found` or `source_unavailable`.
+- `use` gives the last good value from memory, and makes no call to the secret store. A name with no row gives `not_found`. A name with a row but no good read gives `source_unavailable`, with the code of its last read in `details.reason`, for example `not_found` or `unauthenticated`. So a failure of the secret store never reaches a caller as `401` or `403`.
 - `list` returns names, kinds, references, who uses each secret, from the modules' `secretReferences`, and the last read on this instance. It never returns a value.
 - `delete` refuses with `conflict` while any module references the secret, and lists the users in `details`. Otherwise it deletes the row and sends the `NOTIFY`. Each instance then removes the value from memory.
 - Every `put`, `delete` and `reload` writes an `admin` log entry with the actor. `secret.put` and `secret.delete` hold the name, the kind and the reference. `secret.reload` holds no name. No entry holds a value.
@@ -688,13 +688,13 @@ Production refuses the `env` store for the same reason that it refuses the `env`
 
 - *Startup.* Step 4 asks the adapter for its `revision()`, then reads every reference of `secret_refs` in one `read` call.
 - *The check.* Every `store.secretCheckInterval` (default `15m`), the instance asks for `revision()`. Only a new revision reads every reference again. Each instance checks on its own, so the interval sets the load on the secret store. The decision record 0009 states the rate limits of 1Password.
-- *A changed row.* A `NOTIFY zelkova_secrets` with a name reads the reference of that name only. A name with no row any more removes its value from memory.
+- *A changed row.* A `NOTIFY zelkova_secrets` with a name reads the reference of that name only. The instance starts `LISTEN zelkova_secrets` before its startup read, so it loses no change between the two. A name with no row any more removes its value from memory.
 - *A reload.* `reload` reads every reference at once on this instance. It then sends `NOTIFY zelkova_secrets` with `*:<instance ID>`, and each other instance reads every reference too. The instance ID is that of Router and runs. An instance ignores a notification with its own ID, so it reads only once. An administrator starts a reload after a change in the secret store. If the read of this instance fails as a whole, the reload fails with its code, for example `rate_limited`. The instance then sends no `NOTIFY` and writes no admin entry, and the console shows the code.
 - *A new listener connection.* PostgreSQL drops each notification while the listener has no connection. So after the listener connects again, the instance reads every reference.
 
 After each read, the instance compares the SHA-256 of each new value with the old one. It calls the `onChange` listeners only for a name whose value changed, or that got its first value. A listener that throws does not stop the notice to the other listeners and names. The instance runs one read at a time. Otherwise the late answer of an earlier read can put an old value back.
 
-A failed read keeps the old value in use. Only a failure of the whole call keeps the old revision, so the next check reads again. A read in which only some references fail keeps the new revision, and `list` shows the code of each failed reference. So a reference with a typo does not make each check read again. A reload and a startup read keep the new revision too. If `revision()` fails, the instance keeps no revision, so the next check reads every reference. Startup calls `read` also after a failed `revision()`. One failed reference does not fail the other references of the same call. An item that a person deletes in the secret store gives `not_found`. An instance that read the value before keeps it until it stops, and the Secrets page shows `not_found`. An instance that starts after the delete has no value. To stop the use of a credential at once, an administrator revokes it at the system that issued it.
+A failed read keeps the old value in use. Only a failure of the whole call keeps the old revision, so the next check reads again. A read in which only some references fail keeps the new revision, and `list` shows the code of each failed reference. So a reference with a typo does not make each check read again. A reload and a startup read keep the new revision too. A whole failure of a different read clears the kept revision, such as the read of a changed row or a reload. The next check then reads every reference. If `revision()` fails, the instance keeps no revision, so the next check reads every reference. Startup calls `read` also after a failed `revision()`. One failed reference does not fail the other references of the same call. An item that a person deletes in the secret store gives `not_found`. An instance that read the value before keeps it until it stops, and the Secrets page shows `not_found`. An instance that starts after the delete has no value. To stop the use of a credential at once, an administrator revokes it at the system that issued it.
 
 An instance starts while the secret store is not reachable. Each adapter whose secret has no value is then unavailable, as step 5 of access management states. The next check, reload or changed row reads again.
 
@@ -747,7 +747,7 @@ The migration does not copy a row of kind `connection`, `model` or `adapter`, an
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |
-| `use` on a secret with a reference but no good read (milestone 7) | The code of the last read, such as `not_found` or `source_unavailable` |
+| `use` on a secret with a reference but no good read (milestone 7) | `source_unavailable`, with the code of the last read in `details.reason` |
 | `delete` on a secret still referenced | `conflict`, with `details.usedBy` |
 | `put` with a reference that the adapter refuses (milestone 7) | `invalid_input`; nothing is written |
 | `PUT /v1/admin/secrets/{name}` with a `value` (milestone 7) | `invalid_input`; the message says that the value goes in the secret store |
@@ -781,7 +781,7 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | `store.statementTimeout` | duration | `30s` | Config file |
 | `store.dataKeyRotation` | duration | `30d` | Config file |
 | `store.secretCacheTtl` | duration; milestone 5 only, milestone 7 removes it | `60s` | Config file |
-| `store.secretCheckInterval` (milestone 7) | duration, at least `1m` | `15m` | Config file |
+| `store.secretCheckInterval` (milestone 7) | duration, at least `5m` | `15m` | Config file |
 | `store.retention.interval` | duration | `10m` | Config file |
 | `store.retention.batchSize` | integer | 1000 | Config file |
 | `store.retention.maxRuntime` | duration | `5m` | Config file |
@@ -816,9 +816,10 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 24 | The `env` store | An administrator puts the reference `ZELKOVA_MASTER_KEY` | `invalid_input`, and no row is written |
 | 25 | A v0.8.0 database with `identity.auth-secret`, `runtime.idempotency-key` and `connection.crm-db` in `secrets` | `zelkova migrate` runs | `internal_keys` holds both internal keys with the same values; a session and an idempotency key from before still work; `secrets` still holds `connection.crm-db` |
 | 26 | The same v0.8.0 database | `zelkova secrets export --out <file>` runs | The file has mode `0600` and holds `connection.crm-db` with its value; standard output and the admin entry hold no value |
-| 27 | A fake secret store in which one reference does not exist | Two checks run with no new revision | The first read gives `not_found` for that name only; the second check makes no `read` call |
+| 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
+| 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 27.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28.
 
 Tests 3, 8, and 11 need several instances or connections at once, so they are not automated in v0; see the Testing module.
 
@@ -4304,7 +4305,7 @@ The tests of the package use a fake KMS over HTTP, so they need no network. The 
 - *The calls.* `read` makes one `secrets.resolveAll` call for all references. `revision` makes one `vaults.list` call, and builds its text from the ID and the `contentVersion` of each vault. The package calls no method that writes.
 - *Errors.* A wrong token gives `unauthenticated`. An expired session signs in again once, and the call tries again. A missing permission gives `permission_denied`. A rate limit gives `rate_limited`. A network failure and an unavailable service give `source_unavailable`. The package removes the token from each message.
 - *Timeouts and retries.* Each attempt has 10 seconds. A call tries up to 3 times, with exponential backoff from 250 ms and jitter. All attempts of one call end within 30 seconds. A rate limit gets no retry, because the hourly window of 1Password resets only after one hour.
-- *The rate limits.* 1Password counts each request of a service account. The smallest daily limit is 1,000 requests for each account, on the Teams and Families plans. Startup makes a sign-in, one `vaults.list` and one `resolveAll`. Each check makes one `vaults.list`, and one `resolveAll` after a change. So the default check interval is `15m`.
+- *The rate limits.* 1Password counts each request of a service account. The smallest daily limit is 1,000 requests for each account, on the Families and Individual plans. All service accounts of the account share it. Startup makes a sign-in, one `vaults.list` and one `resolveAll`. Each check makes one `vaults.list`, and one `resolveAll` after a change. So the default check interval is `15m`, and the minimum is `5m`. One instance at `5m` makes 288 checks each day.
 - *A proxy.* The SDK sends each request with the global `fetch` of Node.js. So behind a proxy, the deployment sets `NODE_USE_ENV_PROXY=1`, as for Google Cloud KMS.
 - *The terms of use.* The 1Password API and SDK Terms of Service govern the use of the API. Each deployment uses its own service account.
 
