@@ -12,7 +12,7 @@ also states the main limits of this version, and the reason for each limit.
 | 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
-| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Built. The check by hand against real services is still to do |
+| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
 | 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
@@ -31,8 +31,8 @@ Some parts of milestone 6 came early. You can use them now:
 [Deploy an instance](../guides/deploy.md) states these parts.
 
 The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
-milestone 5 check by hand uses Ollama. A check by hand on 2026-12-08 also passed
-against OpenAI and vLLM.
+milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on
+2026-12-08 also passed against OpenAI and vLLM.
 [Use an OpenAI-compatible model](../guides/openai-compatible.md) states the adapter.
 
 ## Planned features
@@ -54,8 +54,8 @@ keeps the master key beside the database, so an instance refuses it when `NODE_E
 `production`. Use the provider `gcp-kms` of Google Cloud KMS.
 [The master key](../guides/master-key.md#the-rules-for-production) states the rule.
 
-The automated tests of `gcp-kms` use a fake KMS. The milestone 5 check by hand uses a
-real Cloud KMS key.
+The automated tests of `gcp-kms` use a fake KMS. The milestone 5 check by hand passed
+with a real Cloud KMS key on 2026-12-09.
 
 ## The limits of this version
 
