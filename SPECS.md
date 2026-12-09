@@ -4056,6 +4056,8 @@ The adapter reads an error body in three forms: `{ error: { message, type, param
 
 Ollama gives no error for a request that is longer than its context: it cuts the prompt. So for Ollama, the adapter cannot give `context_too_long`. The administrator sets the context of the Ollama model with `OLLAMA_CONTEXT_LENGTH` or with `PARAMETER num_ctx` in a Modelfile, and puts the same value in `contextTokens`.
 
+A small model on vLLM can write only whitespace for `json_schema`, until the output limit. In the manual run, vLLM 0.35.0 with `Qwen/Qwen3-1.7B` wrote only whitespace after `{ "name"`. Then the zod check of the tool loop fails. For such a model, the administrator starts the vLLM server with `--structured-outputs-config '{"backend": "xgrammar", "disable_any_whitespace": true}'`. vLLM refuses `disable_any_whitespace` without a named backend: `xgrammar` or `guidance` (#548).
+
 The tests of the package use an in-process HTTP fake of the API. The conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`. The manual run showed that Ollama ignores `max_completion_tokens` and OpenAI refuses `max_tokens`. vLLM obeys both. So `tokenField` stays, and its default depends on `baseUrl`.
 
 | # | Given | When | Then |
