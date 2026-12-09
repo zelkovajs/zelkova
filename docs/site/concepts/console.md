@@ -625,9 +625,10 @@ one or more models, a notice at the top of the section names them. Click **Allow
 the model to allow it. Click **Disallow** to stop it. The change applies to the next
 model call of each run.
 
-For a model with the state **Not connected**, the adapter column also shows the last
-error code with its time. To change a model key, send `PUT /v1/admin/secrets/<name>` through the
-API.
+The adapter column also shows the error code of the last failed key read or adapter
+open of the model, with its time. A failed key change keeps the current adapter, so a
+**Connected** model can also show an error code. To change a model key, send
+`PUT /v1/admin/secrets/<name>` through the API.
 
 ### Set a budget
 
