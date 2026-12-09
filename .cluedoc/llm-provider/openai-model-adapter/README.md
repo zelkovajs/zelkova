@@ -71,7 +71,7 @@ Each failure at open becomes "source unavailable", and the model is then unavail
 
 The adapter changes a model request into one request body. The system prompt becomes the first message. The adapter sends the temperature only when the request has it. It sends the idempotency key of the turn as a header.
 
-The runtimes read the output limit from different fields. OpenAI refuses the older field for a reasoning model, and Ollama ignores the newer field. So without a field name in the configuration, the adapter sends the newer field to OpenAI and the older field to each other runtime.
+The runtimes read the output limit from different fields. OpenAI refuses the older field for a reasoning model, and Ollama ignores the newer field. So without a field name in the configuration, the adapter chooses the field from the base URL. It sends the newer field to the OpenAI API and the older field to each other base URL. A field name in the configuration wins.
 
 | Zelkova part | Chat Completions field | Direction |
 | --- | --- | --- |
@@ -94,6 +94,8 @@ A runtime gives reasoning text in one of two fields. The adapter keeps the name 
 ```
 
 OpenAI needs an object at the root of the schema. The adapter wraps each other schema, and unwraps the reply. Thus the provider sees the JSON of the original schema. With structured output off in the configuration, the adapter sends no schema.
+
+A small model on vLLM can write only whitespace for a schema, until the output limit. For such a model, the administrator starts the vLLM server with the setting `disable_any_whitespace` and a named backend, `xgrammar` or `guidance`. The adapter sends no setting for this.
 
 ### Usage
 
@@ -121,4 +123,6 @@ The adapter reads three forms of error body, because OpenAI, vLLM and Ollama use
 
 ## Conclusion
 
-The adapter lets one configuration shape serve a hosted model and a self-hosted model. The automated tests use an HTTP fake of the API. A manual run against OpenAI, Ollama and vLLM is still to do.
+The adapter lets one configuration shape serve a hosted model and a self-hosted model. The automated tests use an HTTP fake of the API.
+
+On 2026-12-08, a manual run against OpenAI, Ollama and vLLM passed. Decision record 0007 states its results. The run used the prototype of the trial, not the package. It showed that Ollama obeys only the older field for the output limit, and OpenAI obeys only the newer field. It also showed the vLLM whitespace problem with a small model.
