@@ -3,13 +3,14 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { AnswerForm } from '../answer-form.js';
-import { ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
+import { ADAPTERS_PERMISSION, ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
 import type { CancelReason, LogPage, RunStatus, RunView, StepList, StepView } from '../api.js';
 import {
   LIST_REFRESH_MS,
   api,
   handleUnauthenticated,
   loginViewPath,
+  meQuery,
   runCancelPath,
   runLogsPath,
   runPath,
@@ -277,6 +278,9 @@ function OpenWait({
   onConflict(): void;
 }) {
   const { wait } = view;
+  // The rule of a re-login wait names one account. Each person with zelkova:adapters can also log in and end it.
+  const permissions = useQuery(meQuery).data?.access.permissions ?? [];
+  const mayLogIn = wait.mayAnswer || permissions.includes(ADAPTERS_PERMISSION);
   return (
     <section aria-labelledby="run-question">
       <SectionTitle id="run-question">{t('answer.question')}</SectionTitle>
@@ -285,7 +289,7 @@ function OpenWait({
       </div>
       {wait.relogin !== undefined ? (
         // Only a saved session ends a re-login wait. The server refuses a form answer with `login_required`.
-        wait.mayAnswer ? (
+        mayLogIn ? (
           <Button asChild data-relogin-link>
             <a href={loginViewPath(wait.relogin.connection)}>{t('relogin.logIn')}</a>
           </Button>

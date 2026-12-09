@@ -47,8 +47,8 @@ function usePeople(permissions: readonly string[]): AdminAccount[] | undefined {
   const people = useQuery({
     queryKey: PEOPLE_KEY,
     queryFn: ({ signal }) => allPeople(signal),
+    // The list loads once, as on the Schedules page. A large instance has many pages of people.
     enabled: permissions.includes(ADAPTERS_PERMISSION) && permissions.includes(ACCOUNTS_PERMISSION),
-    refetchInterval: LIST_REFRESH_MS,
   });
   return people.data;
 }

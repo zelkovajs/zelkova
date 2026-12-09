@@ -3022,7 +3022,7 @@ describe('console in the browser: browser connections', () => {
 
   it('acceptance 49: after the owner is suspended, an administrator finds the connection in the Inbox, and her login ends the wait', async () => {
     await expire('portal');
-    const { waitId } = await aliceReloginRun('portal');
+    const { id, waitId } = await aliceReloginRun('portal');
     // The wait keeps Dana as its rule. Then Dana is suspended.
     await instance.identity.admin.suspend(alice, dana.id, 'Left the team.');
 
@@ -3031,6 +3031,9 @@ describe('console in the browser: browser connections', () => {
     const listed = page.locator('[data-inbox-connection="portal"]');
     await listed.waitFor();
     expect(await listed.getByRole('link', { name: 'Log in to portal' }).getAttribute('href')).toBe('/connections/portal/login');
+    // The rule of the wait names Dana, but the run page also gives the administrator the "Log in" link.
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    expect(await page.locator('[data-relogin-link]').getAttribute('href')).toBe('/connections/portal/login');
 
     // Alice logs in with the command line: the upload of a new session.
     const cookie = await instance.sessionCookie(instance.alice);
@@ -3042,7 +3045,7 @@ describe('console in the browser: browser connections', () => {
     expect(response.status).toBe(200);
     expect(await waitRow(waitId)).toEqual({ status: 'answered', answered_by: instance.alice.id });
     // The connection is active, so the Inbox no longer lists it.
-    await page.reload();
+    await page.goto('/inbox');
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     await expect.poll(() => listed.count()).toBe(0);
     expect(problems).toEqual([]);
