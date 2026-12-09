@@ -21,7 +21,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Runs | `/runs` | The runs of the person, page by page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
-| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
+| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
@@ -355,21 +355,25 @@ To remove the link of a chat account:
 2. Click **Remove the link**.
 
 To close the dialog and change nothing, click **Cancel**. After the removal, the chat
-account cannot act as the person. The removal also blocks the automatic link by email
-of that chat account. The page then shows the provider, the tenant and the external ID
-of the block.
+account cannot act as the person. The removal also blocks the link by email of that
+chat account.
 
-To let Zelkova link the chat account by email again, remove the block:
+### Blocks of the link by email
 
-1. In the section **Allow the automatic link again**, type the provider, the tenant and
-   the external ID. If the tenant shows `(none)`, leave the tenant empty.
-2. Click **Remove the block**.
+The section **Chat accounts blocked from the link by email** lists each block, the
+newest first. Each row shows the chat account, the account of the removed link, the
+account that removed the link and the time of the removal. A block from an earlier
+version of Zelkova shows no name of the chat account. It shows "Not known" for the
+account of the removed link.
 
-The log entry `link.remove` also holds the three values. A chat account without a
-block does not change.
+To let Zelkova link a chat account by email again, remove its block:
 
-The page reads `GET /v1/admin/accounts/<id>/links`. It sends
-`DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
+1. Click **Remove the block** in the row of the chat account. A dialog names the chat
+   account.
+2. Click **Remove the block** in the dialog.
+
+The page reads `GET /v1/admin/accounts/<id>/links` and `GET /v1/admin/link-blocks`.
+It sends `DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
 
 ### Service accounts
 

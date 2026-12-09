@@ -3,7 +3,7 @@ import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Selectable } from 'kysely';
 
 import { ACCOUNTS_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
-import type { AccountId, Caller, LinkId } from '../contracts/index.js';
+import type { AccountId, Caller, LinkBlock, LinkId } from '../contracts/index.js';
 import type { Transaction } from '../store/index.js';
 
 import { ADAPTER_TEXT_MAX } from './adapters.js';
@@ -25,7 +25,37 @@ export const LINK_STATE_TTL_MS = 10 * 60_000;
 /** The fifth wrong code deletes the challenge. */
 export const LINK_CODE_MAX_ATTEMPTS = 5;
 
+/** The page size of `listBlocks` without a limit, and the largest limit. */
+export const LINK_BLOCK_LIMIT_DEFAULT = 50;
+export const LINK_BLOCK_LIMIT_MAX = 200;
+
 const CODE_PATTERN = /^\d{6}$/;
+
+/** The sort key of a block: the time, the provider, the tenant and the external ID. */
+type BlockKey = [createdAt: string, provider: string, tenant: string, externalId: string];
+
+/** The cursor of `listBlocks` is the sort key of the last block on the page, as JSON in base64url. */
+function encodeBlockCursor(key: BlockKey): string {
+  return Buffer.from(JSON.stringify(key), 'utf8').toString('base64url');
+}
+
+function decodeBlockCursor(cursor: unknown): BlockKey {
+  let key: unknown;
+  try {
+    key = typeof cursor === 'string' ? JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) : undefined;
+  } catch {
+    key = undefined;
+  }
+  if (
+    !Array.isArray(key) ||
+    key.length !== 4 ||
+    !key.every((part) => typeof part === 'string') ||
+    Number.isNaN(Date.parse(key[0] as string))
+  ) {
+    throw new ZelkovaError('invalid_input', 'The cursor is not valid.', { field: 'cursor' });
+  }
+  return key as BlockKey;
+}
 
 export interface LinksContext {
   deps: IdentityDeps;
@@ -419,6 +449,8 @@ export function createLinks(context: LinksContext): Links {
             provider: link.provider,
             tenant: link.tenant,
             external_id: link.external_id,
+            display_name: link.display_name,
+            account_id: link.account_id,
             blocked_by: actor.accountId,
             created_at: deps.clock.now(),
           })
@@ -440,6 +472,65 @@ export function createLinks(context: LinksContext): Links {
           },
         });
       });
+    },
+
+    async listBlocks(actor, query) {
+      const access = context.access();
+      await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.listBlocks' }));
+      const limit = query?.limit ?? LINK_BLOCK_LIMIT_DEFAULT;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > LINK_BLOCK_LIMIT_MAX) {
+        throw new ZelkovaError('invalid_input', `The limit must be a whole number from 1 to ${LINK_BLOCK_LIMIT_MAX}.`, { field: 'limit' });
+      }
+      const after = query?.cursor === undefined ? undefined : decodeBlockCursor(query.cursor);
+
+      let select = deps.store.db
+        .selectFrom('link_blocks')
+        .innerJoin('accounts as blocker', 'blocker.id', 'link_blocks.blocked_by')
+        .leftJoin('accounts as owner', 'owner.id', 'link_blocks.account_id')
+        .selectAll('link_blocks')
+        .select([
+          'blocker.display_name as blocker_name',
+          'blocker.email as blocker_email',
+          'owner.display_name as owner_name',
+          'owner.email as owner_email',
+        ]);
+      // The removal writes created_at from the clock, in milliseconds, so the time of the cursor is exact.
+      if (after !== undefined) {
+        const [createdAt, provider, tenant, externalId] = after;
+        select = select.where((eb) =>
+          eb(
+            eb.refTuple('link_blocks.created_at', 'link_blocks.provider', 'link_blocks.tenant', 'link_blocks.external_id'),
+            '<',
+            eb.tuple(new Date(createdAt), provider, tenant, externalId),
+          ),
+        );
+      }
+      const rows = await select
+        .orderBy('link_blocks.created_at', 'desc')
+        .orderBy('link_blocks.provider', 'desc')
+        .orderBy('link_blocks.tenant', 'desc')
+        .orderBy('link_blocks.external_id', 'desc')
+        .limit(limit + 1)
+        .execute();
+      const page = rows.slice(0, limit);
+      const items = page.map(
+        (row): LinkBlock => ({
+          provider: row.provider,
+          tenant: row.tenant,
+          externalId: row.external_id,
+          displayName: row.display_name,
+          account:
+            row.account_id === null || row.owner_name === null
+              ? null
+              : { id: row.account_id as AccountId, displayName: row.owner_name, email: row.owner_email },
+          blockedBy: { id: row.blocked_by as AccountId, displayName: row.blocker_name, email: row.blocker_email },
+          createdAt: row.created_at.toISOString(),
+        }),
+      );
+      const last = page[page.length - 1];
+      return rows.length > limit && last !== undefined
+        ? { items, next: encodeBlockCursor([last.created_at.toISOString(), last.provider, last.tenant, last.external_id]) }
+        : { items };
     },
 
     async unblock(actor, chatAccount) {

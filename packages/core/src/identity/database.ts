@@ -164,6 +164,10 @@ export interface LinkBlocksTable {
   provider: string;
   tenant: ColumnType<string, string | undefined, string>;
   external_id: string;
+  /** The display name of the chat account. Null when the link had none, or for a block from before #510. */
+  display_name: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The account of the removed link. Null for a block from before #510. */
+  account_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** The account that removed the link. */
   blocked_by: string;
   created_at: CreatedAt;

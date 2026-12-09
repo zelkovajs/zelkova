@@ -148,6 +148,7 @@ A console reads the body of each `/v1` route. A custom console cannot import the
 | POST /v1/admin/accounts | `InvitedAccount`: the `AdminAccount` and its invitation URL |
 | POST /v1/admin/accounts/{id}/invitation | `ReissuedInvitation`: the new invitation URL |
 | GET /v1/admin/roles | `RoleList`: each role is a `RoleView` with its permissions and its holders |
+| GET /v1/admin/link-blocks | `LinkBlockPage`: each item is a `LinkBlock`, a blocked chat account with the account of the removed link and the account that removed it |
 | GET /v1/admin/contexts | `ToolsDescription`: what `tools.describe()` returns, each context and each tool in name order |
 
 The contracts own these types. The runtime, identity, access management and the web server export them again under the same names. The compatibility rule of the public interfaces covers each type.

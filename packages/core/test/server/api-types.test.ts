@@ -21,6 +21,7 @@ import type {
   InvitedAccount,
   IssuedServiceCredential,
   ServiceCredentialList,
+  LinkBlockPage,
   LinkChallenge,
   LinkCode,
   LinkedIdentity,
@@ -101,6 +102,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/credentials/:id': true,
   'GET /admin/accounts/:id/links': true,
   'DELETE /admin/links/:id': true,
+  'GET /admin/link-blocks': true,
   'DELETE /admin/link-blocks': true,
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
@@ -161,6 +163,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /me/links']>().toEqualTypeOf<LinkStart>();
     expectTypeOf<ApiResponses['POST /me/links/callback']>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['GET /admin/link-blocks']>().toEqualTypeOf<LinkBlockPage>();
     expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
     expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();

@@ -183,6 +183,7 @@ A caller with an OAuth token gets `403` with `details.reason = 'session_required
 | `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
 | `GET /v1/admin/accounts/<id>/links` | Lists the chat accounts that are linked to the account, the newest first | `zelkova:accounts` |
 | `DELETE /v1/admin/links/<id>` | Removes the link of a chat account, and answers `204`. The removal also blocks the automatic link by email of that chat account. | `zelkova:accounts` |
+| `GET /v1/admin/link-blocks` | Lists the blocks of the automatic link by email, the newest first, one page at a time. The query takes `cursor` and `limit`. Each item holds the chat account, its `displayName`, the `account` of the removed link, `blockedBy` and `createdAt`. | `zelkova:accounts` |
 | `DELETE /v1/admin/link-blocks` | Removes the block of the automatic link by email, and answers `204`. The query takes `provider`, `tenant` and `externalId`. A chat account without a block does not change. | `zelkova:accounts` |
 
 A change to an account with the system role `admin` or `owner` also needs the
@@ -418,7 +419,8 @@ the reply for a chat account without a link.
 
 The link with the six-digit code and the link from My account still work, because the
 person starts them. Each one removes the block. An administrator can also remove the block, with
-`DELETE /v1/admin/link-blocks` or on the People page of the console. Application code
+`DELETE /v1/admin/link-blocks` or on the People page of the console. The People page
+lists each block with `GET /v1/admin/link-blocks`. Application code
 can call `app.modules().identity.links.unblock`. Identity writes an `admin` log entry
 for each link, for each removal and for each removal of a block.
 

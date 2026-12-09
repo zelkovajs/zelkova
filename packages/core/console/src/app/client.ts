@@ -170,6 +170,13 @@ export function adminLinkPath(id: string): string {
   return `/v1/admin/links/${encodeURIComponent(id)}`;
 }
 
+/** The path of `GET /v1/admin/link-blocks` with the page size and the cursor. */
+export function linkBlockPagePath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/link-blocks?${query.toString()}`;
+}
+
 /** The path of `DELETE /v1/admin/link-blocks` with the chat account of the block. */
 export function linkBlocksPath(chatAccount: { provider: string; tenant: string; externalId: string }): string {
   return `/v1/admin/link-blocks?${new URLSearchParams(chatAccount).toString()}`;

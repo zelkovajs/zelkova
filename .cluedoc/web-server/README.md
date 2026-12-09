@@ -135,6 +135,7 @@ sequenceDiagram
 | PUT /v1/admin/accounts/{id}/system-role | identity's `admin.setSystemRole`, with the body `{ role }`. It answers 204. The last active owner gives 409 |
 | GET /v1/admin/accounts/{id}/links | identity's `links.list` for the account, after a check of `zelkova:accounts` |
 | DELETE /v1/admin/links/{id} | identity's `links.remove`, after a check of `zelkova:accounts`. It answers 204, and identity stores a block of the automatic link |
+| GET /v1/admin/link-blocks | identity's `links.listBlocks`, after a check of `zelkova:accounts`, with the query `cursor` and `limit`. It answers with a `LinkBlockPage`, the newest first |
 | DELETE /v1/admin/link-blocks | identity's `links.unblock`, with the query `provider`, `tenant` and `externalId`. It answers 204, also for a chat account without a block |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
 | GET /v1/admin/contexts | the tools module's `describe()` as it is: each context with its restriction, adapters and operations, and each tool, in name order. Any administrator: the route needs a session and at least one `zelkova:` permission. Else `access.requireAdministrator` writes an `access.denied` entry and answers `permission_denied`. Without a tools module, both lists are empty |
