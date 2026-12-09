@@ -42,20 +42,38 @@ export function createSecretWatch({ store, references, onChange = () => {}, onEr
       values.set(name, { value: result.value, digest: next });
       if (before !== undefined && before.digest !== next) changed.push(name);
     }
-    for (const name of changed) onChange(name);
+    // One failed onChange must not stop the notice of the other names.
+    for (const name of changed) {
+      try {
+        await onChange(name);
+      } catch (error) {
+        onError(name, error);
+      }
+    }
     return changed;
   }
 
+  // A check and a reload run one after the other. Otherwise the slow answer of an
+  // earlier read can put an old value back.
+  let queue = Promise.resolve();
+  const serial = (fn) => {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  };
+
   return {
     /** Startup: the revision, then one read of each reference. */
-    async start() {
-      try {
-        const next = await store.revision();
-        await readAll();
-        revision = next;
-      } catch (error) {
-        onError(null, error);
-      }
+    start() {
+      return serial(async () => {
+        try {
+          const next = await store.revision();
+          await readAll();
+          revision = next;
+        } catch (error) {
+          onError(null, error);
+        }
+      });
     },
 
     /** The last good value. It makes no call. A name with no good read gives `not_found`. */
@@ -70,31 +88,35 @@ export function createSecretWatch({ store, references, onChange = () => {}, onEr
     },
 
     /** A check on the schedule. It reads the references only for a new revision. */
-    async check() {
-      try {
-        const next = await store.revision();
-        if (next === revision) return [];
-        // A failed read leaves the old revision, so the next check reads again.
-        const changed = await readAll();
-        revision = next;
-        return changed;
-      } catch (error) {
-        onError(null, error);
-        return [];
-      }
+    check() {
+      return serial(async () => {
+        try {
+          const next = await store.revision();
+          if (next === revision) return [];
+          // A failed read leaves the old revision, so the next check reads again.
+          const changed = await readAll();
+          revision = next;
+          return changed;
+        } catch (error) {
+          onError(null, error);
+          return [];
+        }
+      });
     },
 
     /** A manual reload. It reads each reference at once. */
-    async reload() {
-      try {
-        const next = await store.revision();
-        const changed = await readAll();
-        revision = next;
-        return changed;
-      } catch (error) {
-        onError(null, error);
-        return [];
-      }
+    reload() {
+      return serial(async () => {
+        try {
+          const next = await store.revision();
+          const changed = await readAll();
+          revision = next;
+          return changed;
+        } catch (error) {
+          onError(null, error);
+          return [];
+        }
+      });
     },
 
     /** Runs `check` every `intervalMs`. The timer does not keep the process alive. */

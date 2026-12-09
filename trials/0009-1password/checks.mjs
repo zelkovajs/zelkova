@@ -385,6 +385,48 @@ function createMemorySecretStore(values) {
   check('check 7: the fake store gives a change, and an unreachable store keeps the old value', kept === 'a' && watch.use('connection.crm-db') === 'b' && changes.length === 1);
 }
 
+{
+  // One onChange that throws does not stop the notice of the other names.
+  const memory = createMemorySecretStore({ 'op://v/a/f': '1', 'op://v/b/f': '1' });
+  const notified = [];
+  const failed = [];
+  const watch = createSecretWatch({
+    store: memory,
+    references: new Map([['connection.a', 'op://v/a/f'], ['connection.b', 'op://v/b/f']]),
+    onChange: (n) => {
+      notified.push(n);
+      if (n === 'connection.a') throw new Error('replace failed');
+    },
+    onError: (n, e) => failed.push([n, e.message]),
+  });
+  await watch.start();
+  memory.set('op://v/a/f', '2');
+  memory.set('op://v/b/f', '2');
+  await watch.check();
+  check('check 7: a failed onChange goes to onError, and the next name still gets onChange', JSON.stringify(notified) === '["connection.a","connection.b"]' && failed.length === 1, { notified, failed });
+}
+{
+  // A slow check and a reload after it: the reload waits, so the old value does not come back.
+  const memory = createMemorySecretStore({ 'op://v/a/f': 'a' });
+  const realRead = memory.read.bind(memory);
+  let slow = false;
+  memory.read = async (refs) => {
+    const result = await realRead(refs);
+    if (slow) await new Promise((resolve) => setTimeout(resolve, 50));
+    return result;
+  };
+  const watch = createSecretWatch({ store: memory, references: new Map([['connection.a', 'op://v/a/f']]) });
+  await watch.start();
+  memory.set('op://v/a/f', 'b');
+  slow = true;
+  const first = watch.check();
+  memory.set('op://v/a/f', 'c');
+  slow = false;
+  const second = watch.reload();
+  await Promise.all([first, second]);
+  check('check 7: a check and a reload at the same time run one after the other', watch.use('connection.a') === 'c', watch.use('connection.a'));
+}
+
 // ---------------------------------------------------------------------------------
 // Check 8: manual.mjs against the fake.
 for (const args of [[], ['after-change']]) {

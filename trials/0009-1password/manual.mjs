@@ -216,6 +216,8 @@ async function main() {
   if (network('8g-8j: the failures of fetch')) {
     const signedIn = quickStore();
     await signedIn.revision();
+    // Sign in the raw client now. Otherwise its first call signs in while fetch fails.
+    await sdkRead(ref);
     take();
 
     fetchMode = 'throw';

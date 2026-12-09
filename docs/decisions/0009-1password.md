@@ -76,12 +76,12 @@ checks a token and a reference with no network. Checks 3 to 7 use the fake SDK c
 
 ## Evidence
 
-`node checks.mjs` gave 41 `PASS` lines, 4 `INFO` lines and `RESULT: all checks
+`node checks.mjs` gave 43 `PASS` lines, 4 `INFO` lines and `RESULT: all checks
 passed`. These are the lines, with the long lists of messages cut:
 
 ```text
 INFO check 1: @1password/sdk {"version":"0.6.0","packages":2,"licences":["MIT","MIT"],"bytes":15413966}
-INFO check 1: the import of the SDK in a fresh process {"importMs":137,"rssMb":29}
+INFO check 1: the import of the SDK in a fresh process {"importMs":136,"rssMb":29}
 PASS check 1: the real SDK refuses a token of a wrong form with no HTTP request {"sent":0,"messages":[...]}
 PASS check 1: a missing OP_SERVICE_ACCOUNT_TOKEN fails before any call, and names the variable "OP_SERVICE_ACCOUNT_TOKEN is missing. Give the token of a 1Password service account."
 PASS check 1: create() connects to nothing; the first call signs in
@@ -123,6 +123,8 @@ PASS check 6: a failed sign-in is not kept; the next attempt signs in again
 PASS check 6: a call with no answer times out, and all attempts end within the deadline {"ms":251,"attempts":3}
 PASS check 6: a message never holds the token "1Password read failed: bad request with <token> in it"
 PASS check 7: the fake store gives a change, and an unreachable store keeps the old value
+PASS check 7: a failed onChange goes to onError, and the next name still gets onChange {"notified":["connection.a","connection.b"],"failed":[["connection.a","replace failed"]]}
+PASS check 7: a check and a reload at the same time run one after the other "c"
 PASS check 8: manual.mjs main passes against the fake {"lines":20,"last":"RESULT: all checks passed"}
 PASS check 8: manual.mjs after-change passes against the fake {"lines":4,"last":"RESULT: all checks passed"}
 RESULT: all checks passed
@@ -138,7 +140,7 @@ same session. So the adapter keeps one client for the life of the process.
 The SDK has these properties:
 
 - The core of the SDK is Rust, compiled to WebAssembly. The import compiles it. In a
-  fresh process, the import took 137 ms and added 29 MB of resident memory.
+  fresh process, the import took 136 ms and added 29 MB of resident memory.
 - The SDK sends each HTTP request with the global `fetch` of Node.js. So behind a
   proxy, the deployment needs `NODE_USE_ENV_PROXY=1`, as decision 0006 states.
 - `createClient` has no option for a timeout or an `AbortSignal`. The adapter puts its
@@ -275,6 +277,10 @@ store uses now.
 
 **A failure.** A failed read keeps the old value in use. The watch keeps the old
 revision, so the next check reads again. This is the rule of the credential swap now.
+A failed `onChange` goes to `onError`, and the other names still get `onChange`.
+
+**One read at a time.** A check and a reload run one after the other. Otherwise the
+slow answer of an earlier check can put an old value back after a reload.
 
 **A deleted item.** An instance that read the value before the delete keeps the old
 value until it restarts. An instance that starts after the delete has no value. The
