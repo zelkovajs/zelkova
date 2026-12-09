@@ -57,7 +57,8 @@ export function AdaptersPage() {
     refetchInterval: LIST_REFRESH_MS,
   });
   if (connections.isPending) return <Loading />;
-  if (connections.isError) {
+  // A failed refresh keeps the last list, and shows the error above it.
+  if (connections.data === undefined) {
     return (
       <>
         <PageTitle>{t('adapters.title')}</PageTitle>
@@ -95,6 +96,7 @@ export function AdaptersPage() {
   return (
     <>
       <PageTitle>{t('adapters.title')}</PageTitle>
+      {connections.isError && <ErrorMessage error={connections.error} />}
       <section aria-labelledby="adapters-connections">
         <SectionTitle id="adapters-connections">{t('adapters.connections')}</SectionTitle>
         {items}
