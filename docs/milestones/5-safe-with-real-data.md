@@ -9,6 +9,9 @@ real data". The automated form of the same scenario is
 a fake model runtime and a software passkey.
 
 A person does each step. Record the result as a comment on issue #494.
+The run of 2026-12-09 used a shorter form of this checklist, and
+[its comment on issue #494](https://github.com/zelkovajs/zelkova/issues/494#issuecomment-7544661594)
+states the changes and the result.
 
 The scenario has four people. Each person uses a separate browser session:
 
