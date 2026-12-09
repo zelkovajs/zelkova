@@ -465,7 +465,7 @@ Tests in this table that need several instances at the same moment are not autom
 
 The system store module owns Zelkova's connection to PostgreSQL and four services every other module uses: transactions, schema migrations, encryption of `_enc` columns, and secrets. It also runs the retention job that deletes expired rows.
 
-From milestone 7, Zelkova stores no user credential. A secret store adapter outside Zelkova, such as 1Password, holds the value of each secret. The system store keeps only the name and the reference of each secret, and the last good value in memory. It also keeps the internal keys that Zelkova makes for itself, encrypted with the data keys. Part 4, "Upgrade from v0.8.0", states how an installation moves out of the database secret store of milestone 5.
+From milestone 7, Zelkova stores no credential of a system that it reaches. A secret store adapter outside Zelkova, such as 1Password, holds the value of each secret. The system store keeps only the name and the reference of each secret, and the last good value in memory. It also keeps the internal keys that Zelkova makes for itself, encrypted with the data keys. Part 4, "Upgrade from v0.8.0", states how an installation moves out of the database secret store of milestone 5.
 
 It does not own any other module's tables. Each module contributes its own migrations and retention targets, and the system store runs them.
 
@@ -649,7 +649,7 @@ A key provider from a third party, in a package that the core does not name, is 
 
 **The `env` secret store (milestone 7).** Its ID is `env`. A reference is the name of an environment variable that matches `^ZELKOVA_SECRET__[A-Z0-9_]+$`, for example `ZELKOVA_SECRET__CRM_DB`. `validate` refuses each other name with `invalid_input`. So an administrator cannot point a secret at a different variable, such as `ZELKOVA_MASTER_KEY`. The store reads `process.env` once at `create`. An unset variable gives `not_found` for its reference. `revision()` always gives the same text, and `status()` is always `ok`.
 
-Production refuses the `env` store for the same reason that it refuses the `env` key provider. Configuration and environment variables never hold a secret in production (WHITEPAPER.md, "Deployment").
+Production refuses the `env` store for the same reason that it refuses the `env` key provider. The `env` store keeps each credential beside the process, in plain text. A production deployment keeps only the bootstrap secrets in the environment, and the token of the secret store is one of them.
 
 **Migrations stay compatible for one version.** During a rolling restart, old instances run against the new schema. A migration may therefore only add tables, add nullable columns, or add indexes. Renaming or dropping something takes two releases: the first stops using it, and the second removes it.
 
@@ -689,12 +689,12 @@ Production refuses the `env` store for the same reason that it refuses the `env`
 - *Startup.* Step 4 asks the adapter for its `revision()`, then reads every reference of `secret_refs` in one `read` call.
 - *The check.* Every `store.secretCheckInterval` (default `15m`), the instance asks for `revision()`. Only a new revision reads every reference again. Each instance checks on its own, so the interval sets the load on the secret store. The decision record 0009 states the rate limits of 1Password.
 - *A changed row.* A `NOTIFY zelkova_secrets` with a name reads the reference of that name only. A name with no row any more removes its value from memory.
-- *A reload.* `reload` reads every reference at once on this instance. It then sends `NOTIFY zelkova_secrets` with `*`, and each other instance reads every reference too. An administrator starts a reload after a change in the secret store.
+- *A reload.* `reload` reads every reference at once on this instance. It then sends `NOTIFY zelkova_secrets` with `*`, and each other instance reads every reference too. The instance that sent the `*` ignores it, so it reads only once. An administrator starts a reload after a change in the secret store.
 - *A new listener connection.* PostgreSQL drops each notification while the listener has no connection. So after the listener connects again, the instance reads every reference.
 
 After each read, the instance compares the SHA-256 of each new value with the old one. It calls the `onChange` listeners only for a name whose value changed, or that got its first value. A listener that throws does not stop the notice to the other listeners and names. The instance runs one read at a time. Otherwise the late answer of an earlier read can put an old value back.
 
-A failed read keeps the old value in use, and keeps the old revision. So the next check reads again. One failed reference does not fail the other references of the same call. An item that a person deletes in the secret store gives `not_found`. An instance that read the value before keeps it until it stops, and the Secrets page shows `not_found`. An instance that starts after the delete has no value. To stop the use of a credential at once, an administrator revokes it at the system that issued it.
+A failed read keeps the old value in use. Only a failure of the whole call keeps the old revision, so the next check reads again. A read in which only some references fail keeps the new revision, and `list` shows the code of each failed reference. So a reference with a typo does not make each check read again. A reload and a startup read keep the new revision too. One failed reference does not fail the other references of the same call. An item that a person deletes in the secret store gives `not_found`. An instance that read the value before keeps it until it stops, and the Secrets page shows `not_found`. An instance that starts after the delete has no value. To stop the use of a credential at once, an administrator revokes it at the system that issued it.
 
 An instance starts while the secret store is not reachable. Each adapter whose secret has no value is then unavailable, as step 5 of access management states. The next check, reload or changed row reads again.
 
@@ -710,12 +710,13 @@ An instance starts while the secret store is not reachable. Each adapter whose s
 1. Before the upgrade, the operator puts each credential in the secret store. The operator takes each value from its source, or issues a new credential there. `GET /v1/admin/secrets` of v0.8.0 lists the names.
 2. If the operator has no copy of a value, `zelkova secrets export --out <file>` writes the stored values to a file. Part "`zelkova secrets export`" below states the command.
 3. `zelkova migrate` adds `secret_refs` and `internal_keys`. The upgrade hook of the system store runs first. It copies each row of kind `internal` from `secrets` to `internal_keys`, with the same value. So each session, each TOTP secret and each idempotency hash stays valid.
-4. The operator starts the new version with `ZELKOVA_SECRET_STORE=1password` and `OP_SERVICE_ACCOUNT_TOKEN`. An adapter whose secret has no reference yet is unavailable. The instance still starts.
-5. The administrator sets the reference of each secret with `PUT /v1/admin/secrets/{name}`. Each instance reads it at once and opens the adapter, as access management states. No restart is necessary.
+4. The operator starts one instance of the new version with `ZELKOVA_SECRET_STORE=1password` and `OP_SERVICE_ACCOUNT_TOKEN`. The load balancer does not send it traffic yet. An adapter whose secret has no reference yet is unavailable there. The instance still starts.
+5. The administrator sets the reference of each secret through that instance, with `PUT /v1/admin/secrets/{name}`. A v0.8.0 instance refuses this body. Each new instance reads the reference at once and opens the adapter, as access management states.
+6. The operator rolls out the other instances. Each one reads the references at startup, so it gets traffic with its adapters open.
 
-The migration does not copy a row of kind `connection`, `model` or `adapter`, and it does not delete it. During a rolling restart, old instances still read the table `secrets`. The release after milestone 7 drops the table `secrets` and removes `zelkova secrets export`. The release notes of each of the two releases list the change under "Breaking changes".
+The migration does not copy a row of kind `connection`, `model` or `adapter`, and it does not delete it. During a rolling restart, old instances still read the table `secrets`. The release after milestone 7 drops the table `secrets` and removes `zelkova secrets export`. The release notes of each of the two releases list the change under "Breaking changes". The notes of milestone 7 also list the removal of `store.secretCacheTtl`. The configuration check refuses an unknown key, so the operator removes that setting before the upgrade.
 
-**`zelkova secrets export` (milestone 7).** The command exists only for the upgrade from v0.8.0. It opens the store as `zelkova migrate` does, and decrypts each row of `secrets` of kind `connection`, `model` or `adapter`.
+**`zelkova secrets export` (milestone 7).** The command exists only for the upgrade from v0.8.0. It opens the store as `zelkova migrate` does, so it runs before or after the migrations of milestone 7. It decrypts each row of `secrets` of kind `connection`, `model` or `adapter`.
 
 - It writes one JSON object for each row to `<file>`: `{ "name", "kind", "value" }`. It creates the file with mode `0600`, and refuses a path that exists. It never writes a value to standard output.
 - It writes one `secrets.export` admin entry with the actor `MIGRATE_ACTOR`. The entry holds the names and the count, never a value.
@@ -764,6 +765,8 @@ Only the two bootstrap secrets come from the environment, because they are neede
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`. Startup refuses each other form, for example a key-value string or a bare socket path. The URL must also hold a user name, a host name and a database name of 1 to 63 characters. The DBOS executor gives the URL to DBOS, and DBOS refuses a URL that breaks this rule. So startup step 1 and `zelkova check` refuse it with `invalid_input`, and the instance does not stop later at step 7. The rule applies to each URL, also with a custom executor. A Unix socket goes in the `host` parameter of the URL: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`. The `host` parameter replaces the host name of the URL. The short form `postgresql:///db?host=/var/run/postgresql` has no user name and no host name, so startup refuses it. The message gives the socket form.
 
+From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOKEN`, is a third bootstrap secret. The store needs it before it reads any other secret.
+
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
 | `ZELKOVA_DATABASE_URL` | PostgreSQL URL | required | Environment |
@@ -811,8 +814,9 @@ Only the two bootstrap secrets come from the environment, because they are neede
 | 24 | The `env` store | An administrator puts the reference `ZELKOVA_MASTER_KEY` | `invalid_input`, and no row is written |
 | 25 | A v0.8.0 database with `identity.auth-secret`, `runtime.idempotency-key` and `connection.crm-db` in `secrets` | `zelkova migrate` runs | `internal_keys` holds both internal keys with the same values; a session and an idempotency key from before still work; `secrets` still holds `connection.crm-db` |
 | 26 | The same v0.8.0 database | `zelkova secrets export --out <file>` runs | The file has mode `0600` and holds `connection.crm-db` with its value; standard output and the admin entry hold no value |
+| 27 | A fake secret store in which one reference does not exist | Two checks run with no new revision | The first read gives `not_found` for that name only; the second check makes no `read` call |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 26.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 27.
 
 Tests 3, 8, and 11 need several instances or connections at once, so they are not automated in v0; see the Testing module.
 
