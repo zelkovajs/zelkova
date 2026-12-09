@@ -1,0 +1,644 @@
+# 0008. The browser worker and the login view
+
+- Issue: #407
+- Date: 2026-12-10
+- Status: decided, with one manual part still to do. The automated checks passed on
+  2026-12-10. A person must still watch the login view and type with a real Korean
+  input method (check 6). The part "Not checked" lists that part and the other gaps.
+
+## Question
+
+Milestone 7 automates a website through a real browser. Issues #408 to #418 build it.
+They need answers to these questions first:
+
+1. The worker image, the version rule between client and server, the start time and
+   the memory of one context.
+2. What the core gets when the worker process ends during a run.
+3. How the worker accepts connections only from the core.
+4. `storageState` with cookies, localStorage and IndexedDB, and how to keep only the
+   state of the allowed origins.
+5. How to block each request to an origin that is not on the list of a connection.
+6. A CDP screencast of a page on a remote browser, with mouse, keys and Korean text
+   relayed back.
+7. The transport between the console and the core: `@fastify/websocket`, or
+   server-sent events with `POST` for the input.
+8. How the runtime runs a step again after a re-login wait, on DBOS and on the
+   in-memory engine.
+9. A download from the remote browser, with no copy on the worker.
+10. Steel Browser beside plain `run-server`.
+
+WHITEPAPER.md, section Milestones, part 7, and issue #407 state the checks.
+
+## Result
+
+| Check | Result |
+| --- | --- |
+| 1. Image, versions, start, memory | **`mcr.microsoft.com/playwright:v1.65.1-noble` with `playwright-core` 1.65.1 installed in it.** The client and the server must have the same major and minor version. The worker took 0.7 to 1.5 s from `docker run` to the first connect. One context with one page of the test site took 24 to 26 MiB. |
+| 2. The end of the worker | **Pass.** The operation in progress fails within 0.25 s with `Target page, context or browser has been closed`. The core process continues, and no promise rejection stays unhandled. |
+| 3. The protection of the worker | **A secret path, a private network with no published port, and no `--unsafe`.** A process on the Docker host reaches the private network, so the secret path is necessary too. |
+| 4. `storageState` | **Pass.** With `{ indexedDB: true }`, the state holds the HttpOnly cookie, localStorage and IndexedDB. A filter by cookie domain and by origin keeps only the allowed origins. |
+| 5. The allowed origins | **A filter proxy in the worker container, one list for each context.** `context.route` does not see the second request of a redirect or a WebSocket. The proxy sees each request. |
+| 6. The screencast | **Pass.** About 60 frames each second with an animation, and none on a still page. From an input in the view to the next frame, the median was 26 to 72 ms on one computer. Korean text with `Input.insertText` reaches the page and shows correctly. |
+| 7. The transport | **`@fastify/websocket`.** The delay of the two transports was the same within the noise. The WebSocket sends binary frames and keeps the input in order on one connection. |
+| 8. The step after a re-login wait | **Pass on both engines.** The attempt after the wait is `<step>#<n+1>`. The retry limit compares the attempts minus the re-login waits with `attempts`. |
+| 9. A download | **Pass.** `download.createReadStream()` gives the bytes. After `download.delete()` or `context.close()`, the worker holds no copy. |
+| 10. Steel Browser | **Not chosen.** Its API has no credential, it keeps one live session, it changes the user agent, and a download over CDP gave 0 bytes. |
+
+The worker is plain `run-server` on the official Playwright image. The login view uses
+the CDP screencast, not noVNC. The console and the core use a WebSocket.
+
+## Versions
+
+| Part | Version | Licence |
+| --- | --- | --- |
+| `playwright-core` (npm) | 1.65.1 (client and server) | Apache-2.0 |
+| Chromium in the Playwright image | 159.0.8154.6 | BSD-3-Clause and others (Chromium) |
+| Playwright image | `mcr.microsoft.com/playwright:v1.65.1-noble`, 3,670,146,822 bytes unpacked | Apache-2.0 (the Dockerfile). The image holds Ubuntu packages under their own licences. |
+| `@fastify/websocket` (npm) | 11.3.8 | MIT |
+| `ws` (npm, a dependency of `@fastify/websocket`) | 8.23.1 | MIT |
+| `fastify` (npm) | 5.12.8, as in the core | MIT |
+| Steel Browser | 0.5.6, image `ghcr.io/steel-dev/steel-browser@sha256:25b1a55e5d61…`, built 2026-12-09, 3,859,047,137 bytes unpacked, Chromium 156.0.8078.129 | Apache-2.0 |
+| noVNC | Not installed. The trial read its licence only. | MPL-2.0 for the core library. BSD-2-Clause for the HTML and CSS files. |
+| Browserless | Not installed, and not a dependency | SSPL-1.0 or a commercial licence |
+| `@dbos-inc/dbos-sdk` | 5.7.0, as in the core | MIT |
+| `@electric-sql/pglite` | 0.6.0, as in the core | Apache-2.0 |
+| Node.js | v24.23.0 | MIT |
+| Docker | 29.10.1 | Apache-2.0 |
+
+The licences come from the `package.json` of each package, the `LICENSE` file of each
+repository, and the GitHub API on 2026-12-10. Browserless states
+`SSPL-1.0 OR Browserless Commercial License`. Zelkova does not use Browserless.
+
+`@fastify/websocket` 11.3.8 depends on `ws`, `duplexify` and `fastify-plugin`. With
+all their dependencies, it brings 13 packages, each under MIT or ISC. The lockfile of
+the repository already has two of them, `fastify-plugin` and `inherits`.
+
+## The trial
+
+The trial is in `trials/0008-browser-worker/`. It has its own `package.json` and its
+own lockfile, outside the pnpm workspace. `README.md` there states how to run it.
+
+- `site.mjs` is the test site on `localhost`, with three origins:
+  `portal.localhost`, `sso.localhost` and `other.localhost`.
+- `worker.mjs` runs checks 1 to 5 and 9 against `run-server` in Docker.
+- `filter-proxy.mjs` is the filter proxy of check 5.
+- `screencast.mjs` runs checks 6 and 7. A local headless Chromium plays the person.
+- `relogin.mjs` runs check 8 on DBOS on PGlite and on an in-memory engine.
+- `steel.mjs` runs check 10.
+- `checks.mjs` runs the four scripts.
+
+The trial uses no real website and no real account. Each port of each container binds
+127.0.0.1 only. The trial changes no file in `packages/`.
+
+## Evidence
+
+`node checks.mjs` ran on 2026-12-10 on one Linux computer with 12 CPU threads and
+31 GiB of memory. Other work ran on the same computer at the same time, so each time
+below is a sample, not a benchmark. Each script gave `RESULT: all checks passed`.
+These are the lines. The PASS lines have no detail, and some INFO lines are cut:
+
+```text
+== worker.mjs
+INFO check 1: the image {"image":"mcr.microsoft.com/playwright:v1.65.1-noble","bytes":3670146822,"client":"playwright-core 1.65.1"}
+INFO check 1: the browser of the worker {"version":"159.0.8154.6"}
+INFO check 1: the time from docker run to the first connect, playwright-core installed, ms {"runs":[1462,1339,1330]}
+INFO check 1: the time from docker run to the first connect, npx -y playwright-core, ms {"ms":3920}
+PASS check 1: client 1.65.1 and server 1.65.2 work (the rule: the same major and minor version)
+PASS check 1: client 1.65.1 and server 1.64.1 fail (the rule: the same major and minor version)
+INFO check 1: the RSS of the processes in the worker with five contexts, MiB by command (the node lines are run-server and the filter proxy of check 5)
+INFO check 1: the memory of the worker container, MiB (docker stats) {"serverOnly":91,"afterConnect":136,"oneContext":161,"fiveContexts":256,"after...
+INFO check 1: the memory of one context with one page of the test site, MiB {"first":25,"meanOfNextFour":24}
+PASS check 2: the operation in progress fails at once when the worker ends
+PASS check 2: the browser reports disconnected
+PASS check 2: a later call on the old browser fails
+PASS check 2: a new connect to the stopped worker fails
+PASS check 2: the process continues, and no promise rejection is unhandled
+PASS check 3: a connect with a different path fails
+PASS check 3: a connect to / fails
+INFO check 3: a plain HTTP GET of the secret path {"status":200}
+PASS check 3: run-server without --unsafe ignores the args of a client (no debug port opens)
+INFO check 3: a process on the Docker host connects to the container address on the internal network {"connected":true}
+PASS check 3: a container on the same internal network reaches the worker
+PASS check 3: a container on the default bridge does not reach the worker
+PASS check 4: the state holds the HttpOnly cookie
+PASS check 4: the state holds localStorage
+PASS check 4: the state holds IndexedDB only with
+INFO check 4: the size of the state, bytes of JSON {"withoutIndexedDB":511,"withIndexedDB":719,"allowedOriginsOnly":483}
+PASS check 4: the filter removes the cookie and the localStorage of other.localhost
+INFO check 4: a cookie names a host, not a port {"domain":"portal.localhost"}
+PASS check 4: the loaded cookie logs the new context in
+PASS check 4: the loaded localStorage is there
+PASS check 4: the loaded IndexedDB record is there
+PASS check 4: the new context has no cookie of other.localhost
+PASS check 5: context.route alone does not stop the second hop of a redirect (a navigation and an image)
+PASS check 5: context.route alone does not stop a WebSocket
+PASS check 5: a CDP Fetch session on the page stops each hop of a redirect
+PASS check 5: proxy: a redirect to a different origin gets no request through
+PASS check 5: proxy: an image, an image behind a redirect and a fetch get no request through to a different origin
+PASS check 5: proxy: a navigation to a different origin gets the 403 of the proxy, not the page
+PASS check 5: proxy: a popup with a redirect to a different origin gets no request through
+PASS check 5: proxy with <-loopback>: a page cannot reach a port on 127.0.0.1 of the worker
+PASS check 5: proxy: a login through sso.localhost fails when sso.localhost is not on the list
+PASS check 5: proxy: the same login works when the list has both origins
+INFO check 5: the cookies after a login through two origins ["sso@sso.localhost","sid@portal.localhost"]
+PASS check 5: proxy: the fetch of a service worker gets no request through to a different origin
+INFO check 5: with serviceWorkers block, the registration {"state":null}
+PASS check 5: proxy: the WebSocket to the same origin works, and the one to a different origin never connects
+PASS check 5: proxy: a list without the right password gets no request through
+INFO check 5: the lines of the proxy log
+INFO check 9: download.path() on a remote browser {"error":"Path is not available when connecting remotely. Use saveAs() to save a local copy."}
+PASS check 9: createReadStream gives the bytes of the file
+PASS check 9: the worker holds the file before download.delete() and no file after it
+PASS check 9: a stream that stops at a size limit, then delete(), leaves no file
+PASS check 9: context.close() removes a download that nobody deleted
+RESULT: all checks passed
+== screencast.mjs
+PASS check 6: context.newCDPSession(page) works on a browser of chromium.connect
+PASS check 7: the WebSocket refuses a different Origin with 403
+PASS check 7: the WebSocket accepts its own origin
+INFO check 6: the browser of the viewer (local) and of the worker {"viewer":"159.0.8154.6","worker":"159.0.8154.6"}
+PASS check 6
+PASS check 6
+INFO check 6: the last frame after the Korean text is in korean-frame.jpg {"bytes":17625}
+INFO check 6 [ws round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":51,"p90":70,"max":95}
+INFO check 6 [ws round 1]: the time from a mouse down or a mouse up in the viewer to the next frame on its screen, ms {"n":40,"median":56,"p90":73,...
+PASS check 6
+INFO check 6 [ws round 1]: frames on the viewer with an animation {"perSecond":59.3,"meanFrameBytes":27422}
+INFO check 6 [ws round 1]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
+PASS check 7
+PASS check 6
+PASS check 6
+INFO check 6 [sse round 1]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":54,"p90":65,"max":76}
+INFO check 6 [sse round 1]: the time from a mouse down or a mouse up in the viewer to the next frame on its screen, ms {"n":40,"median":57,"p90":77...
+PASS check 6
+INFO check 6 [sse round 1]: frames on the viewer with an animation {"perSecond":59.5,"meanFrameBytes":27424}
+INFO check 6 [sse round 1]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
+PASS check 7
+PASS check 6
+PASS check 6
+INFO check 6 [ws round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":45,"p90":52,"max":64}
+INFO check 6 [ws round 2]: the time from a mouse down or a mouse up in the viewer to the next frame on its screen, ms {"n":40,"median":38,"p90":53,...
+PASS check 6
+INFO check 6 [ws round 2]: frames on the viewer with an animation {"perSecond":60,"meanFrameBytes":27424}
+INFO check 6 [ws round 2]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
+PASS check 7
+PASS check 6
+PASS check 6
+INFO check 6 [sse round 2]: the time from a key event in the viewer to the next frame on its screen, ms {"n":30,"median":46,"p90":79,"max":85}
+INFO check 6 [sse round 2]: the time from a mouse down or a mouse up in the viewer to the next frame on its screen, ms {"n":40,"median":61,"p90":74...
+PASS check 6
+INFO check 6 [sse round 2]: frames on the viewer with an animation {"perSecond":58.8,"meanFrameBytes":27422}
+INFO check 6 [sse round 2]: frames on the viewer with no change on the page {"perSecond":0,"meanFrameBytes":0}
+PASS check 7
+RESULT: all checks passed
+== relogin.mjs
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+PASS check 8
+INFO check 8 [DBOS]: the step names of the workflow in case A ["fetch-report#1","$wait:relogin:portal:1#open","$wait:relogin:portal:1#read-1","DBOS...
+PASS check 8
+PASS check 8
+PASS check 8
+RESULT: all checks passed
+== steel.mjs
+INFO check 10: the Steel image
+INFO check 10: the time from docker run to /v1/health ok, ms {"ms":3132}
+INFO check 10: the memory of the Steel container, idle, MiB {"idle":405}
+INFO check 10: POST /v1/sessions with no credential
+PASS check 10: the Steel API accepts a request with no API key
+INFO check 10: GET /v1/sessions {"count":1}
+INFO check 10: chromium.connectOverCDP {"ms":177,"version":"156.0.8078.129","contexts":1}
+PASS check 10: storageState over CDP holds the cookie, localStorage and IndexedDB
+INFO check 10: what a page sees in the Steel browser {"webdriver":false,"userAgent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, lik...
+INFO check 10: the memory of the Steel container with one session and one page, MiB {"used":546}
+PASS check 10: createReadStream of a download over CDP to Steel gives 0 bytes
+INFO check 10: GET /v1/sessions/{id}/files after the download {"data":[]}
+INFO check 10: the live view sessionViewerUrl with no credential {"url":"/","status":200,"type":"application/json; charset=utf-8"}
+INFO check 10: the live view debugUrl with no credential {"url":"/v1/sessions/debug","status":200,"type":"text/html; charset=utf-8"}
+INFO check 10: a second POST /v1/sessions while the first one is live {"secondId":"a new ID","firstBrowserConnected":true,"firstPage":"works","live...
+RESULT: all checks passed
+RESULT: all scripts passed
+```
+
+## Check 1: the image, the versions, the start and the memory
+
+**The image.** The official image `mcr.microsoft.com/playwright:v1.65.1-noble` has
+Chromium, Firefox, WebKit and Node.js 26.13.1. It has no Playwright npm package. The
+documentation of Playwright starts the server with `npx -y playwright@<version>
+run-server`, so each start downloads the package. In the trial, that start took 1.9 to
+3.9 s, and it needs the npm registry. With `playwright-core` already in the container,
+the start took 0.7 to 1.5 s. So #411 installs `playwright-core` of the same version
+into the image of the worker.
+
+The image runs as `pwuser` with `--init`. Chromium needs a larger `/dev/shm` than the
+Docker default. The trial used `--shm-size=1g`, not `--ipc=host`, because
+`--ipc=host` shares the IPC namespace of the host.
+
+**The version rule.** The server compares the major and the minor version of the
+client with its own. A different minor version gets `428 Precondition Required` with
+`Playwright version mismatch`. The patch version can differ: a 1.65.1 client worked
+with a 1.65.2 server.
+
+| Server | Client | Result |
+| --- | --- | --- |
+| 1.65.2 | 1.65.1 | The connect and a page load work. |
+| 1.64.1 | 1.65.1 | `428 Precondition Required`, `Playwright version mismatch: server version: v1.64, client version: v1.65` |
+
+So `@zelkovajs/adapter-browser` pins `playwright-core` to one minor version. The tag of
+the worker image has the same minor version. An upgrade of the minor version changes
+both together. The deploy guide of #411 states this rule.
+
+**The memory.** In the default mode, `run-server` starts one Chromium for each client
+connection. The browser closes when the connection closes. The core keeps one
+connection to the worker and opens one context for each operation.
+
+`docker stats` gave these numbers in MiB. The container also ran the filter proxy of
+check 5. In an earlier run without the proxy, the first value was 75 MiB.
+
+| State | MiB |
+| --- | --- |
+| `run-server` and the filter proxy, no client | 91 |
+| One client connection, so one Chromium | 136 |
+| One context with one page of the test site | 161 |
+| Five such contexts | 256 |
+| After the close of four contexts | 179 |
+
+One context with one page of the test site took 25 MiB. The next four took 24 MiB
+each. A real website takes more. The trial did not measure one.
+
+## Check 2: the end of the worker during a run
+
+The script started `page.goto` on a page that answers after 15 s. Then it ran
+`docker kill` on the worker.
+
+- The `goto` failed after 87 to 215 ms. The message follows:
+  `page.goto: Target page, context or browser has been closed`.
+- The browser sent `disconnected`, and `isConnected()` gave false.
+- A later call on the old browser failed with the same message.
+- A new `chromium.connect` failed in 1 to 5 ms with `connect ECONNREFUSED`.
+- The Node.js process continued, and no promise rejection stayed unhandled.
+
+So the adapter of #410 drops its browser object at `disconnected`, and it connects
+again at the next call. It maps each of these errors to `source_unavailable` with the
+reason `connection_failed`. A step then retries, as for each other source that is
+down.
+
+## Check 3: the protection of the worker
+
+`run-server` accepts a WebSocket only on the path of `--path`. A connect to a
+different path, or to `/`, gets `400 Bad Request`.
+
+**The rule for #411:**
+
+1. Start `run-server` with `--path /<secret>`. The secret is 32 random bytes as hex.
+   The worker URL holds the secret, so the core treats the whole URL as a secret
+   setting. No log entry holds it.
+2. Put the worker on a private Docker network with the core. Do not publish its port.
+3. Do not start `run-server` with `--unsafe`.
+4. Run the filter proxy of check 5 in the same container, on 127.0.0.1 only.
+
+The trial checked each part:
+
+- A container on the same `--internal` network reached the worker.
+- A container on the default bridge network did not reach it.
+- A process on the Docker host reached the container address on the internal network.
+  On Linux, the host has a route to each Docker network. So the network alone does
+  not keep out a process on the host, and the secret path is necessary.
+- Without `--unsafe`, `run-server` drops the launch options `args`,
+  `executablePath`, `ignoreDefaultArgs` and `chromiumSandbox` of a client. A client
+  asked for `--remote-debugging-port=9333`, and no port opened.
+
+A plain HTTP `GET` of the secret path gave `200`. The secret travels without TLS on
+the private network. A worker on a different host needs TLS, but milestone 7 leaves
+out a pool of workers across hosts.
+
+The worker browser also needs a way to the websites. A Docker `--internal` network has
+no route out. The trial did not check a worker on two networks. Part "Not checked"
+lists it.
+
+## Check 4: `storageState`
+
+The script logged in on `portal.localhost` and then opened `other.localhost`. Both
+sites set a cookie and a localStorage value. The portal also wrote an IndexedDB
+record.
+
+- `context.storageState()` held the HttpOnly cookie `sid` and the localStorage value.
+- It held IndexedDB only with `context.storageState({ indexedDB: true })`.
+- The script opened a new context on a new connection with
+  `newContext({ storageState })`. The portal showed that context as logged in. The
+  context had the localStorage value and the IndexedDB record.
+
+**The size.** For the test site, the state had 511 bytes of JSON without IndexedDB,
+719 bytes with it, and 483 bytes after the filter. A real website gives more. The
+trial did not measure one.
+
+**The rule to keep only the allowed origins:**
+
+- Keep each entry of `origins` whose `origin` is on the list.
+- Keep each cookie whose domain matches the host name of an allowed origin. Use the
+  domain match of RFC 6265: the same host, or a parent domain for a cookie with a
+  leading dot.
+- A cookie names a host, not a port or a scheme. A cookie of `portal.localhost` was
+  `portal.localhost`, with no port. So the filter compares host names only.
+
+The core runs this filter before it saves a session (#409, #417). The function
+`keepAllowed` in `worker.mjs` is the prototype.
+
+## Check 5: the allowed origins
+
+The script tried three ways to block each request to an origin that is not on the
+list.
+
+| Way | Redirect to another origin | Image behind a redirect | WebSocket | Service worker | Popup |
+| --- | --- | --- | --- | --- | --- |
+| `context.route` | **Not blocked** | **Not blocked** | **Not blocked** | Not checked | Not checked |
+| CDP `Fetch` on the page | Blocked | Blocked | Not checked | Not checked | Not checked |
+| The filter proxy | Blocked | Blocked | Blocked | Blocked | Blocked |
+
+**`context.route` alone is not enough.** Playwright calls the handler only for the
+first URL of a redirect. The page at `/redirect-out` reached `other.localhost/landing`,
+and the handler never saw that URL. `context.route` also never sees a WebSocket.
+`context.routeWebSocket` can close a WebSocket, but it does not fix the redirect.
+
+**A CDP `Fetch` session on a page** sees each request of a redirect chain. But it
+works for one page. A popup or a worker needs its own session, and a popup can start
+its first request before the adapter attaches. The trial did not check that race.
+
+**The filter proxy** is the decision. `filter-proxy.mjs` runs in the worker container
+on 127.0.0.1. Each context of the adapter uses it:
+
+```js
+browser.newContext({
+  storageState,
+  proxy: { server: 'http://127.0.0.1:3128', bypass: '<-loopback>', username, password },
+});
+```
+
+- `username` is the JSON list of the allowed origins, as base64url.
+- `password` is an HMAC-SHA256 of `username` with the worker secret. So a page cannot
+  choose its own list, and a client without the secret cannot either.
+- The proxy compares the host and the port of each request with the list. A request
+  through `CONNECT`, as a WebSocket or HTTPS, names the host and the port too.
+- `bypass: '<-loopback>'` sends the loopback hosts through the proxy too. Without it,
+  Chromium sends them direct, and a page reaches each port of the worker container.
+
+With the proxy, each of these passed:
+
+- A redirect, an image behind a redirect, an image, a `fetch` and a navigation to
+  `other.localhost`: the site got no request.
+- A popup that opened a redirect to `other.localhost`: the site got no request.
+- A `fetch` from a page to the port of `run-server` on 127.0.0.1: it failed.
+- A login through `sso.localhost`: it failed with only `portal.localhost` on the
+  list. It worked with both origins on the list.
+- A service worker with the default `serviceWorkers: 'allow'`: its `fetch` to
+  `other.localhost` got no request through.
+- A WebSocket: the one to `portal.localhost` worked, and the one to `other.localhost`
+  never connected.
+- A context with a wrong password: each request got `407`.
+
+So a connection that logs in through a second origin, such as a single sign-on page,
+lists both origins. The proxy answers a blocked request with `403`. The page then
+shows the text of the proxy, and the operation fails at its next step.
+
+The proxy ignores the scheme of an origin. So `https://portal.example` also allows
+`http://portal.example:443`. The trial checked only `http` origins.
+
+## Check 6: the screencast
+
+`context.newCDPSession(page)` works on a browser of `chromium.connect`. The relay in
+`screencast.mjs` plays the part of the core:
+
+1. It calls `Page.startScreencast` with JPEG, quality 70, and at most 1280 × 720.
+2. It acknowledges each frame with `Page.screencastFrameAck` before it sends the
+   frame on. Chromium sends the next frame only after the acknowledgement.
+3. It sends each frame to the view.
+4. It maps each input of the view to `Input.dispatchMouseEvent`,
+   `Input.dispatchKeyEvent` or `Input.insertText`.
+
+The view draws each frame on a canvas with `createImageBitmap`. The view runs under
+the exact Content-Security-Policy of the console (SPECS.md, section Console), and the
+browser reported no violation. That policy allows no `blob:` or `data:` image, so the
+view does not use an `<img>` element.
+
+**The input.** Each of these reached the page on the worker:
+
+- The keys `a`, `b`, `c` and Backspace gave `ab` in the input field.
+- `Input.insertText` with `안녕하세요 비밀번호 123` gave that text.
+- 20 clicks gave 20 `click` events on the page.
+
+The Playwright image has the font WenQuanYi Zen Hei. The agent looked at one saved
+frame: the Korean text shows correctly in the field and below it.
+
+The view sends a key with text as one key event. During an input method composition,
+it sends nothing. At `compositionend`, it sends the text with `Input.insertText`. A
+script cannot drive a real Korean input method, so a person must still check this
+part.
+
+**The frame rate.** With an animation on the page, the view got 57 to 60 frames each
+second, for both transports. Each frame had about 27 KB, so about 1.6 MB each second.
+On a still page, the view got no frame. The login view can lower the rate with
+`everyNthFrame` or a smaller `maxWidth`.
+
+**The delay.** The view sent 30 key presses and 20 clicks, 150 ms apart. It measured
+the time from the input event in the view to the next frame on its screen. The relay
+marks the first frame after the CDP call of the input returns.
+
+The last run of `checks.mjs` gave these numbers. Each round used a new view:
+
+| Round | Transport | Key, median / 90th percentile / max (ms) | Mouse, median / 90th percentile / max (ms) |
+| --- | --- | --- | --- |
+| 1 | WebSocket | 51 / 70 / 95 | 56 / 73 / 83 |
+| 1 | SSE and `POST` | 54 / 65 / 76 | 57 / 77 / 91 |
+| 2 | WebSocket | 45 / 52 / 64 | 38 / 53 / 76 |
+| 2 | SSE and `POST` | 46 / 79 / 85 | 61 / 74 / 76 |
+
+Five earlier runs gave medians from 26 to 72 ms for each transport. In those runs, the
+transport that ran first was often the slower one, whichever transport it was. One
+earlier run had a maximum of 225 ms with SSE. Each run had the person, the core and
+the worker on one computer. So these numbers hold no network delay between the person
+and the core. A real person adds the round trip of their network.
+
+The screencast is enough for a login with a form, a one-time code and a CAPTCHA that
+asks for clicks. So the login view needs no noVNC fallback. noVNC would also need a
+display server and a VNC server in the worker.
+
+## Check 7: the transport
+
+**Decision: `@fastify/websocket`.** The delay was the same within the noise (check 6).
+The other facts decide:
+
+- A WebSocket sends each frame as binary. Server-sent events send text, so each frame
+  grows by a third in base64.
+- A WebSocket keeps the input events in order on one connection. With `POST`, each key
+  and each mouse event is one HTTP request, with its own session check.
+- One stream of server-sent events holds one of the six HTTP/1.1 connections of the
+  browser to the origin.
+
+The costs:
+
+- The core gets a new run-time dependency: `@fastify/websocket` 11.3.8. It adds 11
+  packages to the lockfile, with `ws` 8.23.1. Each is under MIT or ISC.
+- No CORS rule protects a WebSocket. So the upgrade route checks the `Origin` header
+  itself, as `server/authenticate.ts` does for a `POST`. In the trial, a
+  `preValidation` hook gave `403` to a different origin and `101` to the same origin.
+- The upgrade request carries the session cookie, so the route checks the session as
+  each other route does.
+- `connect-src` of the console falls back to `default-src 'self'`. Chromium 159
+  accepted `ws://` to the same host under it. The trial did not check Firefox or
+  Safari.
+
+## Check 8: the step after a re-login wait
+
+`relogin.mjs` holds `stepWithRelogin`, a copy of the attempt loop of `ctx.step` in
+`packages/core/src/runtime/execution.ts`, cut down to this check. It runs on the
+`Durable` contract of the core. The script runs it on two engines:
+
+- DBOS 5.7.0 on PGlite, with the settings of the core;
+- an in-memory engine with the rules of `memory-executor.ts`.
+
+**The flow.** Each attempt is one engine step, `<step>#<n>`, as in the core.
+
+1. The attempt `fetch-report#1` fails with `source_unavailable`, the reason
+   `credential_rejected` and `details.connection = 'portal'`.
+2. The loop opens the wait `relogin:portal:1` outside the attempt. The core refuses a
+   wait inside a step, and the loop runs outside the attempt, so this fits.
+3. The wait has the engine steps of each other wait: `$wait:relogin:portal:1#open`,
+   `#read-<n>` and `#close`, with `recv` on its topic.
+4. After the answer, the loop runs the attempt `fetch-report#2`.
+
+**The retry limit.** The loop counts the re-login waits of the step. It compares the
+attempt number minus that count with `attempts`. So a re-login wait never uses a
+retry. Case A used `attempts: 1`: the step failed once with `credential_rejected` and
+then gave the result of attempt 2. Case B used `attempts: 2`: an expired session, then
+a worker that was down, then a result in attempt 3.
+
+**The replay.** On DBOS, the script shut DBOS down while the run waited, and launched
+it again. On the in-memory engine, it started a second execution on the same memory.
+In each case, the replay ran no attempt again, and the attempt names stayed the same.
+
+The step names of case A on DBOS:
+
+```text
+fetch-report#1
+$wait:relogin:portal:1#open
+$wait:relogin:portal:1#read-1
+DBOS.recv
+DBOS.sleep
+$wait:relogin:portal:1#read-2
+$wait:relogin:portal:1#close
+fetch-report#2
+```
+
+**The wait name.** `relogin:<connection>:<k>` uses a counter of the run, not of the
+step. Each execution starts the counter at 0, as the core does with `unnamedWaits`. So
+a replay gives each wait the same name. A user wait can have the same name today, and
+the run then fails with `The run uses the wait name ... twice`. So #413 reserves the
+prefix `relogin:` and refuses it in `ctx.waitForInput`.
+
+**Not settled here:** a step that started a `repeatSafe: false` tool. The core marks
+the attempt unsafe before the tool runs, so the session check of the adapter comes
+after the mark. A tool can also call two browser operations. So the core cannot tell
+if an effect happened before the failed check. The prototype does not handle this
+case. #408 decides it. The safe default keeps the rule of v0: such a step fails with
+`non_retryable` and gets no re-login wait.
+
+## Check 9: a download
+
+- `download.path()` fails on a remote browser. The message starts with
+  `Path is not available when connecting remotely`.
+- `download.createReadStream()` gave the 4 MiB file with the same SHA-256. The stream
+  gave one chunk of 1 MiB at a time.
+- The worker held the file in `/tmp/playwright-artifacts-*` until
+  `download.delete()`. After it, the worker held no file.
+- A stream that stopped after the first chunk, followed by `delete()`, left no file.
+  So a size limit works, with a step of 1 MiB.
+- A download with no `delete()` went away at `context.close()`.
+
+So the adapter of #410 reads the stream into memory up to the size limit, then calls
+`delete()`. It closes the context in each case. The bytes then go to a file context.
+
+## Check 10: Steel Browser
+
+`steel.mjs` ran Steel Browser 0.5.6 with its ports on 127.0.0.1 of the host.
+
+| Part | Plain `run-server` | Steel Browser |
+| --- | --- | --- |
+| Protocol of the client | The Playwright protocol, `chromium.connect` | CDP, `chromium.connectOverCDP` |
+| Credential | The secret path | None. Each request to the API worked with no credential. |
+| Sessions | One browser for each connection, many contexts | One live session. After a second `POST /v1/sessions`, the list held one live session. |
+| Live view | None. The core builds the login view. | `/v1/sessions/debug`, with no credential |
+| Browser | Chromium 159.0.8154.6 | Chromium 156.0.8078.129 |
+| What a page sees | The real browser | The user agent of an older Chrome: 142 in one run, 145 in another. Steel injects a fingerprint by default. |
+| Download | `createReadStream` gave the file | A download in a new context gave 0 bytes, and the files API listed no file |
+| Image | 3.67 GB unpacked, user `pwuser` | 3.86 GB unpacked, user `root` |
+| Memory, idle | 75 to 91 MiB | 380 to 417 MiB |
+| Memory, one context with one page | 145 to 161 MiB | 528 to 546 MiB |
+| Start to ready | 0.7 to 1.5 s | 1.5 to 3.1 s |
+| Version | Same version as the client, from Microsoft | 0.5.x, tagged `beta` |
+| Upkeep | 102,177 stars, a push on 2026-12-09 | 8,080 stars, 63 commits in the last 3 months, 99 open issues |
+
+**Decision: plain `run-server`.** Steel would need a gate in front of its API. Its one
+live session does not fit the context limit of a connection. Its fingerprint
+injection is a step toward stealth, which milestone 7 leaves out. The download over
+CDP did not work in the trial. The trial did not look for the cause.
+
+## The seam between the core and the adapter package
+
+The core has no Playwright dependency. Only `@zelkovajs/adapter-browser` depends on
+`playwright-core`.
+
+- **The `BrowserSessions` port** is in the core (#409). The adapter package uses it
+  for four jobs. It reads a session with its version, and it writes a session with
+  the version check. It marks a connection `expired` or `active`. It takes a context
+  lease.
+- **The `BrowserDriver`** is in the adapter package (#410). The core uses it for the
+  session check (#414), the CLI login check (#412) and the login view (#417). It opens
+  a context for a connection with the filter proxy, runs `isLoggedIn`, and reads the
+  filtered `storageState`. For the login view, it also gives a CDP session of the page:
+  `send(method, params)` and the event `Page.screencastFrame`. So the core can relay
+  the screencast with no Playwright type.
+- **The worker URL** is a setting of the core, in the configuration that #408 states
+  (part 6). It holds the secret path. The core gives it to the driver of the adapter
+  at startup. So the startup check of #411 and `zelkova dev` read one setting. The
+  driver derives the password of the filter proxy from the secret of the URL.
+
+## Not checked
+
+- **A person watches the login view (check 6).** The delay as a person feels it, and
+  the use of a real Korean input method. `README.md` of the trial states the steps.
+- A real website: the size of its state and the memory of one of its pages.
+- An `https` origin through the filter proxy. The trial used `http` only.
+- A worker on two Docker networks: a private one with the core, and one with a route
+  to the websites. The trial used the host network for the browser checks, and an
+  `--internal` network for check 3 only.
+- A popup with a CDP `Fetch` session, and a service worker or a WebSocket with it.
+- `sessionStorage`. `storageState` does not hold it. The trial did not check a site
+  that needs it.
+- Two steps of one run with a re-login wait each. The prototype names the waits with
+  a counter of the run, but no case runs two steps.
+- A smaller worker image with only Chromium.
+- The cause of the empty download on Steel Browser.
+- The view in Firefox and Safari, and `ws://` under the policy of the console there.
+
+## Consequences
+
+- #408 writes the section "Browser connections" of SPECS from this record. It states
+  the filter proxy, the version rule, the seam above, and the rule for
+  `repeatSafe: false`.
+- #409 runs the filter of check 4 before it saves a session.
+- #410 builds the adapter on `playwright-core` 1.65.x with `chromium.connect`. Each
+  context uses the filter proxy. A download uses `createReadStream` and `delete()`.
+  The end of the worker gives `source_unavailable` with `connection_failed`.
+- #411 builds the worker image from `mcr.microsoft.com/playwright:v1.65.1-noble`, with
+  `playwright-core` 1.65.1 and `filter-proxy.mjs`. It runs `run-server` with a secret
+  path and no `--unsafe`, on a private network with no published port.
+- #413 opens the re-login wait in the attempt loop of `ctx.step`, as check 8 states,
+  and reserves the wait name prefix `relogin:`.
+- #417 builds the login view on the CDP screencast with `@fastify/websocket`. The view
+  draws on a canvas, and the upgrade route checks the `Origin` header and the session.

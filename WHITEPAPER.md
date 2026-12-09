@@ -1258,6 +1258,8 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - How long a re-login wait lasts before it fails the run.
 - How the browser worker reaches a web app in the office network in arrangement A.
 
+Decision 0008 settles the first item and the item about the connections to the browser worker. It chooses plain `run-server`, the CDP screencast and a WebSocket. It also states how a step runs again after a re-login wait, and how a download leaves the worker.
+
 ## Limitations and future work
 
 Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with the reason for it. The features Zelkova leaves out by design, such as memory and skills, are covered under Related work.
