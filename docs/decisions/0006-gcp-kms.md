@@ -504,7 +504,8 @@ RESULT [package]: all checks passed
 ### The answers of the run with the package
 
 **Each part passes with the package.** The package gave the same KMS answers as the
-sketch. The times were the same as the times of the sketch. The release gate of SPECS,
+sketch. The times were close to the times of the sketch: for example, 1094 ms against
+762 ms for the rewrap from `env` to key A. The release gate of SPECS,
 section "Shipped adapters", part "Google Cloud KMS", is now met.
 
 **The package gives the right codes.** A key without permission gave the code

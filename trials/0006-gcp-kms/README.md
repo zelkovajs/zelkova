@@ -149,7 +149,12 @@ By default, `manual.mjs` tests the sketch `key-gcp-kms.mjs`. To test the package
 
        export TRIAL_PROVIDER=package
 
-3. Do steps 3 to 6 above. Keep `TRIAL_PROVIDER` set for all three runs.
+3. Do steps 1 to 6 above. Keep `TRIAL_PROVIDER` set for all three runs.
+
+If the keys exist from an earlier run, skip step 1. KMS cannot delete a key, so the
+version numbers of `master-a` then start after the earlier run. Part `8b` prints the
+version of its wrap. In step 5, disable that version, not version 1. In step 6,
+destroy each version of `master-a` and `master-b` that KMS has not destroyed.
 
 The script finds the package as the core does it. It resolves the package from the
 project `examples/monthly-sales-report`, which depends on the package. In the workspace,
