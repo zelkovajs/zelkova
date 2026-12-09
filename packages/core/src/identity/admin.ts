@@ -12,6 +12,7 @@ import type { AdapterAdminMethod } from './adapters.js';
 import type { ServiceAdminMethod } from './service-accounts.js';
 import type { AccountsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
+import { factorRuleApplies } from './engine/factors.js';
 import { issueInvitation } from './invitations.js';
 import type { Account, AccountStatus, AdminAccess, IdentityAdmin, SystemRole } from './types.js';
 
@@ -436,7 +437,7 @@ export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, 
         ...toAccount(row, rolesOf.get(row.id) ?? []),
         factors:
           row.kind === 'person'
-            ? { ...(factorsOf.get(row.id) ?? { passkeys: 0, totp: false }), required: deps.settings.requireMfaForAdmins && elevated(row.system_role) }
+            ? { ...(factorsOf.get(row.id) ?? { passkeys: 0, totp: false }), required: factorRuleApplies(deps, row.system_role) }
             : null,
       }));
       const last = page[page.length - 1];
