@@ -580,7 +580,7 @@ RESULT vllm: 2 parts failed
 **Not checked.** The manual run did not check these points:
 
 - A `429` and the retry headers. The rows of item 4 rest on the OpenAI documentation.
-- A schema with a keyword that strict mode refuses, such as `minLength` or `default`.
+- A schema with a keyword that strict mode possibly refuses, such as `minLength` or `default`.
   Part `m6` sends only a schema with an optional field.
 - A vLLM server without a tool parser, and a vLLM server with `--api-key`.
 - The package `@zelkovajs/model-openai`. The run used `chat.mjs`.

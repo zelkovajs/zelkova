@@ -231,7 +231,7 @@ await part('m6: structured output', async () => {
 });
 
 // m6: the keywords that strict mode possibly refuses. Each raw probe sends one keyword with
-// `strict: true`. Since #562, the adapter sends a schema with such a keyword with `strict: true`.
+// `strict: true`. Since #562, the adapter sends a schema with `minLength` or `default` with `strict: true`.
 const nameWith = (keywords) => ({ type: 'object', properties: { name: { type: 'string', ...keywords } }, required: ['name'], additionalProperties: false });
 await part('m6: strict keywords', async () => {
   await strictProbe('a schema with minLength', nameWith({ minLength: 1 }));
