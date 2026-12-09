@@ -610,6 +610,10 @@ status and its allowed setting. A new model shows **Not allowed**, and each call
 fails with `model_not_allowed`. Click **Allow** in the row of the model to allow it.
 Click **Disallow** to stop it. The change applies to the next model call of each run.
 
+A model is **Unavailable** when the secret store has no key for it, or its adapter did
+not open. The status then shows the last error code with its time. To change a model
+key, send `PUT /v1/admin/secrets/<name>` through the API.
+
 ### Set a budget
 
 The section **Budgets** lists each budget with its scope, its target and its limit in
