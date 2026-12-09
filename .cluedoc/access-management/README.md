@@ -28,7 +28,7 @@ flowchart LR
     eff --> identity
     eff --> rolesfile
     op --> adapters
-    secrets -->|"at startup"| adapters
+    secrets -->|"at startup and at each change"| adapters
 ```
 
 ## Abstract
@@ -119,7 +119,7 @@ sequenceDiagram
     participant D as Data client
     Op->>A: run the operation for the caller
     A->>A: require the permissions of the operation
-    A->>A: check that each declared adapter is available
+    A->>A: take a lease on each declared adapter, or fail if one is unavailable
     A->>Op: call the body with the declared adapters only
     Op->>D: query
     D->>A: find the adapters of the current operation
@@ -128,7 +128,26 @@ sequenceDiagram
 
 A data client holds no adapter. Each call finds the adapter set of the current operation. If the call comes from outside an operation, or after the operation ended, it fails. If the operation asks for an adapter that its context did not declare, it fails too.
 
-The credentials stay inside access management. They leave only as the argument that opens an adapter. The rotation of a connection credential at run time arrives in a later milestone.
+The credentials stay inside access management. They leave only as the argument that opens an adapter.
+
+### A change of a credential
+
+Each adapter sits in a credential swap from the system store. When the secret store reports a changed value of a `connection.*` secret, access management opens a fresh adapter with the new value. A secret that gets its first value opens its adapter the same way, so the adapter becomes available with no restart.
+
+```mermaid
+sequenceDiagram
+    participant S as Secret store
+    participant A as Access management
+    participant Old as Old adapter
+    participant New as New adapter
+    S->>A: onChange(connection.crm-db)
+    A->>New: open(new credential)
+    Note over A: later operations lease the new adapter
+    Old-->>A: the last lease ends, or access.credentialDrainTimeout passes
+    A->>Old: close
+```
+
+An operation takes a lease on each declared adapter when it starts, and it releases the leases when it ends. So a running operation finishes on the old adapter. The old adapter closes after its last lease, or after `access.credentialDrainTimeout` (default `30s`). If the new adapter does not open, the old adapter stays in use. Access management then writes an error line and keeps the code in `connections()`.
 
 ### Answers to a wait
 
