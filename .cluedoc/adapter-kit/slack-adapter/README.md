@@ -72,6 +72,8 @@ A retry has a new `envelope_id` but the same `event_id`. The adapter keeps each 
 
 `sendRich` escapes `&`, `<` and `>`. It splits the text into `section` blocks of at most 3000 characters, and it does not cut an entity such as `&amp;`. The link goes into a section of its own as `<url|label>`, so the split cannot cut it. The buttons go into one `actions` block. Its `block_id` is `zelkova:<thread>`, so a press goes back to the same thread. Each button holds the action token of the kit in `value`. Slack allows 2000 characters there, and a token has at most 200.
 
+`sendNotice` sends a notice, such as the re-login notice, as a direct message. The channel of the post is the Slack user ID, so Slack posts in the direct message of the app with that user. The link is a URL button in an `actions` block with no `zelkova:` prefix. So a press opens the link and sends nothing to Zelkova.
+
 ### The email for the automatic link
 
 With `autoLinkByEmail` or `SLACK_AUTO_LINK_BY_EMAIL=true`, the adapter calls `users.info` for the Slack user. It sends `verifiedEmail` only if `is_email_confirmed` is true. It keeps each answer for 10 minutes. The lookups of one thread run in a chain, so the events of that thread keep their order. Different threads do not wait for each other. A failed lookup writes a log line, and the event goes on without an email.

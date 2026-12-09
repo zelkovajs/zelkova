@@ -33,6 +33,8 @@ flowchart LR
     runsS["Run service: onChange, get, answer"]
     outbox[("chat_outbox: encrypted")]
     poll["GET /v1/adapter/outbox and ack"]
+    browser["Browser module: markExpired"]
+    notify["notify: one notice per linked registration"]
 
     adapter --> route
     web --> route
@@ -53,6 +55,7 @@ flowchart LR
     runsT --> relays
     relays -->|"one item per event"| outbox
     adapter --> poll --> outbox
+    browser -->|"re-login notice"| notify -->|"no thread, no run"| outbox
     ret -->|"1 day after the end, 7 days"| runsT
     ret --> outbox
 ```
@@ -65,7 +68,7 @@ The chat session manager turns a chat conversation into one workflow and its inp
 
 A person in Slack does not know the names of workflows or their input schemas. A model can read free text and pick a workflow. But a model can also read injected text, so the manager limits what the model can do. The model sees only the workflows that the person may start. The manager checks each proposal, and the person sees each proposal before a run starts. The start itself needs no model.
 
-Issue #395 built the conversation flow and the confirm flow. Issue #396 added the answer flow, the outbox and the relays of questions and results.
+Issue #395 built the conversation flow and the confirm flow. Issue #396 added the answer flow, the outbox and the relays of questions and results. Issue #415 added the notices: a direct message to one linked person, outside a run thread, such as the re-login notice of a browser connection.
 
 ## Related Work
 
@@ -77,6 +80,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 - [System store](../system-store/README.md) — the encryption of the session columns, and the retention job.
 - [Core contracts](../core-contracts/README.md) — the wire types `IncomingMessage`, `Reply` and `ThreadRef`.
 - [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a chat service adapter.
+- [Browser connections](../browser-connections/README.md) — the browser module calls `notify` when a session expires.
 
 ## Description
 
@@ -134,6 +138,8 @@ A structured `answer` goes straight to `runs.answer`. The run service checks who
 
 For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a wait that the caller may answer. If runs wait, but the caller may answer none of them, the reply says that the person cannot answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
 
+If the wait is a re-login wait, the reply points to the login link, with no model call. Only a login ends that wait.
+
 The yes deletes the session first, with `returning`, so two yes taps send one answer. A refusal of `runs.answer` becomes a reply: `permission_denied` and `not_found` say that the person cannot answer, and `conflict` says that the question is not open. The run does not change.
 
 ### The relays and the outbox
@@ -143,6 +149,7 @@ The manager subscribes to `runs.onChange`. For each change of a run in `chat_run
 | State | Event | Item |
 | --- | --- | --- |
 | `waiting`, with an open wait | `wait:<wait id>` | `question`, with the answer schema, `humanOnly` and the console link |
+| `waiting`, with a re-login wait | `wait:<wait id>` | `question` with no `question` field. Its text holds the login view link, so an adapter shows no answer form |
 | `succeeded` | `succeeded` | `result`, cut at `chat.maxResultChars`, with the console link |
 | `failed` | `failed` | `failed`, with the error code and the message. An `internal` error gets the general message |
 | `cancelled` | `cancelled` | `cancelled`, with the reason |
@@ -159,9 +166,26 @@ If `relay` finds a `chat_runs` row that has a `finished_at` already, it adds no 
 
 `outbox` reads at most `OUTBOX_LIMIT` items after the cursor, without an ack, in `seq` order. If no item waits, it waits for a wake or the end of `waitMs`. Each `relay` on the instance wakes the waits of its adapter after the insert, also when a different instance inserted the item first. A sweep on a different instance does not wake the wait, so the adapter then sees the item at its next poll. `ack` sets `acked_at` on each item up to the cursor.
 
+### Notices
+
+A notice is a direct message to one linked person, outside a run thread. Its outbox row has no thread and no run, and its event is `notice:<key>`.
+
+```
+notify(account, { text, url, key })
+  └─ linked identities of the account (active account only)
+       └─ each active registration with the same provider and tenant
+            └─ insert one notice row, on conflict (adapter_id, event) do nothing
+```
+
+- A second call with the same key adds nothing, because of the partial unique index on the adapter and the event.
+- An account with no linked identity gets no item, and `notify` does not fail.
+- The insert takes the same advisory lock as the relays, so the items of one adapter commit in `seq` order.
+
+An adapter gets the notice items only if it asks with `kinds=notice`. An older adapter does not ask, so it never gets an item with no thread. The read then skips each notice row, but the cursor moves past it. If a page holds only skipped rows, the read takes the next page at once. So more than `OUTBOX_LIMIT` notices cannot hide a later run item.
+
 ### Data
 
-`chat_sessions` holds one open conversation for each person in each thread. The store encrypts the input and the messages, with the row ID in the context. `purge_after` equals `expires_at`, so the retention job deletes an expired session at once. `chat_runs` records the thread of each run that chat started. The retention job deletes a row a day after the end of its run. `chat_outbox` holds the encrypted `OutboxItem`, with `<run id>:<event>` in the encryption context. The retention job deletes an item 7 days after its creation, also without an ack.
+`chat_sessions` holds one open conversation for each person in each thread. The store encrypts the input and the messages, with the row ID in the context. `purge_after` equals `expires_at`, so the retention job deletes an expired session at once. `chat_runs` records the thread of each run that chat started. The retention job deletes a row a day after the end of its run. `chat_outbox` holds the encrypted `OutboxItem`, with `<run id>:<event>` in the encryption context. A notice row has `<adapter id>:<event>` in its context. An older instance cannot decrypt a notice row, so its outbox read fails during a rolling restart, and the kit tries again. The retention job deletes an item 7 days after its creation, also without an ack.
 
 ### A chat account without a link
 
@@ -179,4 +203,5 @@ The chat session manager lets a model pick a workflow, but the model cannot star
 - The route and the unlinked case: `packages/core/src/server/api.ts`.
 - The relays, the outbox and the answer flow: `relay`, `itemOf`, `outbox` and `parseAnswer` in `packages/core/src/chat/manager.ts`.
 - The outbox routes: `authenticateOutbox` in `packages/core/src/server/api.ts`.
-- The tests: `packages/core/test/chat/chat.test.ts` and `packages/core/test/chat/outbox.test.ts`.
+- The notices: `notify`, `addNotice` and `readOutbox` in `packages/core/src/chat/manager.ts`.
+- The tests: `packages/core/test/chat/chat.test.ts`, `packages/core/test/chat/outbox.test.ts` and `packages/core/test/browser/notice.test.ts`.

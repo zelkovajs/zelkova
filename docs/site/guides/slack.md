@@ -20,6 +20,8 @@ adapter uses.
 - It shows Start and Cancel buttons for a proposal of a workflow, and a button for
   each choice of a short question.
 - It drops an event that Slack sends again, by its `event_id`.
+- It sends a notice, such as the re-login notice of a browser connection, as a direct
+  message to the linked Slack user. The message has a button that opens the link.
 
 Zelkova knows each conversation by its thread:
 
