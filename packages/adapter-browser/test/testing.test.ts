@@ -285,6 +285,11 @@ describe.skipIf(!hasChromium())('acceptance 54: the fake site, the test worker a
     }
   });
 
+  it('refuses a login with no owner, and a login with no seeded state', async () => {
+    await expect(instance.browser.completeLogin('portal')).rejects.toMatchObject({ code: 'invalid_input', details: { field: 'as' } });
+    await expect(instance.browser.completeLogin('portal', { as: owner })).rejects.toMatchObject({ code: 'invalid_input', details: { field: 'state' } });
+  });
+
   it('runs the operations of a workflow on the worker, and closes each context', async () => {
     // #region seed
     await instance.browser.seed('portal', { owner, state: site.newSession() });
@@ -321,7 +326,7 @@ describe.skipIf(!hasChromium())('acceptance 54: the fake site, the test worker a
     expect((await changedRun(waiting.id, 'waiting')).status).toBe('succeeded');
   });
 
-  it('refuses a seed with an owner that is not an active person, and a login with no owner and no state', async () => {
+  it('refuses a seed with an owner that is not an active person, and a login on an unknown connection', async () => {
     await expect(instance.browser.seed('portal', { owner: 'acc_missing', state: site.newSession() })).rejects.toMatchObject({ code: 'invalid_input' });
     await expect(instance.browser.completeLogin('nothing')).rejects.toMatchObject({ code: 'not_found' });
   });
