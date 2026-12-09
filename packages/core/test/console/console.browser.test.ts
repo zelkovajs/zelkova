@@ -2648,6 +2648,7 @@ describe('console in the browser: the factor rule for administrators', () => {
     await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
     // The People page shows the same mark.
     await navLinks(ownerTab.page).getByText('People', { exact: true }).click();
+    await ownerTab.page.getByRole('columnheader', { name: 'Application roles' }).waitFor();
     await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
     expect(ownerTab.problems).toEqual([]);
     // The promotion ended the session, so the next page goes to sign-in.
