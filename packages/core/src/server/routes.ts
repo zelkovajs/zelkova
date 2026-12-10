@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN, SECRETS_PERMISSION } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN, SECRETS_PERMISSION, WORKFLOW_NAME_PATTERN } from '../contracts/index.js';
 import type { Caller, Permission } from '../contracts/index.js';
 import { ADMINS_PERMISSION, ROLES_PERMISSION } from '../identity/index.js';
 import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS } from '../llm/index.js';
@@ -33,7 +33,7 @@ const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
 /** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
 export const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
 export const listRunsQuery = z.object({
-  workflow: z.string().regex(NAME_PATTERN).optional(),
+  workflow: z.string().regex(WORKFLOW_NAME_PATTERN).optional(),
   status: runStatus.optional(),
   waiting: z.literal('mine').optional(),
   all: z.enum(['true', 'false']).optional(),
@@ -51,7 +51,7 @@ export const listLogsQuery = z.object({
   kind: logKinds.optional(),
   account: z.string().min(1).max(128).optional(),
   run: z.string().min(1).max(128).optional(),
-  workflow: z.string().regex(NAME_PATTERN).optional(),
+  workflow: z.string().regex(WORKFLOW_NAME_PATTERN).optional(),
   since: isoTime.optional(),
   until: isoTime.optional(),
   cursor: z.string().min(1).max(512).optional(),
@@ -673,7 +673,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'PUT /browser-connections/:name/session': {
     summary:
-      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request.',
+      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request. The session check of the adapter runs on the browser worker first. A failed check is 400 `invalid_input`, and nothing changes. With no free context or no worker, the reply is 503 `source_unavailable`, and the code stays valid.',
     params: browserConnectionParams,
     body: storageStateBody,
     status: 200,

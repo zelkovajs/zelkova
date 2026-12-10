@@ -142,7 +142,7 @@ through the API:
 | `GET /v1/browser-connections` | Lists the connections that the caller owns. A person with `zelkova:adapters` gets each connection. |
 | `GET /v1/browser-connections/<name>` | Reads one connection, with its allowed origins and its login address. |
 | `PATCH /v1/browser-connections/<name>` | Sets the owner and the check setting. It needs `zelkova:adapters` in a session. The code declares the origins, so a body with `origins` gets `400 invalid_input`. |
-| `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The status becomes `active`. |
+| `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
 | `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
 | `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
@@ -164,6 +164,19 @@ session:
 - A `GET` of the same connection also takes the code, and it does not use the code up.
 - A used, expired or wrong code gets `401`. A code also stops when the person who made
   it loses the owner role or `zelkova:adapters`.
+
+The instance checks each new session before it saves it. It runs the session check
+of the adapter on the browser worker:
+
+- If the check fails, the reply is `400 invalid_input`. The stored session and the
+  status do not change. The instance does not take the code again.
+- If no browser context is free, or the worker is down, the reply is
+  `503 source_unavailable`. The code stays valid, so the command can send again.
+- After a good save, the `browser.session-saved` admin entry names the person who
+  made the code.
+
+[Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
+states the command.
 
 ### A session that expires during a run
 
@@ -190,6 +203,33 @@ with `non_retryable`, because the tool can have done its action already.
 
 An operation with `onSourceFailure: 'partial'` also waits for the login. It does not
 return a partial result for a failed session check.
+
+### The session check on a schedule
+
+The check setting finds an expired session before a run needs it. It is a cron
+expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. Set it with
+`PATCH /v1/browser-connections/<name>` and the body
+`{ "check": { "cron": "0 7 * * *", "timezone": "Asia/Seoul" } }`. Send
+`{ "check": null }` to remove it.
+
+- The instance keeps one schedule with the name `browser:<connection>` for the check
+  setting. The schedule runs the built-in workflow `zelkova.browser.check-session` as
+  the owner.
+- A good check records the time of the check, and the status stays `active`.
+- A failed check sets the status `expired`. The check run then opens a re-login wait
+  for the owner, and the next login ends the run.
+- If the site is down, the check run uses its retries. The status does not change.
+- If a check run still waits at the next due time, the scheduler skips that due time.
+
+A connection with no owner cannot get a check setting. If an administrator removes
+the owner, the check setting stays, but the schedule goes. A suspension of the owner
+pauses the schedule. A reactivation does not resume it. Send the check setting again,
+or choose a different owner.
+
+`GET /v1/admin/schedules` lists the schedule with `managedBy: "browser"`. A person
+cannot change, fire or delete it there, and such a request gets `409 conflict`.
+Change the check setting or the owner of the connection instead. Nobody can start the
+built-in workflow, and no list of workflows shows it.
 
 ### The re-login notice
 

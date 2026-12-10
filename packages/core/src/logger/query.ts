@@ -1,6 +1,6 @@
 import type { Kysely, Selectable } from 'kysely';
 
-import { LOGS_PERMISSION, ZelkovaError, hasIdPrefix, isErrorCode, isValidName } from '../contracts/index.js';
+import { LOGS_PERMISSION, ZelkovaError, hasIdPrefix, isErrorCode, isWorkflowName } from '../contracts/index.js';
 import type { AccountId, Caller, LogId, LogKind, LogPage, LogView, Permission, RequestId, RunId, Timestamp } from '../contracts/index.js';
 import type { Crypto, Database, EncContext } from '../store/index.js';
 
@@ -93,7 +93,7 @@ function checkFilter(filter: LogFilter): { limit: number; since?: Date; until?: 
       if (!(LOG_KINDS as readonly string[]).includes(kind)) invalid('kind', 'The field kind holds a value that is not a log kind.');
     }
   }
-  if (filter.workflow !== undefined && (typeof filter.workflow !== 'string' || !isValidName(filter.workflow))) {
+  if (filter.workflow !== undefined && (typeof filter.workflow !== 'string' || !isWorkflowName(filter.workflow))) {
     invalid('workflow', 'The field workflow is not a workflow name.');
   }
   if (filter.accountId !== undefined && (typeof filter.accountId !== 'string' || !hasIdPrefix(filter.accountId, 'acc'))) {

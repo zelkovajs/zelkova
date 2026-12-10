@@ -22,6 +22,7 @@ flowchart LR
         sync["Start: sync the rows"]
         api["Connection records: list, read, change, log out"]
         codes["Upload codes: hash only, 10 minutes, one use"]
+        check["Upload check: lease, then session check"]
         port["Port: lease, read, write, mark"]
         leases["Context leases: limit and queue"]
         view["Login view: screencast and input"]
@@ -35,7 +36,8 @@ flowchart LR
     code --> sync --> rows
     person -->|"/v1/browser-connections"| api --> rows
     person --> codes --> codeRows
-    cli -->|"code in its own header"| api
+    cli -->|"code in its own header"| check --> api
+    check -->|"driver of the adapter"| adapter
     adapter --> port
     port -->|"permission check"| access
     port --> leases --> leaseRows
@@ -52,7 +54,7 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The scheduled check comes later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port.
 
 ## Related Work
 
@@ -68,6 +70,7 @@ Many sites end the other sessions of one account. So the module lets only a set 
 - [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
 - [Console](../console/README.md) — the Connections page, the "Log in" link of a re-login wait, and the expired connections in the Inbox.
 - [Chat session manager](../chat-session-manager/README.md) — `notify` adds the re-login notice to the outbox of each linked registration.
+- [Scheduler](../scheduler/README.md) — the record of the session check of each connection, and the tick that starts its run.
 
 ## Description
 
@@ -137,6 +140,22 @@ A lease waits up to the queue timeout. While a login view of the connection is o
 
 The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
 
+### The check of an upload
+
+The module saves an uploaded session only after the session check of the adapter passes on the browser worker. Each upload goes through the check, with a code or in a session.
+
+```mermaid
+flowchart TD
+    up["An upload arrives"] --> used["Mark the code used"]
+    used --> lease["Take a check lease for the person"]
+    lease -->|"no free context or no worker"| back["Make the code valid again: 503"]
+    lease --> run["Session check on the worker"]
+    run -->|"fails"| bad["Save nothing: 400 invalid_input"]
+    run -->|"passes"| save["Save the filtered state, answer the re-login waits"]
+```
+
+A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. A connection that the code no longer declares has no session check, so its upload is invalid.
+
 ### The re-login wait
 
 At startup step 7, the module gives its rule source to the runtime. When a session check fails in a step, the runtime asks the source, in the transaction of the insert of the wait. The source locks the row of the connection `for share` and gives one of these results:
@@ -192,6 +211,22 @@ sequenceDiagram
 - A new frame listener gets the last frame at once, because a still page sends no new frame.
 - `close` of the module closes each open view before it releases the leases.
 - No entry holds a frame, a key or the session.
+
+### The session check on a schedule
+
+The check setting of a connection is a cron expression and a time zone. For a connection with a check setting, an owner and `in_use`, the module keeps one record `browser:<connection>` through the [scheduler](../scheduler/README.md). The record runs the built-in workflow `zelkova.browser.check-session` as the owner, with `missed: 'skip'` and `overlap: 'skip'`. `setCheck` and `setOwner` change the record in their transaction. At startup step 7, `useSchedules` makes each record agree with its row.
+
+```
+ tick ── router.submit(managedBy: 'browser') ── run as the owner
+                                                   |
+ step "check": lease 'check' → read → BrowserDriver.check(state)
+     state passes ─→ last_check ok → write back → markActive
+     state fails  ─→ last_check failed → markExpired → credential_rejected
+                                                   |
+                                     the runtime opens a re-login wait
+```
+
+The step needs no `connections:<name>`, because it runs only the session check. With no session, the check fails with no context. A `conflict` of the write-back keeps the newer session and its status. An error of the driver leaves the status and the last check, and the step retries. The router lists the built-in workflow to nobody, and starts it only from its record.
 
 ### The secrecy of the session
 

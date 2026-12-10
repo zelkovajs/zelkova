@@ -49,7 +49,8 @@ export class FakeBrowser implements DataAdapter {
   bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
     port.sessions = sessions;
     const driver: BrowserDriver = {
-      check: async () => null,
+      // An upload runs this check. A state passes, as a valid session does.
+      check: async (state) => state,
       openLoginView: async () => {
         throw new Error('The fake has no login view.');
       },

@@ -73,6 +73,14 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       }
       return;
     }
+    // A login: a new session, then the account page.
+    if (url.pathname === '/sign-in') {
+      const next = randomBytes(8).toString('hex');
+      sessions.add(next);
+      site.lastCookie = next;
+      res.writeHead(302, { location: '/account', 'set-cookie': `sid=${next}; Path=/; HttpOnly; SameSite=Lax` }).end();
+      return;
+    }
     if (url.pathname === '/go') {
       res.writeHead(302, { location: `${other}/landing` }).end();
       return;

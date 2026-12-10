@@ -30,7 +30,7 @@ export interface BrowserConnections {
   logOut(caller: Caller, name: string): Promise<void>;
   /** The owner or zelkova:adapters, in a session. The code shows once. */
   createUploadCode(caller: Caller, name: string): Promise<IssuedUploadCode>;
-  /** The CLI login: checks the state on the worker, then saves it. The check on the worker comes with #412. */
+  /** The CLI login: checks the state on the worker, then saves it. A failed check is `invalid_input`, and nothing changes. */
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
   /**
    * The login view (#417): the owner or zelkova:adapters, in a session. The viewport is at

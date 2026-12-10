@@ -119,7 +119,8 @@ const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as
 
 /**
  * The browser connections of the instance, for the Connections page. No browser adapter
- * runs, so the tests set each status through the browser module.
+ * runs, so the tests set each status through the browser module. A fake driver passes
+ * the session check of each upload.
  */
 export const BROWSER_CONNECTIONS: BrowserDeclaration[] = [
   { name: 'crm-web', adapter: 'crm-site', origins: ['https://crm.example.test'], loginUrl: 'https://crm.example.test/', maxContexts: 1 },
@@ -345,6 +346,15 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   // The admin methods of identity, for the People page, check each permission through access management.
   identity.attachAccess(access);
   const browser = createBrowser({ store, logger, access, declarations: BROWSER_CONNECTIONS, instanceId: 'console-test', out: () => {} });
+  // No browser worker runs. A fake driver passes the session check of each upload (#412).
+  for (const { name } of BROWSER_CONNECTIONS) {
+    browser.drivers.set(name, {
+      check: async (state) => state,
+      openLoginView: async () => {
+        throw new Error('The console tests open no login view.');
+      },
+    });
+  }
   await browser.start();
   const test = testExecutor();
   const runtime: RunningRuntime = await createRuntime({
