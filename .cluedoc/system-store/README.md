@@ -82,7 +82,9 @@ sequenceDiagram
     participant M as Migrate command
     participant PG as PostgreSQL
     Op->>M: run migrate
-    M->>PG: take the migrate advisory lock
+    loop until the lock is free, one try each second
+        M->>PG: try the migrate advisory lock (no wait)
+    end
     M->>PG: compare the checksums of applied migrations
     loop each new migration
         M->>PG: apply it in its own transaction
@@ -90,6 +92,8 @@ sequenceDiagram
     M->>M: run the upgrade hook of each part
     M->>PG: release the lock
 ```
+
+A second migrate command tries the lock once a second, between statements. So it keeps no transaction open while it waits. `CREATE INDEX CONCURRENTLY` in the upgrade hook of DBOS waits for each open transaction, so a wait inside a statement causes a deadlock. The command prints one line when it starts to wait.
 
 If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 

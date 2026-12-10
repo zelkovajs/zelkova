@@ -1,10 +1,10 @@
-import { sql } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ZelkovaError } from '../../src/contracts/index.js';
+import { ZelkovaError, systemClock } from '../../src/contracts/index.js';
 
-import { findPendingMigrations, migrate, migrationChecksum, openSystemStore } from '../../src/store/index.js';
-import type { CodeMigration, Migration, StoreContribution, SystemStore } from '../../src/store/index.js';
+import { MIGRATE_LOCK, findPendingMigrations, migrate, migrationChecksum, openSystemStore, tryHoldAdvisoryLock } from '../../src/store/index.js';
+import type { CodeMigration, Database, Migration, StoreContribution, SystemStore } from '../../src/store/index.js';
 import { newHarness } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
@@ -134,6 +134,41 @@ describe('migrations', () => {
       ],
     });
     expect(calls).toEqual(['demo:0', 'later:0']);
+  });
+
+  it('issue 646: waits for the lock between tries, and reports the wait once', async () => {
+    // A different session holds the lock, as a second `zelkova migrate` finds it.
+    const other = new Kysely<Database>({ dialect: harness.options.connection.createDialect() });
+    try {
+      const held = await tryHoldAdvisoryLock(other, MIGRATE_LOCK);
+      expect(held).not.toBeNull();
+      let sleeps = 0;
+      let waits = 0;
+      const result = await migrate({
+        ...harness.options,
+        // The third pause ends the wait: the other session releases the lock.
+        clock: {
+          ...systemClock,
+          async sleep(ms) {
+            expect(ms).toBe(1_000);
+            sleeps += 1;
+            if (sleeps === 3) await held!.release();
+          },
+        },
+        onLockWait: () => {
+          waits += 1;
+        },
+      });
+      expect(sleeps).toBe(3);
+      expect(waits).toBe(1);
+      expect(result.applied).toEqual(['202611260000_store_init', SECRET_REFS]);
+      // The command released the lock, so a different session can take it.
+      const next = await tryHoldAdvisoryLock(other, MIGRATE_LOCK);
+      expect(next).not.toBeNull();
+      await next!.release();
+    } finally {
+      await other.destroy();
+    }
   });
 
   it('issue 40: the checksum does not depend on the function text', () => {

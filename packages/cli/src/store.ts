@@ -35,6 +35,7 @@ export async function applyMigrations(
     contributions: moduleContributions({ databaseUrl: access.databaseUrl, ...(upgrade !== undefined ? { upgrade, out } : {}) }),
     env: context.env,
     out: context.out ?? silent,
+    onLockWait: () => context.print('A different zelkova migrate holds the lock zelkova.migrate. This command waits for it.'),
   });
 }
 

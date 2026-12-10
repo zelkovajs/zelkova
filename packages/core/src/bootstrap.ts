@@ -182,6 +182,8 @@ export interface MigrateApplicationOptions {
   env?: Environment;
   clock?: Clock;
   out?: OutputLine;
+  /** Runs once if a different `zelkova migrate` holds the lock, before the command waits for it. */
+  onLockWait?: () => void;
 }
 
 /**
@@ -193,7 +195,7 @@ export async function migrateApplication(options: MigrateApplicationOptions): Pr
   const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
   const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
   try {
-    return await migrate({ ...storeOptions, logger });
+    return await migrate({ ...storeOptions, logger, ...(options.onLockWait !== undefined ? { onLockWait: options.onLockWait } : {}) });
   } finally {
     await logger.close();
     await db.destroy();

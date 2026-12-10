@@ -107,6 +107,8 @@ export async function openSystemStore(options: StoreOptions): Promise<OpenSystem
 export interface MigrateOptions extends StoreOptions {
   /** The logger for the admin entries that upgrade hooks write. */
   logger?: AdminLogWriter;
+  /** Runs once if a different session holds the lock `zelkova.migrate`, before the command waits for it. */
+  onLockWait?: () => void;
 }
 
 /**
@@ -133,7 +135,7 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
       for (const contribution of hooks) {
         await contribution.upgrade?.(store);
       }
-    });
+    }, options.onLockWait);
   } finally {
     await db.destroy();
   }

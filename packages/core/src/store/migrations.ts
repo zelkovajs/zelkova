@@ -17,6 +17,9 @@ export const STORE_MODULE = 'store';
 /** The name of the advisory lock that `zelkova migrate` holds. */
 export const MIGRATE_LOCK = 'zelkova.migrate';
 
+/** The pause between two tries of the lock `zelkova.migrate`. */
+const MIGRATE_LOCK_RETRY_MS = 1_000;
+
 const MIGRATION_ID = /^\d{12}_[a-z][a-z0-9-]*_[a-z0-9_-]+$/;
 
 /** The migrations of the system store itself. */
@@ -197,18 +200,29 @@ export interface ApplyResult {
  * Steps 1 to 3 and 5 of `zelkova migrate`. The function holds the advisory lock on one
  * connection, checks the checksums, and applies each pending migration in its own
  * transaction. `afterApply` runs while the function holds the lock: `migrate` runs
- * the upgrade hooks there.
+ * the upgrade hooks there. `onLockWait` runs once if a different session holds the lock.
  */
 export async function applyMigrations(
   db: Kysely<Database>,
   contributions: readonly StoreContribution[],
   clock: Clock,
   afterApply: () => Promise<void>,
+  onLockWait: () => void = () => {},
 ): Promise<ApplyResult> {
   const planned = planMigrations(contributions);
   const lockKey = advisoryLockKey(MIGRATE_LOCK);
   return db.connection().execute(async (conn) => {
-    await sql`select pg_advisory_lock(${lockKey}::bigint)`.execute(conn);
+    // The function tries the lock between statements, so no transaction stays open while
+    // it waits. `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` in the other command waits
+    // for each open transaction. Decision 0011, step 5, states that deadlock.
+    let waited = false;
+    for (;;) {
+      const { rows } = await sql<{ locked: boolean }>`select pg_try_advisory_lock(${lockKey}::bigint) as locked`.execute(conn);
+      if (rows[0]?.locked === true) break;
+      if (!waited) onLockWait();
+      waited = true;
+      await clock.sleep(MIGRATE_LOCK_RETRY_MS);
+    }
     try {
       await sql`create table if not exists schema_migrations (
         id          text primary key,
