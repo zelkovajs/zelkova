@@ -369,6 +369,8 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
   const owner = view.owner === null ? undefined : people?.find((person) => person.id === view.owner);
   // A schedule runs as the owner. With no owner or a suspended owner, the check does not run.
   const checkStopped = view.check !== null && (view.owner === null || owner?.status === 'suspended');
+  // A reactivation of the owner does not turn on the check record that the suspension paused (#607).
+  const checkPaused = !checkStopped && view.check?.paused === true;
   const pending = save.isPending || logOut.isPending || createCode.isPending;
   return (
     <>
@@ -420,6 +422,7 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
         <dd data-connection-check>
           <span className="font-mono text-xs">{checkText(view)}</span>
           {checkStopped && <span className="ml-2 text-destructive">{t('connections.checkStopped')}</span>}
+          {checkPaused && <span className="ml-2 text-destructive">{t('connections.checkPaused')}</span>}
         </dd>
         <dt className="text-muted-foreground">{t('connections.session')}</dt>
         <dd>

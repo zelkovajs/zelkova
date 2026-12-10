@@ -236,7 +236,7 @@ type ConnectionRow = Pick<
   Selectable<BrowserConnectionsTable>,
   | 'name' | 'adapter' | 'origins' | 'login_url' | 'owner_id' | 'status' | 'in_use' | 'check_cron' | 'check_timezone'
   | 'last_check_at' | 'last_check_ok' | 'expired_at' | 'session_version' | 'session_updated_at' | 'session_updated_by'
-> & { has_session: boolean };
+> & { has_session: boolean; check_paused: boolean };
 
 const VIEW_COLUMNS = [
   'name', 'adapter', 'origins', 'login_url', 'owner_id', 'status', 'in_use', 'check_cron', 'check_timezone',
@@ -268,7 +268,7 @@ function viewOf(row: ConnectionRow): BrowserConnection {
     owner: row.owner_id as AccountId | null,
     status: row.status,
     inUse: row.in_use,
-    check: row.check_cron !== null ? { cron: row.check_cron, timezone: row.check_timezone ?? 'UTC' } : null,
+    check: row.check_cron !== null ? { cron: row.check_cron, timezone: row.check_timezone ?? 'UTC', paused: row.check_paused } : null,
     lastCheck: row.last_check_at !== null ? { at: row.last_check_at.toISOString(), ok: row.last_check_ok === true } : null,
     expiredAt: row.expired_at?.toISOString() ?? null,
     session:
@@ -306,7 +306,16 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   });
 
   const selectRow = (db: Pick<SystemStore, 'db'>['db'] | Transaction) =>
-    db.selectFrom('browser_connections').select([...VIEW_COLUMNS, sql<boolean>`session_enc is not null`.as('has_session')]);
+    db.selectFrom('browser_connections').select([
+      ...VIEW_COLUMNS,
+      sql<boolean>`session_enc is not null`.as('has_session'),
+      // A suspension of the owner disables the check record. A reactivation does not turn it on again (#607).
+      // Before useSchedules, no record exists.
+      (schedules === null
+        ? sql<boolean>`false`
+        : sql<boolean>`exists (select 1 from schedules where schedules.name = ${CHECK_SCHEDULE_PREFIX}::text || browser_connections.name and schedules.managed_by = ${BROWSER_MODULE} and not schedules.enabled)`
+      ).as('check_paused'),
+    ]);
 
   const rowOf = async (name: string, tx?: Transaction): Promise<ConnectionRow> => {
     let query = selectRow(tx ?? store.db).where('name', '=', name);
@@ -547,9 +556,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           .execute();
         await audit(tx, caller.accountId, 'browser.set-check', name, check === null ? { cron: 'none' } : { cron: check.cron, timezone: check.timezone ?? 'UTC' });
       }
-      const changed = await rowOf(name, tx);
-      await syncSchedule(tx, changed);
-      return changed;
+      await syncSchedule(tx, await rowOf(name, tx));
+      // Read the row again: the change of the record can turn a paused check on.
+      return rowOf(name, tx);
     });
     return viewOf(row);
   };

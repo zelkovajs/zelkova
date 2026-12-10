@@ -807,6 +807,7 @@ export const en = {
   'connections.noCheck': 'None',
   'connections.checkAt': '{cron} ({zone})',
   'connections.checkStopped': 'The check does not run, because the connection has no active owner.',
+  'connections.checkPaused': 'The check does not run, because a suspension of the owner paused it. A save of the check setting turns it on again while the owner is active.',
   'connections.back': 'Back to the connections',
   'connections.loginUrl': 'Login address',
   'connections.session': 'Session',

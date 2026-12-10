@@ -222,7 +222,7 @@ describe('the session check on a schedule', () => {
     // With no owner, the check setting stays and the record goes.
     await update({ owner: null });
     expect(await record()).toEqual([]);
-    expect((await connection()).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul' });
+    expect((await connection()).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
     await update({ owner: second.accountId });
     expect(await record()).toHaveLength(1);
 
@@ -307,6 +307,25 @@ describe('the session check on a schedule', () => {
     await modules.browser.useSchedules(modules.scheduler.managed);
     const again = await db.pg.query(`select enabled, paused_reason, next_due_at from schedules`);
     expect(again.rows).toEqual([{ enabled: true, paused_reason: null, next_due_at: new Date('2026-12-10T22:00:00Z') }]);
+  });
+
+  it('shows a paused check after the reactivation of the owner, and a save of the check setting turns it on again (#607)', async () => {
+    const owner = await person();
+    await update({ owner: owner.accountId, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
+    expect((await connection()).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
+    await modules.scheduler.pauseSchedulesOf(owner.accountId);
+    await db.pg.query(`update accounts set status = 'suspended' where id = $1`, [owner.accountId]);
+    await db.pg.query(`update accounts set status = 'active' where id = $1`, [owner.accountId]);
+
+    // The reactivation leaves the record paused, and the view shows it.
+    expect((await connection()).check?.paused).toBe(true);
+    const listed = await modules.access.scope(() => modules.browser.connections.list(alice));
+    expect(listed.map((item) => item.check?.paused)).toEqual([true]);
+
+    // The reply of the save already shows the record that the save turned on.
+    const saved = await update({ check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
+    expect(saved.check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
+    expect(await record()).toEqual([expect.objectContaining({ enabled: true })]);
   });
 
   it('a start removes the record of a connection that the code no longer declares', async () => {
