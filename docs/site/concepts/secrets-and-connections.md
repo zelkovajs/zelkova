@@ -172,6 +172,9 @@ of the adapter on the browser worker:
   status do not change. The instance does not take the code again.
 - If no browser context is free, or the worker is down, the reply is
   `503 source_unavailable`. The code stays valid, so the command can send again.
+- If a person has the login view of the connection open and no other context is
+  free, the reply is `503 source_unavailable` at once. Send the session again after
+  the login view ends.
 - After a good save, the `browser.session-saved` admin entry names the person who
   made the code.
 

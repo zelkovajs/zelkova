@@ -134,7 +134,7 @@ sequenceDiagram
     L->>DB: delete, notify
 ```
 
-A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
+A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. The check lease of an upload does not wait for a login view: it fails at once. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
 
 ### The upload code
 
@@ -148,13 +148,13 @@ The module saves an uploaded session only after the session check of the adapter
 flowchart TD
     up["An upload arrives"] --> used["Mark the code used"]
     used --> lease["Take a check lease for the person"]
-    lease -->|"no free context or no worker"| back["Make the code valid again: 503"]
+    lease -->|"no free context, an open login view or no worker"| back["Make the code valid again: 503"]
     lease --> run["Session check on the worker"]
     run -->|"fails"| bad["Save nothing: 400 invalid_input"]
     run -->|"passes"| save["Save the filtered state, answer the re-login waits"]
 ```
 
-A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. A connection that the code no longer declares has no session check, so its upload is invalid.
+A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. An open login view that holds the last free context gives the 503 at once, so the command does not wait for the view. A connection that the code no longer declares has no session check, so its upload is invalid.
 
 ### The re-login wait
 
