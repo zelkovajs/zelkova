@@ -10,6 +10,7 @@ sources:
   - trials/0001-dbos-on-pglite/
   - docs/decisions/0011-several-instances.md  # a crash, a shutdown, a rolling upgrade and two migrate commands on several instances
   - trials/0011-several-instances/
+  - packages/core/test/instances-postgres.test.ts  # the opt-in test of milestone 6 (#618)
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
 
@@ -340,6 +341,23 @@ Decision record 0011 ran two `zelkova start` processes on one PostgreSQL server.
 - **A fenced execution failed the run.** After such a recovery, DBOS fences the old execution out. The wrapper took the DBOS error for an error of the workflow, and it failed the run with `internal`. Issue #648 fixed it. The old execution now stops and changes no run record.
 - **A run of a version that no instance has.** Recovery puts the DBOS workflow back in its queue `<workflow>@<version>`. If no live instance reads that queue, the run stays `waiting` or `running`, and sweeper task 5 does not see it. Sweeper task 4 (#613) cancels such a run of an older version.
 - **Two migrate commands.** The second command waits for the lock in an SQL statement. On a database without the DBOS tables, `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` waits for that statement. So the second command fails after `store.statementTimeout`. Issue #646 fixes it.
+
+### Several instances: the opt-in test of milestone 6
+
+An opt-in test of milestone 6 (#618) runs two or three real instance processes on a local PostgreSQL server. It checks the rules of the trial again, now as a repeatable test:
+
+```
+ instance A ─┐                      ┌─ SIGKILL during a step  → B runs the step again
+             ├─ one PostgreSQL ─────┼─ SIGKILL at a wait       → the run waits again on B
+ instance B ─┘   (real DBOS)        └─ migrate + rolling restart → old runs cancelled, kept runs wait
+```
+
+- **Recovery.** After a kill, the other instance finishes the run. The steps that ended before the kill do not run again.
+- **Upgrade.** The migrate command cancels the waiting runs of a changed workflow. The runs of an unchanged workflow wait through the rolling restart, and they continue after the answer.
+- **Old version after a kill.** A new instance with the new version only cancels a run of the old version, and the engine workflow becomes "cancelled".
+- **Queues.** Each queued run executes on exactly one instance. A workflow with a concurrency of one has at most one running run across the instances.
+
+The test found two limits of the current code. Issue #678: the engine refuses a workflow concurrency below the instance limit, so such an instance does not start. Issue #679: a cancel of a waiting run on a live instance can leave the engine workflow "succeeded", not "cancelled".
 
 ### Reads of a run
 
