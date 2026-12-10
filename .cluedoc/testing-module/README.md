@@ -190,6 +190,8 @@ The test instance does these steps:
 3. It applies every migration to a new embedded PostgreSQL.
 4. It starts the web server. The console directory of the test takes the place of the console setting.
 
+A different process can take the free port before step 4. Then the web server stops with `EADDRINUSE`. The test instance stops the application, closes the database and starts again from step 1 on a new free port. It tries three ports. After the third `EADDRINUSE`, it gives the error to the test.
+
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
 The master key is an `env` key with a new random value. A test can give a different key provider instead, for example the `gcp-kms` provider on a fake KMS. The milestone 5 scenario test of the example does that.
