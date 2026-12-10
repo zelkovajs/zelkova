@@ -97,6 +97,7 @@ The read starts only after the worker has the whole file. So the adapter stops a
 
 - If the reply states a larger length, the adapter cancels the download at once.
 - If the reply states no length, the adapter watches the download progress that the browser reports about each 500 ms. At the first report over the limit, it cancels the download.
+- One action can start more than one download. Only the progress of the download that the call returns counts. The adapter finds it by its URL.
 
 The worker can thus hold about half a second of the download more than the limit.
 

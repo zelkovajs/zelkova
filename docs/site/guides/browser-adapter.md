@@ -133,7 +133,9 @@ result of the operation still stands.
 ## Downloads
 
 `ctx.download(action)` runs the action and waits for its download. It gives the bytes,
-the content type and the file name. The worker keeps no copy of the file.
+the content type and the file name. The worker keeps no copy of the file. If the action
+starts more than one download, the call gives the first one. The limit below applies
+only to that download.
 
 A download larger than `browser.maxDownloadBytes` fails with `invalid_input`. The
 default is 100 MiB. The adapter stops such a download on the worker before the whole
