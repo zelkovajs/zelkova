@@ -215,6 +215,45 @@ describe('the shutdown drain of dbosExecutor', () => {
     expect(dbos.shutdowns).toBe(1);
   });
 
+  it('counts a run with two sleeps at once as one run, and still waits for a step of a different run', async () => {
+    const dbos = new FakeDbos();
+    dbos.sleepGate = new Promise(() => {});
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let stepStarted = false;
+    let calls = 0;
+    script = async (ctx) => {
+      calls += 1;
+      if (calls === 1) {
+        // Two steps at once, and each one sleeps in its retry backoff.
+        const failing = async (): Promise<never> => {
+          throw new ZelkovaError('source_unavailable', 'The CRM is down.');
+        };
+        return Promise.all([
+          ctx.step('one', failing, { retry: { attempts: 3, initial: '1h' } }),
+          ctx.step('two', failing, { retry: { attempts: 3, initial: '1h' } }),
+        ]);
+      }
+      return ctx.step('work', async () => {
+        stepStarted = true;
+        await gate;
+        return 1;
+      });
+    };
+    const h = (harness = await start(dbos));
+    await submit(h);
+    await expect.poll(() => dbos.sleeps.length).toBe(2);
+    await submit(h);
+    await expect.poll(() => stepStarted).toBe(true);
+
+    const closing = timedClose(h);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dbos.shutdowns).toBe(0);
+    release();
+    expect(await closing).toBeLessThan(5_000);
+    expect(dbos.shutdowns).toBe(1);
+  });
+
   it('starts no step in a run that wakes after the drain ended', async () => {
     const dbos = new FakeDbos();
     script = async (ctx) => {

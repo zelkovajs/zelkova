@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { standardOutput } from '../contracts/index.js';
 import type { OutputLine, RunId } from '../contracts/index.js';
 import type { RetentionTarget, StoreContribution } from '../store/index.js';
@@ -163,6 +165,11 @@ function createDrain(): Drain {
   let busy = 0;
   let ended = false;
   const waiters: Array<() => void> = [];
+  // The code of a run can wait at two places at once, for example in `Promise.all`. So each run
+  // counts its own idle places, and it leaves `busy` only once.
+  // shortcut: a run with one branch at a wait and one branch in a step counts as idle, so the
+  // drain can end during that step. The step then runs again on another instance.
+  const runs = new AsyncLocalStorage<{ idle: number; ended: boolean }>();
   const check = (): void => {
     if (busy === 0) for (const waiter of waiters.splice(0)) waiter();
   };
@@ -170,22 +177,30 @@ function createDrain(): Drain {
     async busy(fn) {
       if (ended) await halt();
       busy += 1;
+      const run = { idle: 0, ended: false };
       try {
-        return await fn();
+        return await runs.run(run, fn);
       } finally {
-        busy -= 1;
+        // A run that ends while a branch still waits left `busy` already.
+        run.ended = true;
+        if (run.idle === 0) busy -= 1;
         check();
       }
     },
     async idle(fn) {
-      busy -= 1;
-      check();
+      const run = runs.getStore()!;
+      run.idle += 1;
+      if (run.idle === 1) {
+        busy -= 1;
+        check();
+      }
       try {
         return await fn();
       } finally {
         // An error also returns to the code of the run, so it stops too.
         if (ended) await halt();
-        busy += 1;
+        run.idle -= 1;
+        if (run.idle === 0 && !run.ended) busy += 1;
       }
     },
     async settled(ms) {
