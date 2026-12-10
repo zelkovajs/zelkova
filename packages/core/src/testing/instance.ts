@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 
-import { migrateApplication, moduleContributions } from '../index.js';
+import { StartupError, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, StartedApplication } from '../index.js';
 import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
@@ -83,6 +83,26 @@ export interface TestInstance {
  * clock. So a browser test of a console can use the instance as a deployed one.
  */
 export async function startTestInstance(appModule: object, options: TestInstanceOptions = {}): Promise<TestInstance> {
+  // A different process can take the free port before the instance listens on it. Then
+  // the instance starts again on a new free port.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startOnFreePort(appModule, options);
+    } catch (error) {
+      if (attempt >= PORT_ATTEMPTS || !addressInUse(error)) throw error;
+    }
+  }
+}
+
+/** The number of times that `startTestInstance` tries a free port. */
+const PORT_ATTEMPTS = 3;
+
+/** True for the startup error of a web server that cannot listen, because its port is in use. */
+function addressInUse(error: unknown): boolean {
+  return error instanceof StartupError && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'EADDRINUSE';
+}
+
+async function startOnFreePort(appModule: object, options: TestInstanceOptions): Promise<TestInstance> {
   // The test never fetches a Client ID Metadata Document from the network.
   const clientMetadataFetch = testClientMetadataTransport([TEST_CLIENT_DOCUMENT, ...(options.clientMetadataDocuments ?? [])]);
   const port = await freePort();
