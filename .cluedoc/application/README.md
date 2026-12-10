@@ -166,8 +166,10 @@ The `create-zelkova` package starts a new project. `npm create zelkova@latest <d
 ```
  create-zelkova <dir>
  1. copy the template          zelkova.config.ts, src/roles.ts, src/app.module.ts,
-                               one workflow, one data context, one tool, one test
+                               one workflow, one data context, one tool, one test,
+                               Dockerfile, .dockerignore, compose.yaml
  2. write package.json         each @zelkovajs/* dependency at the version of create-zelkova,
+                               @zelkovajs/cli under dependencies, for the image,
                                allowScripts for the @swc/core postinstall (npm),
                                the scripts dev, build, start, migrate, test, typecheck
     write pnpm-workspace.yaml  allowBuilds for the same script (pnpm)
@@ -176,6 +178,21 @@ The `create-zelkova` package starts a new project. `npm create zelkova@latest <d
 ```
 
 The template uses the PostgreSQL adapter for its data and the Anthropic adapter for its model. The `@swc/core` postinstall checks the native SWC binary and installs `@swc/wasm` if the binary does not load. pnpm 11 stops the install when it skips a script that no setting allows, so the new project allows this script. The `build` script compiles `src/` with `tsconfig.build.json` to `dist/`. So the entry is `dist/main.js`, the default entry of the start command, and the `start` script gives no `--entry`. A test writes a project into an empty directory, compiles it as the dev command does, typechecks it, and runs its own test against the workspace packages. A second test runs `npm run build` in a new project and checks that `dist/main.js` exists and that `dist/` holds no test.
+
+### The container image
+
+The `Dockerfile` of a new project has two stages. The build stage starts from `node:24-trixie-slim`. It installs from the lockfile with npm, pnpm or yarn, runs the `build` script, and installs again without the dev dependencies. The runtime stage starts from the distroless image `gcr.io/distroless/nodejs24-debian13:nonroot`, so it has no shell. It copies `package.json`, each `zelkova*.config.ts` file, `dist/` and `node_modules/` into `/app`. Root owns these files, and the process runs as UID 65532.
+
+```
+ docker build                      docker run <image> [command]
+ build stage (node, shell)         runtime stage (distroless)
+   install from the lockfile  ──►    /app/package.json, zelkova*.config.ts
+   build                             /app/dist, /app/node_modules (production)
+   install without dev deps          ENTRYPOINT node .../@zelkovajs/cli/dist/bin.js
+                                     CMD start        (or migrate, check, ...)
+```
+
+The example project is a member of the pnpm workspace, so its own `Dockerfile` builds from the root of the repository with `pnpm deploy`. A test checks that its runtime stage is equal to the runtime stage of the template. `scripts/check-image.mjs` builds the image of a new project from tarballs of the checkout. It runs `migrate` and `start` against a PostgreSQL container, and lists the files of the image. It also builds the image of the example and runs `check` in it. No hook runs this script, because it needs Docker and the npm registry.
 
 ### Tests
 

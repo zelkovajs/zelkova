@@ -1,0 +1,10 @@
+# The build stage of the Dockerfile installs and builds again. So the image does not
+# take these files from the project directory.
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.git/
+
+# The local state of `zelkova dev`, with the development master key.
+.zelkova/

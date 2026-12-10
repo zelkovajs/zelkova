@@ -119,6 +119,9 @@ importers:
       '@zelkovajs/adapter-postgres':
         specifier: workspace:*
         version: link:../../packages/adapter-postgres
+      '@zelkovajs/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       '@zelkovajs/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -141,9 +144,6 @@ importers:
       '@zelkovajs/adapter-kit':
         specifier: workspace:*
         version: link:../../packages/adapter-kit
-      '@zelkovajs/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       kysely:
         specifier: 0.29.9
         version: 0.29.9

@@ -17,7 +17,8 @@ production deployment reads each secret from 1Password, with the store `1passwor
 
 ## What you need
 
-- Node.js 24 or later.
+- Docker, to build the container image. Without the image, the server needs Node.js
+  24 or later.
 - A PostgreSQL 16 server or later, with a database for the instance.
 - A key in Google Cloud KMS for production. [Set up Google Cloud KMS](#set-up-google-cloud-kms)
   shows how to create one. For a trial deployment, a master key of 32 random bytes in
@@ -50,8 +51,62 @@ Check the build. The command reads the built entry file, and it needs no databas
 npx zelkova check
 ```
 
-The `zelkova` command comes from `@zelkovajs/cli`, a dev dependency of the project.
-So keep the dev dependencies on the server.
+The `zelkova` command comes from `@zelkovajs/cli`, a dependency of the project. So
+the server needs no dev dependency. A project from `create-zelkova` 0.8 or earlier
+lists `@zelkovajs/cli` under `devDependencies`. Move it to `dependencies`.
+
+### Build the container image
+
+`npm create zelkova` writes a `Dockerfile` and a `.dockerignore` into the project.
+The image holds the build output and the production dependencies. It holds no build
+tool, no dev dependency and no shell. Build it in the directory of the project:
+
+```sh
+docker build -t my-app .
+```
+
+The build stage installs the dependencies from the lockfile of the project, with
+npm, pnpm or yarn. Then it runs the `build` script. Without a lockfile, the build
+fails. So commit the lockfile with the project.
+
+- With Yarn 2 or later, set `nodeLinker: node-modules` in `.yarnrc.yml`. The image
+  needs the `node_modules` directory.
+- With bun, write a build stage of your own. Keep the runtime stage.
+- A project from `create-zelkova` 0.8 or earlier has no `Dockerfile`. Copy the
+  `Dockerfile` and the `.dockerignore` from a new project.
+
+<<< ../../../packages/create-zelkova/template/Dockerfile{dockerfile}
+
+The runtime stage copies `package.json`, `dist/`, each `zelkova*.config.ts` file and
+the production `node_modules/`. Give the configuration file of the server a name in
+that form, for example `zelkova.deploy.config.ts`. The image does not hold a file
+with a different name. Do not put a secret in a configuration file, because the image
+holds each such file.
+
+- The process runs as the user `nonroot` (UID 65532). Root owns the files in `/app`,
+  so the process cannot change its own code.
+- `@swc/core` installs the native binary of the platform of the build. So build each
+  platform separately, for example with `docker buildx build --platform linux/arm64`.
+- The image does not set `ZELKOVA_INSTANCE_ID` or `NODE_ENV`. Set them for each
+  container. [Recovery of the runs of an instance](#recovery-of-the-runs-of-an-instance)
+  states how to choose the ID.
+- The image has no `HEALTHCHECK`, because it has no shell. Let your platform probe
+  [the health endpoints](#_5-the-health-endpoints) over HTTP.
+- The image keeps the `LICENSE` and `NOTICE` files of each package. It also keeps the
+  copyright file of each Debian package in `/usr/share/doc/`.
+
+The entrypoint of the image runs the `zelkova` command, and the default command is
+`start`. The image has no shell. So give a one-off command in place of `start`:
+
+```sh
+docker run --rm --env-file zelkova.env my-app migrate
+docker run -d --env-file zelkova.env -p 127.0.0.1:8080:8080 my-app
+```
+
+The file `zelkova.env` holds the variables of step 2 below. The same form runs `check`,
+`accounts create-owner` and `keys rewrap`. The `compose.yaml` of a new project runs
+the image on one server with PostgreSQL. [The private network](#the-private-network)
+shows the file.
 
 ## 2. Set the environment
 
@@ -183,6 +238,8 @@ Apply the migrations before you start a new version:
 npx zelkova migrate
 ```
 
+With the container image, run `docker run --rm --env-file zelkova.env my-app migrate`.
+
 The command prints each migration that it applied. If no migration is pending, it
 prints `The database has no pending migrations.` The command needs
 `ZELKOVA_DATABASE_URL` and the master key settings.
@@ -206,6 +263,8 @@ options.
 ```sh
 npm start
 ```
+
+The container image runs `zelkova start` by default.
 
 The `start` script runs `zelkova start`. Without `--entry`, the command reads the
 `main` field of `package.json`. If that field does not exist, it reads

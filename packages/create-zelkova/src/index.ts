@@ -102,6 +102,8 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
       // The two adapters name the kit as a peer dependency, so the project lists it.
       '@zelkovajs/adapter-kit': version,
       '@zelkovajs/adapter-postgres': version,
+      // The container image runs `zelkova start` and `zelkova migrate`, and it holds no dev dependency.
+      '@zelkovajs/cli': version,
       '@zelkovajs/core': version,
       '@zelkovajs/model-anthropic': version,
       zod: v.zod,
@@ -110,7 +112,6 @@ export function projectPackageJson(name: string, version = VERSION): Record<stri
       '@electric-sql/pglite': v['@electric-sql/pglite'],
       '@swc/core': v['@swc/core'],
       '@types/node': v['@types/node'],
-      '@zelkovajs/cli': version,
       typescript: v.typescript,
       'unplugin-swc': v['unplugin-swc'],
       vitest: v.vitest,
