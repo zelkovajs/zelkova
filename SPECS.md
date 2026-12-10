@@ -656,16 +656,17 @@ A key provider from a third party, in a package that the core does not name, is 
 
 Production refuses the `env` store for the same reason that it refuses the `env` key provider. The `env` store keeps each credential beside the process, in plain text. A production deployment keeps only the bootstrap secrets in the environment, and the token of the secret store is one of them.
 
-**Migrations stay compatible for one release.** During a rolling restart, old instances run against the new schema. So a migration only adds a table, adds a column that is nullable or has a default, adds an index, or drops a `not null` constraint. A rename or a removal takes two releases. The first release stops the use, and the second release removes it.
+**Migrations stay compatible for one release.** During a rolling restart, old instances run against the new schema. So a migration only adds a table, adds a column that is nullable or has a default, adds an index, or drops a `not null` constraint. A unique index goes only on a table that the same migration creates, because it can refuse a write of an old instance. A new constraint, a rename or a removal takes two releases. The first release stops the use, and the second release removes it.
 
-A test checks this rule (#616). It reads the statements of each `SqlMigration` of each module, with the SQL comments removed. It refuses a migration with a statement that does one of these changes:
+A test checks this rule (#616). It reads the statements of each `SqlMigration` of each module, with the SQL comments removed. It allows only a statement of one of these shapes, and refuses a migration with any other statement:
 
-- a `drop` of any object, except `alter column ... drop not null`;
-- a `rename` of a table, a column or a constraint;
-- a change of the type of a column: `alter column ... type` or `set data type`;
-- `alter column ... set not null`, or an added column with `not null` and no default.
+- `create table`;
+- `create index`, and `create unique index` on a table that the same migration creates;
+- `alter table ... add column` with no `not null`, or with `not null` and a default;
+- `alter table ... alter column ... drop not null`;
+- `insert`, `update` and `delete`, which change data and not the schema.
 
-The test cannot read the code of a `CodeMigration`, so it refuses each one. An allow-list in the test names each refused migration that is safe, with its ID and a reason. The second release of a rename or a removal goes on that list. The check matches patterns in the text and does not parse SQL. So a false refusal also goes on the allow-list.
+So the test refuses each `drop`, `rename`, change of a column type, `set not null`, added constraint and trigger. The test cannot read the code of a `CodeMigration`, so it refuses each one. An allow-list in the test names each refused migration that is safe, with its ID and a reason. The second release of a rename or a removal goes on that list. The check matches patterns in the text and does not parse SQL. So a false refusal also goes on the allow-list.
 
 **`zelkova migrate`.**
 
@@ -832,7 +833,7 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 26 | The same v0.8.0 database | `zelkova secrets export --out <file>` runs | The file has mode `0600` and holds `connection.crm-db` with its value; standard output and the admin entry hold no value |
 | 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
 | 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
-| 29 | A new `SqlMigration` with `alter table runs drop column note`, then one with `alter column note type text`, `alter column note set not null` or `alter table runs rename column note to notes` | The compatibility test runs | It fails for each one and names the migration; with an allow-list entry for the migration, it passes |
+| 29 | A new `SqlMigration` with one of `alter table runs drop column note`, `alter column note type text`, `alter column note set not null`, `alter table runs rename column note to notes` or `alter table runs add constraint note_len check (length(note) < 100)` | The compatibility test runs | It fails for each one and names the migration; with an allow-list entry for the migration, it passes |
 
 Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29.
 
@@ -2072,7 +2073,7 @@ DBOS fences the older execution out when the other instance takes the workflow. 
 5. Fails, with `internal`, any run that has been `queued` or `running` in Zelkova's table for more than 30 seconds while its DBOS workflow has ended: its DBOS status, read with `DBOS.listWorkflows`, is `ERROR`, `SUCCESS`, `CANCELLED`, or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. This catches a bug in the wrapper itself, and a workflow that DBOS has stopped recovering, which it does after 100 recovery attempts.
 6. Deletes the row of each other instance whose `recovered_at` is more than one day old. If the engine cannot recover runs, it also deletes each row whose `stopped_at` is more than one day old. With an engine that can recover runs, a stopped row stays until task 1 sets `recovered_at`, because without the row no sweeper finds the runs of that instance.
 
-No sweeper task ends a run whose DBOS workflow waits in a queue that no live instance reads. Task 5 checks only runs that are `queued` or `running`, and only a DBOS workflow that ended. Task 4 cancels such a run of an older version. `zelkova migrate` cancels such a run of a workflow version that its code does not have. Each other such run waits until an instance of its version starts.
+A run can wait in a queue that no live instance reads. Only task 4 ends such a run, and only for an older version. Task 5 checks only runs that are `queued` or `running`, and only a DBOS workflow that ended. `zelkova migrate` cancels such a run of a workflow version that its code does not have. Each other such run waits until an instance of its version starts.
 
 **Upgrades.** `zelkova migrate` runs the upgrade hook of the runtime. The hook upgrades the tables of DBOS. It also cancels each unfinished run whose `workflow@version` is not in the new code, with reason `upgrade`. Each instance listens only to the queues of its own versions. So a new run of a changed workflow waits until a new instance is up.
 
@@ -4597,7 +4598,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 
-**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment. Four examples follow. Two instances never run one queued run twice. A concurrency limit holds across instances. Two `zelkova migrate` commands apply each migration once. A schedule fires once when several instances tick together. v0 accepts this as a limitation. Code review covers these cases, and the guarantees of DBOS cover the queues and the concurrency limits. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Milestone 6 adds a third opt-in test with two instance processes on a local PostgreSQL server in Docker (#618). It kills an instance during a run, and it runs `zelkova migrate` and a rolling restart while runs wait. No opt-in test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
+**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment. Three examples follow. Two instances never run one queued run twice. A concurrency limit holds across instances. A schedule fires once when several instances tick together. v0 accepts this as a limitation. Code review covers these cases, and the guarantees of DBOS cover the queues and the concurrency limits. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. #646 adds an opt-in test of two `zelkova migrate` commands at the same time. Milestone 6 also adds an opt-in test with two instance processes on a local PostgreSQL server in Docker (#618). It kills an instance during a run, and it runs `zelkova migrate` and a rolling restart while runs wait. No opt-in test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
 ### 5. Errors and edge cases
 
@@ -5017,7 +5018,7 @@ This section is not a module, so it does not follow the seven parts. It states w
 `npm create zelkova` writes a multi-stage `Dockerfile` and a `.dockerignore` into each new project (#614). Each application builds one image from them. The image holds no build tool and no dev dependency.
 
 - *The build stage.* It starts from `node:24-trixie-slim`. It installs the dependencies from the lockfile of the project, with the package manager that made the project. Without a lockfile, the build fails. It runs the `build` script, then makes a second install with only the production dependencies.
-- *The runtime stage.* It starts from `gcr.io/distroless/nodejs24-debian13:nonroot`. Both stages use Debian 13 and Node.js 24, so a native binary from the build stage runs in the runtime stage. The stage copies `package.json`, `dist/`, the configuration files and the production `node_modules/` into `/app`.
+- *The runtime stage.* It starts from `gcr.io/distroless/nodejs24-debian13:nonroot`. Both stages use Debian 13 and Node.js 24, so a native binary from the build stage runs in the runtime stage. The stage copies `package.json`, `dist/`, the configuration files and the production `node_modules/` into `/app`. The working directory is `/app`, because the CLI finds the project from its working directory.
 - *The user.* The process runs as the user `nonroot` (UID 65532) of the base image. Root owns the files in `/app`, so the process cannot change its own code.
 - *The entrypoint.* The entrypoint is `/nodejs/bin/node /app/node_modules/@zelkovajs/cli/dist/bin.js`, and the command is `start`. The image has no shell. So a one-off command replaces the command: `docker run --rm <variables> <image> migrate`. The same form runs `check`, `accounts create-owner` and `keys rewrap`.
 - *The CLI.* `zelkova start` and `zelkova migrate` run in the image. So the starter lists `@zelkovajs/cli` under `dependencies`, not under `devDependencies`. The deploy guide then no longer asks the operator to keep the dev dependencies.
@@ -5126,12 +5127,12 @@ WHITEPAPER.md, section "Backup and recovery", states the reasons. The operator b
 - A tool with `repeatSafe: false` that ran after the backup has no `run_unsafe_calls` row in the backup. So the guard does not stop it, and its action can happen twice. The list of step 5 lets a person check each such action.
 - A wait that a person answered after the backup is open again. The run waits again, and a person answers again.
 - A session, an account, a role assignment, a grant or a log entry from after the backup is gone. Each person whose session is gone signs in again.
-- Each schedule continues. A due time that passed during the stop follows the rule of section Scheduled tasks for a missed due time.
+- Each schedule continues from the `next_due_at` of the backup. So each due time after the backup follows the rule of section Scheduled tasks for a missed due time. With `catch-up`, a firing that ran after the backup runs again.
 
 **A lost master key.** This part states what happens when nobody can use the master key any more. Three causes are a destroyed key version after the KMS period, a deleted key, and a grant that the organization revoked.
 
 - A running instance continues on the data keys in its memory until it stops.
-- Each instance that starts stops at startup step 3, because it cannot unwrap the data keys. A backup does not help, because the same master key wraps its data keys.
+- Each instance that starts stops at startup step 3 of section System store, because it cannot unwrap the data keys. A backup does not help, because the same master key wraps its data keys.
 - No value that the data keys encrypt is readable again. This includes run inputs, results, answers, step results, the data of log entries and the internal keys. So each session and each TOTP factor stops too.
 - The plain records stay in the database: accounts, roles, schedules and the record of each run.
 
