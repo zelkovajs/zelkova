@@ -57,7 +57,8 @@ async function runUntil(session: Session, runId: string, done: (run: Record<stri
   const end = Date.now() + 30_000;
   for (;;) {
     const run = (await send(session, 'GET', `/v1/runs/${runId}`)).body;
-    if (done(run) || Date.now() > end) return run;
+    if (done(run)) return run;
+    if (Date.now() > end) throw new Error(`The run ${runId} did not reach the state in 30 seconds. Last state: ${JSON.stringify(run)}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -130,7 +131,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))('milestone 7 scenario: w
     site = await startSupplierPortal();
     worker = await startTestWorker();
 
-    const options = withSupplierPortal(appModuleOptions(FileSystemAdapter.configure({ mount })), site.origin);
+    const supplier = withSupplierPortal(appModuleOptions(FileSystemAdapter.configure({ mount })), site.origin);
+    // A test role with the operation permission of the portal, but without the permission
+    // of the browser connection. So step 6 reaches the check of the connection.
+    const options = { ...supplier, roles: { ...supplier.roles, 'supplier-viewer': ['supplier:read'] } };
     const model = ScriptedModel.configure({ turns: [{ text: DRAFT }, { text: DRAFT }, { text: DRAFT }], onRequest: () => {} });
     @ZelkovaModule({ ...options, adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) }, models: { default: model, private: model } })
     class BrowserScenarioModule {}
@@ -152,8 +156,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('milestone 7 scenario: w
     const invitedAlice = await invite('alice@example.com', 'Alice', ['sales-analyst', 'supplier-reader']);
     aliceId = invitedAlice.id;
     alice = invitedAlice.session;
-    // Bob can start the report and approve it, but his role has no connections:supplier-portal.
-    bob = (await invite('bob@example.com', 'Bob', ['sales-analyst', 'report-approver'])).session;
+    // Bob can start the report, approve it and read the supplier context, but no role of
+    // Bob has connections:supplier-portal.
+    bob = (await invite('bob@example.com', 'Bob', ['sales-analyst', 'report-approver', 'supplier-viewer'])).session;
 
     // Slack in memory: Alice links her chat account, as in the milestone 4 scenario.
     const registered = await send(owner, 'POST', '/v1/admin/adapters', { name: 'memory-chat', provider: 'memory' });
@@ -282,12 +287,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))('milestone 7 scenario: w
     expect(chat.notices).toHaveLength(1);
   });
 
-  it('step 6: Bob, without the role supplier-reader and its connections:supplier-portal, cannot run the report with the portal', async () => {
+  it('step 6: Bob, without connections:supplier-portal, cannot run the report with the portal', async () => {
     const before = await storedSession();
     const started = await send(bob, 'POST', '/v1/workflows/monthly-sales-report/runs', { input: NIGHTLY_INPUT });
     expect(started.status).toBe(202);
     const run = await runUntil(bob, started.body.id as string, (r) => r.status === 'failed' || r.status === 'succeeded' || r.status === 'waiting');
     expect(run).toMatchObject({ status: 'failed', error: { code: 'permission_denied' } });
+    // The access.denied entry names only the permission of the connection. The logger
+    // writes its entries in batches, so the test reads the log until the entry is there.
+    const denied = await until(async () => (await send(owner, 'GET', `/v1/admin/logs?run=${run.id}&kind=access.denied`)).body.items[0]);
+    expect(denied.meta.missing).toBe('connections:supplier-portal');
     // The run opened no browser context, so the portal gave no new cookie.
     expect(await storedSession()).toEqual(before);
   });

@@ -256,8 +256,14 @@ As Bob, open **Workflows**, and start `monthly-sales-report` with `month` = `202
 `region` = `kr` and `supplier` ticked.
 
 - [ ] The run fails with `permission_denied`.
+- [ ] **Logs** shows an `access.denied` entry of the run that names `supplier:read`.
 - [ ] The command of step 8, part 4, shows the same `updatedAt` as after step 10. The
       run opened no browser context.
+
+Bob has no role `supplier-reader`, so the first check refuses `supplier:read`. The code
+declares the roles, so the console cannot make a role with only `supplier:read`. The
+automated test gives Bob such a test role. Its `access.denied` entry then names only
+`connections:supplier-portal`.
 
 ## 12. Check the leave-out lists
 
