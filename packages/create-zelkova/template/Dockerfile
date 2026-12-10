@@ -32,7 +32,7 @@ RUN set -eu; \
       yarn install --frozen-lockfile; yarn run build; rm -rf node_modules; \
       npm pkg delete devDependencies; yarn install --production --pure-lockfile; \
     else \
-      echo 'The project has no lockfile. Install the dependencies once, and commit the lockfile.' >&2; exit 1; \
+      echo 'The project has no lockfile of npm, pnpm or yarn. Commit the lockfile. For bun, write a build stage of your own.' >&2; exit 1; \
     fi
 
 # The runtime stage holds Node.js, the build output and the production dependencies.

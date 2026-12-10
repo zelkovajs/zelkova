@@ -8,3 +8,8 @@ coverage/
 
 # The local state of `zelkova dev`, with the development master key.
 .zelkova/
+
+# A file of variables can hold the master key or a token. A layer of the build stage
+# must not hold it, because a build cache can go to a registry.
+.env*
+*.env

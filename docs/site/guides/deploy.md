@@ -103,8 +103,11 @@ docker run --rm --env-file zelkova.env my-app migrate
 docker run -d --env-file zelkova.env -p 127.0.0.1:8080:8080 my-app
 ```
 
-The file `zelkova.env` holds the variables of step 2 below. The same form runs `check`,
-`accounts create-owner` and `keys rewrap`. The `compose.yaml` of a new project runs
+The file `zelkova.env` holds the variables of step 2 below, one `NAME=value` line for
+each variable, without `export`. Keep this file and the key file of a service account
+outside the directory of the project. The build reads each file in that directory
+that `.dockerignore` does not name. The same form runs `check`, `accounts create-owner`
+and `keys rewrap`. The `compose.yaml` of a new project runs
 the image on one server with PostgreSQL. [The private network](#the-private-network)
 shows the file.
 

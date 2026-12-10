@@ -51,7 +51,8 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD, pg_isready, -U, postgres, -d, zelkova]
+      # The first start of the image runs a server on the socket only. So the check uses TCP.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, zelkova]
       interval: 2s
       retries: 30
     networks: [private]
