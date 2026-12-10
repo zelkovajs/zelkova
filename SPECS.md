@@ -2052,7 +2052,7 @@ When identity emits `account.suspended`, the runtime cancels that account's unfi
 
 **Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. The row and each heartbeat also write `running`, the places of the instance limit in use, and `logger`, the logger's `health()`. At a clean shutdown, `running` becomes 0. The sweeper finds an instance lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. The heartbeat and this check use the time of the database, `now()`, so the clocks of the hosts do not have to agree. Under the lock, the sweeper reads the row again, so a second sweeper skips an instance that the first one recovered.
 
-DBOS does not run a recovered workflow on the instance that asks for the recovery. It puts the workflow back in its queue `<workflow>@<version>`. An instance that listens to that queue then resumes the run from its saved steps. So only a live instance with the same `workflow@version` resumes a run. Sweeper task 4 cancels a run of an older version. A run of a newer version waits for an instance of that version, as part "Upgrades" states. Decision 0011, step 4, states the trial.
+DBOS does not run a recovered workflow at once. It puts the workflow back in its queue `<workflow>@<version>`. An instance that listens to that queue then resumes the run from its saved steps, and the recovering instance can be that instance. So only a live instance with the same `workflow@version` resumes a run. Sweeper task 4 cancels a run of an older version. A run of a newer version waits for an instance of that version, as part "Upgrades" states. Decision 0011, step 4, states the trial.
 
 **The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
 
@@ -2079,7 +2079,7 @@ A run can wait in a queue that no live instance reads. Only task 4 ends such a r
 
 During the rolling restart, an old instance can still admit a run at the old version. A new instance can also recover a run of the old version. It recovers such a run from a lost old instance, or at its launch with the ID of an old instance. DBOS puts such a run in the queue of the old version. Sweeper task 4 of each new instance cancels the run, and its caller sees `cancelled` with reason `upgrade` (#613).
 
-Task 4 leaves each run of a workflow that the instance does not have. So an old instance can admit a run of a removed workflow after the migrate, and that run stays `queued` until the next `zelkova migrate`.
+Task 4 leaves each run of a workflow that the instance does not have. So an old instance can admit a run of a removed workflow after the migrate. If the old instance stops before the run ends, the run stays unfinished until the next `zelkova migrate`.
 
 A rollback replaces the new instances with the old code. A run of the newer version then waits in a queue that no instance reads. So after a rollback, the operator runs `zelkova migrate` of the old code. Its upgrade hook cancels each unfinished run whose `workflow@version` the old code does not have, with reason `upgrade`. The command allows the applied migrations that the old code does not know, as startup step 2 of the system store does. Each migration stays compatible with the previous release, so the old code runs on the new schema.
 
@@ -5017,7 +5017,7 @@ This section is not a module, so it does not follow the seven parts. It states w
 
 `npm create zelkova` writes a multi-stage `Dockerfile` and a `.dockerignore` into each new project (#614). Each application builds one image from them. The image holds no build tool and no dev dependency.
 
-- *The build stage.* It starts from `node:24-trixie-slim`. It installs the dependencies from the lockfile of the project, with the package manager that made the project. Without a lockfile, the build fails. It runs the `build` script, then makes a second install with only the production dependencies.
+- *The build stage.* It starts from `node:24-trixie-slim`. It installs the dependencies from the lockfile of the project, with the package manager that made the project. Without a lockfile, the build fails. The Dockerfile supports npm, pnpm and yarn, and a project that bun made writes its own build stage. It runs the `build` script, then makes a second install with only the production dependencies.
 - *The runtime stage.* It starts from `gcr.io/distroless/nodejs24-debian13:nonroot`. Both stages use Debian 13 and Node.js 24, so a native binary from the build stage runs in the runtime stage. The stage copies `package.json`, `dist/`, the configuration files and the production `node_modules/` into `/app`. The working directory is `/app`, because the CLI finds the project from its working directory.
 - *The user.* The process runs as the user `nonroot` (UID 65532) of the base image. Root owns the files in `/app`, so the process cannot change its own code.
 - *The entrypoint.* The entrypoint is `/nodejs/bin/node /app/node_modules/@zelkovajs/cli/dist/bin.js`, and the command is `start`. The image has no shell. So a one-off command replaces the command: `docker run --rm <variables> <image> migrate`. The same form runs `check`, `accounts create-owner` and `keys rewrap`.
@@ -5029,7 +5029,7 @@ This section is not a module, so it does not follow the seven parts. It states w
 - *Health.* The image has no `HEALTHCHECK`, because it has no shell and no HTTP client. The platform probes `/healthz` and `/readyz` over HTTP.
 - *TLS.* The instance serves plain HTTP on `server.port`. A load balancer or a reverse proxy in front of the instance ends TLS, as section Entry points states.
 
-`examples/monthly-sales-report` builds its image from the same files (#614).
+`examples/monthly-sales-report` has no lockfile of its own, because it is a member of the pnpm workspace and uses `workspace:*`. So its build stage runs from the root of the repository, for example with `pnpm deploy`, and its runtime stage is the same (#614).
 
 ### 2. The licence check
 
@@ -5055,7 +5055,7 @@ Decision 0010 (#610) states the trial on a stand-in office. No person ran its ma
 - *The sidecar.* tailscaled runs in its own container from the image `tailscale/tailscale`, beside each instance. The instance container shares the network namespace of the sidecar: `network_mode: service:<sidecar>` in Compose, or one Kubernetes pod. The Zelkova image does not hold Tailscale.
 - *Kernel mode.* The sidecar runs in kernel mode on a platform that gives `/dev/net/tun` and the capability `NET_ADMIN`. A VM, a Docker host and a Kubernetes node that allows `NET_ADMIN` are examples. Only the sidecar gets the device and the capability. The sidecar sets `--accept-routes`, because Linux turns it off by default. Each program in the namespace then reaches the office with no proxy (to confirm by #610).
 - *Userspace mode.* The sidecar runs in userspace mode only on a platform with no TUN device, such as Cloud Run. In this mode, a program reaches the tailnet only through the HTTP proxy or the SOCKS5 proxy of tailscaled. v0 supports only HTTP traffic to the office in this mode (to confirm by #610).
-- *The state of the device.* The sidecar keeps its state in a volume of its own instance, with `TS_STATE_DIR`. Its device name is the `ZELKOVA_INSTANCE_ID` of the instance. A one-off auth key with the tag adds the device at its first start. A restart then keeps the device, its name and its approval, and needs no key.
+- *The state of the device.* The sidecar keeps its state in a volume of its own instance, with `TS_STATE_DIR`. Its device name is the `ZELKOVA_INSTANCE_ID` of the instance. A one-off auth key with the tag adds the device at its first start. A restart then keeps the device, its name and its approval, and needs no key. Cloud Run and each other platform with no volume for each instance use an ephemeral device instead. An OAuth client of Tailscale then makes its key (to confirm by #610).
 - *Startup order.* The instance can start before the sidecar has its routes. An adapter that fails to open is then unavailable, as startup step 6 of section Application states. In kernel mode, a later call of `adapter-postgres` connects again.
 
 In userspace mode, these rules apply (to confirm by #610):
