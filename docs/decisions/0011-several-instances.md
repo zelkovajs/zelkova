@@ -208,11 +208,10 @@ lost, and the run succeeded there after the answer. Because the heartbeat stops 
 
 **Note: 2c after #645 (#670).** The fix of #645 ends the drain when a run is at a wait.
 So the old 2c gave `FAIL`: the instance exited at once and set `stopped_at`. The
-script now starts a run of `trial-slow` with a step of 20 s. It
-sends `SIGTERM` 2 s into the step, so the drain needs 18 s more and `SIGKILL` comes
-first. The step that the kill stopped then runs again from its start on the other
-instance. So 2c no longer shows the rule for a step before a wait. Step 2b still shows
-it.
+script now starts a run of `trial-slow` with a step of 20 s. It sends `SIGTERM` 2 s
+into the step, so the drain needs 18 s more and `SIGKILL` comes first. The other
+instance runs the step again from its start. So 2c no longer shows the rule for a step
+before a wait. Step 2b still shows it.
 
 A run of `node trial.mjs --only 2` on 2026-12-10 printed `RESULT: all checks passed`.
 `SIGKILL` stopped the process 10 s after `SIGTERM`, and the instance had no
