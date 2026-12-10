@@ -146,7 +146,7 @@ sequenceDiagram
 - **Tools that must never repeat.** Before a `repeatSafe: false` tool runs, `RunHooks.markUnsafe` inserts a row for the run and the step into `run_unsafe_calls`. The row commits before the handler starts. A step that started such a tool does not retry, whatever its error, and the run fails with "non_retryable". If the row exists already, an earlier attempt started the tool. The tool does not run again, and the run fails with "non_retryable" and the step name.
 - **Metrics.** Each retry adds 1 to the step retry metric of the workflow. Each finished run adds 1 to the metric of its outcome. A replay does not count a retry again, because the count happens inside the saved attempt.
 - **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it.
-- **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once.
+- **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once, across all instances. On each instance, the queue of such a workflow takes the lower of the two limits. The engine refuses a limit per instance above the limit across instances (#678).
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
 
 ### Waits
@@ -358,7 +358,7 @@ An opt-in test of milestone 6 (#618) runs two or three real instance processes o
 - **Old version after a kill.** A new instance with the new version only cancels a run of the old version, and the engine workflow becomes "cancelled".
 - **Queues.** Each queued run executes on exactly one instance. A workflow with a concurrency of one has at most one running run across the instances.
 
-The test found two limits of the current code. Issue #678: the engine refuses a workflow concurrency below the instance limit, so such an instance does not start. Issue #679: a cancel of a waiting run on a live instance could leave the engine workflow "succeeded", not "cancelled". The wrapper now cancels the engine workflow of a cancelled run itself. A case of the test shows it: the run ends before the engine cancel, and its engine workflow ends "cancelled".
+The test found two limits of the code. Issue #678: the engine refused a workflow concurrency below the instance limit, so such an instance did not start. The fix of #678 removed this limit, and the test now runs router test 4 with the default instance limit. Issue #679: a cancel of a waiting run on a live instance could leave the engine workflow "succeeded", not "cancelled". The wrapper now cancels the engine workflow of a cancelled run itself. A case of the test shows it: the run ends before the engine cancel, and its engine workflow ends "cancelled".
 
 ### Reads of a run
 

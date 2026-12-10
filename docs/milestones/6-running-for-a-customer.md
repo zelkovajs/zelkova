@@ -431,7 +431,7 @@ List each run, its instance and the step entries of its log:
 - [ ] Write down how many runs each instance executed.
 
 Router test 4 needs a workflow with a `concurrency` limit, and the example has none.
-The opt-in test runs it. Issue #678 states a limit of that test.
+The opt-in test runs it.
 
 ## 13. Deployment test 8: back up and restore while a run waits
 

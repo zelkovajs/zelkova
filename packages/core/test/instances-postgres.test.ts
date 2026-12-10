@@ -244,10 +244,9 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
 
   it('router test 4: a workflow with concurrency 1 has at most one running run on two instances', async () => {
     const c = await newCase();
-    // DBOS refuses a workflow concurrency below runtime.maxRunning (#678). So each instance
-    // runs one run at a time. Without the limit of the workflow, the two instances could
-    // still run two runs at once.
-    const single = { M6_SINGLE: '1', ZELKOVA__RUNTIME__MAX_RUNNING: '1' };
+    // Each instance has the default runtime.maxRunning, so only the limit of the workflow
+    // prevents two runs at the same time (#678).
+    const single = { M6_SINGLE: '1' };
     const a = await start(c, 'instance-a', 1, single);
     const b = await start(c, 'instance-b', 1, single);
 

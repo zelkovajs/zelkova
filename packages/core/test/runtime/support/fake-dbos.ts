@@ -140,6 +140,10 @@ export class FakeDbos implements DbosApi {
   }
   async registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown> {
     if (!this.launched) throw new Error('The executor registers each queue after the launch.');
+    // The real DBOS refuses this queue with the same message.
+    if (options.globalConcurrency !== undefined && options.workerConcurrency > options.globalConcurrency) {
+      throw new Error('concurrency must be greater than or equal to workerConcurrency');
+    }
     this.queues.push({ name, options });
     return undefined;
   }

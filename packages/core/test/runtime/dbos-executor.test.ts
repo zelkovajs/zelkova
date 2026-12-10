@@ -30,6 +30,20 @@ class Drained {
   }
 }
 
+@Workflow({ name: 'single', description: 'Runs one at a time.', input: z.object({}), version: 1, permissions: ['reports:run'], concurrency: 1 })
+class Single {
+  run(): Promise<unknown> {
+    return Promise.resolve(null);
+  }
+}
+
+@Workflow({ name: 'wide', description: 'Runs many at a time.', input: z.object({}), version: 1, permissions: ['reports:run'], concurrency: 8 })
+class Wide {
+  run(): Promise<unknown> {
+    return Promise.resolve(null);
+  }
+}
+
 afterEach(async () => {
   await harness?.close();
   harness = undefined;
@@ -61,6 +75,20 @@ describe('dbosExecutor', () => {
     await harness.close();
     harness = undefined;
     expect(dbos.shutdowns).toBe(1);
+  });
+
+  it('starts with a workflow concurrency below runtime.maxRunning, and keeps the worker limit at or below each concurrency', async () => {
+    const dbos = new FakeDbos();
+    harness = await newHarness({
+      settings: { maxRunning: 4 },
+      workflows: [Single, Wide],
+      executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }),
+    });
+
+    expect(dbos.queues.slice(-2)).toEqual([
+      { name: 'single@1', options: { workerConcurrency: 1, globalConcurrency: 1 } },
+      { name: 'wide@1', options: { workerConcurrency: 4, globalConcurrency: 8 } },
+    ]);
   });
 
   it('enqueues the run on its queue with the run ID only, and saves each step without DBOS retries', async () => {

@@ -374,9 +374,13 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
     await dbos.launch();
     try {
       for (const workflow of host.workflows.all()) {
+        // DBOS refuses a worker limit above the global limit (#678). One instance cannot run
+        // more runs of a workflow than its concurrency, so the lower limit changes nothing.
+        const { maxRunning } = host.settings;
+        const limit = workflow.concurrency;
         await dbos.registerQueue(queueName(workflow), {
-          workerConcurrency: host.settings.maxRunning,
-          ...(workflow.concurrency !== undefined ? { globalConcurrency: workflow.concurrency } : {}),
+          workerConcurrency: limit === undefined ? maxRunning : Math.min(maxRunning, limit),
+          ...(limit !== undefined ? { globalConcurrency: limit } : {}),
         });
       }
     } catch (error) {
