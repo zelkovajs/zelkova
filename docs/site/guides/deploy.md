@@ -345,17 +345,23 @@ Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
 1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
 2. The server waits for the open requests. After `server.shutdownGrace` (default
    `30s`), it closes each connection that is still open.
-3. The instance stops taking runs. The runs that execute get up to
-   `runtime.shutdownGrace` (default `30s`). Then the instance stops its workflow
-   engine, and it records its stop time.
-4. The other modules of the instance stop, in the reverse order of the startup.
+3. The instance stops taking runs from its queues. Then it drains its runs. Each run
+   continues until it waits for an answer, sleeps or ends. The drain ends when each
+   run waits, sleeps or has ended, or after `runtime.shutdownGrace` (default `30s`).
+   A run that waits, sleeps or is in a queue does not hold up the drain.
+4. The instance stops its workflow engine. Then it stops its heartbeat, and it records
+   its stop time.
+5. The other modules of the instance stop, in the reverse order of the startup.
 
-After step 3, the sweeper of a different instance recovers the remaining runs at its
-next pass. A step that did not finish runs again there.
+The instance writes its heartbeat during the drain. So no other instance finds it
+lost and recovers its runs while it still executes them. After step 4, the sweeper of
+a different instance recovers the remaining runs at its next pass. A run that waits
+waits again there. A step that did not finish runs again there.
 
-A platform can stop the process before step 3 completes. Cloud Run, for example, gives
-10 seconds after `SIGTERM` by default. Then the instance records no stop time. The
-other instances recover its runs after `runtime.instanceTimeout` instead.
+A platform can stop the process before step 4 completes. Cloud Run, for example, gives
+10 seconds after `SIGTERM` by default. Then the instance records no stop time, and its
+heartbeat stops with the process. The other instances find the instance lost and
+recover its runs `runtime.instanceTimeout` after the stop.
 
 `app.shutdownTimeout` (default `45s`) limits the whole shutdown. The process exits
 with the code 0. If the shutdown fails or takes longer than the limit, the code is 1.

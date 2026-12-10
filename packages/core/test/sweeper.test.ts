@@ -27,6 +27,8 @@ const ids = createIdGenerator(systemClock);
 /** Each call of a step. The first `blocked` calls of `b` never return, as if their process stopped in the step. */
 const calls: string[] = [];
 let blocked = 1;
+/** When it is not null, each call of `b` waits for it, as a long step does. */
+let gate: Promise<void> | null = null;
 
 @Workflow({ name: 'slow-report', description: 'Runs three steps.', input: z.object({}), version: 1, permissions: ['reports:run'] })
 class SlowReport {
@@ -41,6 +43,7 @@ class SlowReport {
         blocked -= 1;
         await new Promise(() => {});
       }
+      if (gate !== null) await gate;
       return 2;
     });
     return ctx.step('c', async () => {
@@ -100,6 +103,7 @@ beforeEach(async () => {
   system = new FakeSystemDatabase();
   calls.length = 0;
   blocked = 1;
+  gate = null;
 }, 30_000);
 
 afterEach(async () => {
@@ -312,6 +316,38 @@ describe('the shutdown drain', () => {
     expect((await runStatus(runId)).status).toBe('waiting');
     // The step before the wait returned its saved value on B.
     expect(calls).toEqual(['before']);
+  });
+
+  it('test 41: keeps the heartbeat during the drain, so no other instance recovers a run in a long step', async () => {
+    blocked = 0;
+    let release = (): void => {};
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const settings = { ZELKOVA__RUNTIME__HEARTBEAT: '1s', ZELKOVA__RUNTIME__INSTANCE_TIMEOUT: '5s', ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '30s' };
+    const a = await startInstance('worker-a', settings);
+    const b = await startInstance('worker-b', settings);
+    const runId = await startRun(a);
+
+    // SIGTERM reaches A while the run is in step `b`. The drain starts after the queues stop.
+    const stopping = a.app.stop();
+    await expect.poll(() => a.dbos.deactivations).toBe(1);
+    // runtime.instanceTimeout passes during the drain. A heartbeat of A falls in that time.
+    await ageHeartbeat('worker-a', 60_000);
+    a.clock.advance(1_000);
+    await expect
+      .poll(async () => (await db.pg.query<{ fresh: boolean }>(`select last_seen_at > now() - interval '5 seconds' as fresh from instances where id = 'worker-a'`)).rows[0]?.fresh)
+      .toBe(true);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recovered).toEqual([]);
+    expect((await instanceRow('worker-a'))?.recovered_at).toBeNull();
+
+    // The step ends on A, and the run ends there before the engine stops.
+    release();
+    await stopping;
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    expect(calls).toEqual(['a', 'b', 'c']);
+    expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
   });
 });
 
