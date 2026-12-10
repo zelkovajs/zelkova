@@ -28,3 +28,10 @@ Build the image from the installed package:
 
 The deploy guide of the Zelkova documentation states how to run the worker:
 <https://zelkovajs.com/guides/deploy.html>. `zelkova dev` starts a local worker itself.
+
+## Test helpers
+
+The entry point `@zelkovajs/adapter-browser/testing` gives `startFakeSite`, a small
+site with a login on `127.0.0.1`, and `startTestWorker`, a local worker with the
+Chromium of `playwright-core`. A test never reaches a real website. The testing guide
+states the helpers: <https://zelkovajs.com/guides/testing.html>.

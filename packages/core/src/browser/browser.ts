@@ -211,6 +211,12 @@ export interface RunningBrowser extends BrowserModule {
    * `bind`. The upload check (#412), the scheduled check (#414) and the login view (#417) use them.
    */
   readonly drivers: Map<string, BrowserDriver>;
+  /**
+   * `completeLogin` of the testing module (#418): saves a session from the person with no
+   * check on the worker, as a login does. It answers each open re-login wait of the
+   * connection, and wakes their runs.
+   */
+  saveSession(name: string, state: StorageState, actor: AccountId): Promise<void>;
 }
 
 /** `chat.notify` of the chat session manager. */
@@ -379,7 +385,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
    * status becomes `active`. The same transaction answers each open re-login wait of the
    * connection. After the commit, the runtime wakes their runs.
    */
-  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view'): Promise<ConnectionRow> => {
+  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view' | 'test'): Promise<ConnectionRow> => {
     const saved = await store.transaction(async (tx) => {
       const row = await rowOf(name, tx);
       const filtered = filterStorageState(state, row.origins);
@@ -764,5 +770,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     close: () => leases.close(),
 
     drivers,
+
+    async saveSession(name, state, actor) {
+      await saveFromPerson(name, state, actor, 'test');
+    },
   };
 }

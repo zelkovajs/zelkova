@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { BrowserConnectionList, ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
 
 /** The one API client of the console. */
@@ -226,5 +226,28 @@ export const LINK_CALLBACK_API_PATH = '/v1/me/links/callback';
 export const linksQuery = queryOptions({
   queryKey: ['me-links'],
   queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(linksPath(), { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
+
+/** The path of `/v1/browser-connections`, of one connection, and of its `session` or `upload-codes` route. */
+export function browserConnectionsPath(name?: string, action?: 'session' | 'upload-codes'): string {
+  if (name === undefined) return '/v1/browser-connections';
+  const base = `/v1/browser-connections/${encodeURIComponent(name)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of the login view of a browser connection (#417). The console has no route for it yet. */
+export function loginViewPath(name: string): string {
+  return `/connections/${encodeURIComponent(name)}/login`;
+}
+
+/**
+ * The browser connections that the person owns, or each connection for `zelkova:adapters`.
+ * The sidebar, the Inbox and the Connections page share this query. An application with
+ * no browser module answers `404`.
+ */
+export const browserConnectionsQuery = queryOptions({
+  queryKey: ['browser-connections'],
+  queryFn: async ({ signal }) => (await api.request<BrowserConnectionList>(browserConnectionsPath(), { signal })).items,
   refetchInterval: LIST_REFRESH_MS,
 });

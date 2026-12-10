@@ -136,3 +136,6 @@ Run the database adapter conformance suite against a local worker and a fake sit
 Never run it against the real site. For a browser adapter, give `rejectedSession`
 in place of `rejectedCredential`. [Write an adapter](./write-an-adapter.md#the-database-suite)
 states the options.
+
+`@zelkovajs/adapter-browser/testing` gives a fake site and a local worker for these
+tests. [Testing](./testing.md#test-a-browser-adapter) states the helpers.

@@ -63,6 +63,7 @@ Many sites end the other sessions of one account. So the module lets only a set 
 - [Logger](../logger/README.md) — the admin entries of each change.
 - [Application](../application/README.md) — the checks at startup and the order of the modules.
 - [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
+- [Console](../console/README.md) — the Connections page, the "Log in" link of a re-login wait, and the expired connections in the Inbox.
 - [Chat session manager](../chat-session-manager/README.md) — `notify` adds the re-login notice to the outbox of each linked registration.
 - [Scheduler](../scheduler/README.md) — the record of the session check of each connection, and the tick that starts its run.
 

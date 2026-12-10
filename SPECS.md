@@ -4442,6 +4442,7 @@ export interface TestInstanceOptions {
   consoleRoot?: string | null;          // the console files; null serves no console
   masterKeyProvider?: MasterKeyProvider; // milestone 5: the key provider of the system store; the default is env with a new random key
   secretStore?: SecretStoreAdapter;     // milestone 7: the secret store; the default is fakeSecretStore() with no values
+  browserWorker?: BrowserWorker;        // milestone 7 (#418): e.g. startTestWorker(); sets browser.workerUrl, the secret and the proxy
 }
 export interface TestInstance {
   readonly url: string;                 // the public URL, for example http://localhost:41234
@@ -4453,11 +4454,11 @@ export interface TestInstance {
 /** Milestone 7 (#418): the sessions of the browser connections, for a test. */
 export interface TestBrowserConnections {
   /** Sets the owner and the session with no check on the worker; the status becomes active. */
-  seed(name: string, options: { owner?: TestCaller | AccountId; state: StorageState }): Promise<void>;
+  seed(name: string, options: { owner?: AccountId; state: StorageState }): Promise<void>;
   /** Replaces the session with an empty state, so the next session check fails. The status does not change. */
   expireSession(name: string): Promise<void>;
   /** Saves the state, or the last seeded state, as a login of the owner does: active, and each re-login wait answered. */
-  completeLogin(name: string, options?: { state?: StorageState; as?: TestCaller | AccountId }): Promise<void>;
+  completeLogin(name: string, options?: { state?: StorageState; as?: AccountId }): Promise<void>;
 }
 /** Starts the application module on a free local port, for a test through HTTP. */
 export function startTestInstance(appModule: Constructor, options?: TestInstanceOptions): Promise<TestInstance>;
@@ -4538,7 +4539,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 **Secret stores (milestone 7).** A test gives `fakeSecretStore()` of `@zelkovajs/adapter-kit/testing` with the option `secretStore` of `startTestInstance` or `Zelkova.create`. The test puts a value in the fake, and puts the reference with `PUT /v1/admin/secrets/{name}`. The fake makes no network call, and process variables have no effect on it. A test changes a value with `set`, and makes the store unreachable with `reachable = false`. Section Adapter kit states the fake.
 
-**Browser connections (milestone 7, #418).** `@zelkovajs/adapter-browser/testing` exports two helpers. `startFakeSite({ pages, login })` starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and a file to download. The test can end each session of the site. `startTestWorker()` starts a local `run-server` with the local Chromium of `playwright-core`, and gives its URL and secret. Each helper stops at its `close()` and leaves no process and no open port. `instance.browser` seeds and changes the sessions, so a workflow test can make a run wait on a re-login wait and then continue. A workflow test with `fakeContext` in place of the browser data context needs no browser.
+**Browser connections (milestone 7, #418).** `@zelkovajs/adapter-browser/testing` exports two helpers. `startFakeSite({ pages, login })` starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and a file to download. The test can end each session of the site. `startTestWorker()` starts a local `run-server` with the local Chromium of `playwright-core`, and gives its URL and secret. Each helper stops at its `close()` and leaves no process and no open port. The option `browserWorker` of `startTestInstance` takes the worker. `instance.browser` seeds and changes the sessions, so a workflow test can make a run wait on a re-login wait and then continue. The owner and the person of a login are account IDs, not test callers, because `startTestInstance` has no role for each permission. A workflow test with `fakeContext` in place of the browser data context needs no browser.
 
 **Crashes.** `run.restart()` abandons the run's current execution without saving the step in progress, and has the engine recover the run, exactly as after a lost instance.
 

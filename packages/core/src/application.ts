@@ -140,6 +140,12 @@ export interface CreateOptions {
    * answers a client ID on a `.test` host in process.
    */
   clientMetadataFetch?: ClientMetadataFetch;
+  /**
+   * The filter proxy of a local test worker, for `BrowserWorker.proxy` (#418). The default
+   * is the proxy in the worker container. `startTestInstance` gives the proxy of
+   * `startTestWorker`.
+   */
+  browserWorkerProxy?: string;
 }
 
 /** The modules of a running instance, for tests. */
@@ -616,7 +622,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           const secret = env[BROWSER_WORKER_SECRET];
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
-          const driver = instance.bind(browser.sessions, { url, secret }, { maxDownloadBytes });
+          const proxy = options.browserWorkerProxy;
+          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, { maxDownloadBytes });
           browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({
