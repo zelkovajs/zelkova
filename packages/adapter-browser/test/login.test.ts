@@ -181,14 +181,40 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     const before = await modules().browser.sessions.read('portal');
     expect(await status()).toBe('active');
     const code = await newCode();
-    // The person presses Enter with no login, so the fresh browser has no session.
-    const result = await run(code, async () => {});
+    // The browser holds a cookie of the site that the site does not know.
+    const result = await run(code, (page) => page.context().addCookies([{ name: 'sid', value: 'not-a-session', url: site.origin }]));
     expect(result.exit).toBe(1);
     expect(result.text.err).toContain('The session did not pass the session check of the connection.');
+    expect(result.text.err).toContain('Create a new upload code on the Connections page');
     expect(result.text.out).toBe('');
     expect(await status()).toBe('active');
     expect(await modules().browser.sessions.read('portal')).toEqual(before);
     expect(result.text.err).not.toContain(code);
+  });
+
+  it('an Enter before the login sends nothing, and the command asks again', async () => {
+    const code = await newCode();
+    let logins = 0;
+    const result = await run(code, async (page) => {
+      // The first Enter comes before the login.
+      if ((logins += 1) === 2) await page.goto(`${site.origin}/sign-in`);
+    });
+    expect(result.exit).toBe(0);
+    expect(result.prompts).toBe(2);
+    expect(result.text.err).toContain('The browser holds no session of the site.');
+    expect(await status()).toBe('active');
+  });
+
+  it('stops before it opens the browser for a connection that the code no longer declares', async () => {
+    const code = await newCode();
+    const unused: typeof fetch = async (url, init) => {
+      const reply = await fetch(url, init);
+      return new Response(JSON.stringify({ ...((await reply.json()) as object), inUse: false }), { status: reply.status });
+    };
+    const result = await run(code, async () => {}, { fetch: unused });
+    expect(result.exit).toBe(1);
+    expect(result.text.err).toContain('The code of the application no longer declares the connection portal.');
+    expect(result.browser).toBeNull();
   });
 
   it('after 503, it asks for Enter and sends again; a used code gets 401', async () => {

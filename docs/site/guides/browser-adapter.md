@@ -135,7 +135,9 @@ the new status. The instance runs `isLoggedIn` on the session before it saves it
 the check fails, the stored session does not change. Then create a new code, and log
 in again.
 
-If no browser context is free, the command asks you to press Enter to send again.
+If the browser holds no session of the site, the command does not send it. It asks
+you to log in and press Enter again. If no browser context is free, the command asks
+you to press Enter to send again.
 The command keeps no copy of the session in a file. [The zelkova-browser
 command](../reference/zelkova-browser.md) states its options and its exit codes.
 

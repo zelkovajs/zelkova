@@ -16,8 +16,9 @@ zelkova-browser login <connection> --url <instance URL>
 The command reads no configuration file and no environment variable. It asks for the
 upload code on the standard input. On a terminal, the command does not show the code.
 
-The command opens a headed Chromium of `playwright-core`. If Chromium is not on the
-computer, run `npx playwright-core install chromium` first.
+The command opens a headed Chromium of `playwright-core` 1.65. If Chromium is not on
+the computer, run `npx playwright-core@1.65 install chromium` first. A different
+version of `playwright-core` installs a different Chromium build.
 
 ## What the command prints
 
@@ -31,5 +32,5 @@ computer, run `npx playwright-core install chromium` first.
 | Code | Meaning |
 | --- | --- |
 | `0` | The instance saved the session. |
-| `1` | An error: a refused code, a session that failed the check, or no connection to the instance. |
+| `1` | An error: a refused code, a connection that the code no longer declares, a session that failed the check, or no connection to the instance. |
 | `2` | The arguments are not valid. The command prints the usage. |

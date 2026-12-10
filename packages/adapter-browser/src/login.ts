@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import type { Interface } from 'node:readline';
 
@@ -28,6 +29,12 @@ export interface LoginOptions {
 }
 
 export const LOGIN_USAGE = 'Usage: zelkova-browser login <connection> --url <instance URL>\n';
+
+/** The version of playwright-core. Its Chromium build is the build that the command launches. */
+const PLAYWRIGHT_VERSION = (createRequire(import.meta.url)('playwright-core/package.json') as { version: string }).version;
+
+/** The text after an error of a used code. */
+const NEW_CODE = 'Create a new upload code on the Connections page, and run the command again.';
 
 /** The header of the upload code. */
 const CODE_HEADER = 'Zelkova-Upload-Code';
@@ -117,14 +124,17 @@ interface Connection {
   status: string;
   loginUrl: string;
   origins: string[];
+  inUse: boolean;
 }
 
-/** The message of an API error reply. The API puts no cookie and no code in a message. */
-async function apiError(response: Response): Promise<string> {
+/**
+ * The message of an API error reply. The API puts no cookie and no code in a message.
+ * With `used`, the server used the code, so the message asks for a new one.
+ */
+async function apiError(response: Response, used = false): Promise<string> {
   const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
   const message = body?.error?.message ?? `The instance answered with the status ${response.status}.`;
-  if (response.status === 401) return `${message} Create a new upload code on the Connections page, and run the command again.`;
-  return message;
+  return used || response.status === 401 ? `${message} ${NEW_CODE}` : message;
 }
 
 /**
@@ -162,9 +172,11 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     const read = await call('GET', target);
     if (!read.ok) throw new LoginError(await apiError(read));
     const connection = (await read.json()) as Connection;
+    // The server refuses such an upload, so the person does not log in for nothing.
+    if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
 
     browser = await launch().catch(() => {
-      throw new LoginError('The command cannot start Chromium. Run "npx playwright-core install chromium", and run the command again.');
+      throw new LoginError(`The command cannot start Chromium. Run "npx playwright-core@${PLAYWRIGHT_VERSION} install chromium", and run the command again.`);
     });
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -175,17 +187,27 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     await input.line();
 
     for (;;) {
-      const state = await context.storageState({ indexedDB: true }).catch(() => {
-        throw new LoginError('The browser closed before the command read the session. Run the command again.');
-      });
-      const sent = await call('PUT', new URL(`${target.pathname}/session`, base), filterStorageState(state, connection.origins));
+      const state = filterStorageState(
+        await context.storageState({ indexedDB: true }).catch(() => {
+          throw new LoginError('The browser closed before the command read the session. Run the command again.');
+        }),
+        connection.origins,
+      );
+      // An Enter before the login sends no empty session, so the code stays valid.
+      if (state.cookies.length === 0 && state.origins.length === 0) {
+        streams.err('The browser holds no session of the site. Log in in the browser window. Then press Enter here: ');
+        await input.line();
+        continue;
+      }
+      const sent = await call('PUT', new URL(`${target.pathname}/session`, base), state);
       // 503: no free browser context or no browser worker. The code stays valid.
       if (sent.status === 503) {
         streams.err(`${await apiError(sent)}\nPress Enter to send the session again: `);
         await input.line();
         continue;
       }
-      if (!sent.ok) throw new LoginError(await apiError(sent));
+      // Each other answer of the PUT comes after the server used the code.
+      if (!sent.ok) throw new LoginError(await apiError(sent, true));
       const saved = (await sent.json()) as Connection;
       streams.out(`The status of ${name} is ${saved.status}.\n`);
       return 0;
