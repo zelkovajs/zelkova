@@ -42,11 +42,13 @@ export interface LocalWorker {
   close(): Promise<void>;
 }
 
+/** The number of times that `startLocalWorker` tries new free ports. */
+const PORT_ATTEMPTS = 3;
+
 export async function startLocalWorker(): Promise<LocalWorker> {
   const secret = randomBytes(32).toString('hex');
-  const [port, proxyPort, serverPort] = [await freePort(), await freePort(), await freePort()];
+  let [port, proxyPort, serverPort] = [0, 0, 0];
   const tmp = await mkdtemp(join(tmpdir(), 'zelkova-worker-'));
-  const settings: BrowserWorker = { url: `ws://127.0.0.1:${port}/`, secret, proxy: `http://127.0.0.1:${proxyPort}` };
   let child: ChildProcess | null = null;
   let output = '';
 
@@ -72,7 +74,8 @@ export async function startLocalWorker(): Promise<LocalWorker> {
       };
       process_.stdout!.on('data', onData);
       process_.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
-      process_.once('exit', () => reject(new Error(`The worker ended:\n${output}`)));
+      // `close` comes after the last output, so the error holds the full output.
+      process_.once('close', () => reject(new Error(`The worker ended:\n${output}`)));
     });
   };
 
@@ -96,9 +99,22 @@ export async function startLocalWorker(): Promise<LocalWorker> {
     return found;
   };
 
-  await start();
+  // A different process can take a free port before the worker listens on it. Then the
+  // worker starts again on new free ports.
+  for (let attempt = 1; ; attempt++) {
+    [port, proxyPort, serverPort] = [await freePort(), await freePort(), await freePort()];
+    output = '';
+    try {
+      await start();
+      break;
+    } catch (error) {
+      if (attempt < PORT_ATTEMPTS && output.includes('EADDRINUSE')) continue;
+      await rm(tmp, { recursive: true, force: true });
+      throw error;
+    }
+  }
   return {
-    settings,
+    settings: { url: `ws://127.0.0.1:${port}/`, secret, proxy: `http://127.0.0.1:${proxyPort}` },
     output: () => output,
     downloads: async () => (await files()).map((path) => basename(path)),
     async downloadBytes() {

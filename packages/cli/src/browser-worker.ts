@@ -76,17 +76,7 @@ export async function startDevWorker(
 
   // One name for each project, so a container that an earlier run left goes away first.
   const name = `zelkova-dev-worker-${createHash('sha256').update(resolve(context.cwd)).digest('hex').slice(0, 8)}`;
-  await docker(['rm', '-f', name], env);
-  const port = await freePort();
-  // The secret goes to Docker in the environment, not in the arguments.
-  const child = spawn(
-    'docker',
-    ['run', '--rm', '--init', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
-    // Its own process group, as the application has: a Ctrl-C at the terminal reaches
-    // only zelkova dev, and stop() then ends the worker.
-    { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
-  );
-  await whenReady(child);
+  const { port, child } = await runWorker(name, env);
   let stopping = false;
   child.once('exit', () => {
     if (!stopping) context.printError('The local browser worker ended. Restart zelkova dev to start it again.');
@@ -108,6 +98,36 @@ export async function startDevWorker(
       clearTimeout(timer);
     },
   };
+}
+
+/** The number of times that `startDevWorker` tries a free port. */
+const PORT_ATTEMPTS = 3;
+
+/**
+ * Runs the worker container on a free port of 127.0.0.1, and waits for its ready line.
+ * A different process can take the free port before Docker publishes it. Then the
+ * function runs the container again on a new free port.
+ */
+async function runWorker(name: string, env: CliContext['env']): Promise<{ port: number; child: ChildProcess }> {
+  for (let attempt = 1; ; attempt++) {
+    await docker(['rm', '-f', name], env);
+    const port = await freePort();
+    // The secret goes to Docker in the environment, not in the arguments.
+    const child = spawn(
+      'docker',
+      ['run', '--rm', '--init', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
+      // Its own process group, as the application has: a Ctrl-C at the terminal reaches
+      // only zelkova dev, and stop() then ends the worker.
+      { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+    );
+    try {
+      await whenReady(child);
+      return { port, child };
+    } catch (error) {
+      // Docker states a port in use in one of these two forms.
+      if (attempt >= PORT_ATTEMPTS || !/port is already allocated|address already in use/.test((error as Error).message)) throw error;
+    }
+  }
 }
 
 /** True if `package.json` of the project lists the browser adapter package. */
@@ -175,14 +195,15 @@ function whenReady(child: ChildProcess): Promise<void> {
       clearTimeout(timer);
       child.stdout!.off('data', onData);
       child.stderr!.off('data', onData);
-      child.off('exit', onExit);
+      child.off('close', onExit);
       child.off('error', onError);
       if (error === undefined) done();
       else fail(error);
     };
     child.stdout!.on('data', onData);
     child.stderr!.on('data', onData);
-    child.once('exit', onExit);
+    // `close` comes after the last output, so the error holds the full output.
+    child.once('close', onExit);
     child.once('error', onError);
   });
 }
