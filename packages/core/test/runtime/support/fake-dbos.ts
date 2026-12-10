@@ -161,9 +161,22 @@ export class FakeDbos implements DbosApi {
       return undefined;
     };
   }
-  /** As DBOS 5.7 does, sets the workflow `CANCELLED` unless it ended, and wakes its `recv`. */
+  /** The ID of each call of `cancelWorkflow` that a workflow made for itself. */
+  selfCancels: string[] = [];
+  /** Each call of `cancelWorkflow` from outside a workflow waits for this promise. Without it, the call does not wait. */
+  cancelGate: Promise<void> | undefined;
+  /**
+   * As DBOS 5.7 does, sets the workflow `CANCELLED` unless it ended, and wakes its `recv`.
+   * As decision 0002 states, a workflow that cancels itself loses its ownership, and the
+   * call throws `DBOSWorkflowConflictError`.
+   */
   async cancelWorkflow(workflowID: string): Promise<void> {
-    this.cancels.push(workflowID);
+    const self = this.current.getStore()?.workflowID === workflowID;
+    if (self) this.selfCancels.push(workflowID);
+    else {
+      this.cancels.push(workflowID);
+      await this.cancelGate;
+    }
     const saved = this.system.workflows.get(workflowID);
     if (saved === undefined || saved.status === 'SUCCESS' || saved.status === 'ERROR') return;
     saved.status = 'CANCELLED';
@@ -171,6 +184,10 @@ export class FakeDbos implements DbosApi {
       if (!key.startsWith(`${workflowID}/`)) continue;
       this.waiters.delete(key);
       waiter();
+    }
+    if (self) {
+      delete saved.owner;
+      throw new FakeWorkflowConflictError(workflowID);
     }
   }
   /** As DBOS 5.7 does, a call in a cancelled workflow throws. */
@@ -264,7 +281,7 @@ export class FakeDbos implements DbosApi {
         } catch (error) {
           // DBOS waits for the outcome that the owner records, and changes nothing.
           if (error instanceof FakeWorkflowConflictError) {
-            this.fenced.push(saved.workflowID);
+            if (!this.selfCancels.includes(saved.workflowID)) this.fenced.push(saved.workflowID);
             return;
           }
           if (saved.status !== 'CANCELLED') saved.status = 'ERROR';

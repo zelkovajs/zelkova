@@ -351,6 +351,10 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
               await execution.execute(input.runId, durableFor(fenced));
               // DBOS then waits for the outcome that the owner of the workflow records.
               if (fenced.signal.aborted) throw fenced.signal.reason;
+              // The wrapper can end a cancelled run before the engine cancel of `runs.cancel`
+              // commits. DBOS would then record SUCCESS, and that cancel changes no ended
+              // workflow. So the workflow cancels itself, and it ends CANCELLED (#679).
+              if ((await host.records.read(input.runId))?.status === 'cancelled') await dbos.cancelWorkflow(input.runId);
             }),
           { name },
         ),

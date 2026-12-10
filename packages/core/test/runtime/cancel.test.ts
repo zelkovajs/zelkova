@@ -341,4 +341,38 @@ describe('the DBOS executor', () => {
     expect(dbos.steps.map((step) => step.name)).not.toContain('after#1');
     expect(await status(h, id)).toBe('cancelled');
   });
+
+  it('cancels its own DBOS workflow when the wrapper ends a cancelled run before the engine cancel (#679)', async () => {
+    const dbos = new FakeDbos();
+    let release!: () => void;
+    dbos.cancelGate = new Promise<void>((resolve) => (release = resolve));
+    const h = await start({ executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }) });
+    const log: string[] = [];
+    const reasons: unknown[] = [];
+    script = async (_input, ctx) => longStep(ctx, log, reasons);
+    const id = await submit(h);
+    await waitUntil(() => log.includes('long'));
+
+    // The notification aborts the step, and the wrapper ends while the engine cancel waits.
+    const cancelled = cancel(h, sessionCaller(h.alice), id);
+    await waitUntil(() => dbos.selfCancels.length === 1);
+    expect(dbos.system.workflows.get(id)!.status).toBe('CANCELLED');
+    release();
+    await cancelled;
+    await Promise.all(dbos.runs);
+    expect(dbos.system.workflows.get(id)!.status).toBe('CANCELLED');
+    expect(dbos.fenced).toEqual([]);
+    expect(await status(h, id)).toBe('cancelled');
+  });
+
+  it('does not cancel the DBOS workflow of a run that succeeded', async () => {
+    const dbos = new FakeDbos();
+    const h = await start({ executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }) });
+    script = async (_input, ctx) => ctx.step('only', async () => 'done');
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'succeeded');
+    await Promise.all(dbos.runs);
+    expect(dbos.system.workflows.get(id)!.status).toBe('SUCCESS');
+    expect([...dbos.cancels, ...dbos.selfCancels]).toEqual([]);
+  });
 });

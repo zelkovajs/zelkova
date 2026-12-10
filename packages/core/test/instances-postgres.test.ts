@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { DBOSClient } from '@dbos-inc/dbos-sdk';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -17,7 +18,9 @@ import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.j
 // The opt-in test of milestone 6 (#618): two or three instance processes of `zelkova start`
 // on a real PostgreSQL server with the real DBOS. It runs router acceptance tests 3, 4, 5,
 // 32 and 45 of SPECS.md, and a `zelkova migrate` and a rolling restart while runs wait for
-// an approval. `support/postgres-report-instance.mjs` is the entry file of each instance.
+// an approval. A last case checks that a cancelled run that ends before the engine cancel
+// ends CANCELLED in DBOS (#679). `support/postgres-report-instance.mjs` is the entry file
+// of each instance.
 //
 // The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this computer.
 // Never give it a cloud database. Each case creates its own database on the server, and
@@ -350,4 +353,36 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     await approve(a2, fresh);
     await expect.poll(async () => run(c, fresh), poll).toMatchObject({ status: 'succeeded', version: 2 });
   }, 300_000);
+
+  it('a waiting run on a live instance ends CANCELLED in DBOS when it ends before the engine cancel (#679)', async () => {
+    const c = await newCase();
+    const b = await start(c, 'instance-b', 1);
+    const { runId } = await startRun(b, 'report', { label: 'kr 2026-11' });
+    await expect.poll(async () => run(c, runId), poll).toMatchObject({ status: 'waiting', dbosStatus: 'PENDING', executor: b.id });
+    const waitId = (await c.db.query<{ id: string }>(`select id from run_waits where run_id = $1 and status = 'open'`, [runId])).rows[0]!.id;
+
+    // The first part of runs.cancel, in one transaction: the run record, the open wait and the
+    // notification. The cancel of the DBOS workflow does not come yet, as if its instance
+    // stopped before the call.
+    await c.db.query('begin');
+    await c.db.query(
+      `update runs set status = 'cancelled', cancel_reason = 'user', finished_at = now(), purge_after = now() + interval '30 days'
+        where id = $1 and status = 'waiting'`,
+      [runId],
+    );
+    await c.db.query(`update run_waits set status = 'cancelled' where run_id = $1 and status = 'open'`, [runId]);
+    await c.db.query(`select pg_notify('zelkova_runs_changed', $1)`, [`${runId}:cancelled`]);
+    await c.db.query('commit');
+
+    // A late message wakes the run. The run reads its cancelled wait, and the wrapper ends.
+    const client = await DBOSClient.create({ systemDatabaseUrl: c.url });
+    try {
+      await client.send(runId, null, `wait:${waitId}`);
+    } finally {
+      await client.destroy();
+    }
+    await expect.poll(async () => (await run(c, runId)).dbosStatus, poll).not.toBe('PENDING');
+    expect(await run(c, runId)).toMatchObject({ status: 'cancelled', cancelReason: 'user', dbosStatus: 'CANCELLED' });
+    expect((await calls(c, runId)).filter((line) => line.startsWith('save-report'))).toEqual([]);
+  }, 180_000);
 });

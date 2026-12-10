@@ -240,6 +240,7 @@ sequenceDiagram
 - **Signal.** Each instance gets the notification. The instance that executes the run aborts `ctx.signal`, so a step in progress can stop early.
 - **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
 - **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
+- **Engine status.** The wrapper can end a cancelled run before the engine cancel arrives. When the wrapper ends and the record is `cancelled`, the workflow cancels itself on DBOS. So the engine workflow ends "cancelled", never "succeeded" (#679).
 - **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
 - **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4.
 - **Rolling restart.** Sweeper task 4 cancels the runs of old versions while old and new instances run side by side. The section on the sweeper states the rule.
@@ -357,7 +358,7 @@ An opt-in test of milestone 6 (#618) runs two or three real instance processes o
 - **Old version after a kill.** A new instance with the new version only cancels a run of the old version, and the engine workflow becomes "cancelled".
 - **Queues.** Each queued run executes on exactly one instance. A workflow with a concurrency of one has at most one running run across the instances.
 
-The test found two limits of the current code. Issue #678: the engine refuses a workflow concurrency below the instance limit, so such an instance does not start. Issue #679: a cancel of a waiting run on a live instance can leave the engine workflow "succeeded", not "cancelled".
+The test found two limits of the current code. Issue #678: the engine refuses a workflow concurrency below the instance limit, so such an instance does not start. Issue #679: a cancel of a waiting run on a live instance could leave the engine workflow "succeeded", not "cancelled". The wrapper now cancels the engine workflow of a cancelled run itself. A case of the test shows it: the run ends before the engine cancel, and its engine workflow ends "cancelled".
 
 ### Reads of a run
 
