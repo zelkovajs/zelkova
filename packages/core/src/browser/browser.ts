@@ -222,6 +222,11 @@ export interface RunningBrowser extends BrowserModule {
    * connection, and wakes their runs.
    */
   saveSession(name: string, state: StorageState, actor: AccountId): Promise<void>;
+  /**
+   * `seed` of the testing module (#623): makes the check record of the connection agree
+   * with its row in the transaction, after the seed writes a new owner.
+   */
+  syncCheck(name: string, tx: Transaction): Promise<void>;
 }
 
 /** `chat.notify` of the chat session manager. */
@@ -901,6 +906,10 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
     async saveSession(name, state, actor) {
       await saveFromPerson(name, state, actor, 'test');
+    },
+
+    async syncCheck(name, tx) {
+      await syncSchedule(tx, await rowOf(name, tx));
     },
   };
 }

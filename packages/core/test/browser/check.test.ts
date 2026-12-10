@@ -6,6 +6,7 @@ import { ZelkovaError, createIdGenerator, systemClock } from '../../src/contract
 import type { AccountId, Caller, RequestId, RunId } from '../../src/contracts/index.js';
 import { Zelkova, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { RunningModules, StartedApplication } from '../../src/index.js';
+import { testBrowserConnections } from '../../src/testing/browser.js';
 import { TestClock } from '../../src/testing/clock.js';
 import { configFile, migrated, newDatabase, newProject, testOptions } from '../support/app.js';
 import type { Database, Project, TestEngine } from '../support/app.js';
@@ -227,6 +228,26 @@ describe('the session check on a schedule', () => {
 
     await update({ check: null });
     expect(await record()).toEqual([]);
+  });
+
+  it('a seed of the testing module with an owner makes the check record agree with the row (#623)', async () => {
+    const first = await person();
+    const second = await person();
+    const seed = (owner: AccountId) => testBrowserConnections(modules).seed('portal', { owner, state: sessionWith('seeded') });
+    await update({ owner: first.accountId, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
+    const { id } = (await record())[0]!;
+
+    // A new owner from the seed changes runAs of the same record.
+    await seed(second.accountId);
+    expect(await record()).toEqual([expect.objectContaining({ id, run_as: second.accountId, enabled: true })]);
+
+    // With no owner, the record goes. A seed with an owner then adds the record again.
+    await update({ owner: null });
+    expect(await record()).toEqual([]);
+    await seed(first.accountId);
+    expect(await record()).toEqual([
+      expect.objectContaining({ name: 'browser:portal', run_as: first.accountId, cron: '0 7 * * *', timezone: 'Asia/Seoul', enabled: true }),
+    ]);
   });
 
   it('acceptance 42: a member cannot start or list the built-in workflow, and an administrator cannot schedule it', async () => {
