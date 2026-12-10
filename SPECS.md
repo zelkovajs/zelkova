@@ -28,6 +28,8 @@ Modules are specified in this order, because each depends on the ones before it.
 12. Testing module, built alongside the modules it tests
 13. Adapter kit and the shipped adapters
 
+Section Deployment comes last, and it is not a module. It states the container image, the licence check and the network path to the office (milestone 6). It also states backup and restore, and the procedures of arrangements A and B.
+
 ## Spec template
 
 Every module spec has the same seven parts, in this order:
@@ -654,11 +656,21 @@ A key provider from a third party, in a package that the core does not name, is 
 
 Production refuses the `env` store for the same reason that it refuses the `env` key provider. The `env` store keeps each credential beside the process, in plain text. A production deployment keeps only the bootstrap secrets in the environment, and the token of the secret store is one of them.
 
-**Migrations stay compatible for one version.** During a rolling restart, old instances run against the new schema. A migration may therefore only add tables, add nullable columns, or add indexes. Renaming or dropping something takes two releases: the first stops using it, and the second removes it.
+**Migrations stay compatible for one release.** During a rolling restart, old instances run against the new schema. So a migration only adds a table, adds a column that is nullable or has a default, adds an index, or drops a `not null` constraint. A unique index goes only on a table that the same migration creates, because it can refuse a write of an old instance. A new constraint, a rename or a removal takes two releases. The first release stops the use, and the second release removes it.
+
+A test checks this rule (#616). It reads the statements of each `SqlMigration` of each module, with the SQL comments removed. It allows only a statement of one of these shapes, and refuses a migration with any other statement:
+
+- `create table`;
+- `create index`, and `create unique index` on a table that the same migration creates;
+- `alter table ... add column` with no `not null`, or with `not null` and a default;
+- `alter table ... alter column ... drop not null`;
+- `insert`, `update` and `delete`, which change data and not the schema.
+
+So the test refuses each `drop`, `rename`, change of a column type, `set not null`, added constraint and trigger. The test cannot read the code of a `CodeMigration`, so it refuses each one. An allow-list in the test names each refused migration that is safe, with its ID and a reason. The second release of a rename or a removal goes on that list. The check matches patterns in the text and does not parse SQL. So a false refusal also goes on the allow-list.
 
 **`zelkova migrate`.**
 
-1. Takes the PostgreSQL advisory lock `zelkova.migrate`; a second `migrate` waits for it.
+1. Takes the PostgreSQL advisory lock `zelkova.migrate`. It tries the lock with `pg_try_advisory_lock` once a second, outside a transaction (#646). So a second `migrate` waits with no open transaction and no time limit, and `store.statementTimeout` does not end the wait. The command prints one line when it starts to wait. A wait inside a statement holds a transaction open, and `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` waits for each open transaction. Decision 0011, step 5, states that deadlock.
 2. Checks that every applied migration still has the same checksum in code. A changed checksum stops the command: applied migrations are never edited.
 3. Applies each pending migration in ID order, each in its own transaction, and records it in `schema_migrations`.
 4. Runs each module's upgrade hook. The runtime's hook cancels in-progress runs of workflows whose version changed.
@@ -795,7 +807,7 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | --- | --- | --- | --- |
 | 1 | A database missing one migration from the instance's code | The instance starts | It exits and names the missing migration |
 | 2 | A database with one extra migration from a newer version | An older instance starts | It starts normally |
-| 3 | Two `zelkova migrate` commands started together | Both run | Each migration is applied exactly once |
+| 3 | Two `zelkova migrate` commands started together on an empty database | Both run | Each migration is applied exactly once, and both commands end with exit code 0 |
 | 4 | An applied migration whose source was edited | `zelkova migrate` runs | It stops without applying anything |
 | 5 | A value encrypted for row A | Its blob is copied into row B and decrypted with row B's context | Decryption fails with `internal` |
 | 6 | Rows written before and after a data key rotation | Both are read | Both decrypt correctly |
@@ -821,10 +833,11 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 26 | The same v0.8.0 database | `zelkova secrets export --out <file>` runs | The file has mode `0600` and holds `connection.crm-db` with its value; standard output and the admin entry hold no value |
 | 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
 | 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
+| 29 | A new `SqlMigration` with one of `alter table runs drop column note`, `alter column note type text`, `alter column note set not null`, `alter table runs rename column note to notes` or `alter table runs add constraint note_len check (length(note) < 100)` | The compatibility test runs | It fails for each one and names the migration; with an allow-list entry for the migration, it passes |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29.
 
-Tests 3, 8, and 11 need several instances or connections at once, so they are not automated in v0; see the Testing module.
+Tests 8 and 11 need several instances or connections at once, so no automated test runs them in v0; see the Testing module. Test 3 runs only in its opt-in test.
 
 ## Logger
 
@@ -2037,7 +2050,9 @@ A waiting run waits in `DBOS.recv`. The cancel of its DBOS workflow ends that ca
 
 When identity emits `account.suspended`, the runtime cancels that account's unfinished runs the same way, with reason `account-suspended`, including scheduled runs owned by a suspended service account.
 
-**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. The row and each heartbeat also write `running`, the places of the instance limit in use, and `logger`, the logger's `health()`. At a clean shutdown, `running` becomes 0. An instance is lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. DBOS then resumes each run on a live instance from its saved steps. The heartbeat and this check use the time of the database, `now()`, so the clocks of the hosts do not have to agree. Under the lock, the sweeper reads the row again, so a second sweeper skips an instance that the first one recovered.
+**Recovery without Conductor.** Each instance updates its `instances` row every `runtime.heartbeat`. The row and each heartbeat also write `running`, the places of the instance limit in use, and `logger`, the logger's `health()`. At a clean shutdown, `running` becomes 0. The sweeper finds an instance lost when its row has no `stopped_at` and `last_seen_at` is older than `runtime.instanceTimeout`. Every instance's sweeper looks for lost and stopped instances that have no `recovered_at`. For each, it takes the advisory lock `zelkova.recover.<instance id>`, asks DBOS to recover the workflows of that executor ID, and sets `recovered_at`. The heartbeat and this check use the time of the database, `now()`, so the clocks of the hosts do not have to agree. Under the lock, the sweeper reads the row again, so a second sweeper skips an instance that the first one recovered.
+
+DBOS does not run a recovered workflow at once. It puts the workflow back in its queue `<workflow>@<version>`. An instance that listens to that queue then resumes the run from its saved steps, and the recovering instance can be that instance. So only a live instance with the same `workflow@version` resumes a run. Sweeper task 4 cancels a run of an older version. A run of a newer version waits for an instance of that version, as part "Upgrades" states. Decision 0011, step 4, states the trial.
 
 **The instance ID.** The instance ID is `ZELKOVA_INSTANCE_ID`, else `<hostname>-<8 hex characters>`. The hex characters are the start of the SHA-256 of the real path of the project root. So a restart of one project on one host gets the same ID. At `DBOS.launch()`, DBOS recovers the pending workflows of its own executor ID. Thus a restarted instance recovers its own runs at once, and a single-instance deployment needs no sweeper for them.
 
@@ -2046,6 +2061,8 @@ Two instances must not run with the same ID at the same moment. Otherwise the se
 PostgreSQL releases a session lock when its connection ends, for example after a network cut or a server restart. So every 10 seconds, the default of `runtime.heartbeat`, the instance runs a query on the connection of the lock. Only the end of the session or an unlock releases the lock, so a live connection still holds it. If the query fails, the instance logs a warning and takes the lock again with `pg_try_advisory_lock` on a new connection. If the store is not reachable, it tries again at the next check. If a different session holds the lock, the instance logs an error that names the ID and `ZELKOVA_INSTANCE_ID`, stops, and exits with code 1. Between the loss and the next check, a second instance with the same ID can start; the check then stops the first one.
 
 A slow instance can be judged lost while it is still working, and its run then executes on two instances for a time. Saved step results keep the two from doing finished work twice, guarded status updates let only one of them move the run forward, and `run_unsafe_calls` stops a never-repeat tool from running twice. A repeat-safe step may run twice, which at-least-once already allows.
+
+DBOS fences the older execution out when the other instance takes the workflow. The next DBOS call of the older execution then throws `DBOSWorkflowConflictError`. The wrapper treats that error as the end of the execution, not as an error of the workflow (#648). The execution stops at once and changes no run record, as an abandoned execution does. The execution that owns the workflow sets the final status of the run.
 
 **Sweeper.** Every `runtime.sweepInterval`, every instance does the following. Each action is idempotent, so several instances doing it at once is harmless:
 
@@ -2056,11 +2073,26 @@ A slow instance can be judged lost while it is still working, and its run then e
 5. Fails, with `internal`, any run that has been `queued` or `running` in Zelkova's table for more than 30 seconds while its DBOS workflow has ended: its DBOS status, read with `DBOS.listWorkflows`, is `ERROR`, `SUCCESS`, `CANCELLED`, or `MAX_RECOVERY_ATTEMPTS_EXCEEDED`. This catches a bug in the wrapper itself, and a workflow that DBOS has stopped recovering, which it does after 100 recovery attempts.
 6. Deletes the row of each other instance whose `recovered_at` is more than one day old. If the engine cannot recover runs, it also deletes each row whose `stopped_at` is more than one day old. With an engine that can recover runs, a stopped row stays until task 1 sets `recovered_at`, because without the row no sweeper finds the runs of that instance.
 
-**Upgrades.** The runtime's upgrade hook, run by `zelkova migrate`, upgrades DBOS's tables and cancels unfinished runs whose `workflow@version` is not in the new code, with reason `upgrade`. During the rolling restart, an old instance may still admit a run at the old version; the first new instance's sweeper cancels it, and its caller sees `cancelled` with reason `upgrade`. Because each instance listens only to the queues of versions it has, a new run of a changed workflow waits until a new instance is up.
+A run can wait in a queue that no live instance reads. Only task 4 ends such a run, and only for an older version. Task 5 checks only runs that are `queued` or `running`, and only a DBOS workflow that ended. `zelkova migrate` cancels such a run of a workflow version that its code does not have. Each other such run waits until an instance of its version starts.
 
-**Shutdown.** On `SIGTERM` the instance stops taking runs from its queues and waits up to `runtime.shutdownGrace` for runs to reach a step boundary or a wait. It then shuts DBOS down and sets `stopped_at`, so another instance recovers its remaining runs at its next sweep instead of waiting for `runtime.instanceTimeout`. Steps that were in progress run again there.
+**Upgrades.** `zelkova migrate` runs the upgrade hook of the runtime. The hook upgrades the tables of DBOS. It also cancels each unfinished run whose `workflow@version` is not in the new code, with reason `upgrade`. Each instance listens only to the queues of its own versions. So a new run of a changed workflow waits until a new instance is up.
 
-A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Cloud Run, for example, gives 10 seconds by default. Then the platform stops the process before it sets `stopped_at`. The heartbeat of that instance stops too, so the sweeper finds the instance as lost after `runtime.instanceTimeout` and recovers its runs then. The design covers this case, and the recovery only comes later.
+During the rolling restart, an old instance can still admit a run at the old version. A new instance can also recover a run of the old version. It recovers such a run from a lost old instance, or at its launch with the ID of an old instance. DBOS puts such a run in the queue of the old version. Sweeper task 4 of each new instance cancels the run, and its caller sees `cancelled` with reason `upgrade` (#613).
+
+Task 4 leaves each run of a workflow that the instance does not have. So an old instance can admit a run of a removed workflow after the migrate. If the old instance stops before the run ends, the run stays unfinished until the next `zelkova migrate`.
+
+A rollback replaces the new instances with the old code. A run of the newer version then waits in a queue that no instance reads. So after a rollback, the operator runs `zelkova migrate` of the old code. Its upgrade hook cancels each unfinished run whose `workflow@version` the old code does not have, with reason `upgrade`. The command allows the applied migrations that the old code does not know, as startup step 2 of the system store does. Each migration stays compatible with the previous release, so the old code runs on the new schema.
+
+**Shutdown.** On `SIGTERM` the instance stops taking runs from its queues. Then it drains its runs (#645):
+
+1. Each run of the instance continues past its step boundaries until it waits at a wait or a durable sleep, or ends. A retry backoff is a durable sleep.
+2. The drain ends when each run of the instance waits, sleeps or has ended. It also ends when `runtime.shutdownGrace` passes. A shutdown with only waiting runs therefore ends at once.
+3. The instance keeps its heartbeat until the engine stops (#647). So no other instance finds it lost and recovers its runs during the drain.
+4. The instance shuts DBOS down, stops its heartbeat and sets `stopped_at`. Another instance then recovers its remaining runs at its next sweep, and does not wait for `runtime.instanceTimeout`.
+
+A run that waits at a wait waits again on the other instance, and no finished step runs again. A step that was still in progress at the end of the grace runs again there.
+
+A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Cloud Run, for example, gives 10 seconds by default. Then the platform stops the process before it sets `stopped_at`. The heartbeat of that instance stops with the process. So the sweeper finds the instance lost `runtime.instanceTimeout` after the kill, and recovers its runs then. The design covers this case, and the recovery only comes later.
 
 **Reading and listing.** A run is visible to its starter, to any caller who may answer its open wait, and to an administrator in a session with `zelkova:runs-all`; to anyone else, `not_found`. `result` and the error message are included only for the starter and administrators: an approver sees the question, not the result. `list` reads Zelkova's `runs` table: the caller's own runs by default, `waiting: 'mine'` for runs with an open wait the caller may answer, and `all: true` or `account` with `zelkova:runs-all`. Lists are ordered by run ID, newest first, with an opaque cursor.
 
@@ -2081,7 +2113,10 @@ With `known`, `runs.settle` returns once the status of the run differs from `kno
 | The instance stops after recording a run but before enqueueing it | The sweeper enqueues it within about 30 seconds |
 | A capped workflow is at its limit | Its queued runs stay queued; other workflows run normally |
 | An instance stops mid-step | It is judged lost, another instance recovers the run, and the unfinished attempt runs again |
-| A slow instance is recovered while still working | The run briefly executes twice; saved steps, guarded updates, and the unsafe-call record keep the outcome single |
+| A slow instance is recovered while still working | The run briefly executes twice; saved steps, guarded updates, and the unsafe-call record keep the outcome single. The execution that DBOS fenced out stops and changes no run record |
+| A run of an older workflow version waits in a queue that no live instance reads, after a recovery or a rolling restart | Sweeper task 4 cancels it with reason `upgrade` |
+| A run of a newer workflow version after a rollback to the old code | It waits until `zelkova migrate` of the old code cancels it with reason `upgrade` |
+| `SIGTERM` while each run of the instance waits | The drain ends at once; another instance recovers the runs at its next sweep |
 | A step result that does not survive JSON | `internal`, not retried |
 | A step name used twice in a run | `internal`, naming the step |
 | A step name or a wait name that starts with `$` | `invalid_input` |
@@ -2121,7 +2156,9 @@ DBOS connects with `ZELKOVA_DATABASE_URL`; it has no settings of its own in Zelk
 
 ### 7. Acceptance tests
 
-Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not automated in v0; see the Testing module.
+Tests 3 and 4 need several instances at once, so no automated test runs them in v0; see the Testing module. The manual checklist of #618 checks them on a staging deployment.
+
+Milestone 6 issues build these tests. #613 built test 23 and tests 43 and 44, on the fake DBOS with several instances on one PGlite. It also runs test 23 in the opt-in test `packages/core/test/sweeper-postgres.test.ts`. #618 builds tests 5, 32 and 45 in its opt-in test with two instance processes on a local PostgreSQL server. #645 builds tests 18 and 40, #647 builds test 41 and #648 builds test 42.
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
@@ -2142,7 +2179,7 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 15 | A workflow that calls `ctx.waitForInput` inside `ctx.step` | It runs | The step fails with `internal` |
 | 16 | Unfinished runs of version 1 | `zelkova migrate` deploys version 2 | They are cancelled with reason `upgrade`; new runs get version 2 and only version 2 instances run them |
 | 17 | An answer recorded for a wait, with the instance killed before it sent the message to the run | The sweeper runs | The run continues with that answer |
-| 18 | An instance with two running runs | It receives `SIGTERM` | It sets `stopped_at`, and another instance resumes both at its next sweep |
+| 18 | An instance with two runs in steps longer than `runtime.shutdownGrace` | It receives `SIGTERM` | After the grace, it sets `stopped_at`; another instance resumes both at its next sweep, and each step in progress runs again there |
 | 19 | A run started by Alice | Bob, who has no wait to answer and is not an administrator, reads it | `not_found` |
 | 20 | An approver reading a waiting run | They read it | They see the question but not `result` |
 | 21 | Alice's account with queued, waiting, and running runs | She is suspended | All three end `cancelled` with reason `account-suspended` |
@@ -2164,6 +2201,12 @@ Tests 3, 4, 5, 18, 23, and 32 need several instances at once, so they are not au
 | 37 | Test 36, but a second instance with the ID started before the check | The next check of the lock runs | The first instance logs an error that names `worker-1` and stops; the second keeps its lock |
 | 38 | A queued run | `settle(caller, id, 10_000, 'queued')` is called, and the run starts after 300 ms | It resolves soon after the start with status `running` |
 | 39 | A queued run | `settle(caller, id, 10_000, 'running')` is called | It resolves at once with status `queued` |
+| 40 | An instance with one run at a wait, and `runtime.shutdownGrace` of `30s` | It receives `SIGTERM` | It exits within 5 seconds and sets `stopped_at`; another instance recovers the run at its next sweep, and the run waits there |
+| 41 | An instance with one run in a step of 8 seconds, `runtime.instanceTimeout` of `5s` and `runtime.shutdownGrace` of `30s` | It receives `SIGTERM` 2 seconds into the step | No other instance recovers the run during the drain; the step runs once, and the run succeeds on the first instance |
+| 42 | A fake DBOS that gives a run to a second execution and fences the first one out | The first execution ends its step and gets `DBOSWorkflowConflictError` | The first execution stops and changes no run record; the second execution sets the final status |
+| 43 | An unfinished run of version 1 of a workflow, and an instance with version 2 | Sweeper task 4 runs | The run is `cancelled` with reason `upgrade`, and its caller reads `cancelled` with reason `upgrade` |
+| 44 | An unfinished run of version 3 of a workflow, and an unfinished run of a workflow that the instance does not have | Sweeper task 4 runs on an instance with version 2 | Neither run changes |
+| 45 | A version 1 run at a wait on a version 1 instance, and a second instance with version 2 only | The first instance is killed, and the second one recovers its runs | Sweeper task 4 of the second instance cancels the run with reason `upgrade`, and its DBOS workflow is `CANCELLED` |
 
 ## Tools, data contexts, and adapters
 
@@ -4555,7 +4598,7 @@ The automated tests therefore exercise all of Zelkova's rules, but not DBOS itse
 
 The opt-in test `packages/core/test/scheduler-postgres.test.ts` starts two instances on one schedule, on a PostgreSQL server on the same computer. It checks that each due time starts exactly one run.
 
-**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment: that two instances never run one queued run twice, that a concurrency limit holds across instances, that two `zelkova migrate` commands apply each migration once, or that a schedule fires once when several instances tick together. v0 accepts this as a limitation. These cases are covered by code review and, for queueing and concurrency limits, by DBOS's own guarantees. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. Neither test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
+**Not automated in v0.** Tests never face a database server, and an embedded PostgreSQL has a single connection. So no test can show what happens when several instances use the database at the same moment. Three examples follow. Two instances never run one queued run twice. A concurrency limit holds across instances. A schedule fires once when several instances tick together. v0 accepts this as a limitation. Code review covers these cases, and the guarantees of DBOS cover the queues and the concurrency limits. One opt-in test, `packages/core/test/sweeper-postgres.test.ts`, runs two instances with the real DBOS on a PostgreSQL server on the same computer, when `ZELKOVA_TEST_POSTGRES_URL` names one. A second opt-in test, `packages/core/test/waits-postgres.test.ts`, runs a wait and the upgrade cancel of `zelkova migrate` on the real DBOS under the same condition. #646 adds an opt-in test of two `zelkova migrate` commands at the same time. Milestone 6 also adds an opt-in test with two instance processes on a local PostgreSQL server in Docker (#618). It kills an instance during a run, and it runs `zelkova migrate` and a rolling restart while runs wait. No opt-in test uses a cloud database. The acceptance tests that describe them stay in the specs as required behavior, marked as not automated.
 
 ### 5. Errors and edge cases
 
@@ -4965,3 +5008,188 @@ The tests of the package use a fake SDK client, which the package takes as an op
 - *No stealth.* The adapter has no stealth mode, changes no user agent, and has no anti-bot bypass and no CAPTCHA solver. A person solves a CAPTCHA in the login view. WHITEPAPER.md, "Deliberate omissions", gives the reason.
 
 **Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. From milestone 7, it sends a `notice` item as a direct message to the linked Slack user, with a button that opens the link (#415). v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.
+
+## Deployment
+
+This section is not a module, so it does not follow the seven parts. It states what an operator builds and does to run Zelkova for an organization in arrangements A and B (milestone 6). WHITEPAPER.md, sections "Deployment" and "Who runs what", states the reasons. Decision 0010 (#610) states the Tailscale trial, and decision 0011 (#611) states the trial with several instances.
+
+### 1. The container image
+
+`npm create zelkova` writes a multi-stage `Dockerfile` and a `.dockerignore` into each new project (#614). Each application builds one image from them. The image holds no build tool and no dev dependency.
+
+- *The build stage.* It starts from `node:24-trixie-slim`. It installs the dependencies from the lockfile of the project, with the package manager that made the project. Without a lockfile, the build fails. The Dockerfile supports npm, pnpm and yarn, and a project that bun made writes its own build stage. It runs the `build` script, then makes a second install with only the production dependencies.
+- *The runtime stage.* It starts from `gcr.io/distroless/nodejs24-debian13:nonroot`. Both stages use Debian 13 and Node.js 24, so a native binary from the build stage runs in the runtime stage. The stage copies `package.json`, `dist/`, the configuration files and the production `node_modules/` into `/app`. The working directory is `/app`, because the CLI finds the project from its working directory.
+- *The user.* The process runs as the user `nonroot` (UID 65532) of the base image. Root owns the files in `/app`, so the process cannot change its own code.
+- *The entrypoint.* The entrypoint is `/nodejs/bin/node /app/node_modules/@zelkovajs/cli/dist/bin.js`, and the command is `start`. The image has no shell. So a one-off command replaces the command: `docker run --rm <variables> <image> migrate`. The same form runs `check`, `accounts create-owner` and `keys rewrap`.
+- *The CLI.* `zelkova start` and `zelkova migrate` run in the image. So the starter lists `@zelkovajs/cli` under `dependencies`, not under `devDependencies`. The deploy guide then no longer asks the operator to keep the dev dependencies.
+- *`@swc/core`.* The CLI imports `@swc/core` when it loads, also for `zelkova start`. `@swc/core` loads a native binary for its platform, such as `@swc/core-linux-x64-gnu`. The build stage runs on the platform of the image, so the production install holds the binary for that platform and for glibc. An image for `linux/amd64` and an image for `linux/arm64` each come from their own build.
+- *The configuration files.* `zelkova start` imports `zelkova.config.ts` with the type stripping of Node.js 24. So the image holds the file as TypeScript. A file that `ZELKOVA_CONFIG` names goes into the image in the same way. Neither file holds a secret.
+- *The licences.* The production install keeps the `LICENSE` and `NOTICE` files of each package. The base image keeps the copyright file of each Debian package in `/usr/share/doc/`. The build removes none of these files, as WHITEPAPER.md, section "Tech stack", asks.
+- *The instance ID.* The image does not set `ZELKOVA_INSTANCE_ID`. The deployment sets it for each container, to a name that stays the same when the platform makes the container again. A Kubernetes StatefulSet pod name and a Compose service name are two examples. On a platform with no such name, the sweeper recovers the runs of a replaced container after `runtime.instanceTimeout`.
+- *Health.* The image has no `HEALTHCHECK`, because it has no shell and no HTTP client. The platform probes `/healthz` and `/readyz` over HTTP.
+- *TLS.* The instance serves plain HTTP on `server.port`. A load balancer or a reverse proxy in front of the instance ends TLS, as section Entry points states.
+
+`examples/monthly-sales-report` has no lockfile of its own, because it is a member of the pnpm workspace and uses `workspace:*`. So its build stage runs from the root of the repository, for example with `pnpm deploy`, and its runtime stage is the same (#614).
+
+### 2. The licence check
+
+The script `scripts/check-licences` checks the licence of each dependency of the repository (#615). It adds no dependency.
+
+1. It reads `pnpm licenses list --json --recursive`. The list holds the production and the dev dependencies of each package of the workspace.
+2. It checks the licence of each package against the allow-list below. In an SPDX expression, each part of an `AND` must pass, and one part of an `OR` must pass.
+3. It fails on a package with no licence, with an unknown licence or with a licence outside the allow-list. It prints the name, the version and the licence of each such package, and exits with code 1.
+4. It also fails when `pnpm-lock.yaml` names `@dbos-inc/dbos-enterprise`. That package is proprietary, as WHITEPAPER.md, section "Tech stack", states.
+
+The allow-list holds `MIT`, `ISC`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `BlueOak-1.0.0`, `Unlicense`, `CC0-1.0` and `MPL-2.0`. MPL-2.0 applies its copyleft to each file of the package, and Zelkova changes no such file.
+
+A package whose licence field is not an SPDX ID needs an entry in the exception list of the script. The entry holds the name, the version range and a reason. A person reads the licence file of the package before the entry goes in. In December 2026, `url-template` 2.0.8 gives the value `BSD`, so it needs an entry.
+
+The check runs at two points. The pre-push hook runs it first in `CHECK_CMD`. The `pack` job of `.github/workflows/release.yml` runs it before `pnpm build`. No GitHub workflow runs on a pull request, so the pre-push hook is the check before a merge.
+
+### 3. The network path to the office
+
+Decision 0010 (#610) states the trial on a stand-in office. No person ran its manual run on a real tailnet yet. A rule below with the mark "(to confirm by #610)" rests on that run. If the manual run shows a different result, change the rule.
+
+**Arrangement A.** The organization owns the tailnet, as WHITEPAPER.md states. The operator's staff join it as administrators.
+
+- *The sidecar.* tailscaled runs in its own container from the image `tailscale/tailscale`, beside each instance. The instance container shares the network namespace of the sidecar: `network_mode: service:<sidecar>` in Compose, or one Kubernetes pod. The Zelkova image does not hold Tailscale.
+- *Kernel mode.* The sidecar runs in kernel mode on a platform that gives `/dev/net/tun` and the capability `NET_ADMIN`. A VM, a Docker host and a Kubernetes node that allows `NET_ADMIN` are examples. Only the sidecar gets the device and the capability. The sidecar sets `--accept-routes`, because Linux turns it off by default. Each program in the namespace then reaches the office with no proxy (to confirm by #610).
+- *Userspace mode.* The sidecar runs in userspace mode only on a platform with no TUN device, such as Cloud Run. In this mode, a program reaches the tailnet only through the HTTP proxy or the SOCKS5 proxy of tailscaled. v0 supports only HTTP traffic to the office in this mode (to confirm by #610).
+- *The state of the device.* The sidecar keeps its state in a volume of its own instance, with `TS_STATE_DIR`. Its device name is the `ZELKOVA_INSTANCE_ID` of the instance. A one-off auth key with the tag adds the device at its first start. A restart then keeps the device, its name and its approval, and needs no key. Cloud Run and each other platform with no volume for each instance use an ephemeral device instead. An OAuth client of Tailscale then makes its key (to confirm by #610).
+- *Startup order.* The instance can start before the sidecar has its routes. An adapter that fails to open is then unavailable, as startup step 6 of section Application states. In kernel mode, a later call of `adapter-postgres` connects again.
+
+In userspace mode, these rules apply (to confirm by #610):
+
+- The instance sets `NODE_USE_ENV_PROXY=1`, and points `HTTP_PROXY` and `HTTPS_PROXY` at the HTTP proxy of tailscaled. `adapter-http` and each other `fetch` then go through tailscaled.
+- tailscaled sends each address that is not on the tailnet to the normal network. So the calls to a model and to the key service still work. `NO_PROXY` keeps a host off the proxy.
+- `adapter-postgres` has no proxy setting in v0, so it cannot reach an office database in this mode. A later issue adds a SOCKS5 setting when a deployment needs it.
+- A kernel mount of an SMB or NFS share is not possible in this mode.
+- tailscaled can answer a refused or closed path with a `5xx` status. The HTTP API adapter maps it to `source_unavailable`, as it maps each `5xx`.
+
+**Access control.** The policy file of the tailnet holds these entries (to confirm by #610):
+
+- The tag `tag:zelkova` for the instances, and the tag `tag:office-router` for the office device. `autogroup:admin` owns both tags, so the invited staff can make auth keys for them.
+- One grant from `tag:zelkova` to each office host and port that an adapter uses. No other grant has `tag:zelkova` as its source.
+- No grant from the office to `tag:zelkova`. Zelkova needs no inbound connection from the tailnet.
+- The approval of the route of the office device, by an administrator in the admin console, or by `autoApprovers` for `tag:office-router`.
+
+A tagged auth key makes a device that belongs to the tag, not to a person. So a person who leaves the organization does not take the device away. A tagged device has no key expiry by default (to confirm by #610).
+
+**The office device.** The office needs one always-on device that runs Tailscale in kernel mode as the subnet router. The operator supplies a small Linux device for it, ready configured. This device does not depend on the NAS vendor, and it can run Tailscale SSH. The Tailscale package of a NAS cannot run Tailscale SSH. The first real customer settles each point that only a real NAS shows, as decision 0010 lists them.
+
+**The office NAS.** v0 reads a NAS in one of two ways:
+
+- *A mount and `FileSystemAdapter`.* The host of the instance is a VM that runs Tailscale in kernel mode and mounts the share over SMB or NFS. The container gets the mount as a volume, and `mount` of the adapter names it. A mount inside the container needs `CAP_SYS_ADMIN`, so the container does not mount the share itself. Each host needs its own mount.
+- *A database on the NAS and `adapter-postgres`.* This way works in kernel mode with no change.
+
+`adapter-http` cannot read a WebDAV share, because it reads only JSON. A WebDAV storage adapter is future work.
+
+**The browser worker (milestone 7).** The browser worker is a separate container, so the sidecar of the instance does not carry its traffic. For an office site, the worker shares the namespace of a sidecar in kernel mode. v0 does not support an office site in userspace mode.
+
+**Arrangement B.** Zelkova runs on an office server and reaches its data on the office network. The tailnet carries only the maintenance path of the operator (to confirm by #610).
+
+- The office server joins the organization's tailnet in kernel mode, as the tagged device `tag:zelkova-server`.
+- An `ssh` rule lets the operator's staff log in with Tailscale SSH. Its action is `check`, so a person signs in again before a session.
+- A grant lets the staff reach port 22 and the HTTPS port of the reverse proxy in front of Zelkova.
+- The office server opens no port toward the internet.
+
+### 4. Backup and restore
+
+WHITEPAPER.md, section "Backup and recovery", states the reasons. The operator backs up two things and keeps them apart: the PostgreSQL database and the master key. The image needs no backup, because the code builds it again.
+
+**The database.**
+
+- A backup is one consistent snapshot of the whole database, with the tables of Zelkova and the schema `dbos`. `pg_dump --format=custom` makes one, and so does the point-in-time recovery of the server. A restore never takes one part without the other, because the run records and the DBOS state must agree.
+- The backup holds the encrypted values and the data keys, which the master key wraps. It also holds plain records, such as the email address of each account. So the operator protects the backup as the database itself.
+- The operator keeps the backup apart from the database server and from the key store. So one stolen place gives no readable data.
+- From milestone 7, a backup from before `zelkova secrets purge` still holds credentials, as section System store states.
+
+**The master key.**
+
+- With `gcp-kms`, the key never leaves Cloud KMS, so no file holds it. The IAM policy of the key protects it. KMS also keeps a destroyed key version for a period, and a person can restore it in that period.
+- A restore needs each key version that wraps a data key of the backup. So the operator does not disable or destroy a key version while a kept backup uses it. After `zelkova keys rewrap` to a new CryptoKey, the operator keeps the old CryptoKey until the last backup from before the rewrap expires.
+- The `env` provider is for a trial only. There, a password manager keeps `ZELKOVA_MASTER_KEY`, apart from the backup of the database.
+
+**Restore.** The operator restores in this order:
+
+1. Stop each instance. Two sets of instances on two copies of one database run the same runs twice.
+2. Restore the backup into a new, empty database.
+3. Set `ZELKOVA_DATABASE_URL` to that database, and set the master key settings of the key that wraps its data keys.
+4. Run `zelkova migrate` with the image that the instances run. It applies each migration that the backup lacks. It also cancels each unfinished run of a workflow version that the code does not have.
+5. List the unfinished runs with SQL: the rows of `runs` with the status `queued`, `running` or `waiting`.
+6. Give that list and the time of the backup to the administrators of the organization.
+7. Start the instances.
+
+**What resumes after a restore.** Zelkova returns to the moment of the backup.
+
+- The instances in the backup have no `stopped_at`. So the sweeper finds them lost after `runtime.instanceTimeout` and recovers their runs. An instance with the same ID recovers its own runs at its launch.
+- A run resumes from its saved steps. Each step that ran after the backup runs again.
+- A tool with `repeatSafe: false` that ran after the backup has no `run_unsafe_calls` row in the backup. So the guard does not stop it, and its action can happen twice. The list of step 5 lets a person check each such action.
+- A wait that a person answered after the backup is open again. The run waits again, and a person answers again.
+- A session, an account, a role assignment, a grant or a log entry from after the backup is gone. Each person whose session is gone signs in again.
+- Each schedule continues from the `next_due_at` of the backup. So each due time after the backup follows the rule of section Scheduled tasks for a missed due time. With `catch-up`, a firing that ran after the backup runs again.
+
+**A lost master key.** This part states what happens when nobody can use the master key any more. Three causes are a destroyed key version after the KMS period, a deleted key, and a grant that the organization revoked.
+
+- A running instance continues on the data keys in its memory until it stops.
+- Each instance that starts stops at startup step 3 of section System store, because it cannot unwrap the data keys. A backup does not help, because the same master key wraps its data keys.
+- No value that the data keys encrypt is readable again. This includes run inputs, results, answers, step results, the data of log entries and the internal keys. So each session and each TOTP factor stops too.
+- The plain records stay in the database: accounts, roles, schedules and the record of each run.
+
+v0 has no command that starts Zelkova again on that database with a new master key. So the operator makes a new database with `zelkova migrate` and `zelkova accounts create-owner`. The old database keeps its plain records, and a person can read them with SQL. #655 builds a command that keeps the plain records, as WHITEPAPER.md asks.
+
+### 5. Arrangement A: the procedure of the operator
+
+The operator runs Zelkova in its own cloud for one organization. The organization gives an owner, a tailnet and the decisions that WHITEPAPER.md lists. #617 puts this procedure on the documentation site.
+
+1. The organization makes its tailnet and invites the operator's staff as administrators.
+2. The operator installs the office device as the subnet router. An administrator approves its route.
+3. The operator runs a PostgreSQL server of version 16 or later, with a database and a user for Zelkova.
+4. The operator makes the key in Cloud KMS, in its own project or in a cloud account of the organization.
+5. The service account of the instances gets the role `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key.
+6. The operator builds the image of the application and pushes it to its registry.
+7. The operator runs `migrate` as a one-off container of the image.
+8. The operator starts two or more instances behind a load balancer that ends TLS for the domain.
+9. The operator runs `accounts create-owner` as a one-off container, and sends the invitation URL to the owner.
+10. The operator sets up the backups and runs one restore into a separate database as a drill.
+
+Each instance reaches PostgreSQL through a direct connection, not a transaction-mode pooler. Each instance has its own `ZELKOVA_INSTANCE_ID` and a Tailscale sidecar. Its environment holds only the bootstrap variables of section System store.
+
+**An upgrade.** An upgrade has the two steps of WHITEPAPER.md, section "Upgrades":
+
+1. Run `migrate` of the new image as a one-off container, while the old instances run.
+2. Replace the instances one at a time. Before the next replacement, wait until `/readyz` of the new instance answers `200`.
+
+A rollback replaces the instances with the old image. Then the operator runs `migrate` of the old image. Part 4 of section Router and runs, "Upgrades", states why.
+
+### 6. Arrangement B: the procedure of the operator
+
+The organization gives a Linux server in its office that runs Docker with Compose. The server has outbound internet access to the registry, the model providers and the key service. #617 puts this procedure on the documentation site.
+
+1. The server joins the organization's tailnet, as part 3 states.
+2. The operator copies the `compose.yaml` of the project to the server (#614). The file runs one instance from the image, and PostgreSQL in a container with a volume.
+3. For `gcp-kms`, the operator mounts the key file of a Google Cloud service account read-only. `GOOGLE_APPLICATION_CREDENTIALS` names that file.
+4. The operator adds a reverse proxy that ends TLS for the domain. Only the proxy publishes a port, and only on the office network.
+5. The operator runs `docker compose run --rm app migrate`, then `docker compose up -d`.
+6. The operator runs `accounts create-owner` in the same way, and sends the invitation URL to the owner.
+7. A scheduled job on the server writes a backup of the database to storage outside the office.
+
+The Compose file sets a fixed `ZELKOVA_INSTANCE_ID`. So a new container recovers the runs of the old one at its launch. A backup outside the office survives a fire or a theft in the office.
+
+**An upgrade.** The operator pulls the new image and runs `migrate`. Then `docker compose up -d` replaces the instance. One instance means a short stop, and the new container recovers each waiting run at its launch.
+
+### 7. Acceptance tests
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| 1 | A new project from `npm create zelkova` | Its image builds and runs `start` with a database | `/readyz` answers `200`, and the process runs as UID 65532 |
+| 2 | The image of test 1 and an empty database | The image runs `migrate` as a one-off command | Each migration is applied, and the container ends with exit code 0 |
+| 3 | The image of test 1 | Its files are listed | It holds no dev dependency of the project and no shell; it holds the `LICENSE` and `NOTICE` of each `@zelkovajs` package and `/usr/share/doc/*/copyright` |
+| 4 | A fixture with a package under `GPL-3.0` | The licence check runs | It exits with code 1 and names the package, its version and its licence |
+| 5 | The dependencies of the repository | The licence check runs | It exits with code 0 |
+| 6 | A lockfile that names `@dbos-inc/dbos-enterprise` | The licence check runs | It exits with code 1 and names the package |
+| 7 | An instance with a sidecar in kernel mode, and the policy of part 3 | An adapter reads an office host on a port with a grant, then on a port with no grant | The first read works; the second fails with `source_unavailable` |
+| 8 | A backup of a database with a run at a wait | The restore steps run into a new database, and the instances start | The run waits again and continues after the answer; no step before the wait runs again |
+| 9 | The scenario of milestone 6 in WHITEPAPER.md | It runs | It passes as an automated test and once by hand |
+
+Milestone 6 issues build these tests: #614 builds tests 1 to 3, #615 builds tests 4 to 6, and #618 builds test 9. Tests 7 and 8 need a real tailnet or a person, so no automated test runs them. The manual run of #610 checks test 7. The manual checklist of #618 checks tests 7 and 8.
