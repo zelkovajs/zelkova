@@ -417,7 +417,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     if (driver === undefined) {
       throw new ZelkovaError('source_unavailable', 'The browser connection has no browser worker.', { connection: name, reason: 'connection_failed' });
     }
-    const lease = await leases.acquire(name, 'check', new AbortController().signal, { accountId: actor });
+    // The upload does not wait for an open login view (#632). The command gets 503 and can send again.
+    const lease = await leases.acquire(name, 'check', new AbortController().signal, { accountId: actor }, { failOnView: true });
     try {
       const checked = await driver.check(state);
       if (checked === null) {

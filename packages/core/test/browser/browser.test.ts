@@ -242,6 +242,29 @@ describe('the routes of /v1/browser-connections', () => {
     expect(saved.json()).toMatchObject({ status: 'active' });
   });
 
+  it('an upload while a login view holds the last context is 503 at once, and the code stays valid (#632)', async () => {
+    await setOwner(h.bob.id);
+    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
+    let checks = 0;
+    check = async (state) => {
+      checks += 1;
+      return state;
+    };
+    const view = await browser.acquire('portal', 'login-view', new AbortController().signal, { accountId: h.alice.id });
+    // The clock does not move, so a wait of any length would not end. The reply comes at once.
+    const refused = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    expect(refused.statusCode, refused.body).toBe(503);
+    expect(refused.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'context_limit', connection: 'portal' } } });
+    expect(checks).toBe(0);
+    expect((await h.pg.query('select purpose from browser_leases')).rows).toEqual([{ purpose: 'login-view' }]);
+    await view.release();
+
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ status: 'active' });
+    expect(checks).toBe(1);
+  });
+
   it('acceptance 11: PATCH with origins is invalid_input, and the origins do not change', async () => {
     const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { origins: ['https://evil.test'] } });
     expect(response.statusCode).toBe(400);
@@ -448,8 +471,8 @@ describe('the context leases', () => {
     clock.shift(3 * 60_000);
     await tick(1_500);
     expect(state.done).toBe(false);
-    // The login view (#417) saves the session under its own lease. An upload would wait for a
-    // free context, so the test writes the session through the port.
+    // The login view (#417) saves the session under its own lease. An upload fails at once while
+    // the view is open (#632), so the test writes the session through the port.
     await browser.sessions.write('portal', sessionWith('after-login'), (await browser.sessions.read('portal')).version);
     await view.release();
     const lease = await waiting;

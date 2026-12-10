@@ -43,11 +43,12 @@ export interface Leases {
   /**
    * Waits for a free context of the connection, and then takes it. While a `login-view`
    * lease of the connection is live, the wait lasts up to `browser.loginViewTimeout`.
+   * With `failOnView`, the lease does not wait for a login view: it fails at once.
    * @throws {ZelkovaError} `source_unavailable` with `details.reason = 'context_limit'`
    *   after the wait, `conflict` with `details.reason = 'busy'` for a second login
    *   view, or the reason of the signal after an abort.
    */
-  acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
+  acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder, wait?: { failOnView?: boolean }): Promise<BrowserLease>;
   /** Starts to listen for `NOTIFY`. */
   start(): Promise<void>;
   /** Releases each lease of this instance, and stops the listener. */
@@ -169,13 +170,19 @@ export function createLeases(options: LeaseOptions): Leases {
   };
 
   return {
-    async acquire(name, purpose, signal, holder = {}) {
+    async acquire(name, purpose, signal, holder = {}, wait = {}) {
       const started = clock.now().getTime();
       for (;;) {
         signal.throwIfAborted();
         if (closed) throw new ZelkovaError('source_unavailable', 'The browser module stopped.', { reason: 'context_limit', connection: name });
         const result = await tryInsert(name, purpose, holder);
         if ('id' in result) return holdLease(name, result.id);
+        if (result.viewOpen && wait.failOnView === true) {
+          throw new ZelkovaError('source_unavailable', 'A person has the login view of the connection open. Send the session again after the login view ends.', {
+            reason: 'context_limit',
+            connection: name,
+          });
+        }
         const limit = result.viewOpen ? settings.loginViewTimeoutMs : settings.queueTimeoutMs;
         const left = started + limit - clock.now().getTime();
         if (left <= 0) {

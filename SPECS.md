@@ -3752,6 +3752,8 @@ Each run gets its own browser context, so runs never share live browser state. N
 
 While a `login-view` lease of the connection is live, a lease waits up to `browser.loginViewTimeout` in place of `browser.queueTimeout`. So a run waits for a login in progress, and then uses the new session. The step timeout still aborts the lease, so a login that takes longer uses one attempt of the step.
 
+An upload check does not wait for a login view (#632). If a `login-view` lease is live and no context is free, it fails at once with `source_unavailable` and `context_limit`. The command of the CLI login does not wait `browser.loginViewTimeout` for an answer, and its code stays valid.
+
 The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` deletes the row and sends `NOTIFY zelkova_browser_leases` with the name. A lease of a lost instance ends at its `expires_at`. The queue has no strict order.
 
 **The browser worker.** The adapter package connects with `chromium.connect(browser.workerUrl, { headers: { Authorization: 'Bearer <secret>' } })`. It keeps one connection for each instance, and its adapters share it.
@@ -3815,7 +3817,7 @@ The server then does these steps:
 
 1. It marks the code used before anything else.
 2. It takes a context lease with the purpose `check`, and calls `BrowserDriver.check(state)` on the worker.
-3. If the check fails, it stores nothing, and answers `400 invalid_input`. If it gets no lease or no worker, it marks the code unused again, and answers `503 source_unavailable` with `context_limit` or `connection_failed`.
+3. If the check fails, it stores nothing, and answers `400 invalid_input`. If it gets no lease or no worker, it marks the code unused again, and answers `503 source_unavailable` with `context_limit` or `connection_failed`. An open login view that holds the last free context gives `context_limit` at once.
 4. If the check passes, it saves the filtered state as the new session and adds 1 to the version. The status becomes `active`, and `session_updated_by` is the account of the person.
 5. In the same transaction, it answers each open re-login wait of the connection and writes a `browser.session-saved` admin entry with `via: 'cli'`.
 
@@ -3868,6 +3870,7 @@ The login view is a path out of the core that does not go through the outbound g
 | A form answer for a re-login wait | `invalid_input` with `details.reason = 'login_required'` |
 | An uploaded session fails the check | `400 invalid_input`; the session and the status stay as they were; the code is used |
 | An upload gets no free context or no worker | `503 source_unavailable` with `context_limit` or `connection_failed`; the code stays valid, and the command can send again |
+| An upload finds an open login view and no free context | `503 source_unavailable` with `context_limit` at once, with no wait; the code stays valid (#632) |
 | An upload code that is used, expired, for a different connection, or of a creator that lost the right | `401 unauthenticated` |
 | A suspended owner | The owner has no permissions, so the owner cannot log in. The scheduler pauses the check record, and the runtime cancels the check runs of the owner. New re-login waits go to `zelkova:adapters`. The Inbox of an administrator lists the `expired` connection, so a login can also end the old waits. The connection page shows that the check does not run |
 | The owner changes while a re-login wait is open | The wait keeps the old owner as its rule. A login of any person answers it |
