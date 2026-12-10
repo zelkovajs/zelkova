@@ -175,8 +175,11 @@ export class FakeDbos implements DbosApi {
     this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
     return output;
   }
+  /** A sleep ends when this promise resolves. Without it, a sleep ends at once. */
+  sleepGate: Promise<void> | undefined;
   async sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
+    await this.sleepGate;
   }
   /** Returns at once if a message waits. Else it waits for `send`. The fake has no timeout and does not save the call. */
   async recv(topic: string, timeoutSeconds: number): Promise<unknown> {

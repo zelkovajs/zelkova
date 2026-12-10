@@ -148,18 +148,27 @@ interface Drain {
   busy<T>(fn: () => Promise<T>): Promise<T>;
   /** Runs `fn` inside `busy` as a time in which the run executes no code. */
   idle<T>(fn: () => Promise<T>): Promise<T>;
-  /** Resolves when no run executes code, or after `ms` real milliseconds. */
+  /**
+   * Resolves when no run executes code, or after `ms` real milliseconds. After that, a run
+   * that leaves `idle`, or a workflow that DBOS starts, stops there. So no run starts a
+   * step while DBOS stops, and another instance resumes the run after `stopped_at`.
+   */
   settled(ms: number): Promise<void>;
 }
 
+/** A promise that never resolves: the run stops at this point. */
+const halt = (): Promise<never> => new Promise<never>(() => {});
+
 function createDrain(): Drain {
   let busy = 0;
+  let ended = false;
   const waiters: Array<() => void> = [];
   const check = (): void => {
     if (busy === 0) for (const waiter of waiters.splice(0)) waiter();
   };
   return {
     async busy(fn) {
+      if (ended) await halt();
       busy += 1;
       try {
         return await fn();
@@ -174,19 +183,27 @@ function createDrain(): Drain {
       try {
         return await fn();
       } finally {
+        // An error also returns to the code of the run, so it stops too.
+        if (ended) await halt();
         busy += 1;
       }
     },
     async settled(ms) {
-      if (busy === 0) return;
+      if (busy === 0) {
+        ended = true;
+        return;
+      }
       // A real timer, as DBOS uses for its own drain: a test clock does not move during close.
+      // Each end sets `ended` at once, before a run that waits for a place gets it.
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        new Promise<void>((resolve) => waiters.push(resolve)),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, ms);
-        }),
-      ]);
+      await new Promise<void>((resolve) => {
+        const end = (): void => {
+          ended = true;
+          resolve();
+        };
+        waiters.push(end);
+        timer = setTimeout(end, ms);
+      });
       clearTimeout(timer);
     },
   };

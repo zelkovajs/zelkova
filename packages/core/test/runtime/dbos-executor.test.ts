@@ -200,6 +200,41 @@ describe('the shutdown drain of dbosExecutor', () => {
     expect(dbos.shutdowns).toBe(1);
   });
 
+  it('ends at once when a run sleeps in a retry backoff', async () => {
+    const dbos = new FakeDbos();
+    dbos.sleepGate = new Promise(() => {});
+    script = async (ctx) =>
+      ctx.step('load', async () => {
+        throw new ZelkovaError('source_unavailable', 'The CRM is down.');
+      }, { retry: { attempts: 3, initial: '1h' } });
+    const h = (harness = await start(dbos));
+    await submit(h);
+    await expect.poll(() => dbos.sleeps.length).toBe(1);
+
+    expect(await timedClose(h)).toBeLessThan(5_000);
+    expect(dbos.shutdowns).toBe(1);
+  });
+
+  it('starts no step in a run that wakes after the drain ended', async () => {
+    const dbos = new FakeDbos();
+    script = async (ctx) => {
+      const ok = await ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+      return ctx.step('send', async () => ok);
+    };
+    const h = (harness = await start(dbos));
+    const id = await submit(h);
+    await expect.poll(() => statusOf(h, id)).toBe('waiting');
+
+    // The runtime stops, and the store stays open. Then a message wakes the run.
+    await h.runtime.close();
+    const steps = dbos.steps.map((s) => s.name);
+    await dbos.send(id, null, dbos.recvs[0]!.topic);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The run stopped where it woke. Another instance resumes it after stopped_at.
+    expect(dbos.steps.map((s) => s.name)).toEqual(steps);
+    expect(await statusOf(h, id)).toBe('waiting');
+  });
+
   it('does not wait for a run in the queue for a place of the instance limit', async () => {
     const dbos = new FakeDbos();
     script = async (ctx) => ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
