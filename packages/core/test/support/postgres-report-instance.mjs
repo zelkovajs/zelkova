@@ -12,7 +12,7 @@
 // - `summary` has the code version as its version. The upgrade changes its code.
 //
 // It also has two workflows with one short step: `quick`, and, with M6_SINGLE=1, `single`
-// with `concurrency: 1`. DBOS refuses a `concurrency` below `runtime.maxRunning` (#678).
+// with `concurrency: 1`.
 //
 // The parent gives each value in the environment:
 //
