@@ -20,6 +20,8 @@ export interface FakeSite {
   endOnOrders: boolean;
   /** The value of the session cookie that the site set last. */
   lastCookie: string | null;
+  /** The number of open connections that carry a `slow` file reply. */
+  slowConnections: number;
   close(): Promise<void>;
 }
 
@@ -65,6 +67,8 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' });
       // With `slow`, the reply states no length and sends 64 KiB each 32 ms, about 2 MiB/s.
       if (url.searchParams.has('slow')) {
+        site.slowConnections += 1;
+        req.socket.once('close', () => (site.slowConnections -= 1));
         const bytes = fileBytes(size);
         let at = 0;
         const timer = setInterval(() => {
@@ -126,6 +130,7 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
     refresh: false,
     endOnOrders: false,
     lastCookie: null,
+    slowConnections: 0,
     login() {
       const value = randomBytes(8).toString('hex');
       sessions.add(value);

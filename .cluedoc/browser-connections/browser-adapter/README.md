@@ -100,6 +100,8 @@ The read starts only after the worker has the whole file. So the adapter stops a
 
 The worker can thus hold about half a second of the download more than the limit.
 
+After the cancel, Chromium closes its connection to the filter proxy. The proxy then closes its connection to the site, so the site stops the reply (#629).
+
 ### The command line login
 
 The command `zelkova-browser login` runs on the computer of the person. It uses the one-time upload code, not a session cookie.
