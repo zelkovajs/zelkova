@@ -15,3 +15,13 @@ export const roles = defineRoles({
   'sales-analyst': ['reports:run', 'crm:read', 'reports:read', 'reports:write', 'crm:remind', 'model:private', 'model:default'],
   'report-approver': ['reports:approve', 'reports:read', 'model:default'],
 });
+
+/**
+ * The role of the supplier portal of milestone 7. `SupplierAppModule` adds it. A person
+ * with this role and `sales-analyst` can start the report with `supplier: true`. The
+ * permission `connections:supplier-portal` lets the runs of the person use the browser
+ * connection.
+ */
+export const supplierRoles = defineRoles({
+  'supplier-reader': ['supplier:read', 'connections:supplier-portal'],
+});

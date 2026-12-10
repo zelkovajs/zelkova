@@ -25,7 +25,6 @@ let portal = 'http://127.0.0.1:9';
 /** The number of operation scripts that started. */
 let started = 0;
 
-// #region browser-adapter
 @BrowserAdapter({ kind: 'test-portal' })
 class PortalAdapter {
   declare static configure: (config: BrowserAdapterConfig) => ConfiguredAdapter;
@@ -52,7 +51,6 @@ class PortalAdapter {
     return { bytes: Buffer.from(file.body).toString('base64'), contentType: file.contentType, fileName: file.fileName };
   }
 }
-// #endregion browser-adapter
 
 /** When true, the session check of MoreAdapter waits 3 seconds and catches its own errors. */
 let slowCheck = false;
@@ -192,7 +190,6 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
   });
 
   it('configure gives the adapter of the application module', () => {
-    // #region configure
     const adapters = {
       portal: PortalAdapter.configure({
         connection: 'portal',
@@ -200,7 +197,6 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
         loginUrl: 'https://portal.supplier.example/login',
       }),
     };
-    // #endregion configure
     expect(isBrowserAdapter(adapters.portal.adapter)).toBe(true);
     expect(new Portal(adapters.portal.config as BrowserAdapterConfig).browser.maxContexts).toBe(1);
   });

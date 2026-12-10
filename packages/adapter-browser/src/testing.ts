@@ -29,6 +29,8 @@ export interface FakeSiteOptions {
   pages?: Record<string, string | FakeFile>;
   /** The values of the login form. Without `code`, the login asks for no one-time code. */
   login?: { username: string; password: string; code?: string };
+  /** The port on `127.0.0.1`. The default `0` takes a free port. */
+  port?: number;
 }
 
 export interface FakeSite {
@@ -130,7 +132,13 @@ export async function startFakeSite(options: FakeSiteOptions = {}): Promise<Fake
       res.end();
     });
   });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  await new Promise<void>((done, fail) => {
+    server.once('error', fail);
+    server.listen(options.port ?? 0, '127.0.0.1', () => {
+      server.off('error', fail);
+      done();
+    });
+  });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const host = new URL(origin).hostname;
 

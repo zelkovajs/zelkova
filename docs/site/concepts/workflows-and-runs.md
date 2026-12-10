@@ -174,11 +174,11 @@ need a new version:
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 5`. Version 1 had no wait and no step
+The example workflow above has `version: 6`. Version 1 had no wait and no step
 `save-report`, so version 2 added them. Version 3 offers two tools to the model in
 `draft-report`, so its steps changed again. Version 4 adds the step `month` for a run
-without a month. Version 5 drafts with a different model. If you add a step before
-`load-sales`, change it to `version: 6`.
+without a month. Version 5 drafts with a different model. Version 6 adds the step
+`supplier-report`. If you add a step before `load-sales`, change it to `version: 7`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new

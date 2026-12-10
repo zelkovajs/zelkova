@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { Month, Region } from '../queries/crm.js';
 import type { CustomerTotal, SalesQuery } from '../queries/crm.js';
+import type { SupplierReport } from '../tools/save-supplier-report.tool.js';
 
 /** The result of a run: the path of the saved report, or the rejection of the approver. */
 export type MonthlySalesReportResult = { status: 'published'; path: string } | { status: 'rejected' };
@@ -34,6 +35,10 @@ export const ReportInput = z.object({
     .enum(['private', 'default'])
     .default('private')
     .describe('The model that drafts the report. The crm context approves only private.'),
+  supplier: z
+    .boolean()
+    .default(false)
+    .describe('Add the numbers of the supplier report from the supplier portal. The application needs the browser connection supplier-portal.'),
 });
 export type ReportInput = z.output<typeof ReportInput>;
 
@@ -54,6 +59,13 @@ export function currentMonth(region: SalesQuery['region'], now: Date): string {
 /** The answer of the approver. */
 export const Approval = z.object({ approve: z.boolean().describe('Publish the report') });
 
+/** The Markdown section of the supplier report, with a row for each product and the total. */
+export function supplierSection(month: string, rows: SupplierReport['rows']): string {
+  const lines = rows.map((row) => `| ${row.product} | ${row.units} | ${row.amount} |`);
+  const total = rows.reduce((sum, row) => sum + row.amount, 0);
+  return [`## Supplier report for ${month}`, '', '| Product | Units | Amount |', '| --- | --- | --- |', ...lines, '', `Total amount: ${total}`].join('\n');
+}
+
 /** The path of the saved report, for example `monthly/kr/2026-11.md`. */
 export function reportPath(input: SalesQuery): string {
   return `monthly/${input.region}/${input.month}.md`;
@@ -72,13 +84,17 @@ export function reportPath(input: SalesQuery): string {
  * the time zone of the region. The optional `sendReminders` has the default `true`. With
  * `false`, the model gets only `lookup_customer`. A nightly run then does not wait for an
  * approval that only the starter can give, because a service account cannot answer.
+ *
+ * Version 6 adds the optional `supplier` of milestone 7, with the default `false`. With
+ * `true`, the step `supplier-report` downloads the supplier report of the month from the
+ * supplier portal and saves the file. The report then ends with the numbers of that file.
  */
 // #region workflow
 @Workflow({
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region and file the report',
   input: ReportInput,
-  version: 5,
+  version: 6,
   permissions: ['reports:run'],
   answerPermissions: ['reports:approve'],
   timeout: '2h',
@@ -95,6 +111,14 @@ export class MonthlySalesReport {
       ctx.tools.call('sales_by_month', { month, region }),
     )) as CustomerTotal[];
 
+    // #region supplier-step
+    // The browser operation runs in this step. If the session check fails, the step
+    // waits for the owner of the connection to log in again, and then runs again.
+    const supplier = input.supplier
+      ? ((await ctx.step('supplier-report', () => ctx.tools.call('save_supplier_report', { month }))) as SupplierReport)
+      : null;
+    // #endregion supplier-step
+
     // The LLM provider saves each model turn and each tool call as a step, so this call
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
@@ -105,10 +129,12 @@ export class MonthlySalesReport {
       tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
     });
 
+    const body = supplier === null ? draft.text : `${draft.text}\n\n${supplierSection(month, supplier.rows)}`;
+
     // A report approver answers. The analyst who started the run cannot approve it.
     const { approve } = await ctx.waitForInput({
       name: 'approve',
-      question: `Publish the ${region} report for ${month}?\n\n${draft.text}`,
+      question: `Publish the ${region} report for ${month}?\n\n${body}`,
       schema: Approval,
       from: { permission: 'reports:approve', excludeStarter: true },
       timeout: '3d',
@@ -116,7 +142,7 @@ export class MonthlySalesReport {
     if (!approve) return { status: 'rejected' };
 
     const file = (await ctx.step('save-report', () =>
-      ctx.tools.call('save_report', { path: reportPath({ month, region }), body: draft.text, contentType: 'text/markdown' }),
+      ctx.tools.call('save_report', { path: reportPath({ month, region }), body, contentType: 'text/markdown' }),
     )) as FileInfo;
     return { status: 'published', path: file.path };
   }

@@ -124,6 +124,9 @@ connection has one of three statuses:
 | `active` | A person saved a session, and the last check of the site passed. |
 | `expired` | The site refused the session. A person must log in again. |
 
+[Automate a website](../guides/browser-adapter.md) shows how to write a browser
+adapter, declare its connection and test it.
+
 ### The permission of a connection
 
 The instance declares the permission `connections:<name>` for each browser connection.

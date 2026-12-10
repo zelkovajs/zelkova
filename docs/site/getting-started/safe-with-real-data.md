@@ -57,7 +57,9 @@ restriction in the field `restrictedModels`.
 ## 3. Draft with the self-hosted model
 
 Version 5 of the workflow sends `model` to `llm.generate`. The new input `model` has
-the default `private`:
+the default `private`. The example now has `version: 6`, because [Automate a
+website](../guides/browser-adapter.md) adds the supplier report. Leave out that step
+until you do that guide:
 
 <<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#workflow
 

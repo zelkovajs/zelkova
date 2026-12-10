@@ -40,6 +40,11 @@ Since milestone 5, the example drafts each report with the self-hosted model `pr
 So start Ollama before the instance. Step 3 of `docs/milestones/5-safe-with-real-data.md`
 states the commands.
 
+Since milestone 7, the example depends on `@zelkovajs/adapter-browser`. So
+`zelkova dev` also builds and starts a local browser worker in Docker, and it needs
+Docker. The first build downloads about 1 GB. Issue #633 tracks a change that starts
+no worker for a module without a browser adapter.
+
 ## 1. Build the workspace
 
 Run these commands at the root of the repository:
