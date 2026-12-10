@@ -89,6 +89,36 @@ class ApproveReport {
 @ZelkovaModule({ workflows: [SlowReport, ApproveReport], roles: { analyst: ['reports:run'] } })
 class ApproveModule {}
 
+/** The resolve function of each call of step `b` of `fenced-report`, in the order of the calls. */
+const releases: Array<() => void> = [];
+/** When true, the code of `fenced-report` catches each error and returns. */
+let catchAll = false;
+
+/** A workflow whose step `b` waits until the test releases that call of the step. */
+@Workflow({ name: 'fenced-report', description: 'Runs three steps.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class FencedReport {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    try {
+      await ctx.step('a', async () => 1);
+      await ctx.step('b', async () => {
+        calls.push('b');
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return 2;
+      });
+      return await ctx.step('c', async () => {
+        calls.push('c');
+        return 'done';
+      });
+    } catch (error) {
+      if (!catchAll) throw error;
+      return 'caught';
+    }
+  }
+}
+
+@ZelkovaModule({ workflows: [SlowReport, FencedReport], roles: { analyst: ['reports:run'] } })
+class FencedModule {}
+
 type AppModule = typeof SlowModule;
 
 let db: Database;
@@ -104,6 +134,8 @@ beforeEach(async () => {
   calls.length = 0;
   blocked = 1;
   gate = null;
+  releases.length = 0;
+  catchAll = false;
 }, 30_000);
 
 afterEach(async () => {
@@ -348,6 +380,42 @@ describe('the shutdown drain', () => {
     expect((await runStatus(runId)).status).toBe('succeeded');
     expect(calls).toEqual(['a', 'b', 'c']);
     expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
+  });
+});
+
+describe('a fenced execution', () => {
+  it.each([
+    ['test 42: stops and changes no run record, and the execution that owns the workflow sets the final status', false],
+    ['stops also when the workflow code catches the error of DBOS and returns', true],
+  ])('%s', async (_name, catches) => {
+    catchAll = catches;
+    const a = await startInstance('worker-a', {}, FencedModule);
+    const b = await startInstance('worker-b', {}, FencedModule);
+    const { runId } = await submitRun(a, 'fenced-report');
+    await expect.poll(() => releases.length).toBe(1);
+
+    // A is slow: its heartbeat is old while it still runs step `b`. B recovers the run,
+    // so DBOS gives the workflow to the execution on B, and step `b` starts again there.
+    await ageHeartbeat('worker-a', 61_000);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recovered).toEqual([runId]);
+    await expect.poll(() => releases.length).toBe(2);
+
+    // A ends step `b` first. DBOS fenced A out, so A stops and changes no run record.
+    releases[0]!();
+    await Promise.all(a.dbos.runs);
+    expect(a.dbos.fenced).toEqual([runId]);
+    expect(await runStatus(runId)).toEqual({ status: 'running', error_code: null });
+    expect(a.dbos.steps.map((step) => step.name)).toEqual(['$start', 'a#1']);
+    expect(system.workflows.get(runId)?.status).toBe('PENDING');
+
+    // B owns the workflow, so B sets the final status.
+    releases[1]!();
+    await Promise.all(b.dbos.runs);
+    expect(await runStatus(runId)).toEqual({ status: 'succeeded', error_code: null });
+    expect(system.workflows.get(runId)?.status).toBe('SUCCESS');
+    expect(b.dbos.steps.map((step) => step.name)).toEqual(['b#1', 'c#1', '$finish']);
+    expect(calls).toEqual(['b', 'b', 'c']);
   });
 });
 

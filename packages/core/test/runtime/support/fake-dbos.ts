@@ -12,6 +12,15 @@ export interface SavedWorkflow {
   executorID: string;
   status: 'ENQUEUED' | 'PENDING' | 'SUCCESS' | 'ERROR' | 'CANCELLED' | 'MAX_RECOVERY_ATTEMPTS_EXCEEDED';
   input: DbosRunInput;
+  /** The token of the execution that owns the workflow. Each start or recovery gives a new token. */
+  owner?: object;
+}
+
+/** The fake of `DBOSWorkflowConflictError`: a different execution owns the workflow now. */
+export class FakeWorkflowConflictError extends Error {
+  constructor(workflowID: string) {
+    super(`Workflow ${workflowID} is no longer owned by this execution`);
+  }
 }
 
 /**
@@ -34,6 +43,10 @@ export class FakeSystemDatabase {
  * The fake keeps its workflows and step outputs in a `FakeSystemDatabase`. As DBOS
  * 5.7 does, `launch` recovers each `PENDING` workflow of its own executor ID. A
  * recovered workflow gets each saved step output back.
+ *
+ * As DBOS 5.7 does, each start or recovery of a workflow gives the new execution the
+ * ownership. A step or a `recv` of an older execution saves nothing, and it throws
+ * `FakeWorkflowConflictError`. That execution then stops, and the owner ends the workflow.
  */
 export class FakeDbos implements DbosApi {
   config: DbosConfigUsed | undefined;
@@ -63,8 +76,10 @@ export class FakeDbos implements DbosApi {
   /** The options of each call of `shutdown`. */
   shutdownOptions: Array<{ workflowCompletionTimeoutMS?: number } | undefined> = [];
   runs: Promise<void>[] = [];
-  /** The ID of the workflow that the current async context runs. Each run has its own value. */
-  private readonly current = new AsyncLocalStorage<string>();
+  /** The ID of each workflow whose execution in this process DBOS fenced out. */
+  fenced: string[] = [];
+  /** The workflow that the current async context runs, and the token of its execution. Each run has its own value. */
+  private readonly current = new AsyncLocalStorage<{ workflowID: string; owner: object }>();
 
   constructor(readonly system: FakeSystemDatabase = new FakeSystemDatabase()) {}
 
@@ -162,14 +177,23 @@ export class FakeDbos implements DbosApi {
   private checkCancelled(workflowID: string): void {
     if (this.system.workflows.get(workflowID)?.status === 'CANCELLED') throw new Error(`Workflow ${workflowID} has been cancelled`);
   }
+  /** As DBOS 5.7 does when it records a call, throws if a different execution owns the workflow now. */
+  private checkOwner(workflowID: string, owner: object): void {
+    if (this.system.workflows.get(workflowID)?.owner !== owner) throw new FakeWorkflowConflictError(workflowID);
+  }
+  isConflict(error: unknown): boolean {
+    return error instanceof FakeWorkflowConflictError;
+  }
   async runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T> {
-    const workflowID = this.current.getStore();
-    if (workflowID === undefined) throw new Error('DBOS runs a step only inside a workflow.');
+    const context = this.current.getStore();
+    if (context === undefined) throw new Error('DBOS runs a step only inside a workflow.');
+    const { workflowID } = context;
     this.checkCancelled(workflowID);
     const key = `${workflowID}/${config.name}`;
     if (this.system.outputs.has(key)) return this.system.outputs.get(key) as T;
     const startedAtEpochMs = Date.now();
     const output = await fn();
+    this.checkOwner(workflowID, context.owner);
     this.system.outputs.set(key, output);
     this.system.times.set(key, { startedAtEpochMs, completedAtEpochMs: Date.now() });
     this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
@@ -183,13 +207,15 @@ export class FakeDbos implements DbosApi {
   }
   /** Returns at once if a message waits. Else it waits for `send`. The fake has no timeout and does not save the call. */
   async recv(topic: string, timeoutSeconds: number): Promise<unknown> {
-    const workflowID = this.current.getStore();
-    if (workflowID === undefined) throw new Error('DBOS receives only inside a workflow.');
+    const context = this.current.getStore();
+    if (context === undefined) throw new Error('DBOS receives only inside a workflow.');
+    const { workflowID } = context;
     this.recvs.push({ workflowID, topic, timeoutSeconds });
     const key = `${workflowID}/${topic}`;
     this.checkCancelled(workflowID);
     if (!this.messages.has(key)) await new Promise<void>((resolve) => this.waiters.set(key, resolve));
     this.checkCancelled(workflowID);
+    this.checkOwner(workflowID, context.owner);
     const count = this.messages.get(key) ?? 1;
     if (count <= 1) this.messages.delete(key);
     else this.messages.set(key, count - 1);
@@ -226,13 +252,21 @@ export class FakeDbos implements DbosApi {
   /** Runs a saved workflow after the current call returns, as a DBOS queue does. */
   private execute(saved: SavedWorkflow): void {
     const fn = this.workflows.get(saved.name)!;
+    const owner = {};
+    saved.owner = owner;
     this.runs.push(
-      this.current.run(saved.workflowID, async () => {
+      this.current.run({ workflowID: saved.workflowID, owner }, async () => {
         await Promise.resolve();
         try {
           await fn(saved.input);
+          if (saved.owner !== owner) throw new FakeWorkflowConflictError(saved.workflowID);
           if (saved.status !== 'CANCELLED') saved.status = 'SUCCESS';
-        } catch {
+        } catch (error) {
+          // DBOS waits for the outcome that the owner records, and changes nothing.
+          if (error instanceof FakeWorkflowConflictError) {
+            this.fenced.push(saved.workflowID);
+            return;
+          }
           if (saved.status !== 'CANCELLED') saved.status = 'ERROR';
         }
       }),

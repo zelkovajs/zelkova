@@ -232,6 +232,20 @@ runs, in two forms:
 
 Issue #648 fixes the wrapper.
 
+**Note: 2d after #647 and #648.** The fix of #647 keeps the heartbeat during the
+drain. So `SIGTERM` no longer gives a recovery during a step, and the old 2d did not
+reach the fence. The script now sends `SIGSTOP` 2 s into the step of 8 s, as a long
+pause of a process does. It sends `SIGCONT` when the step starts on the other instance.
+The paused instance then ends its step first, and DBOS fences it out. A check 1 s later
+expects the run `running` with no error code. A last check expects the run `succeeded`.
+
+A run of `node trial.mjs --only 2` on 2026-12-10 before the fix of #648 gave `GAP #648`
+for both checks. The paused instance set the run `failed` with `internal`, and DBOS set
+the workflow `SUCCESS`. A run after the fix gave `PASS` for both checks and printed
+`RESULT: all checks passed`. The paused instance logged the line of DBOS "no longer
+owned by this execution", and it changed no run record. The other instance set the run
+`succeeded`.
+
 **2e. A step at shutdown.** The same `SIGTERM`, with `runtime.instanceTimeout` 60s,
 took 6.0 s. The step ended, the run succeeded on the stopped instance, and the step did
 not run again. So the drain lets a run continue past its step boundary, up to the

@@ -53,6 +53,12 @@ export interface DbosApi {
   registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown>;
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
   runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
+  /**
+   * True if the error is `DBOSWorkflowConflictError`. DBOS throws it from a call of an
+   * execution that a different execution fenced out of its workflow, for example after a
+   * recovery.
+   */
+  isConflict(error: unknown): boolean;
   sleep(ms: number): Promise<void>;
   /** Waits in the workflow for a message on the topic. Returns `null` after `timeoutSeconds` without a message. */
   recv(topic: string, timeoutSeconds: number): Promise<unknown>;
@@ -107,7 +113,7 @@ export const DBOS_ENDED_STATUSES: ReadonlySet<string> = new Set(['ERROR', 'SUCCE
 
 /** Loads the real DBOS class. The import waits until the first call, so code that never uses DBOS never loads it. */
 export async function loadDbos(): Promise<DbosApi> {
-  const { DBOS } = await import('@dbos-inc/dbos-sdk');
+  const { DBOS, DBOSWorkflowConflictError } = await import('@dbos-inc/dbos-sdk');
   return {
     setConfig: (config) => DBOS.setConfig(config),
     launch: () => DBOS.launch(),
@@ -117,6 +123,7 @@ export async function loadDbos(): Promise<DbosApi> {
     registerQueue: (name, options) => DBOS.registerQueue(name, options),
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
     runStep: (fn, config) => DBOS.runStep(fn, config),
+    isConflict: (error) => error instanceof DBOSWorkflowConflictError,
     sleep: (ms) => DBOS.sleep(ms),
     recv: (topic, timeoutSeconds) => DBOS.recv(topic, timeoutSeconds),
     send: (workflowID, message, topic) => DBOS.send(workflowID, message, topic),
@@ -305,13 +312,31 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
       ...(options.random !== undefined ? { random: options.random } : {}),
     });
-    const durable: Durable = {
-      // DBOS's own step retries stay off. The wrapper retries by error code.
-      step: (name, fn) => drain.step(() => dbos.runStep(fn, { name, retriesAllowed: false })),
-      sleep: (ms) => drain.idle(() => dbos.sleep(ms)),
-      recv: async (topic, timeoutMs) => {
-        await drain.idle(() => dbos.recv(topic, recvTimeoutSeconds(timeoutMs)));
-      },
+    /**
+     * The durable calls of one execution. SPECS.md, "Recovery without Conductor": a
+     * different execution can take the workflow, and DBOS then fences this execution out.
+     * Its next DBOS call throws `DBOSWorkflowConflictError`. That error aborts `abandoned`,
+     * so the wrapper stops at once and changes no run record (#648).
+     */
+    const durableFor = (fenced: AbortController): Durable => {
+      const fence = async <T>(call: () => Promise<T>): Promise<T> => {
+        try {
+          return await call();
+        } catch (error) {
+          if (!fenced.signal.aborted && dbos.isConflict(error)) fenced.abort(error);
+          throw error;
+        }
+      };
+      return {
+        // DBOS's own step retries stay off. The wrapper retries by error code.
+        step: (name, fn) => fence(() => drain.step(() => dbos.runStep(fn, { name, retriesAllowed: false }))),
+        sleep: (ms) => fence(() => drain.idle(() => dbos.sleep(ms))),
+        recv: (topic, timeoutMs) =>
+          fence(async () => {
+            await drain.idle(() => dbos.recv(topic, recvTimeoutSeconds(timeoutMs)));
+          }),
+        abandoned: fenced.signal,
+      };
     };
 
     const registered = new Map<string, DbosWorkflow>();
@@ -319,7 +344,16 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       const name = queueName(workflow);
       registered.set(
         name,
-        dbos.registerWorkflow(async (input) => drain.run(() => execution.execute(input.runId, durable)), { name }),
+        dbos.registerWorkflow(
+          (input) =>
+            drain.run(async () => {
+              const fenced = new AbortController();
+              await execution.execute(input.runId, durableFor(fenced));
+              // DBOS then waits for the outcome that the owner of the workflow records.
+              if (fenced.signal.aborted) throw fenced.signal.reason;
+            }),
+          { name },
+        ),
       );
     }
 

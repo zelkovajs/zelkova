@@ -287,7 +287,10 @@ async function step1(db, label, settings) {
   await stop(other);
 }
 
-/** Step 2: SIGTERM while a run waits for an approval or runs a step, with a full grace and with a platform limit of 10 s. */
+/**
+ * Step 2: SIGTERM while a run waits for an approval or runs a step, with a full grace and
+ * with a platform limit of 10 s. Step 2d pauses an instance with SIGSTOP in a step instead.
+ */
 async function step2(db) {
   await freshDatabase(db, 1);
   // 2a: no run. The time of a shutdown without work.
@@ -354,20 +357,41 @@ async function step2(db) {
   check(stepMarks([restC], runC, 'work', 'step-start').length > 0, 'step 2c: the step that the kill stopped runs again from its start on the other instance');
   check(stepMarks([ownerC], runC, 'work').length === 0, 'step 2c: the step does not end on the killed instance');
 
-  // 2d: SIGTERM during a step of 8 s, with runtime.instanceTimeout 5s. The other
-  // instance recovers the run during the drain (#647), so the step runs on both.
+  // 2d: a slow instance that another instance recovers while it still runs a step. Since
+  // #647, the heartbeat continues during the drain, so SIGTERM no longer gives this case.
+  // SIGSTOP pauses the instance 2 s into a step of 8 s, as a long pause of a process does.
+  // The other instance recovers the paused instance as lost, and it starts the step again.
+  // SIGCONT then lets the paused instance end its step first, and DBOS fences it out.
   const d = await startInstance(db, 'trial-d', { stepMs: 8_000 });
-  const { runId: runD } = await startRun(d, 'trial-slow', 'drain-step');
+  const { runId: runD } = await startRun(d, 'trial-slow', 'fenced');
   const ownerD = await waitFor(() => ranOn([d, restC], runD, 'work', 'step-start'), 30_000);
   const restD = ownerD === d ? restC : d;
   await sleep(2_000);
-  const stoppedD = await stop(ownerD);
-  info('step 2d: SIGTERM 2 s into a step of 8 s, instanceTimeout 5s: the time to the exit, s', { s: seconds(stoppedD.ms), code: stoppedD.code });
+  ownerD.child.kill('SIGSTOP');
+  const pausedAt = Date.now();
+  const againD = await waitFor(() => stepMarks([restD], runD, 'work', 'step-start').length > 0, 60_000, 100);
+  ownerD.child.kill('SIGCONT');
+  check(againD === true, 'step 2d: the other instance recovers the paused instance and starts the step again', {
+    paused: ownerD.id,
+    other: restD.id,
+    sPaused: seconds(Date.now() - pausedAt),
+  });
+  const endedD = await waitFor(() => stepMarks([ownerD], runD, 'work').length > 0, 10_000, 50);
+  await sleep(1_000);
+  const fencedD = run(db, runD);
+  spec(endedD === true && fencedD.status === 'running' && fencedD.errorCode === '', '#648',
+    'step 2d: the paused instance ends its step, DBOS fences it out, and it changes no run record', fencedD);
+  info('step 2d: the DBOS line of the fence on the paused instance', {
+    line: ownerD.lines.find((l) => l.includes('no longer owned by this execution')) ?? null,
+  });
   await waitFor(() => run(db, runD).dbosStatus === 'SUCCESS', 30_000);
   await sleep(1_000);
-  info('step 2d: the step started on the other instance during the drain', { again: stepMarks([restD], runD, 'work', 'step-start').length > 0 });
   const finishedD = run(db, runD);
-  spec(finishedD.status === 'succeeded', '#648', 'step 2d: the run succeeds when both executions end the step (SPECS: a slow instance keeps the outcome single)', finishedD);
+  spec(finishedD.status === 'succeeded' && finishedD.errorCode === '', '#648',
+    'step 2d: the execution that owns the workflow sets the final status (SPECS: a slow instance keeps the outcome single)', finishedD);
+  check(stepMarks([restD], runD, 'work').length === 1, 'step 2d: the step also ends on the other instance');
+  const stoppedD = await stop(ownerD);
+  info('step 2d: SIGTERM of the paused instance after the run: the time to the exit, s', { s: seconds(stoppedD.ms), code: stoppedD.code });
   await stop(restD);
 
   // 2e: the same SIGTERM, with runtime.instanceTimeout 60s, so no recovery during the drain.
