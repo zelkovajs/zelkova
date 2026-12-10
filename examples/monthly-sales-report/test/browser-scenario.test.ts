@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
 import { startTestWorker } from '@zelkovajs/adapter-browser/testing';
 import type { FakeSite, TestWorker } from '@zelkovajs/adapter-browser/testing';
-import { FileSystemAdapter, ZelkovaModule } from '@zelkovajs/core';
+import { FileSystemAdapter, ZelkovaModule, defineRoles } from '@zelkovajs/core';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 
@@ -134,7 +134,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('milestone 7 scenario: w
     const supplier = withSupplierPortal(appModuleOptions(FileSystemAdapter.configure({ mount })), site.origin);
     // A test role with the operation permission of the portal, but without the permission
     // of the browser connection. So step 6 reaches the check of the connection.
-    const options = { ...supplier, roles: { ...supplier.roles, 'supplier-viewer': ['supplier:read'] } };
+    const options = { ...supplier, roles: { ...supplier.roles, ...defineRoles({ 'supplier-viewer': ['supplier:read'] }) } };
     const model = ScriptedModel.configure({ turns: [{ text: DRAFT }, { text: DRAFT }, { text: DRAFT }], onRequest: () => {} });
     @ZelkovaModule({ ...options, adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) }, models: { default: model, private: model } })
     class BrowserScenarioModule {}
