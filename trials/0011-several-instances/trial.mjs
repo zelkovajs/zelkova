@@ -287,7 +287,7 @@ async function step1(db, label, settings) {
   await stop(other);
 }
 
-/** Step 2: SIGTERM while a run waits for an approval, with a full grace and with a platform limit of 10 s. */
+/** Step 2: SIGTERM while a run waits for an approval or runs a step, with a full grace and with a platform limit of 10 s. */
 async function step2(db) {
   await freshDatabase(db, 1);
   // 2a: no run. The time of a shutdown without work.
@@ -327,18 +327,21 @@ async function step2(db) {
   const done = await waitFor(() => run(db, runId).status === 'succeeded', 30_000);
   check(done === true && (await ranOnSoon([other], runId, 'after')) !== undefined, 'step 2b: after the answer, the run finishes on the other instance');
 
-  // 2c: a platform that sends SIGKILL 10 s after SIGTERM.
+  // 2c: a platform that sends SIGKILL 10 s after SIGTERM. A run at a wait does not hold
+  // up the drain (#645), so the run is in a step of 20 s. SIGTERM comes 2 s into the
+  // step, so the drain needs 18 s more, and SIGKILL stops the process before its end.
   const c = await startInstance(db, 'trial-c');
-  const { runId: runC } = await startRun(c, 'trial-wait', 'platform');
-  await waitFor(() => run(db, runC).status === 'waiting', 30_000);
-  const ownerC = await ranOnSoon([c, other], runC, 'before');
+  const { runId: runC } = await control(c, '/start', { workflow: 'trial-slow', input: { label: 'platform', ms: 20_000 } });
+  const ownerC = await waitFor(() => ranOn([c, other], runC, 'work', 'step-start'), 30_000);
   const restC = ownerC === c ? other : c;
+  await sleep(2_000);
   const sent = Date.now();
   ownerC.child.kill('SIGTERM');
   await sleep(10_000);
   ownerC.child.kill('SIGKILL');
   const exitC = await ownerC.exit;
-  info('step 2c: SIGTERM, then SIGKILL after 10 s: the exit', { signal: exitC.signal, code: exitC.code, s: seconds(exitC.at - sent) });
+  info('step 2c: SIGTERM 2 s into a step of 20 s, then SIGKILL after 10 s: the exit', { signal: exitC.signal, code: exitC.code, s: seconds(exitC.at - sent) });
+  check(exitC.signal === 'SIGKILL', 'step 2c: the drain does not end before SIGKILL');
   check(instanceRow(db, ownerC.id)?.stopped === false, 'step 2c: the instance does not set stopped_at');
   const recoveredC = await waitFor(() => instanceRow(db, ownerC.id)?.recovered, 60_000);
   check(recoveredC === true, 'step 2c: the other instance recovers the instance as lost', {
@@ -346,10 +349,10 @@ async function step2(db) {
     sAfterKill: seconds(instanceRow(db, ownerC.id).recoveredAt - exitC.at),
     reason: recoveryLines(restC).find((l) => l.instance === ownerC.id)?.reason,
   });
-  await waitFor(() => run(db, runC).executor === restC.id && run(db, runC).dbosStatus === 'PENDING', 30_000);
-  await answer(restC, runC);
-  check((await waitFor(() => run(db, runC).status === 'succeeded', 30_000)) === true, 'step 2c: after the answer, the run finishes on the other instance');
-  check(stepMarks([c, other], runC, 'before').length === 1, 'step 2c: the step before the wait does not run again after the kill');
+  const doneC = await waitFor(() => run(db, runC).status === 'succeeded', 60_000);
+  check(doneC === true && (await ranOnSoon([restC], runC, 'work')) !== undefined, 'step 2c: the run finishes on the other instance', run(db, runC));
+  check(stepMarks([restC], runC, 'work', 'step-start').length > 0, 'step 2c: the step that the kill stopped runs again from its start on the other instance');
+  check(stepMarks([ownerC], runC, 'work').length === 0, 'step 2c: the step does not end on the killed instance');
 
   // 2d: SIGTERM during a step of 8 s, with runtime.instanceTimeout 5s. The other
   // instance recovers the run during the drain (#647), so the step runs on both.

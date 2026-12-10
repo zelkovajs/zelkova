@@ -5,6 +5,8 @@
 // The environment selects the code version:
 // - TRIAL_VERSION: the version of the workflow `trial-wait`. The default is 1.
 // - TRIAL_STEP_MS: the time of the step `work` of `trial-slow`. The default is 8000.
+//   The input `ms` of a run sets the time of that run's step. It is the same on each
+//   instance that runs the step.
 // - TRIAL_CONTROL_PORT: the port of the control server on 127.0.0.1. Without it, no
 //   control server starts.
 // - TRIAL_ACCOUNT_ID: the account that starts each run and answers each wait.
@@ -55,7 +57,7 @@ class TrialSlow {
   async run(input, ctx) {
     const by = await ctx.step('work', async () => {
       mark('step-start', { runId: ctx.runId, step: 'work' });
-      await new Promise((resolve) => setTimeout(resolve, stepMs));
+      await new Promise((resolve) => setTimeout(resolve, input.ms ?? stepMs));
       mark('step', { runId: ctx.runId, step: 'work' });
       return instance;
     });
@@ -65,7 +67,7 @@ class TrialSlow {
 Workflow({
   name: 'trial-slow',
   description: 'One long step',
-  input: z.object({ label: z.string() }),
+  input: z.object({ label: z.string(), ms: z.number().int().positive().optional() }),
   version: 1,
   permissions: [],
 })(TrialSlow);
