@@ -254,6 +254,63 @@ describe('the shutdown drain of dbosExecutor', () => {
     expect(dbos.shutdowns).toBe(1);
   });
 
+  it('waits for a step of a run whose other branch sleeps in a retry backoff', async () => {
+    const dbos = new FakeDbos();
+    dbos.sleepGate = new Promise(() => {});
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let stepStarted = false;
+    script = async (ctx) =>
+      Promise.all([
+        ctx.step('load', async () => {
+          throw new ZelkovaError('source_unavailable', 'The CRM is down.');
+        }, { retry: { attempts: 3, initial: '1h' } }),
+        ctx.step('work', async () => {
+          stepStarted = true;
+          await gate;
+          return 1;
+        }),
+      ]);
+    const h = (harness = await start(dbos));
+    await submit(h);
+    await expect.poll(() => stepStarted && dbos.sleeps.length === 1).toBe(true);
+
+    const closing = timedClose(h);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dbos.shutdowns).toBe(0);
+    release();
+    expect(await closing).toBeLessThan(5_000);
+    expect(dbos.steps.map((s) => s.name)).toContain('work#1');
+  });
+
+  it('stops a run that gets its place of the instance limit when the drain ends', async () => {
+    const dbos = new FakeDbos();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let stepStarted = false;
+    script = async (ctx) =>
+      ctx.step('work', async () => {
+        stepStarted = true;
+        await gate;
+        return 1;
+      });
+    const h = (harness = await start(dbos, { maxRunning: 1 }));
+    const first = await submit(h);
+    await expect.poll(() => stepStarted).toBe(true);
+    // The second run waits for the place that the first run holds.
+    const second = await submit(h);
+    await expect.poll(() => dbos.started.length).toBe(2);
+
+    const closing = timedClose(h);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    release();
+    expect(await closing).toBeLessThan(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The first run ended in the drain. The second run got the place after the drain ended, so it stopped there.
+    expect(dbos.steps.filter((s) => s.workflowID === first).map((s) => s.name)).toEqual(['$start', 'work#1', '$finish']);
+    expect(dbos.steps.filter((s) => s.workflowID === second)).toEqual([]);
+  });
+
   it('starts no step in a run that wakes after the drain ended', async () => {
     const dbos = new FakeDbos();
     script = async (ctx) => {
