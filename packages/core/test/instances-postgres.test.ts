@@ -18,9 +18,9 @@ import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.j
 // The opt-in test of milestone 6 (#618): two or three instance processes of `zelkova start`
 // on a real PostgreSQL server with the real DBOS. It runs router acceptance tests 3, 4, 5,
 // 32 and 45 of SPECS.md, and a `zelkova migrate` and a rolling restart while runs wait for
-// an approval. A last case checks that a cancelled run that ends before the engine cancel
-// ends CANCELLED in DBOS (#679). `support/postgres-report-instance.mjs` is the entry file
-// of each instance.
+// an approval. Two last cases check that a cancelled waiting run on a live instance ends
+// CANCELLED in DBOS, also when the run ends before the engine cancel (#679).
+// `support/postgres-report-instance.mjs` is the entry file of each instance.
 //
 // The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this computer.
 // Never give it a cloud database. Each case creates its own database on the server, and
@@ -353,6 +353,21 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     await approve(a2, fresh);
     await expect.poll(async () => run(c, fresh), poll).toMatchObject({ status: 'succeeded', version: 2 });
   }, 300_000);
+
+  it('sweeper task 4 cancels a run that waits on a live instance, and its DBOS workflow ends CANCELLED (#679)', async () => {
+    const c = await newCase();
+    const b = await start(c, 'instance-b', 1);
+    // The old instance B admits a run at version 1 after the migrate of version 2.
+    expect((await migrate(c, 2)).code).toBe(0);
+    const { runId } = await startRun(b, 'summary', { label: 'old' });
+    await expect.poll(async () => run(c, runId), poll).toMatchObject({ status: 'waiting', dbosStatus: 'PENDING', executor: b.id, version: 1 });
+
+    // The new instance has version 2 only. Its sweeper task 4 cancels the run while B still executes it.
+    await start(c, 'instance-a', 2);
+    await expect.poll(async () => run(c, runId), poll).toMatchObject({ status: 'cancelled', cancelReason: 'upgrade', dbosStatus: 'CANCELLED' });
+    await stop(b, 'SIGKILL');
+    expect(await run(c, runId)).toMatchObject({ status: 'cancelled', dbosStatus: 'CANCELLED' });
+  }, 180_000);
 
   it('a waiting run on a live instance ends CANCELLED in DBOS when it ends before the engine cancel (#679)', async () => {
     const c = await newCase();
