@@ -63,6 +63,22 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
     if (url.pathname === '/file') {
       const size = Number(url.searchParams.get('size'));
       res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' });
+      // With `slow`, the reply states no length and sends 64 KiB each 32 ms, about 2 MiB/s.
+      if (url.searchParams.has('slow')) {
+        const bytes = fileBytes(size);
+        let at = 0;
+        const timer = setInterval(() => {
+          if (at >= size) {
+            clearInterval(timer);
+            res.end();
+            return;
+          }
+          res.write(bytes.subarray(at, at + 64 * 1024));
+          at += 64 * 1024;
+        }, 32);
+        res.on('close', () => clearInterval(timer));
+        return;
+      }
       // With `chunked`, the reply states no length.
       if (url.searchParams.has('chunked')) {
         const bytes = fileBytes(size);

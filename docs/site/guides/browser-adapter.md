@@ -94,7 +94,8 @@ states the rules.
 the content type and the file name. The worker keeps no copy of the file.
 
 A download larger than `browser.maxDownloadBytes` fails with `invalid_input`. The
-default is 100 MiB. A data context does not call a file context. So the tool that
+default is 100 MiB. The adapter stops such a download on the worker before the whole
+file arrives. A data context does not call a file context. So the tool that
 calls the operation writes the bytes to a file context.
 
 ## Errors

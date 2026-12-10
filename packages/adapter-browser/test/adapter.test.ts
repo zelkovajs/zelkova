@@ -87,9 +87,9 @@ class MoreAdapter {
     throw new Error('The script failed.');
   }
 
-  @BrowserOperation({ input: z.object({ size: z.number().int() }), effect: 'read' })
-  async chunked(page: Page, { size }: { size: number }, ctx: BrowserOperationContext) {
-    await page.goto(`${portal}/download?size=${size}&chunked=1`);
+  @BrowserOperation({ input: z.object({ size: z.number().int(), slow: z.boolean().optional() }), effect: 'read' })
+  async chunked(page: Page, { size, slow }: { size: number; slow?: boolean }, ctx: BrowserOperationContext) {
+    await page.goto(`${portal}/download?size=${size}&${slow === true ? 'slow' : 'chunked'}=1`);
     const file = await ctx.download(() => page.click('#download'));
     return { size: file.body.length };
   }
@@ -356,6 +356,25 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     await expect(call(made, 'chunked', { size: 512 * 1024 })).resolves.toEqual({ size: 512 * 1024 });
     const error = await failure(call(made, 'chunked', { size: 2 * 1024 * 1024 }));
     expect(error.details?.['reason']).toBe('download_too_large');
+    expect(await worker.downloads()).toEqual([]);
+  });
+
+  it('stops a download with no length on the worker near browser.maxDownloadBytes', async () => {
+    const made = await adapter(memoryPort(site.login()), {}, More);
+    // Without the stop, the worker gets the whole 12 MiB in about 6 seconds.
+    let largest = 0;
+    const timer = setInterval(() => {
+      void worker.downloadBytes().then((bytes) => (largest = Math.max(largest, bytes)), () => {});
+    }, 20);
+    try {
+      const error = await failure(call(made, 'chunked', { size: 12 * 1024 * 1024, slow: true }));
+      expect(error.details?.['reason']).toBe('download_too_large');
+    } finally {
+      clearInterval(timer);
+    }
+    // Chromium reports the progress about each 500 ms, so the worker can get about 1 MiB more.
+    expect(largest).toBeGreaterThan(0);
+    expect(largest).toBeLessThan(3 * MAX_DOWNLOAD);
     expect(await worker.downloads()).toEqual([]);
   });
 

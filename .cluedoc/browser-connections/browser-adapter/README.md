@@ -93,6 +93,13 @@ The entry point `testing` of the package gives a fake site and a local test work
 
 `ctx.download` reads the file into memory up to `browser.maxDownloadBytes`, and then deletes it on the worker. The content type comes from the reply of the site, because Playwright gives none.
 
+The read starts only after the worker has the whole file. So the adapter stops a larger download on the worker before the file is complete:
+
+- If the reply states a larger length, the adapter cancels the download at once.
+- If the reply states no length, the adapter watches the download progress that the browser reports about each 500 ms. At the first report over the limit, it cancels the download.
+
+The worker can thus hold about half a second of the download more than the limit.
+
 ### The command line login
 
 The command `zelkova-browser login` runs on the computer of the person. It uses the one-time upload code, not a session cookie.

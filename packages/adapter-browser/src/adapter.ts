@@ -344,17 +344,28 @@ async function download(
       connection,
       maxDownloadBytes: maxBytes,
     });
+  // The stream of Playwright starts only after the worker has the whole file. A reply
+  // with no length can be larger, so the adapter watches the progress of the download
+  // on the worker. Chromium sends `Page.downloadProgress` about each 500 ms.
+  const cdp = await context.newCDPSession(page);
   context.on('response', onResponse);
+  let onOverLimit!: () => void;
+  const overLimit = new Promise<null>((resolve) => (onOverLimit = () => resolve(null)));
+  cdp.on('Page.downloadProgress', ({ receivedBytes }) => {
+    if (receivedBytes > maxBytes) onOverLimit();
+  });
   try {
+    await cdp.send('Page.enable');
     const [file] = await Promise.all([page.waitForEvent('download'), action()]);
     try {
-      // The stream of Playwright starts only after the worker has the whole file. So a
-      // reply that states a larger length stops the download on the worker at once.
-      if (Number(replies.get(file.url())?.['content-length']) > maxBytes) {
+      // A reply that states a larger length stops the download on the worker at once.
+      // A larger reply with no length stops at the first progress over the limit.
+      const stream =
+        Number(replies.get(file.url())?.['content-length']) > maxBytes ? null : await Promise.race([file.createReadStream(), overLimit]);
+      if (stream === null) {
         await file.cancel().catch(() => {});
         throw tooLarge();
       }
-      const stream = await file.createReadStream();
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of stream as AsyncIterable<Buffer>) {
@@ -371,6 +382,7 @@ async function download(
     }
   } finally {
     context.off('response', onResponse);
+    await cdp.detach().catch(() => {});
   }
 }
 
