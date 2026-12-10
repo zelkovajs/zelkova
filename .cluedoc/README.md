@@ -187,7 +187,7 @@ The [application module](./application/README.md) starts each part in the order 
 
 The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
 
-Three opt-in tests run the real DBOS on a local PostgreSQL server: the recovery by the sweeper, the waits, and the scheduler with two instances. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
+Four opt-in tests run the real DBOS on a local PostgreSQL server. They test the recovery by the sweeper, the waits, the scheduler with two instances and two `zelkova migrate` commands at the same time. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
 ### The scenarios of milestones 1 to 5 and the supplier portal
 

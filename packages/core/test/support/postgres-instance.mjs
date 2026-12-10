@@ -1,10 +1,13 @@
-// One Zelkova instance with the real DBOS, for `sweeper-postgres.test.ts`. DBOS is one
-// static class in each process, so each instance of that test is a child process.
+// One Zelkova instance with the real DBOS, for `sweeper-postgres.test.ts` and
+// `migrate-postgres.test.ts`. DBOS is one static class in each process, so each instance
+// of those tests is a child process.
 //
 // The script imports the build of `@zelkovajs/core`. So run `pnpm build` before the test.
 // The script uses no decorator syntax, because Node.js does not compile decorators.
 //
-// Arguments: `migrate`, or `start`. The parent gives each value in the environment:
+// Arguments: `migrate`, or `start`. With `migrate`, the script prints `{"lockWait": true}`
+// when it waits for the lock `zelkova.migrate`, and `{"applied": <count>}` at the end.
+// The parent gives each value in the environment:
 //
 // - ZELKOVA_DATABASE_URL and ZELKOVA_MASTER_KEY: the store.
 // - ZELKOVA_INSTANCE_ID: the ID of the instance.
@@ -64,13 +67,15 @@ const silent = () => {};
 
 if (process.argv[2] === 'migrate') {
   const loaded = await loadConfig({ cwd: process.cwd(), env, values: config });
-  await migrateApplication({
+  const { applied } = await migrateApplication({
     config: loaded,
     access: await storeAccess(loaded, env),
     contributions: moduleContributions({ databaseUrl: env.ZELKOVA_DATABASE_URL }),
     env,
     out: silent,
+    onLockWait: () => process.stdout.write(`${JSON.stringify({ lockWait: true })}\n`),
   });
+  process.stdout.write(`${JSON.stringify({ applied: applied.length })}\n`);
   process.exit(0);
 }
 

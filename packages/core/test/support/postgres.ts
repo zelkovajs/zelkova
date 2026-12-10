@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCAL_HOSTS } from '../../src/server/settings.js';
 
 // The shared parts of the opt-in tests on a real PostgreSQL server with the real DBOS:
-// `sweeper-postgres.test.ts` and `waits-postgres.test.ts`.
+// `sweeper-postgres.test.ts`, `waits-postgres.test.ts` and `migrate-postgres.test.ts`.
 
 /** The URL of the PostgreSQL server. Each test skips when it is not set. */
 export const SERVER_URL = process.env['ZELKOVA_TEST_POSTGRES_URL'];
