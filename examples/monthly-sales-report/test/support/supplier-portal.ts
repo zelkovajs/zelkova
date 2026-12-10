@@ -28,6 +28,7 @@ export const SUPPLIER_CSV: Readonly<Record<string, string>> = {
 /**
  * Starts the fake supplier portal on `127.0.0.1`. It has a login form with a one-time
  * code, the page `/reports` with a link for each month, and the CSV file of each month.
+ * Each page gives a new session cookie, so each run saves the session again.
  */
 export function startSupplierPortal(port = 0): Promise<FakeSite> {
   const months = Object.keys(SUPPLIER_CSV);
@@ -35,7 +36,7 @@ export function startSupplierPortal(port = 0): Promise<FakeSite> {
   const files = Object.fromEntries(
     months.map((month) => [`/reports/${month}.csv`, { body: SUPPLIER_CSV[month]!, fileName: `supplier-${month}.csv`, contentType: 'text/csv' }]),
   );
-  return startFakeSite({ port, login: PORTAL_LOGIN, pages: { '/reports': `<h1>Reports</h1><ul>${links}</ul>`, ...files } });
+  return startFakeSite({ port, login: PORTAL_LOGIN, refreshCookie: true, pages: { '/reports': `<h1>Reports</h1><ul>${links}</ul>`, ...files } });
 }
 // #endregion fake-portal
 

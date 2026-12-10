@@ -180,6 +180,23 @@ describe('startFakeSite', () => {
       await site.close();
     }
   });
+
+  it('with refreshCookie, sets a new session cookie on each logged-in reply, and the old cookie stays valid', async () => {
+    const site = await startFakeSite({ refreshCookie: true, pages: { '/file': { body: 'x', fileName: 'x.txt' } } });
+    try {
+      const old = `sid=${String(site.newSession().cookies[0]!['value'])}`;
+      const page = await fetch(`${site.origin}/`, { headers: { cookie: old } });
+      const fresh = page.headers.get('set-cookie')!.split(';')[0]!;
+      expect(fresh).toMatch(/^sid=[0-9a-f]{32}$/);
+      expect(fresh).not.toBe(old);
+      expect((await fetch(`${site.origin}/file`, { headers: { cookie: fresh } })).headers.get('set-cookie')).toMatch(/^sid=/);
+      expect((await fetch(`${site.origin}/`, { headers: { cookie: old }, redirect: 'manual' })).status).toBe(200);
+      // A visitor with no session gets no session cookie.
+      expect((await fetch(`${site.origin}/`, { redirect: 'manual' })).headers.get('set-cookie')).toBeNull();
+    } finally {
+      await site.close();
+    }
+  });
 });
 
 describe('a workflow test with fakeContext', () => {

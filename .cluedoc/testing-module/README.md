@@ -226,7 +226,7 @@ flowchart LR
     worker -->|"filter proxy"| site["Fake site on 127.0.0.1"]
 ```
 
-- The fake site has a login form, an optional one-time code, a cookie session, pages and files. The test can end each session of the site.
+- The fake site has a login form, an optional one-time code, a cookie session, pages and files. The test can end each session of the site. With `refreshCookie`, each logged-in reply sets a new session cookie, as some sites do.
 - The test worker runs the worker script of the package with the local Chromium, on free ports of the loopback address. Its filter proxy is on a free port too. So the test instance gives the proxy to the bind of each adapter, through an option of the application.
 - The test worker has an IPC channel to the test process. If the test process ends before the close, the worker and its `run-server` stop too (#621).
 - A seed writes the owner and the session with no check on the worker. A new owner also changes the record of the scheduled session check in the same transaction (#623). An expiry writes an empty session, so the next session check fails and the run opens a re-login wait.
