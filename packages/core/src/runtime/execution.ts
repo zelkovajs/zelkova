@@ -54,8 +54,10 @@ export interface Durable {
    */
   recv(topic: string, timeoutMs?: number): Promise<void>;
   /**
-   * Aborts when the engine abandons this execution, as at a crash. The execution then
-   * stops at once and saves nothing more. The engine runs the wrapper again later.
+   * Aborts when the engine abandons this execution, as at a crash, or when a different
+   * execution takes the run, as when DBOS fences this execution out. The execution then
+   * stops at once and saves nothing more. The engine runs the wrapper again later, or the
+   * other execution ends the run.
    */
   abandoned?: AbortSignal;
 }

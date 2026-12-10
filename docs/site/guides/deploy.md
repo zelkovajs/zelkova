@@ -212,6 +212,11 @@ looks for the instances that stopped or that it lost:
 The sweeper then gives the unfinished runs of that instance to a live instance. The
 run continues from its last finished step. Only one sweeper recovers each instance.
 
+A lost instance can be only slow, for example after a long pause of its process. It
+then still executes a run that a live instance took. When the slow instance ends its
+current step, it stops that run and changes nothing in it. The live instance gives the
+run its final status.
+
 So an instance with a new ID recovers the runs of an old ID. Some platforms start the
 new container before they stop the old one, for example Cloud Run and a rolling
 Kubernetes deployment. On such a platform, give each container its own ID. The

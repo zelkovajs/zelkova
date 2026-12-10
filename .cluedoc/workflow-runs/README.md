@@ -309,6 +309,7 @@ sequenceDiagram
 - **Stopped.** At shutdown, the runtime stops the sweeper. Then the DBOS executor drains its runs. It stops the DBOS queues, and it waits until each run waits, sleeps or ends. The wait ends after `runtime.shutdownGrace` (30 seconds by default) at the latest. Then the executor stops DBOS without a wait. Last, the runtime stops the heartbeat and sets `stopped_at`. The heartbeat continues during the drain, so no other instance finds the instance lost then (#647). If the platform stops the process first, the instance becomes lost instead.
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
+- **A fenced execution.** A slow instance can still execute a run that a different instance recovered. DBOS then gives the workflow to the new execution, and the next DBOS call of the old execution throws `DBOSWorkflowConflictError`. The DBOS executor aborts the `abandoned` signal of that execution, so the wrapper stops at once and changes no run record. The workflow function then throws the error again, and DBOS waits for the outcome that the owner records (#648).
 
 The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. It has six tasks:
 
@@ -336,7 +337,7 @@ Decision record 0011 ran two `zelkova start` processes on one PostgreSQL server.
 
 - **The drain waited for the end of each run.** `DBOS.shutdown` with a timeout waits for each workflow of the process to complete. A run at a wait does not complete, so a shutdown with a waiting run took the full `runtime.shutdownGrace`. Issue #645 fixed it. The executor now counts the runs that execute code, and it gives `DBOS.shutdown` no timeout.
 - **No heartbeat during the drain.** The heartbeat stopped before the drain. With a grace longer than `runtime.instanceTimeout`, another instance recovered the runs while the first one still executed them. Issue #647 fixed it. The heartbeat now stops after the engine stops.
-- **A fenced execution fails the run.** After such a recovery, DBOS fences the old execution out. The wrapper takes the DBOS error for an error of the workflow, and it fails the run with `internal`. Issue #648 fixes it.
+- **A fenced execution failed the run.** After such a recovery, DBOS fences the old execution out. The wrapper took the DBOS error for an error of the workflow, and it failed the run with `internal`. Issue #648 fixed it. The old execution now stops and changes no run record.
 - **A run of a version that no instance has.** Recovery puts the DBOS workflow back in its queue `<workflow>@<version>`. If no live instance reads that queue, the run stays `waiting` or `running`, and sweeper task 5 does not see it. Sweeper task 4 (#613) cancels such a run of an older version.
 - **Two migrate commands.** The second command waits for the lock in an SQL statement. On a database without the DBOS tables, `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` waits for that statement. So the second command fails after `store.statementTimeout`. Issue #646 fixes it.
 
