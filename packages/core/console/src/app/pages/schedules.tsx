@@ -622,7 +622,9 @@ export function SchedulesPage() {
                     </Badge>
                     {schedule.pausedReason !== null && (
                       <p className="mt-1 text-xs text-muted-foreground" data-paused-reason={schedule.pausedReason}>
-                        {t(`schedules.pausedReason.${schedule.pausedReason}` as MessageKey)}
+                        {schedule.managedBy !== null
+                          ? t('schedules.pausedReason.managed')
+                          : t(`schedules.pausedReason.${schedule.pausedReason}` as MessageKey)}
                       </p>
                     )}
                   </TableCell>

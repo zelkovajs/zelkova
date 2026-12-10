@@ -498,7 +498,8 @@ Reactivate the account or choose a different one. Then click **Resume**.
 
 The browser module keeps the schedule of the session check of each browser
 connection. Its row states this, and it has only the **Firings** button. Change the
-check setting or the owner of the connection instead.
+check setting or the owner of the connection instead. After the reactivation of a
+suspended owner, save the check setting of the connection again.
 
 ### Fire now and the firings
 
