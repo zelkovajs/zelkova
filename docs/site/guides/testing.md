@@ -265,7 +265,8 @@ gives two helpers:
 | `startTestWorker()` | Starts a local browser worker with the Chromium of `playwright-core`. It needs no container. Its result holds the URL, the secret and the filter proxy of the worker |
 
 Each helper has a `close` function. After `close`, no process and no open port of the
-helper stays. `startTestWorker` needs Chromium on the computer. To get it, run
+helper stays. If the test process ends before `close`, the worker of `startTestWorker`
+stops too. `startTestWorker` needs Chromium on the computer. To get it, run
 `npx playwright-core install chromium` once.
 
 ### Start a fake site

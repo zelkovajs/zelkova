@@ -228,6 +228,7 @@ flowchart LR
 
 - The fake site has a login form, an optional one-time code, a cookie session, pages and files. The test can end each session of the site.
 - The test worker runs the worker script of the package with the local Chromium, on free ports of the loopback address. Its filter proxy is on a free port too. So the test instance gives the proxy to the bind of each adapter, through an option of the application.
+- The test worker has an IPC channel to the test process. If the test process ends before the close, the worker and its `run-server` stop too (#621).
 - A seed writes the owner and the session with no check on the worker. An expiry writes an empty session, so the next session check fails and the run opens a re-login wait.
 - A completed login saves the session through the same path as a login of a person. So it answers each re-login wait of the connection in its transaction, and wakes the runs.
 - The owner and the person of a login are account IDs. The test instance has no role for each permission, so a test caller cannot become such an account.

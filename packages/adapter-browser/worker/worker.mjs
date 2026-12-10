@@ -168,8 +168,10 @@ const listen = (server, listenPort, listenHost) =>
   });
 
 const cli = join(dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'cli.js');
-const runServer = spawn(process.execPath, [cli, 'run-server', '--host', '127.0.0.1', '--port', String(serverPort)], {
-  stdio: ['ignore', 'pipe', 'inherit'],
+// run-server exits when its stdin closes, but only if it reads stdin. The `--import`
+// makes it read. A worker that a signal ends closes the pipe, so run-server ends too.
+const runServer = spawn(process.execPath, ['--import', 'data:text/javascript,process.stdin.resume()', cli, 'run-server', '--host', '127.0.0.1', '--port', String(serverPort)], {
+  stdio: ['pipe', 'pipe', 'inherit'],
 });
 let stopping = false;
 runServer.on('exit', (code, signal) => {
@@ -177,6 +179,7 @@ runServer.on('exit', (code, signal) => {
   process.exit(stopping ? 0 : 1);
 });
 const stop = () => {
+  if (stopping) return;
   stopping = true;
   gate.close();
   proxy.close();
@@ -186,6 +189,10 @@ const stop = () => {
 };
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
+// A parent with an IPC channel, such as `startTestWorker`, can end without a signal to
+// the worker. The channel then disconnects, and the worker stops. A container has no
+// IPC channel.
+if (process.channel) process.once('disconnect', stop);
 
 // run-server prints one line when it listens. Its path is `/`, so the line holds no secret.
 await new Promise((resolve) => {
