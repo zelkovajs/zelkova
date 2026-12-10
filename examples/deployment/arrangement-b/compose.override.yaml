@@ -2,8 +2,8 @@
 # guide "Arrangement B" of the Zelkova documentation states each step.
 #
 # Put this file beside the compose.yaml of the project. Docker Compose reads a file
-# with this name together with compose.yaml. Delete the ZELKOVA_MASTER_KEY line from
-# compose.yaml first: the instance reads the master key from Cloud KMS here.
+# with this name together with compose.yaml. The instance reads the master key from
+# Cloud KMS here, so leave ZELKOVA_MASTER_KEY unset.
 #
 # Compose reads each ${...} value from the file .env in the same directory.
 services:
@@ -19,5 +19,3 @@ services:
       OP_SERVICE_ACCOUNT_TOKEN: ${OP_SERVICE_ACCOUNT_TOKEN:?Set OP_SERVICE_ACCOUNT_TOKEN.}
     volumes:
       - ${GCP_KEY_FILE:?Set GCP_KEY_FILE.}:/run/secrets/gcp-service-account.json:ro
-    # More than app.shutdownTimeout (default 45s), so that the shutdown can end before SIGKILL.
-    stop_grace_period: 60s

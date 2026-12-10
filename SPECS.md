@@ -5176,6 +5176,8 @@ The organization gives a Linux server in its office that runs Docker with Compos
 
 The Compose file sets a fixed `ZELKOVA_INSTANCE_ID`. So a new container recovers the runs of the old one at its launch. A backup outside the office survives a fire or a theft in the office.
 
+The Compose file does not require `ZELKOVA_MASTER_KEY`. An empty value is an unset one, so the `env` provider stops at startup without a key. A `compose.override.yaml` selects `gcp-kms` with no edit of `compose.yaml` (#667). The service of the instance has a `stop_grace_period` of 60 seconds, more than the default `app.shutdownTimeout`. So Docker does not send `SIGKILL` during the shutdown.
+
 **An upgrade.** The operator pulls the new image and runs `migrate`. Then `docker compose up -d` replaces the instance. One instance means a short stop, and the new container recovers each waiting run at its launch.
 
 ### 7. Acceptance tests

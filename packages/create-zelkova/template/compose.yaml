@@ -28,7 +28,9 @@ services:
       # A fixed ID, so that a new container recovers the runs of the old one at its start.
       ZELKOVA_INSTANCE_ID: app
       ZELKOVA_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD.}@db:5432/zelkova
-      ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:?Set ZELKOVA_MASTER_KEY.}
+      # The key of the `env` provider. Without it, the instance stops at its start. For a key
+      # service, set ZELKOVA_MASTER_KEY_PROVIDER in compose.override.yaml, and leave this empty.
+      ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:-}
       ZELKOVA__APP__DB__HOST: db
       ZELKOVA_SECRET__APP_DB: ${ZELKOVA_SECRET__APP_DB:-}
       ZELKOVA_SECRET__ANTHROPIC: ${ZELKOVA_SECRET__ANTHROPIC:-}
@@ -42,6 +44,8 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    # More than app.shutdownTimeout (default 45s). Docker sends SIGKILL after this time.
+    stop_grace_period: 60s
 
   db:
     image: postgres:17

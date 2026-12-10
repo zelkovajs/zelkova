@@ -48,10 +48,9 @@ gcloud iam service-accounts keys create gcp-service-account.json --iam-account <
 
 1. Copy the `compose.yaml` of the project to a directory on the server. The file runs
    one instance from the image, and PostgreSQL in a container with a volume.
-2. Delete the line `ZELKOVA_MASTER_KEY` from that `compose.yaml`. The instance reads
-   the master key from Cloud KMS.
-3. Put the file `compose.override.yaml` below in the same directory.
-4. Write the file `.env` in the same directory. Give it the mode `0600`.
+2. Put the file `compose.override.yaml` below in the same directory. The instance
+   then reads the master key from Cloud KMS.
+3. Write the file `.env` in the same directory. Give it the mode `0600`.
 
 <<< ../../../examples/deployment/arrangement-b/compose.override.yaml
 
@@ -76,7 +75,8 @@ sudo chmod 0400 <key file>
 ```
 
 `compose.yaml` sets the fixed `ZELKOVA_INSTANCE_ID` `app`. So a new container recovers
-the runs of the old one at its start.
+the runs of the old one at its start. It also gives the instance 60 seconds after
+`SIGTERM` before Docker sends `SIGKILL`. That time is more than `app.shutdownTimeout`.
 
 ## 4. Add a reverse proxy
 

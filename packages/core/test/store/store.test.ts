@@ -142,6 +142,10 @@ describe('configuration', () => {
   it('names each missing or invalid setting', async () => {
     await expect(readStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).rejects.toThrow(/ZELKOVA_DATABASE_URL/);
     await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' })).rejects.toThrow(/ZELKOVA_MASTER_KEY/);
+    // The compose.yaml of a new project gives an empty ZELKOVA_MASTER_KEY when the operator sets no key.
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: '' })).rejects.toThrow(
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    );
     await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).rejects.toThrow(
       /32 bytes/,
     );

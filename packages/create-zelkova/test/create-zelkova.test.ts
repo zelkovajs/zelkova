@@ -227,13 +227,17 @@ export default mergeConfig(config, {
   it.skipIf(spawnSync('docker', ['compose', 'version']).status !== 0)(
     'writes a compose.yaml in which only the instance publishes a port, and the browser worker is on the private network',
     () => {
-      const env = { ...process.env, POSTGRES_PASSWORD: 'pw', ZELKOVA_MASTER_KEY: 'key' };
+      // No master key: a deployment with a key service sets none. The instance itself refuses the env provider without a key.
+      const env = { ...process.env, POSTGRES_PASSWORD: 'pw', ZELKOVA_MASTER_KEY: '' };
       const args = ['compose', '-f', join(TEMPLATE_DIR, 'compose.yaml'), '--profile', 'browser', 'config', '--format', 'json'];
       const result = spawnSync('docker', args, { env, encoding: 'utf8' });
       expect(result.stderr).toBe('');
       const services = (
         JSON.parse(result.stdout) as {
-          services: Record<string, { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string> }>;
+          services: Record<
+            string,
+            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string }
+          >;
         }
       ).services;
       expect(Object.keys(services).sort()).toEqual(['app', 'browser-worker', 'db']);
@@ -245,6 +249,9 @@ export default mergeConfig(config, {
       expect(services['app']!.build!.context).toBe(TEMPLATE_DIR.replace(/\/$/, ''));
       expect(services['app']!.image).toBe('zelkova-app');
       expect(services['app']!.environment!['ZELKOVA_INSTANCE_ID']).toBe('app');
+      expect(services['app']!.environment!['ZELKOVA_MASTER_KEY']).toBe('');
+      // More than the default app.shutdownTimeout of 45s, so that Docker does not kill the instance during its shutdown.
+      expect(services['app']!.stop_grace_period).toBe('1m0s');
     },
   );
 
