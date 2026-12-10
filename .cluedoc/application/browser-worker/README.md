@@ -64,6 +64,8 @@ The gate sets the channel `chromium`. The full Chromium then reads the policy fi
 
 The worker removes the secret from its environment before it starts `run-server`. At SIGTERM it sends SIGINT to `run-server`, because `run-server` ignores SIGTERM after its first browser. SIGINT closes each browser and ends the server.
 
+The worker gives `run-server` a pipe as its stdin, and `run-server` ends when that pipe closes. So if a signal ends the worker, `run-server` ends too. A parent with an IPC channel, such as the test worker, can end without a signal to the worker. The channel then disconnects, and the worker stops as at SIGTERM. A container has no IPC channel (#621).
+
 `workerProxy(origins, secret)` of the package gives the `proxy` option of a browser context. The adapter of #410 uses it.
 
 ### The image and the version rule

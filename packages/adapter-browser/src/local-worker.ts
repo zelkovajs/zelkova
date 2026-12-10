@@ -50,6 +50,8 @@ export async function startLocalWorker(): Promise<LocalWorker> {
 
   const start = async (): Promise<void> => {
     const process_ = spawn(process.execPath, [WORKER], {
+      // The IPC channel closes when this process ends, and the worker then stops.
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       env: {
         ...process.env,
         TMPDIR: tmp,
