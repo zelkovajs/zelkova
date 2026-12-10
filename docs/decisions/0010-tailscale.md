@@ -79,29 +79,29 @@ PASS local 1: compose.yaml is valid with each profile
 PASS local 2: the office network is internal, and no service publishes a port
 --- 3: checks.mjs in the office network (TRIAL_MODE=direct)
 INFO mode: direct
-PASS check smb: smbclient reads hello.txt over SMB 3: expected reached, got reached {"ms":109,"detail":"hello from the office NAS"}
+PASS check smb: smbclient reads hello.txt over SMB 3: expected reached, got reached {"ms":90,"detail":"hello from the office NAS"}
 PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":100,"detail":"hello from the office NAS"}
-PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":10,"detail":["/contracts/","/contracts/c-001.txt"]}
-PASS check pg: pg connects with no proxy: expected reached, got reached {"ms":60,"detail":{"db":"office","server":"10.210.0.20/32"}}
-PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected reached, got reached {"ms":12,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":14,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check pg: pg connects with no proxy: expected reached, got reached {"ms":79,"detail":{"db":"office","server":"10.210.0.20/32"}}
+PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected reached, got reached {"ms":14,"detail":"hello from the office NAS"}
 RESULT: all checks passed
 PASS local 3: the stand-in NAS serves SMB, WebDAV and PostgreSQL
 --- 4: checks.mjs in the operator network with no Tailscale (TRIAL_MODE=no-tailscale)
 INFO mode: no-tailscale
-PASS check smb: smbclient reads hello.txt over SMB 3: expected refused, got refused {"ms":5079,"detail":"Command failed: smbclient //10.210.0.10/office -U trial%trial-files-only -m SMB3 -t 5 -c get hello.txt -\ndo_connect: Connection to 10.210.0.10 failed (Error NT_STATUS_IO_TIMEOUT)\n"}
+PASS check smb: smbclient reads hello.txt over SMB 3: expected refused, got refused {"ms":5106,"detail":"Command failed: smbclient //10.210.0.10/office -U trial%trial-files-only -m SMB3 -t 5 -c get hello.txt -\ndo_connect: Connection to 10.210.0.10 failed (Error NT_STATUS_IO_TIMEOUT)\n"}
 PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected refused, got refused {"ms":5002,"detail":"The operation was aborted due to timeout"}
 PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected refused, got refused {"ms":5001,"detail":"The operation was aborted due to timeout"}
 PASS check pg: pg connects with no proxy: expected refused, got refused {"ms":5004,"detail":"timeout expired"}
-PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got refused {"ms":5002,"detail":"The operation was aborted due to timeout"}
+PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got refused {"ms":5001,"detail":"The operation was aborted due to timeout"}
 RESULT: all checks passed
 PASS local 4: the operator container cannot reach the office without Tailscale
 --- 5: checks.mjs beside tailscaled in userspace mode, with no login (TRIAL_MODE=local-userspace)
 INFO mode: local-userspace
-PASS check smb-socks: a TCP connection to port 445 through the SOCKS5 server of tailscaled: expected reached, got reached {"ms":31,"detail":"connected"}
-PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":43,"detail":"hello from the office NAS"}
-PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":10,"detail":["/contracts/","/contracts/c-001.txt"]}
-PASS check webdav-bad-proxy: fetch with NODE_USE_ENV_PROXY=1 and HTTP_PROXY at a closed port (fetch obeys the proxy): expected refused, got refused {"ms":233,"detail":"    code: 'ECONNREFUSED',"}
-PASS check pg-socks: pg connects with the SOCKS5 stream of socks.mjs: expected reached, got reached {"ms":61,"detail":{"db":"office","server":"10.210.0.20/32"}}
+PASS check smb-socks: a TCP connection to port 445 through the SOCKS5 server of tailscaled: expected reached, got reached {"ms":13,"detail":"connected"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":39,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":8,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check webdav-bad-proxy: fetch with NODE_USE_ENV_PROXY=1 and HTTP_PROXY at a closed port (fetch obeys the proxy): expected refused, got refused {"ms":181,"detail":"    code: 'ECONNREFUSED',"}
+PASS check pg-socks: pg connects with the SOCKS5 stream of socks.mjs: expected reached, got reached {"ms":52,"detail":{"db":"office","server":"10.210.0.20/32"}}
 RESULT: all checks passed
 PASS local 5: fetch and pg reach the office through the proxies of tailscaled
 --- 5: the state of tailscaled (it has no login)
@@ -145,7 +145,22 @@ Each adapter that reaches the office needs its own proxy path:
 | `adapter-http` | the global `fetch` of Node.js | `HTTP_PROXY` or `HTTPS_PROXY` at the HTTP proxy, with `NODE_USE_ENV_PROXY=1` | **Pass** locally. Manual check C confirms it on the tailnet. |
 | `adapter-postgres` | `pg` 8.23.1 | the `stream` option of `pg`, with a SOCKS5 stream | **Pass** locally with `socks.mjs`. Needs a change in the package. |
 | `FileSystemAdapter` on an SMB mount | the kernel | none | **Not possible.** A kernel mount cannot use a proxy. |
+| `adapter-browser` | Chromium in the browser worker container, through the filter proxy of the worker | none now: the filter proxy dials each site directly | **Not tested.** See the text below the table. |
 | Cloud services, such as a model or Google Drive | various | not on the tailnet | They need no tailnet. |
+
+**`adapter-browser`.** The browser worker is a separate container. Its filter proxy
+opens each connection with a plain `connect` (`packages/adapter-browser/worker/worker.mjs`).
+So a sidecar beside the application container does not carry the traffic of the
+worker. For an office web app on the tailnet, the worker needs its own path:
+
+- In kernel mode, the worker shares the namespace of a sidecar, or gets its own
+  sidecar.
+- In userspace mode, the filter proxy needs an upstream SOCKS5 or HTTP proxy. It has
+  none now.
+
+WHITEPAPER.md, milestone 7, already names this point as open, under "Websites without
+an API". The trial did not test a
+browser worker.
 
 **`fetch`.** Without `NODE_USE_ENV_PROXY=1`, `fetch` ignores `HTTP_PROXY`. Decision
 0006 found the same for `HTTPS_PROXY`. Check `webdav-bad-proxy` points `HTTP_PROXY`
@@ -201,9 +216,13 @@ the tailnet. That device needs the auth key again. Two ways fit a deployment:
 The trial uses ephemeral devices with no state. It does not decide between the two
 ways. The part "Open questions" states it.
 
-**Startup order.** The application can start before the sidecar has its routes. A
-failed `open` of `adapter-postgres` for `unreachable` or `connect_timeout` keeps the
-pool, and the next call connects again. The trial did not test an adapter at startup.
+**Startup order.** The application can start before the sidecar has its routes. In
+kernel mode, a failed `open` of `adapter-postgres` for `unreachable` or
+`connect_timeout` keeps the pool, and the next call connects again. In userspace mode,
+the SOCKS5 stream must give each failure a socket error code, for example
+`ECONNREFUSED`, `EHOSTUNREACH` or `ETIMEDOUT`. Otherwise `toPostgresError` gives
+`internal`, and `open` ends the pool. `socks.mjs` gives these codes. The trial did not
+test an adapter at startup.
 
 ## Question 4: access control
 
@@ -345,11 +364,18 @@ not add the tailnet name, a device name, an auth key or an email address.
 7. **Instance identity.** A sidecar with no state makes a new device at each restart.
    SPECS.md states `ZELKOVA_INSTANCE_ID` for a container deployment, but not the name
    or the state of its tailnet device.
+8. **Browser connections.** SPECS.md does not state how the browser worker reaches an
+   office site on the tailnet. In userspace mode, the filter proxy needs an upstream
+   proxy setting.
 
 ## Changes for later issues
 
 - `@zelkovajs/adapter-postgres`: a proxy setting, for example
-  `proxy: 'socks5://localhost:1055'`, with the stream of `socks.mjs`.
+  `proxy: 'socks5://localhost:1055'`, with the stream of `socks.mjs`. Each SOCKS5
+  failure keeps a socket error code, so that the adapter maps it as `unreachable` or
+  `connect_timeout`.
+- `@zelkovajs/adapter-browser`: an upstream proxy for the filter proxy of the worker.
+  A deployment in userspace mode needs it for an office site.
 - A WebDAV storage adapter on `fetch`. A later issue makes it when a customer has no
   SMB mount on a host.
 - The operator guides on the documentation site: the Tailscale setup for arrangements

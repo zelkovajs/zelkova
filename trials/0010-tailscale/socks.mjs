@@ -4,16 +4,22 @@
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 
+// Each reply gets the code of a socket error, so that a client such as
+// adapter-postgres maps it as it maps a direct connection failure.
 const REPLIES = {
-  1: 'general failure',
-  2: 'not allowed by the ruleset',
-  3: 'network unreachable',
-  4: 'host unreachable',
-  5: 'connection refused',
-  6: 'TTL expired',
-  7: 'command not supported',
-  8: 'address type not supported',
+  1: ['general failure', 'ECONNREFUSED'],
+  2: ['not allowed by the ruleset', 'ECONNREFUSED'],
+  3: ['network unreachable', 'ENETUNREACH'],
+  4: ['host unreachable', 'EHOSTUNREACH'],
+  5: ['connection refused', 'ECONNREFUSED'],
+  6: ['TTL expired', 'EHOSTUNREACH'],
+  7: ['command not supported', 'ECONNREFUSED'],
+  8: ['address type not supported', 'ECONNREFUSED'],
 };
+
+function socksError(message, code) {
+  return Object.assign(new Error(message), { code });
+}
 
 /** Opens a TCP connection to host:port through the SOCKS5 server at `proxy` (socks5://host:port). */
 export function socksConnect(proxy, host, port, timeoutMs = 5000) {
@@ -26,7 +32,7 @@ export function socksConnect(proxy, host, port, timeoutMs = 5000) {
       socket.destroy();
       reject(error);
     };
-    socket.setTimeout(timeoutMs, () => fail(new Error(`SOCKS5 timeout after ${timeoutMs} ms`)));
+    socket.setTimeout(timeoutMs, () => fail(socksError(`SOCKS5 timeout after ${timeoutMs} ms`, 'ETIMEDOUT')));
     socket.once('error', fail);
     socket.once('connect', () => socket.write(Buffer.from([5, 1, 0])));
     const onData = (chunk) => {
@@ -40,7 +46,10 @@ export function socksConnect(proxy, host, port, timeoutMs = 5000) {
       }
       if (step === 'connect') {
         if (buffer.length < 5) return;
-        if (buffer[1] !== 0) return fail(new Error(`SOCKS5 connect failed: ${REPLIES[buffer[1]] ?? buffer[1]}`));
+        if (buffer[1] !== 0) {
+          const [text, code] = REPLIES[buffer[1]] ?? [String(buffer[1]), 'ECONNREFUSED'];
+          return fail(socksError(`SOCKS5 connect failed: ${text}`, code));
+        }
         const addressLength = { 1: 4, 3: 1 + buffer[4], 4: 16 }[buffer[3]];
         if (addressLength === undefined) return fail(new Error('SOCKS5 reply has an unknown address type'));
         const total = 4 + addressLength + 2;
@@ -87,6 +96,11 @@ class SocksStream extends Duplex {
   connect(port, host) {
     socksConnect(this.#proxy, host, Number(port)).then(
       (socket) => {
+        // pg can destroy the stream at its timeout while the handshake still runs.
+        if (this.destroyed) {
+          socket.destroy();
+          return;
+        }
         this.#inner = socket;
         socket.on('data', (data) => {
           if (!this.push(data)) socket.pause();
