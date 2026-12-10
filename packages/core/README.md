@@ -21,8 +21,7 @@ Then it installs the dependencies.
 
 To add Zelkova to an existing project, install the packages:
 
-    npm install @zelkovajs/core zod
-    npm install --save-dev @zelkovajs/cli
+    npm install @zelkovajs/core zod @zelkovajs/cli
 
 Add the adapter for each data source and each model vendor. For example:
 

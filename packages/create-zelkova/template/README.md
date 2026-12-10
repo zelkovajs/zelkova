@@ -22,7 +22,9 @@ workflow reads notes from a PostgreSQL table, and an Anthropic model writes a su
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
 | `tsconfig.build.json` | The settings of `npm run build`: it compiles `src/` to `dist/` |
-| `compose.yaml` | An example deployment with Docker Compose: the instance, PostgreSQL and a browser worker |
+| `Dockerfile` | The container image: the build output and the production dependencies, with no shell |
+| `.dockerignore` | The files that the image build does not read, with the local state of `zelkova dev` |
+| `compose.yaml` | An example deployment with Docker Compose: the instance from the image, PostgreSQL and a browser worker |
 | `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
 
 ## Install scripts
@@ -58,9 +60,17 @@ and then start the built entry file:
 instance needs the variables of step 3 below. The deploy guide of the Zelkova
 documentation states each step on a server.
 
-`compose.yaml` runs the built project with Docker Compose. Its first lines state the
-commands. The service `browser-worker` starts only with `--profile browser`. It needs
-the package `@zelkovajs/adapter-browser` in the project.
+`Dockerfile` builds a container image of the project. The image needs the lockfile
+of the first install:
+
+    docker build -t my-app .
+
+The image runs `zelkova start`. It has no shell, so give a one-off command in place
+of `start`, for example `docker run --rm <variables> my-app migrate`.
+
+`compose.yaml` runs the image with Docker Compose. Its first lines state the commands.
+The service `browser-worker` starts only with `--profile browser`. It needs the
+package `@zelkovajs/adapter-browser` in the project.
 
 ## Run the instance
 

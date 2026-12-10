@@ -11,8 +11,11 @@ creates the first owner.
 Zelkova needs Node.js 24 or later and PostgreSQL 16 or later. Install the command in
 the project of the application:
 
-    npm install --save-dev @zelkovajs/cli
+    npm install @zelkovajs/cli
     npm install @zelkovajs/core zod
+
+The container image runs the command, so install it as a dependency, not as a dev
+dependency.
 
 ## Commands
 

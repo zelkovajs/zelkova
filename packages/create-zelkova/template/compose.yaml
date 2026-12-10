@@ -1,11 +1,17 @@
-# An example deployment of this project with Docker Compose: the instance, PostgreSQL
-# and, for a project with a browser adapter, the browser worker. The deploy guide of
-# the Zelkova documentation states each part.
+# An example deployment of this project with Docker Compose on one server: the
+# instance from the image of the Dockerfile, PostgreSQL and, for a project with a
+# browser adapter, the browser worker. The deploy guide of the Zelkova documentation
+# states each part.
 #
-# Build the project first with `npm run build`. Then set the variables and start:
+# Set the variables. Then build the image, apply the migrations and start:
 #
 #   export POSTGRES_PASSWORD=<a password> ZELKOVA_MASTER_KEY=<32 random bytes in Base64>
+#   docker compose build app
+#   docker compose run --rm app migrate
 #   docker compose up -d
+#
+# On a server without the source, set ZELKOVA_IMAGE to the image in your registry.
+# Then run `docker compose pull app` in place of `docker compose build app`.
 #
 # The sample workflow reads the database `app` as the role `app_reader`. Create both
 # with steps 1 and 2 of README.md, through `docker compose exec db psql -U postgres`.
@@ -16,12 +22,11 @@ name: zelkova-app
 
 services:
   app:
-    image: node:24-bookworm-slim
-    working_dir: /app
-    volumes:
-      - .:/app:ro
-    command: sh -c "npx zelkova migrate && npm start"
+    build: .
+    image: ${ZELKOVA_IMAGE:-zelkova-app}
     environment:
+      # A fixed ID, so that a new container recovers the runs of the old one at its start.
+      ZELKOVA_INSTANCE_ID: app
       ZELKOVA_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD.}@db:5432/zelkova
       ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:?Set ZELKOVA_MASTER_KEY.}
       ZELKOVA__APP__DB__HOST: db
@@ -33,7 +38,9 @@ services:
     ports:
       - 127.0.0.1:8080:8080
     networks: [private]
-    depends_on: [db]
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   db:
@@ -43,6 +50,11 @@ services:
       POSTGRES_DB: zelkova
     volumes:
       - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # The first start of the image runs a server on the socket only. So the check uses TCP.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, zelkova]
+      interval: 2s
+      retries: 30
     networks: [private]
     restart: unless-stopped
 
