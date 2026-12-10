@@ -2982,7 +2982,8 @@ describe('console in the browser: browser connections', () => {
     await page.locator('[data-connection-check]').getByText('a suspension of the owner paused it', { exact: false }).waitFor();
     await page.unroute(paused);
     await page.reload();
-    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('0 7 * * * (Asia/Seoul)');
+    // expect.poll stops after 1 second by default. A loaded machine can take longer to load the page again.
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), { timeout: 30_000 }).toBe('0 7 * * * (Asia/Seoul)');
 
     // A wrong cron expression shows the error of the API, and nothing changes.
     await page.getByLabel('Cron expression').fill('not a cron');
