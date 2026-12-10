@@ -154,6 +154,36 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the gate and the filter
     expect(await ask(workerProxy([origin(allowed)], 'ff'.repeat(32), proxyServer))).toBe(407);
   });
 
+  it('closes the browser connection soon after the site drops a reply (#636)', async () => {
+    // The site promises 1000 bytes, sends 100 and then destroys its socket.
+    const dropping = createServer((req, res) => {
+      res.writeHead(200, { 'content-length': '1000' });
+      res.write('x'.repeat(100));
+      setTimeout(() => req.socket.destroy(), 100);
+    });
+    await new Promise<void>((done) => dropping.listen(0, '127.0.0.1', done));
+    try {
+      const target = origin(dropping);
+      const proxy = workerProxy([target], secret, proxyServer);
+      const credentials = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
+      const started = Date.now();
+      const closed = await new Promise<{ complete: boolean }>((done, fail) => {
+        const req = request({ host: '127.0.0.1', port: new URL(proxyServer).port, path: `${target}/`, headers: { host: new URL(target).host, 'proxy-authorization': `Basic ${credentials}` } }, (res) => {
+          res.resume();
+          res.on('error', () => {});
+          res.on('close', () => done({ complete: res.complete }));
+        });
+        req.on('error', fail);
+        req.setTimeout(3_000, () => fail(new Error('The proxy kept the browser connection open.')));
+        req.end();
+      });
+      expect(closed.complete).toBe(false);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      dropping.close();
+    }
+  });
+
   it('checks the list of origins for a CONNECT request too, as HTTPS and WebSocket traffic uses', async () => {
     const connectTo = (target: string, proxy: { username: string; password: string }): Promise<string> =>
       new Promise((done, fail) => {

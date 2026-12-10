@@ -110,6 +110,11 @@ const proxy = createServer((req, res) => {
     (reply) => {
       res.writeHead(reply.statusCode ?? 502, reply.headers);
       reply.pipe(res);
+      // The site closed its connection before the end of the reply. `pipe` does not end
+      // `res`, so the proxy closes its connection to the browser itself.
+      reply.on('close', () => {
+        if (!reply.complete) res.destroy();
+      });
     },
   );
   upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
