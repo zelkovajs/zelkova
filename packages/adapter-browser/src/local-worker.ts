@@ -75,7 +75,8 @@ export async function startLocalWorker(): Promise<LocalWorker> {
   const stop = async (): Promise<void> => {
     const process_ = child;
     child = null;
-    if (process_ === null || process_.exitCode !== null) return;
+    // A child that a signal ended has a `signalCode` and no `exitCode`.
+    if (process_ === null || process_.exitCode !== null || process_.signalCode !== null) return;
     const ended = new Promise((done) => process_.once('exit', done));
     process_.kill('SIGTERM');
     await ended;
