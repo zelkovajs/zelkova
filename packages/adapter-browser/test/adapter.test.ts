@@ -376,6 +376,10 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(largest).toBeGreaterThan(0);
     expect(largest).toBeLessThan(3 * MAX_DOWNLOAD);
     expect(await worker.downloads()).toEqual([]);
+    // The filter proxy closes its connection to the site. Without that, the site sends the rest for about 5 seconds.
+    const stopped = Date.now();
+    while (site.slowConnections > 0 && Date.now() - stopped < 2_000) await new Promise((done) => setTimeout(done, 20));
+    expect(site.slowConnections).toBe(0);
   });
 
   it('acceptance 21: a session that ends while the script runs gives credential_rejected, not internal', async () => {

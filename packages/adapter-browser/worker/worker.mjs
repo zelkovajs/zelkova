@@ -113,6 +113,11 @@ const proxy = createServer((req, res) => {
     },
   );
   upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
+  // The browser closed its connection before the end of the reply, for example at a
+  // cancelled download. The proxy then closes its connection to the site too.
+  res.on('close', () => {
+    if (!res.writableFinished) upstream.destroy();
+  });
   req.pipe(upstream);
 });
 proxy.on('connect', (req, socket, head) => {
