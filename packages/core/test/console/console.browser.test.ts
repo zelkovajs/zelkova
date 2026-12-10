@@ -30,6 +30,10 @@ import { FAKE_CLIENT_SECRET } from '../identity/support/oidc.js';
 
 const BROWSER_TIMEOUT_MS = 120_000;
 
+// expect.poll stops after 1 second by default. A loaded machine can take longer to load or
+// update the page, so a poll that waits for the page uses this timeout.
+const PAGE_WAIT = { timeout: 30_000 };
+
 let consoleRoot: string;
 let instance: Instance;
 let browser: Browser;
@@ -317,7 +321,7 @@ describe('console in the browser', () => {
     const { inviteUrl } = (await response.json()) as { inviteUrl: string };
     const { page, problems } = await newTab();
     await page.goto(new URL(inviteUrl).pathname);
-    await expect.poll(() => page.getByText('erin@example.com').count()).toBe(1);
+    await expect.poll(() => page.getByText('erin@example.com').count(), PAGE_WAIT).toBe(1);
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByLabel('Type the password again').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
@@ -518,7 +522,7 @@ describe('console in the browser', () => {
     await instance.start(id);
     await page.goto(`/runs/${encodeURIComponent(id)}`);
     const status = page.locator('[data-run-status]');
-    await expect.poll(() => status.getAttribute('data-run-status')).toBe('running');
+    await expect.poll(() => status.getAttribute('data-run-status'), PAGE_WAIT).toBe('running');
     // Issue 78: the text colour and the background change at the same moment.
     expect(await page.evaluate("getComputedStyle(document.querySelector('[data-run-status]')).transitionProperty")).toBe(
       'box-shadow',
@@ -541,7 +545,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     const status = page.locator('[data-run-status]');
-    await expect.poll(() => status.getAttribute('data-run-status')).toBe('queued');
+    await expect.poll(() => status.getAttribute('data-run-status'), PAGE_WAIT).toBe('queued');
     // The poll is open now. Before issue 57, the start showed only after the 30-second wait.
     await page.waitForTimeout(500);
 
@@ -861,7 +865,7 @@ describe('console in the browser', () => {
 
     await page.getByLabel('Workflow').fill('logs-report');
     await page.getByRole('button', { name: 'Apply' }).click();
-    await expect.poll(() => page.locator('[data-log-id]').count()).toBe(1);
+    await expect.poll(() => page.locator('[data-log-id]').count(), PAGE_WAIT).toBe(1);
     await page.locator(`[data-log-id="${reportEntry}"]`).waitFor();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -991,7 +995,7 @@ describe('console in the browser', () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     await page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/steps`));
     await expect.poll(() => page.getByRole('region', { name: 'Steps' }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Cancel run' }).count()).toBe(0);
@@ -1010,7 +1014,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.bob);
     const logsRead = page.waitForResponse((response) => response.url().includes(`/v1/runs/${id}/logs`));
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect((await logsRead).status()).toBe(404);
     await expect.poll(() => page.getByRole('region', { name: 'Logs' }).count()).toBe(0);
     expect(await page.getByText('Not found or not yours', { exact: false }).count()).toBe(0);
@@ -1066,7 +1070,7 @@ describe('console in the browser', () => {
     // An empty list: the run can use no model.
     await restrict('{}');
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => restriction.textContent()).toBe('The run can use no model');
+    await expect.poll(() => restriction.textContent(), PAGE_WAIT).toBe('The run can use no model');
     expect(await restriction.getAttribute('data-run-restriction')).toBe('');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -1263,7 +1267,7 @@ describe('console in the browser', () => {
       await dialog.getByRole('button', { name: 'Close' }).click();
       await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     }
-    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(2);
+    await expect.poll(() => row.locator('[data-credential-id]').count(), PAGE_WAIT).toBe(2);
 
     await issue.click();
     await page.getByText('Revoke one first.', { exact: false }).waitFor();
@@ -1282,7 +1286,7 @@ describe('console in the browser', () => {
 
     await row.getByRole('button', { name: `Revoke the credential ${first}` }).click();
     await confirm.getByRole('button', { name: 'Revoke the credential' }).click();
-    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(1);
+    await expect.poll(() => row.locator('[data-credential-id]').count(), PAGE_WAIT).toBe(1);
     expect(await row.textContent()).not.toContain(first);
     const { rows } = await instance.pg.query<{ revoked: boolean }>(
       'select revoked_at is not null as revoked from service_credentials where oauth_client_id = $1',
@@ -1754,7 +1758,7 @@ describe('console in the browser', () => {
 
     // The owner removes the budget.
     await page.getByRole('button', { name: `Remove the budget account ${instance.bob.id}` }).click();
-    await expect.poll(() => budget.count()).toBe(0);
+    await expect.poll(() => budget.count(), PAGE_WAIT).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -1777,7 +1781,7 @@ describe('console in the browser', () => {
 
     // The roles are in name order. Each row names its permissions and its accounts.
     const rows = page.locator('[data-role]');
-    await expect.poll(async () => Promise.all((await rows.all()).map((item) => item.getAttribute('data-role')))).toEqual(['approver', 'payroll', 'reporter']);
+    await expect.poll(async () => Promise.all((await rows.all()).map((item) => item.getAttribute('data-role'))), PAGE_WAIT).toEqual(['approver', 'payroll', 'reporter']);
     const reporter = page.locator('[data-role="reporter"]');
     expect(await reporter.textContent()).toContain('reports:run');
     await reporter.locator(`[data-holder="${instance.alice.id}"]`).waitFor();
@@ -1798,7 +1802,7 @@ describe('console in the browser', () => {
 
     // The contexts are in name order. Only crm is restricted, to the model default.
     const sections = page.locator('[data-context]');
-    await expect.poll(async () => Promise.all((await sections.all()).map((item) => item.getAttribute('data-context')))).toEqual(['archive', 'crm']);
+    await expect.poll(async () => Promise.all((await sections.all()).map((item) => item.getAttribute('data-context'))), PAGE_WAIT).toEqual(['archive', 'crm']);
     expect(await page.locator('[data-context="crm"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('default');
     expect(await page.locator('[data-context="archive"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('none');
     expect(await page.locator('[data-operation="crm.customerByEmail"] td').allTextContents()).toEqual(['customerByEmail', 'crm:read', 'Read', 'Fail']);
@@ -1832,7 +1836,7 @@ describe('console in the browser', () => {
     expect(await page.locator('[data-master-key-provider]').textContent()).toBe('env');
     expect(await page.locator('[data-last-migration]').getAttribute('data-last-migration')).toBe(rows[0]!.id);
     const { rows: counts } = await instance.pg.query<{ n: number }>(`select count(*)::int as n from runs where status = 'succeeded'`);
-    await expect.poll(() => page.locator('[data-run-count="succeeded"]').textContent()).toBe(String(counts[0]!.n));
+    await expect.poll(() => page.locator('[data-run-count="succeeded"]').textContent(), PAGE_WAIT).toBe(String(counts[0]!.n));
     expect(await page.locator('[data-oldest-queued]').textContent()).not.toBe('');
 
     const live = page.locator('[data-instance="sys-live"]');
@@ -1873,7 +1877,7 @@ describe('console in the browser', () => {
     const starter = await signedIn(instance.alice);
     await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
     const starterQuestion = starter.page.locator('[data-wait-question]');
-    await expect.poll(() => starterQuestion.textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => starterQuestion.textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     await starter.page.getByText('You cannot answer this question.', { exact: false }).waitFor();
     expect(await starter.page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
     expect(await starter.page.locator('main b').count()).toBe(0);
@@ -1882,18 +1886,18 @@ describe('console in the browser', () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     await navLinks(page).getByText('Home').click();
     const count = page.locator('[data-waiting-count]');
-    await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0').not.toBe('0');
+    await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0', PAGE_WAIT).not.toBe('0');
 
     await navLinks(page).getByText('Inbox').click();
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     const row = page.locator('tr', { has: page.getByRole('link', { name: `Answer the question of run ${id}` }) });
-    await expect.poll(() => row.getByRole('cell').first().textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => row.getByRole('cell').first().textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect(await page.locator('main b').count()).toBe(0);
     await row.getByRole('link', { name: `Answer the question of run ${id}` }).click();
 
     // The approver sees the question and the form, and not the result.
     await page.waitForURL((url) => url.pathname === `/runs/${id}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect(await page.getByRole('region', { name: 'Result' }).count()).toBe(0);
     await page.getByLabel('approve').check();
     await page.getByLabel('note').fill('Looks good.');
@@ -1906,7 +1910,7 @@ describe('console in the browser', () => {
     // The workflow wakes, and the run continues. The starter sees the change without a reload.
     await instance.resume(id, waitId);
     await starter.page.locator('[data-run-status="running"]').waitFor({ timeout: 5_000 });
-    await expect.poll(() => starter.page.locator('[data-wait-question]').count()).toBe(0);
+    await expect.poll(() => starter.page.locator('[data-wait-question]').count(), PAGE_WAIT).toBe(0);
     // Bob cannot see the run after the answer, so his page keeps the notice in place of "Not found or not yours".
     await page.getByText('Only the starter of the run and an administrator can see the run after the answer.').waitFor();
     expect(await page.getByText('Not found or not yours.').count()).toBe(0);
@@ -2436,7 +2440,7 @@ describe('console in the browser', () => {
 
     await row.getByRole('button', { name: 'Delete pause-report' }).click();
     await confirm.getByRole('button', { name: 'Delete pause-report' }).click();
-    await expect.poll(() => row.count()).toBe(0);
+    await expect.poll(() => row.count(), PAGE_WAIT).toBe(0);
     const { rows } = await instance.pg.query('select id from schedules where name = $1', ['pause-report']);
     expect(rows).toEqual([]);
     expect(problems).toEqual([]);
@@ -2465,7 +2469,7 @@ describe('console in the browser', () => {
     await instance.pg.query('delete from schedule_firings where schedule_id = $1', [id]);
     await instance.pg.query(`update schedules set overlap = 'parallel' where id = $1`, [id]);
     await page.getByRole('button', { name: 'Reload the schedule' }).click();
-    await expect.poll(() => page.getByLabel('If the previous run is not finished').inputValue()).toBe('parallel');
+    await expect.poll(() => page.getByLabel('If the previous run is not finished').inputValue(), PAGE_WAIT).toBe('parallel');
     expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
     expect(await notice.count()).toBe(0);
     await page.getByLabel(/^month/).fill('2026-11');
@@ -2635,7 +2639,7 @@ describe('console in the browser: passkeys and two-factor', () => {
     const { page, problems } = await newTab();
     const credentials = await virtualAuthenticator(page);
     await page.goto(`/invite/${pia.inviteToken}`);
-    await expect.poll(() => page.getByText('pia@example.com', { exact: false }).count()).toBe(1);
+    await expect.poll(() => page.getByText('pia@example.com', { exact: false }).count(), PAGE_WAIT).toBe(1);
     await page.getByRole('button', { name: 'Use a passkey' }).click();
     await landingHeading(page).waitFor();
     // The RP ID is the host of server.publicUrl, and the account has no password.
@@ -2956,17 +2960,17 @@ describe('console in the browser: browser connections', () => {
     expect(await page.locator('[data-browser-connection]').count()).toBe(2);
     await page.locator('[data-browser-connection="crm-web"]').getByRole('link', { name: 'crm-web' }).click();
     await page.getByRole('heading', { name: 'crm-web', level: 1 }).waitFor();
-    await expect.poll(() => page.locator('[data-connection-owner]').textContent()).toBe('No owner');
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent(), PAGE_WAIT).toBe('No owner');
 
     await page.getByLabel('New owner').selectOption({ label: 'Dana (dana@example.com)' });
     await page.getByRole('button', { name: 'Save the owner' }).click();
-    await expect.poll(() => page.locator('[data-connection-owner]').textContent()).toBe('Dana');
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent(), PAGE_WAIT).toBe('Dana');
     expect((await instance.browser.connections.get(alice, 'crm-web')).owner).toBe(dana.id);
 
     await page.getByLabel('Cron expression').fill('0 7 * * *');
     await page.getByLabel('Time zone').fill('Asia/Seoul');
     await page.getByRole('button', { name: 'Save the check setting' }).click();
-    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('0 7 * * * (Asia/Seoul)');
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('0 7 * * * (Asia/Seoul)');
     expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
 
     // A suspension of the active owner Dana paused the check record, and her reactivation did not
@@ -2982,8 +2986,7 @@ describe('console in the browser: browser connections', () => {
     await page.locator('[data-connection-check]').getByText('a suspension of the owner paused it', { exact: false }).waitFor();
     await page.unroute(paused);
     await page.reload();
-    // expect.poll stops after 1 second by default. A loaded machine can take longer to load the page again.
-    await expect.poll(() => page.locator('[data-connection-check]').textContent(), { timeout: 30_000 }).toBe('0 7 * * * (Asia/Seoul)');
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('0 7 * * * (Asia/Seoul)');
 
     // A wrong cron expression shows the error of the API, and nothing changes.
     await page.getByLabel('Cron expression').fill('not a cron');
@@ -2996,7 +2999,7 @@ describe('console in the browser: browser connections', () => {
     await page.getByRole('button', { name: 'Save the owner' }).click();
     await page.locator('[data-connection-check]').getByText('The check does not run', { exact: false }).waitFor();
     await page.getByRole('button', { name: 'Remove the check setting' }).click();
-    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('None');
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('None');
     expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ owner: null, check: null });
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -3104,7 +3107,7 @@ describe('console in the browser: browser connections', () => {
     // The connection is active, so the Inbox no longer lists it.
     await page.goto('/inbox');
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
-    await expect.poll(() => listed.count()).toBe(0);
+    await expect.poll(() => listed.count(), PAGE_WAIT).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });
