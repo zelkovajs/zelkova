@@ -41,7 +41,8 @@ office network.
 - `tag:zelkova` marks each instance, and `tag:office-router` marks the office device.
   `autogroup:admin` owns both tags. So the invited staff can make auth keys for them.
 - Each grant lets `tag:zelkova` reach one office host on the ports that an adapter
-  uses. In the sample, the NAS gives SMB on port 445 and PostgreSQL on port 5432.
+  uses. In the sample, the NAS at `192.0.2.10` gives SMB on port 445. A database host
+  at `192.0.2.20` gives PostgreSQL on port 5432.
 - No grant has `tag:zelkova` as its destination. Zelkova needs no inbound connection
   from the tailnet.
 - `autoApprovers` approves the route of the office device. Without it, an
@@ -155,6 +156,13 @@ Zelkova reads a NAS in one of two ways.
   host needs its own mount.
 - **A database on the NAS and `adapter-postgres`.** This way works in kernel mode
   with no change.
+
+The sidecar does not carry the traffic of the VM itself. So for a mount, the VM also
+joins the tailnet with the tag `tag:zelkova`, before the mount:
+
+```sh
+sudo tailscale up --advertise-tags=tag:zelkova --accept-routes
+```
 
 Do not mount the share inside the container. A mount there needs `CAP_SYS_ADMIN`.
 `adapter-http` cannot read a WebDAV share, because it reads only JSON.

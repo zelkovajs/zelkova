@@ -42,6 +42,12 @@ token for Cloud KMS. So the VM needs no key file.
 
 ## 3. Build the image and apply the migrations
 
+Add the packages of the key service and the secret store to the project:
+
+```sh
+npm install @zelkovajs/key-gcp-kms @zelkovajs/secrets-1password
+```
+
 Build the image of the application, and push it to the registry of the operator.
 [Build the container image](./deploy.md#build-the-container-image) states the image.
 
@@ -52,7 +58,8 @@ docker push <registry>/<image>:<tag>
 
 Write the file `zelkova.env` with the variables of [step 2 of the deploy guide](./deploy.md#_2-set-the-environment).
 Write one `NAME=value` line for each variable, without `export`. Set
-`NODE_ENV=production` in it too. Do not set `ZELKOVA_INSTANCE_ID` there, because each
+`NODE_ENV=production` in it too. Set `ZELKOVA__SERVER__PUBLIC_URL` to the URL of the
+domain of the deployment. Do not set `ZELKOVA_INSTANCE_ID` there, because each
 instance has its own ID.
 
 Then apply the migrations once, with a one-off container of the image:
@@ -92,9 +99,6 @@ Put a load balancer in front of the instances. The load balancer ends TLS for th
 domain of the deployment, and it sends the requests to port 8080 of each VM. Let it
 check `GET /readyz` of each instance. Let the firewall of the cloud allow port 8080
 only from the load balancer.
-
-Set `server.publicUrl` to the URL of the domain, in the configuration file of the
-server. [Configuration](./configuration.md) states the layers of the configuration.
 
 ## 5. Create the owner
 
