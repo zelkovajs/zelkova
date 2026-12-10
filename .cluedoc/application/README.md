@@ -194,6 +194,8 @@ The `Dockerfile` of a new project has two stages. The build stage starts from `n
 
 The example project is a member of the pnpm workspace, so its own `Dockerfile` builds from the root of the repository with `pnpm deploy`. A test checks that its runtime stage is equal to the runtime stage of the template. `scripts/check-image.mjs` builds the image of a new project from tarballs of the checkout. It runs `migrate` and `start` against a PostgreSQL container, and lists the files of the image. It also builds the image of the example and runs `check` in it. No hook runs this script, because it needs Docker and the npm registry.
 
+The `compose.yaml` of a new project runs the image with PostgreSQL on one server. It gives `ZELKOVA_MASTER_KEY` an empty default, and the core reads an empty value as an unset one. So an override file can select `gcp-kms` with no edit of `compose.yaml`, and the `env` provider still stops at startup without a key. The service `app` has a `stop_grace_period` of 60 seconds, more than the default `app.shutdownTimeout` of 45 seconds.
+
 ### Tests
 
 The tests start the application on an embedded PostgreSQL with the in-memory engine of the runtime, because the durable engine does not run on that database. A manual check ran the dev command and the start command on a PostgreSQL server with the durable engine.

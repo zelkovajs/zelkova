@@ -113,13 +113,12 @@ describe.skipIf(!hasCompose)('the Compose files of the operator guides', () => {
 
   it('gives the instance of arrangement B Cloud KMS, 1Password and a read-only key file over the compose.yaml of a new project', () => {
     dir = mkdtempSync(join(tmpdir(), 'zelkova-arrangement-b-'));
-    // The guide asks the operator to delete this line from the compose.yaml of the project.
-    const masterKeyLine = '      ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:?Set ZELKOVA_MASTER_KEY.}\n';
-    const template = read('packages/create-zelkova/template/compose.yaml');
-    expect(template).toContain(masterKeyLine);
-    writeFileSync(join(dir, 'compose.yaml'), template.replace(masterKeyLine, ''));
+    // The operator copies the compose.yaml of the project with no edit.
+    writeFileSync(join(dir, 'compose.yaml'), read('packages/create-zelkova/template/compose.yaml'));
     writeFileSync(join(dir, 'compose.override.yaml'), read('examples/deployment/arrangement-b/compose.override.yaml'));
     const services = composeConfig(dir, ['compose.yaml', 'compose.override.yaml'], {
+      // Compose reads an empty variable as an unset one. The empty value also hides a key in the shell of the test.
+      ZELKOVA_MASTER_KEY: '',
       POSTGRES_PASSWORD: 'pw',
       ZELKOVA_PUBLIC_URL: 'https://zelkova.example.com',
       ZELKOVA_MASTER_KEY_REF: 'projects/p/locations/l/keyRings/r/cryptoKeys/k',
@@ -135,7 +134,8 @@ describe.skipIf(!hasCompose)('the Compose files of the operator guides', () => {
       GOOGLE_APPLICATION_CREDENTIALS: '/run/secrets/gcp-service-account.json',
       ZELKOVA_SECRET_STORE: '1password',
     });
-    expect(app.environment).not.toHaveProperty('ZELKOVA_MASTER_KEY');
+    // The core reads an empty ZELKOVA_MASTER_KEY as an unset one, and the gcp-kms provider does not read it.
+    expect(app.environment!['ZELKOVA_MASTER_KEY']).toBe('');
     expect(app.volumes).toEqual([
       expect.objectContaining({ source: '/etc/zelkova/gcp-service-account.json', target: '/run/secrets/gcp-service-account.json', read_only: true }),
     ]);
