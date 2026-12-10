@@ -9,7 +9,9 @@ import type { Executor } from './executor.js';
 import { waitTopic } from './waits.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
+import type { RunService } from './runs.js';
 import type { RuntimeSettings } from './settings.js';
+import { UPGRADE_REASON } from './upgrade.js';
 
 /**
  * One task of the sweeper. SPECS.md, section "Router and runs", part "Sweeper", numbers
@@ -150,6 +152,68 @@ export function recoverInstancesTask(options: {
   };
 }
 
+/** Sweeper task 2 enqueues only the queued runs that are older than this time. */
+export const UNQUEUED_RUN_AGE_MS = 30_000;
+/** Sweeper task 2 asks the engine about this number of runs in one call. */
+export const UNQUEUED_RUN_BATCH = 100;
+
+/**
+ * Sweeper task 2: enqueues each run that is `queued` for more than 30 seconds and that
+ * the engine does not have. This covers an instance that stopped after it recorded a run
+ * and before it enqueued the run.
+ *
+ * The task enqueues only a run of a `workflow@version` that this instance has. An
+ * instance of a different version enqueues the other runs, or task 4 cancels them. The
+ * run ID is the engine's workflow ID. So two sweepers that enqueue one run at the same
+ * time give the engine one workflow, and the run executes once.
+ */
+export function enqueueQueuedRunsTask(options: {
+  store: Pick<SystemStore, 'db'>;
+  workflows: Pick<WorkflowRegistry, 'get'>;
+  executor: () => Pick<Executor, 'known' | 'enqueue'>;
+  clock: Clock;
+  out: OutputLine;
+}): SweeperTask {
+  const { store, workflows, clock, out } = options;
+  return {
+    name: '2 enqueue-queued-runs',
+    async run() {
+      const executor = options.executor();
+      if (executor.known === undefined) return;
+      const cutoff = new Date(clock.now().getTime() - UNQUEUED_RUN_AGE_MS);
+      let after = '';
+      for (;;) {
+        const rows = await store.db
+          .selectFrom('runs')
+          .select(['id', 'workflow', 'workflow_version'])
+          .where('status', '=', 'queued')
+          .where('id', '>', after)
+          .where('created_at', '<', cutoff)
+          .orderBy('id')
+          .limit(UNQUEUED_RUN_BATCH)
+          .execute();
+        if (rows.length === 0) return;
+        after = rows[rows.length - 1]!.id;
+        const own = rows.filter((row) => workflows.get(row.workflow)?.version === row.workflow_version);
+        const known = new Set<string>(own.length === 0 ? [] : await executor.known(own.map((row) => row.id as RunId)));
+        for (const row of own) {
+          if (known.has(row.id)) continue;
+          try {
+            await executor.enqueue({ runId: row.id as RunId, workflow: row.workflow, version: row.workflow_version });
+            writeLine(out, 'runtime', 'info', 'The sweeper enqueued a queued run that the engine did not have.', { runId: row.id });
+          } catch (error) {
+            writeLine(out, 'runtime', 'warn', 'The sweeper did not enqueue a queued run. It tries again at its next pass.', {
+              runId: row.id,
+              error: (error as Error).message,
+            });
+          }
+        }
+        if (rows.length < UNQUEUED_RUN_BATCH) return;
+      }
+    },
+  };
+}
+
 /** Sweeper task 3 wakes a run whose wait got its answer at least this time ago. */
 export const MISSED_WAKE_AGE_MS = 30_000;
 /** Sweeper task 3 reads this number of waits in one query. */
@@ -219,6 +283,62 @@ export function wakeWaitingRunsTask(options: {
         }
         if (rows.length < MISSED_WAKE_BATCH) return;
       }
+    },
+  };
+}
+
+/** Sweeper task 4 reads this number of runs in one query. */
+export const OLD_VERSION_BATCH = 100;
+
+/**
+ * Sweeper task 4: cancels, with the reason `upgrade`, each unfinished run of a workflow
+ * version older than the version of this instance. During a rolling restart, an old
+ * instance can still admit a run at the old version. The first new instance cancels it.
+ * The task leaves a run of the same or a newer version.
+ *
+ * The task leaves each run of a workflow that this instance does not have. An instance
+ * cannot tell a removed workflow from a workflow that newer code adds, and an old
+ * instance can restart after a new one. `zelkova migrate` cancels the runs of a removed
+ * workflow (`cancelOutdatedRuns`).
+ *
+ * Each cancel is the guarded change of `runs.cancel`. So it closes the open wait, and
+ * then the engine cancels the workflow. A run that finished since the read stays as it is.
+ */
+export function cancelOldVersionsTask(options: {
+  store: Pick<SystemStore, 'db'>;
+  workflows: Pick<WorkflowRegistry, 'all'>;
+  runs: Pick<RunService, 'cancelRun'>;
+  out: OutputLine;
+}): SweeperTask {
+  const { store, workflows, runs, out } = options;
+  const registered = workflows.all();
+  return {
+    name: '4 cancel-old-versions',
+    async run() {
+      if (registered.length === 0) return;
+      let cancelled = 0;
+      let after = '';
+      for (;;) {
+        const rows = await store.db
+          .selectFrom('runs')
+          .selectAll()
+          .where('status', 'in', ['queued', 'running', 'waiting'])
+          .where('id', '>', after)
+          .where((eb) =>
+            eb.or(registered.map((workflow) => eb.and([eb('workflow', '=', workflow.name), eb('workflow_version', '<', workflow.version)]))),
+          )
+          .orderBy('id')
+          .limit(OLD_VERSION_BATCH)
+          .execute();
+        if (rows.length === 0) break;
+        after = rows[rows.length - 1]!.id;
+        for (const row of rows) {
+          if (await runs.cancelRun(row, UPGRADE_REASON)) cancelled += 1;
+        }
+        if (rows.length < OLD_VERSION_BATCH) break;
+      }
+      if (cancelled === 0) return;
+      writeLine(out, 'runtime', 'info', 'The sweeper cancelled the unfinished runs of old workflow versions.', { runs: cancelled });
     },
   };
 }

@@ -12,6 +12,8 @@
 // - BLOCK_STEP_B=1: the first call of step `b` never returns.
 // - RUN_ACCOUNT: with `start`, the instance starts one run for this account. It prints
 //   `{"runId": "..."}` on one line of standard output.
+// - NO_ENQUEUE=1: each enqueue of the instance fails, as if the instance stopped after it
+//   recorded the run.
 import { appendFileSync } from 'node:fs';
 
 import { z } from 'zod';
@@ -26,6 +28,7 @@ import {
   moduleContributions,
   storeAccess,
 } from '../../dist/index.js';
+import { dbosExecutor } from '../../dist/runtime/index.js';
 
 const env = process.env;
 const config = {
@@ -72,7 +75,22 @@ if (process.argv[2] === 'migrate') {
 }
 
 // The application handles SIGTERM: it stops, and the process exits.
-const app = await Zelkova.create(SlowModule, { env, config, consoleRoot: null, host: '127.0.0.1' });
+const noEnqueue = (deps) => async (host) => {
+  const executor = await dbosExecutor({ ...deps, out: silent })(host);
+  return {
+    ...executor,
+    enqueue: async () => {
+      throw new Error('The instance stopped.');
+    },
+  };
+};
+const app = await Zelkova.create(SlowModule, {
+  env,
+  config,
+  consoleRoot: null,
+  host: '127.0.0.1',
+  ...(env.NO_ENQUEUE === '1' ? { executor: noEnqueue } : {}),
+});
 await app.start();
 if (env.RUN_ACCOUNT !== undefined) {
   const modules = app.modules();

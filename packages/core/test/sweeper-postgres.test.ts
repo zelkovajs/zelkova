@@ -14,7 +14,9 @@ import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
 // The test of issue #174 on a real PostgreSQL server with the real DBOS. Instance A starts
-// a run and stops during a step. Instance B, with a different ID, finishes the run.
+// a run and stops during a step. Instance B, with a different ID, finishes the run. The
+// test of issue #613 records a run that its instance never enqueues. Two other instances
+// then run sweeper task 2, and the run executes once.
 //
 // The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this computer.
 // Never give it a cloud database. The test creates its own database on the server, and
@@ -121,6 +123,57 @@ describe.skipIf(SERVER_URL === undefined)('recovery on a real PostgreSQL server'
 
       b.kill('SIGTERM');
       expect(await exited(b)).toBe(0);
+    } finally {
+      await db.end();
+    }
+  }, 180_000);
+
+  it('test 23: two instances enqueue once a run that its instance recorded but never enqueued', async () => {
+    const callsFile = join(dir, 'calls-23');
+    const base = { ZELKOVA_MASTER_KEY: masterKey, CALLS_FILE: callsFile };
+    expect(await exited(instance('migrate', base))).toBe(0);
+
+    const db = new pg.Client({ connectionString: databaseUrl });
+    await db.connect();
+    try {
+      const alice = createIdGenerator(systemClock)('acc');
+      await db.query(
+        `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', $2, 'active', 'member')`,
+        [alice, `${alice}@example.com`],
+      );
+      await db.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'analyst', $1)`, [alice]);
+      const status = async (id: string): Promise<string | undefined> =>
+        (await db.query<{ status: string }>('select status from runs where id = $1', [id])).rows[0]?.status;
+
+      // Instance C records the run, and its enqueue fails. Then C stops.
+      const linesC: string[] = [];
+      const c = instance('start', { ...base, ZELKOVA_INSTANCE_ID: 'instance-c', NO_ENQUEUE: '1', RUN_ACCOUNT: alice }, linesC);
+      await expect
+        .poll(() => linesC.map((line) => parseLine<{ runId: string }>(line)).find((line) => line?.runId !== undefined)?.runId, {
+          timeout: 60_000,
+          interval: 200,
+        })
+        .toBeDefined();
+      const runId = linesC.map((line) => parseLine<{ runId: string }>(line)).find((line) => line?.runId !== undefined)!.runId!;
+      c.kill('SIGTERM');
+      expect(await exited(c)).toBe(0);
+      expect(await status(runId)).toBe('queued');
+      const engine = await db.query('select 1 from dbos.workflow_status where workflow_uuid = $1', [runId]);
+      expect(engine.rowCount).toBe(0);
+
+      // The run is older than 30 seconds. The sweepers of D and E run each second.
+      await db.query(`update runs set created_at = now() - interval '31 seconds' where id = $1`, [runId]);
+      const d = instance('start', { ...base, ZELKOVA_INSTANCE_ID: 'instance-d' });
+      const e = instance('start', { ...base, ZELKOVA_INSTANCE_ID: 'instance-e' });
+      await expect.poll(() => status(runId), { timeout: 60_000, interval: 500 }).toBe('succeeded');
+      // Each step ran once, on D or on E.
+      const calls = (await readFile(callsFile, 'utf8')).trim().split('\n');
+      expect(calls.map((line) => line.split(' ')[0])).toEqual(['a', 'b', 'c']);
+
+      d.kill('SIGTERM');
+      e.kill('SIGTERM');
+      expect(await exited(d)).toBe(0);
+      expect(await exited(e)).toBe(0);
     } finally {
       await db.end();
     }

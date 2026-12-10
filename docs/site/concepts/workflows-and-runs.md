@@ -189,6 +189,12 @@ does not have. Each run gets the status `cancelled` and the reason `upgrade`.
 - A run of a version that the new code still has continues after the deploy.
 - A new run gets the version of the instance that accepts it.
 
+During a rolling restart, old and new instances run side by side. An old instance can
+still accept a run at the old version. At its next sweep, a new instance cancels that
+run with the reason `upgrade`. A run of a newer version waits for an instance that has
+that version. The sweeper does not cancel a run of a workflow that its instance does
+not have. Only `zelkova migrate` cancels the runs of a removed workflow.
+
 If the command finds no application, it cancels no run. Give the built entry file with
 `--entry`, or run the command in the project directory. If you need the result of a
 cancelled run, start the workflow again after the deploy.

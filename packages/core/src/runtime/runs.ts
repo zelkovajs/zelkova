@@ -104,6 +104,12 @@ export interface RunService extends Runs {
    * @returns the number of runs that this call cancelled.
    */
   cancelAccount(accountId: AccountId, reason: string): Promise<number>;
+  /**
+   * Cancels the run of the row with the reason, as `runs.cancel` does, with no check of
+   * the caller. Sweeper task 4 calls it.
+   * @returns true if this call cancelled the run.
+   */
+  cancelRun(row: RunRow, reason: string): Promise<boolean>;
 }
 
 /** The run service of SPECS.md, section "Router and runs": reads, lists, answers, cancels and settles runs. */
@@ -395,6 +401,8 @@ export function createRunService(options: RunServiceOptions): RunService {
       }
       return count;
     },
+
+    cancelRun: async (row, reason) => (await cancelRow(row, reason)).cancelled,
 
     async settle(caller, id, ms, known) {
       if (!Number.isFinite(ms) || ms < 0) {

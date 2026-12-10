@@ -164,6 +164,10 @@ code 2.
 If an instance restarts with the same ID, it recovers its own runs at startup. It does
 not wait for the sweeper.
 
+An instance can stop after it records a run and before the run enters the queue. Then
+the sweeper of a live instance puts the run in the queue after 30 seconds. The run
+executes once, also when two sweepers find it at the same time.
+
 Each instance has one row in the `instances` table. The sweeper deletes the row of an
 old instance one day after a different instance recovered it. So a new ID at each
 deploy does not make the table grow without a limit.

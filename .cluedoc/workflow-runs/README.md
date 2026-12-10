@@ -240,7 +240,8 @@ sequenceDiagram
 - **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
 - **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
 - **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
-- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4. Sweeper task 4, which cancels old runs while old and new instances run side by side, arrives in milestone 6.
+- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4.
+- **Rolling restart.** Sweeper task 4 cancels the runs of old versions while old and new instances run side by side. The section on the sweeper states the rule.
 
 ### Upgrades
 
@@ -309,16 +310,25 @@ sequenceDiagram
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has four tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. It has six tasks:
 
 | Task | Work |
 | --- | --- |
 | 1 | Recover the stopped and the lost instances, as above |
+| 2 | Enqueue each run that is queued for more than 30 seconds and that the engine does not have. Only a run of a workflow version of this instance |
 | 3 | Send the wake message again to each waiting run whose wait has no `delivered_at`, and that got its answer more than 30 seconds ago or is open past its `timeout_at` |
+| 4 | Cancel with the reason "upgrade" each unfinished run of an older version of a workflow of this instance |
 | 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
 | 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
-A task that fails writes a warning, and the next task still runs. A later task joins the same list. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+A task that fails writes a warning, and the next task still runs. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+
+Tasks 2 and 4 need care, because several instances run them at the same time:
+
+- **One enqueue.** The run ID is the workflow ID of the engine. So two sweepers that enqueue one run give the engine one workflow, and the run executes once.
+- **Old versions only.** Task 4 leaves a run of the same or a newer version. A newer instance owns that run.
+- **A missing workflow.** An instance cannot tell a removed workflow from a workflow that newer code adds. So task 4 leaves each run of a workflow that the instance does not have. The upgrade hook of the migrate command cancels the runs of a removed workflow.
+- **The memory engine.** The memory engine knows only the runs of its own process. So it supports task 2 on one instance for each database.
 
 ### Several instances: what trial 0011 found
 

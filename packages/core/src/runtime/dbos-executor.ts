@@ -230,6 +230,11 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         const ended = new Set(statuses.filter((s) => DBOS_ENDED_STATUSES.has(s.status)).map((s) => s.workflowID));
         return runIds.filter((id) => ended.has(id));
       },
+      async known(runIds) {
+        if (runIds.length === 0) return [];
+        const found = new Set((await dbos.listWorkflows({ workflowIDs: runIds, loadInput: false, loadOutput: false })).map((s) => s.workflowID));
+        return runIds.filter((id) => found.has(id));
+      },
       running: () => limiter.running(),
       // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.
       send: (runId, topic) => dbos.send(runId, null, topic),

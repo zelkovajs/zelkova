@@ -47,6 +47,13 @@ export interface Executor {
    */
   ended?(runIds: RunId[]): Promise<RunId[]>;
   /**
+   * Returns each run of `runIds` that the engine has a workflow for, in any status. For
+   * DBOS, `DBOS.listWorkflows` returns the workflow. Sweeper task 2 calls it, and it
+   * enqueues each queued run that the engine does not have. An engine without this
+   * method gets no second enqueue from the sweeper.
+   */
+  known?(runIds: RunId[]): Promise<RunId[]>;
+  /**
    * Returns the number of runs that this instance executes now: the places in use of the
    * instance limit. The heartbeat writes it to the column `running` of the instance row.
    * An engine without this method gives 0.
