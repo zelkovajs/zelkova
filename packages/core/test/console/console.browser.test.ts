@@ -2672,13 +2672,15 @@ describe('console in the browser: passkeys and two-factor', () => {
     await passkeys.getByText('You added a passkey.').waitFor();
     const row = passkeys.locator('[data-passkey-id]');
     // The list loads again after the message shows, so the test waits for the row.
-    await expect.poll(() => row.count()).toBe(1);
+    await row.waitFor();
+    expect(await row.count()).toBe(1);
     expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toHaveLength(1);
 
     await row.getByRole('button', { name: 'Remove the passkey Passkey' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Remove the passkey' }).click();
     await passkeys.getByText('You removed a passkey.').waitFor();
-    await expect.poll(() => row.count()).toBe(0);
+    await row.waitFor({ state: 'detached' });
+    expect(await row.count()).toBe(0);
     expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
