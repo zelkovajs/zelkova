@@ -69,6 +69,25 @@ in the worker blocks each request to an origin that is not on the list. The page
 If a different run or a login saved a session first, the call keeps that session. The
 result of the operation still stands.
 
+## Check the session on a schedule
+
+A session can expire while no run uses it. Give the connection a check setting, and
+the instance runs `isLoggedIn` at these times. For example, an administrator sends
+this request for a check at 07:00 each morning in Seoul:
+
+```http
+PATCH /v1/browser-connections/portal
+Content-Type: application/json
+
+{ "check": { "cron": "0 7 * * *", "timezone": "Asia/Seoul" } }
+```
+
+The connection must have an owner, and the check runs as the owner. If the check
+fails, the connection becomes `expired`, and the owner gets a re-login wait. So the
+owner logs in before the next run needs the session. [The session check on a
+schedule](../concepts/secrets-and-connections.md#the-session-check-on-a-schedule)
+states the rules.
+
 ## Downloads
 
 `ctx.download(action)` runs the action and waits for its download. It gives the bytes,
@@ -147,3 +166,6 @@ Run the database adapter conformance suite against a local worker and a fake sit
 Never run it against the real site. For a browser adapter, give `rejectedSession`
 in place of `rejectedCredential`. [Write an adapter](./write-an-adapter.md#the-database-suite)
 states the options.
+
+`@zelkovajs/adapter-browser/testing` gives a fake site and a local worker for these
+tests. [Testing](./testing.md#test-a-browser-adapter) states the helpers.

@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, Administrators"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, Connections, My account, People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, Administrators"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -55,6 +55,7 @@ This paper describes the pages of the first milestone and the consent page for a
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Scheduler](../scheduler/README.md) — owns the schedules and the firings of the Schedules page.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
+- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the upload codes of the Connections page, and the rule of each re-login wait.
 
 ## Description
 
@@ -68,11 +69,13 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/enroll` | an owner or an administrator with no second factor adds a passkey or TOTP. The last request starts the session, and with a signed OAuth query it continues the authorization | `GET /auth/passkey/generate-register-options?context=enroll`, `POST /auth/passkey/verify-registration`, `POST /auth/enroll/totp`, `POST /auth/enroll/totp/verify` |
 | `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
-| `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
+| `/inbox` | the runs that wait for an answer from the person, and the `expired` browser connections that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
+| `/connections/<name>` | one browser connection: Log out, Log in with the command line, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `GET /v1/admin/accounts?kind=person` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
@@ -80,7 +83,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
-| `/admin/adapters` | Adapters: the data and storage connections, and a link to the Models page | `GET /v1/admin/connections` |
+| `/admin/adapters` | Adapters: the data and storage connections, a link from each browser adapter to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
 | `/admin/secrets` | Secrets: the secret store and the master key provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
@@ -101,6 +104,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 | Inbox          |   the page                                    |
 | Workflows      |                                               |
 | [Runs]         |   [Runs]: the open page, aria-current="page"  |
+| Connections    |   only for a person who sees a connection     |
 | Administration |   [=]: shows only on a narrow screen          |
 |   People       |                                               |
 |   Roles        |                                               |
@@ -116,6 +120,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 ```
 
 - `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
+- `CONNECTIONS_PAGE` joins the main group when `GET /v1/browser-connections` lists a connection. An owner of a browser connection can be a member, so the page is not in the admin group. The list holds the connections of the owner, or each connection for `zelkova:adapters`. An application with no browser module answers `404`, and the item does not show. The layout reads the list once and does not poll it.
 - `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
 - The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
 - The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
@@ -608,7 +613,36 @@ sequenceDiagram
 - A plain question looks as before. The container uses `white-space: pre-wrap`, so each single line break stays. The class `markdown` in `styles.css` gives back the styles of headings, lists and tables that Tailwind resets.
 - The library `markdown-to-jsx` was already in the bundle through `@rjsf/core`, so the render adds less than 1 kB.
 
+A re-login wait has `wait.relogin`. The run page then shows its question and a "Log in" link to `/connections/<name>/login`, and no form. The server refuses a form answer with `login_required`. A person who may not answer sees a note that names the connection. The login view itself comes with #417.
+
+The inbox also lists each `expired` browser connection that the person owns, with a "Log in" link. For `zelkova:adapters`, it adds each `expired` connection with no active owner: no owner, or an owner in `GET /v1/admin/accounts?status=suspended`. A re-login wait keeps the rule of its old owner, so the administrators find such a connection here.
+
 The console takes the type of the wait from the core contracts with `import type`, so the bundle gets no code. The approval form of a tool call, with the tool and its input, arrives in milestone 3.
+
+### The Connections page
+
+`pages/connections.tsx` shows the browser connections of the [browser module](../browser-connections/README.md). Milestone 7 adds it.
+
+```
+ Connections (/connections)
+ Name    | Adapter     | Allowed origins             | Owner | Status   | Last check | Check setting
+ portal  | portal-site | https://portal.example.test | Dana  | Expired  | Never      | None
+
+ portal (/connections/portal)
+ [The session of portal expired at 10:02. A person must log in again.]
+ Status, Adapter, Allowed origins, Login address, Owner, Last check, Check setting, Session
+ Login:          [Log in with the command line]  [Log out]
+ Owner:          [select: No owner | Dana (dana@example.com)]  [Save the owner]       <- zelkova:adapters
+ Check setting:  [0 7 * * *] [Asia/Seoul]  [Save the check setting] [Remove ...]      <- zelkova:adapters
+```
+
+- The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
+- "Log in with the command line" creates an upload code. A dialog shows the code and the command `zelkova-browser login <name> --url <origin>` once, with copy buttons and a warning. The mutation has `gcTime: 0`, and a close resets it, so no state keeps the code.
+- "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
+- Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
+- The page shows "The check does not run" when a check setting has no owner or a suspended owner.
+- The page has no "Log in" button until the login view of #417.
+- `CopyField` moved from `pages/people.tsx` to `components.tsx`, so both pages share it.
 
 ### Steps and cancel on the run page
 

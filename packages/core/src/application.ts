@@ -6,7 +6,7 @@ import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } f
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
-import { browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
+import { CheckSession, browserBuiltIns, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
 import { createChat, resolveChatSettings } from './chat/index.js';
 import type { ChatSessionManager } from './chat/index.js';
@@ -140,6 +140,12 @@ export interface CreateOptions {
    * answers a client ID on a `.test` host in process.
    */
   clientMetadataFetch?: ClientMetadataFetch;
+  /**
+   * The filter proxy of a local test worker, for `BrowserWorker.proxy` (#418). The default
+   * is the proxy in the worker container. `startTestInstance` gives the proxy of
+   * `startTestWorker`.
+   */
+  browserWorkerProxy?: string;
 }
 
 /** The modules of a running instance, for tests. */
@@ -289,7 +295,11 @@ export async function readRuntimeUpgrade(moduleOptions: ZelkovaModuleOptions, op
   const config = await loadConfig({ cwd: options.cwd ?? process.cwd(), env: options.env ?? process.env });
   let workflows: WorkflowRegistry;
   try {
-    workflows = defineWorkflows(moduleOptions.workflows ?? [], { out: options.out ?? standardOutput });
+    // The built-in workflows count too, so the hook keeps their runs.
+    workflows = defineWorkflows(moduleOptions.workflows ?? [], {
+      builtIns: browserBuiltIns(moduleOptions.adapters ?? {}),
+      out: options.out ?? standardOutput,
+    });
   } catch (error) {
     throw new StartupError(2, problemsOf(error), { cause: error });
   }
@@ -345,7 +355,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   );
   const tools = contexts === null ? null : attempt(() => defineTools(options.tools ?? [], { contexts, others: [...workflowClasses, ...providers, ...contextClasses] }));
   const workflows = attempt(() =>
-    defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), out }),
+    defineWorkflows(workflowClasses, { ...(tools !== null ? { tools: tools.names() } : {}), builtIns: browserBuiltIns(adapterInput), out }),
   );
   // An application with no models starts with no LLM provider.
   if (Object.keys(models).length > 0) problems.push(...checkModels(models, resolveLlmSettings(config.values.llm)));
@@ -612,7 +622,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           const secret = env[BROWSER_WORKER_SECRET];
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
-          const driver = instance.bind(browser.sessions, { url, secret }, { maxDownloadBytes });
+          const proxy = options.browserWorkerProxy;
+          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, { maxDownloadBytes });
           browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({
@@ -704,7 +715,10 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         const deps: ExecutorDeps = {
           instanceId: parts.instanceId,
           databaseUrl: access.databaseUrl,
-          instantiate: (workflow) => registries.container.get(workflow.target as unknown as Constructor<WorkflowInstance>),
+          instantiate: (workflow) =>
+            workflow.target === CheckSession
+              ? new CheckSession(browser.checkSession)
+              : registries.container.get(workflow.target as unknown as Constructor<WorkflowInstance>),
           tools: runtimeTools(tools),
           out,
         };
@@ -788,6 +802,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...quiet,
         });
         stoppers.push({ name: 'scheduler', stop: () => scheduler.close() });
+        // The first tick comes one scheduler.tick later, so the check records agree with the rows before it.
+        await browser.useSchedules(scheduler.managed);
         // A suspension disables each schedule that runs as the account (SPECS.md, "Scheduled tasks").
         identity.on('account.suspended', (accountId) => {
           scheduler.pauseSchedulesOf(accountId).catch((error: unknown) => {

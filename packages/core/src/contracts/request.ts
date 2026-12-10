@@ -31,4 +31,6 @@ export interface InternalRequest {
   idempotencyKey?: string;
   /** For chat: where questions and results are relayed. */
   thread?: { adapterId: AdapterRegistrationId; threadId: string };
+  /** Milestone 7: set by the scheduler for a record that a module keeps. */
+  managedBy?: 'browser';
 }

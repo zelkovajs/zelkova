@@ -177,6 +177,7 @@ These are the options:
 | `clientMetadataDocuments` | More Client ID Metadata Documents of OAuth clients. The section [Get an access token for an OAuth client](#get-an-access-token-for-an-oauth-client) states the rules |
 | `masterKeyProvider` | The key provider of the system store, for example the provider of `@zelkovajs/key-gcp-kms` on a fake KMS. The default is the `env` provider with a new random key |
 | `secretStore` | The secret store of the instance. The default is `fakeSecretStore()` of `@zelkovajs/adapter-kit/testing` with no values. Put a value in the fake with `set`, and then set its reference with `PUT /v1/admin/secrets/<name>`. The instance does not read `process.env` for a secret |
+| `browserWorker` | The browser worker of the browser adapters, for example `startTestWorker()`. The instance sets `browser.workerUrl` and the worker secret from it. The section [Test a browser adapter](#test-a-browser-adapter) states the steps |
 
 The instance sets `server.publicUrl` and `server.port` itself. The property `url`
 gives the public URL, for example `http://localhost:41234`.
@@ -251,6 +252,98 @@ with `invalid_input`.
 The instance refuses a client ID on each other host. A client ID on
 `http://localhost` also fails, because the OAuth server accepts only an HTTPS client
 ID.
+
+## Test a browser adapter
+
+A [browser adapter](./browser-adapter.md) runs Playwright scripts on a website. A test
+never reaches the real website. The entry point `@zelkovajs/adapter-browser/testing`
+gives two helpers:
+
+| Helper | What it does |
+| --- | --- |
+| `startFakeSite({ pages, login })` | Starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and files to download |
+| `startTestWorker()` | Starts a local browser worker with the Chromium of `playwright-core`. It needs no container. Its result holds the URL, the secret and the filter proxy of the worker |
+
+Each helper has a `close` function. After `close`, no process and no open port of the
+helper stays. `startTestWorker` needs Chromium on the computer. To get it, run
+`npx playwright-core install chromium` once.
+
+### Start a fake site
+
+The site always has the page `/`. Each other page comes from `pages`. A string is the
+HTML of the page body, and an object with `body` and `fileName` is a download. Each
+page of a logged-in visitor has the link `#logout`, so the session check can look for
+it. A visitor with no session goes to the login form `/login`:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#fake-site
+
+These are the members of the site:
+
+| Member | What it does |
+| --- | --- |
+| `origin` | The origin of the site, for example `http://127.0.0.1:41234`. Give it to `origins` of the adapter |
+| `loginUrl` | The login form: `<origin>/login` |
+| `newSession()` | Gives a new valid session as a Playwright `storageState`. It needs no browser |
+| `endSessions()` | Ends each session of the site. The next session check then fails |
+| `close()` | Stops the site |
+
+The login form has the fields `#username` and `#password`, and the button `#submit`.
+With `login.code`, the site then asks for the one-time code in the field `#code`.
+Without `login`, the user name is `user` and the password is `password`.
+
+The adapter of these examples reads the orders and downloads the report:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#adapter
+
+### Start the worker and the instance
+
+Start the site and the worker first. Then give the worker to `startTestInstance` with
+the option `browserWorker`. The application module of the test names the origin of
+the site:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#start
+
+A new connection has no session. `instance.browser.seed` sets the owner and the
+session with no check on the worker. The status becomes `active`. The owner must be an
+active person:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#seed
+
+A run of a workflow then calls the operations on the worker against the fake site.
+
+### Test a re-login wait
+
+`expireSession` replaces the stored session with an empty session. So the next
+session check fails, and the run waits for a login. `completeLogin` saves the last
+seeded session as a login of the owner. The run then continues:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#relogin
+
+These are the members of `instance.browser`:
+
+| Member | What it does |
+| --- | --- |
+| `seed(name, { owner, state })` | Sets the owner and the session with no check on the worker. The status becomes `active`. Without `owner`, the owner does not change |
+| `expireSession(name)` | Replaces the session with an empty session. The status does not change until the next session check fails |
+| `completeLogin(name, { state, as })` | Saves the state, or the last seeded state, as a login does. The status becomes `active`, and each re-login wait of the connection gets its answer. `as` is the account ID of the person. The default is the owner |
+
+To test a site that ended the session, call `site.endSessions()`. Then give a new
+session to `completeLogin` with `{ state: site.newSession() }`.
+
+### Close the helpers
+
+Close the instance first. The instance closes its connection to the worker. Then close
+the worker and the site:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#close
+
+### Test a workflow with no browser
+
+A workflow test does not always need the website. Give `createTestingModule` a
+`fakeContext` in place of the data context of the browser adapter. The test then
+needs no worker and no Chromium:
+
+<<< ../../../packages/adapter-browser/test/testing.test.ts#fake-context
 
 ## How the instance runs the workflows
 

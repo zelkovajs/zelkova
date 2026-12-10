@@ -4,7 +4,7 @@ import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { MenuIcon, XIcon } from 'lucide-react';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ADMINS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, SECRETS_PERMISSION, isAdministrator } from '../api.js';
-import { api, meQuery } from '../client.js';
+import { api, browserConnectionsQuery, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
 import { Dialog } from '../ui/dialog.js';
@@ -16,6 +16,12 @@ const MAIN_PAGES = [
   { to: '/workflows', label: 'nav.workflows' },
   { to: '/runs', label: 'nav.runs' },
 ] as const;
+
+/**
+ * The Connections page belongs to the main group, because an owner of a browser
+ * connection can be a member. The group shows it when the person sees a connection.
+ */
+const CONNECTIONS_PAGE = { to: '/connections', label: 'nav.connections' } as const;
 
 /**
  * The pages of the admin group of the sidebar. A new admin page adds one entry here. The
@@ -35,6 +41,8 @@ const ADMIN_PAGES = [
   { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
 ] as const;
 
+type MainPage = (typeof MAIN_PAGES)[number] | typeof CONNECTIONS_PAGE;
+
 /** The width where the sidebar shows beside the page: `md` of Tailwind CSS. */
 const WIDE = '(min-width: 48rem)';
 
@@ -49,6 +57,9 @@ export function Layout() {
   const me = useQuery(meQuery).data;
   const account = me?.account;
   const permissions = me?.access.permissions ?? [];
+  // The list holds the connections of the owner, or each connection for zelkova:adapters. The layout does not poll it.
+  const connections = useQuery({ ...browserConnectionsQuery, refetchInterval: false }).data ?? [];
+  const mainPages = connections.length > 0 ? [...MAIN_PAGES, CONNECTIONS_PAGE] : MAIN_PAGES;
   const [menuOpen, setMenuOpen] = useState(false);
 
   // On a wide screen the sidebar shows, so the menu closes. An open modal menu makes the page inert.
@@ -119,7 +130,7 @@ export function Layout() {
       </header>
       <div className="flex flex-1">
         <aside className="hidden w-56 shrink-0 border-r p-2 md:block">
-          <SidebarNav permissions={permissions} />
+          <SidebarNav mainPages={mainPages} permissions={permissions} />
         </aside>
         <main className="min-w-0 flex-1 p-4">
           <div className="mx-auto max-w-5xl">
@@ -143,7 +154,7 @@ export function Layout() {
           >
             <XIcon aria-hidden="true" />
           </Button>
-          <SidebarNav permissions={permissions} onNavigate={() => setMenuOpen(false)} />
+          <SidebarNav mainPages={mainPages} permissions={permissions} onNavigate={() => setMenuOpen(false)} />
         </Dialog>
       )}
     </div>
@@ -154,12 +165,20 @@ export function Layout() {
  * The navigation of the sidebar: the main group, and the admin group with only the
  * pages that the person can open. The link of the current page has `aria-current`.
  */
-function SidebarNav({ permissions, onNavigate }: { permissions: readonly string[]; onNavigate?: () => void }) {
+function SidebarNav({
+  mainPages,
+  permissions,
+  onNavigate,
+}: {
+  mainPages: readonly MainPage[];
+  permissions: readonly string[];
+  onNavigate?: () => void;
+}) {
   const adminLabel = useId();
   // The API checks each permission. The sidebar only hides the pages that the person cannot use.
   const administrator = isAdministrator(permissions);
   const adminPages = ADMIN_PAGES.filter((page) => (page.permission === null ? administrator : permissions.includes(page.permission)));
-  const item = (page: (typeof MAIN_PAGES)[number] | (typeof ADMIN_PAGES)[number]) => (
+  const item = (page: MainPage | (typeof ADMIN_PAGES)[number]) => (
     <li key={page.to}>
       <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold">
         <Link to={page.to} onClick={onNavigate}>
@@ -171,7 +190,7 @@ function SidebarNav({ permissions, onNavigate }: { permissions: readonly string[
 
   return (
     <nav aria-label={t('nav.label')} className="flex flex-col gap-4">
-      <ul className="flex flex-col gap-1">{MAIN_PAGES.map(item)}</ul>
+      <ul className="flex flex-col gap-1">{mainPages.map(item)}</ul>
       {adminPages.length > 0 && (
         <div role="group" aria-labelledby={adminLabel}>
           <p id={adminLabel} className="px-3 pb-1 text-xs font-medium text-muted-foreground">

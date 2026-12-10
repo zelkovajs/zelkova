@@ -10,6 +10,7 @@
 import type { RunStatus, RunView } from '../../../src/contracts/views.js';
 import { FINISHED_STATUSES, REQUEST_ID_HEADER } from '../../../src/contracts/values.js';
 
+export type { BrowserConnection, BrowserConnectionList, BrowserStatus, IssuedUploadCode } from '../../../src/contracts/browser.js';
 export type { LogPage, LogView, LogKind } from '../../../src/contracts/log.js';
 export type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList } from '../../../src/contracts/schedules.js';
 export type {

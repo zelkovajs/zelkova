@@ -32,7 +32,7 @@ import {
   linkBlockPagePath,
   linkBlocksPath,
 } from '../client.js';
-import { ErrorMessage, FactorsCell, Loading, PageTitle, SectionTitle } from '../components.js';
+import { CopyField, ErrorMessage, FactorsCell, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
@@ -73,46 +73,6 @@ interface ShownCredential {
   name: string;
   clientId: string;
   clientSecret: string;
-}
-
-/**
- * A read-only value with a copy button. Give `copyLabel` when the dialog has more than
- * one copy button, so that each button has its own name.
- */
-function CopyField({
-  id,
-  label,
-  value,
-  failedText,
-  copyLabel,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  failedText: string;
-  copyLabel?: string;
-}) {
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copyValue = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopy('copied');
-    } catch {
-      setCopy('failed');
-    }
-  };
-  return (
-    <div className="grid gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex gap-2">
-        <Input id={id} readOnly value={value} className="font-mono" onFocus={(event) => event.currentTarget.select()} />
-        <Button type="button" variant="outline" aria-label={copyLabel} onClick={() => void copyValue()}>
-          {copy === 'copied' ? t('people.copied') : t('people.copy')}
-        </Button>
-      </div>
-      {copy === 'failed' && <p className="text-sm text-destructive">{failedText}</p>}
-    </div>
-  );
 }
 
 /**

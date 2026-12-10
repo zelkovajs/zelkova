@@ -10,6 +10,8 @@ export {
   defineBrowserConnections,
 } from './browser.js';
 export type { BrowserDeclaration, BrowserOptions, Notify, RunningBrowser } from './browser.js';
+export { CHECK_SCHEDULE_PREFIX, CHECK_SESSION_WORKFLOW, CheckSession, browserBuiltIns } from './check-session.js';
+export type { CheckSessionStep } from './check-session.js';
 export { LEASES_CHANNEL, LEASE_RETRY_MS } from './leases.js';
 export type { LeaseHolder, LeasePurpose } from './leases.js';
 export { browserMigrations, browserRetention } from './migrations.js';
