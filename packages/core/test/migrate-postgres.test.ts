@@ -40,7 +40,7 @@ interface Command {
   child: ChildProcess;
   /** Resolves when the command prints that it waits for the lock. */
   waits: Promise<void>;
-  /** Resolves with the count of the migrations that the command applied. */
+  /** Resolves with the count of the migrations that the command applied, after its output ends. */
   applied: Promise<number | undefined>;
 }
 
@@ -71,7 +71,9 @@ function migrateCommand(env: Record<string, string>): Command {
       if (typeof line?.applied === 'number') count = line.applied;
     }
   });
-  return { child, waits, applied: exited(child).then(() => count) };
+  // `exit` can come before the last line of standard output. `close` comes after it.
+  const applied = new Promise<number | undefined>((resolve) => child.once('close', () => resolve(count)));
+  return { child, waits, applied };
 }
 
 describe.skipIf(SERVER_URL === undefined)('zelkova migrate on a real PostgreSQL server', () => {
