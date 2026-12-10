@@ -169,19 +169,22 @@ async function startInstance(db, id, { version = 1, settings = SHORT, stepMs = 8
   });
   children.add(child);
   const instance = { id, version, child, controlPort, log, lines: [], marks: [], exit: null, readyMs: null };
-  let rest = '';
-  const take = (chunk) => {
-    file.write(chunk);
-    rest += chunk;
-    const parts = rest.split('\n');
-    rest = parts.pop();
-    for (const line of parts) {
-      instance.lines.push(line);
-      if (line.startsWith('TRIAL ')) instance.marks.push(JSON.parse(line.slice(6)));
-    }
+  // Each stream has its own buffer, so a line of one stream never joins a line of the other.
+  const reader = () => {
+    let rest = '';
+    return (chunk) => {
+      file.write(chunk);
+      rest += chunk;
+      const parts = rest.split('\n');
+      rest = parts.pop();
+      for (const line of parts) {
+        instance.lines.push(line);
+        if (line.startsWith('TRIAL ')) instance.marks.push(JSON.parse(line.slice(6)));
+      }
+    };
   };
-  child.stdout.on('data', take);
-  child.stderr.on('data', take);
+  child.stdout.on('data', reader());
+  child.stderr.on('data', reader());
   instance.exit = new Promise((resolve) => {
     child.on('exit', (code, signal) => {
       children.delete(child);
@@ -346,6 +349,7 @@ async function step2(db) {
   await waitFor(() => run(db, runC).executor === restC.id && run(db, runC).dbosStatus === 'PENDING', 30_000);
   await answer(restC, runC);
   check((await waitFor(() => run(db, runC).status === 'succeeded', 30_000)) === true, 'step 2c: after the answer, the run finishes on the other instance');
+  check(stepMarks([c, other], runC, 'before').length === 1, 'step 2c: the step before the wait does not run again after the kill');
 
   // 2d: SIGTERM during a step of 8 s, with runtime.instanceTimeout 5s. The other
   // instance recovers the run during the drain (#647), so the step runs on both.
@@ -438,24 +442,30 @@ async function step3(db) {
 /** Step 4: recovery of a run whose workflow@version the recovering instance does not register. */
 async function step4(db) {
   await freshDatabase(db, 1);
-  const a = await startInstance(db, 'trial-a', { version: 1 });
+  // A step of 20 s, so the step still runs when B has started and the kill comes.
+  const a = await startInstance(db, 'trial-a', { version: 1, stepMs: 20_000 });
   // The migrate of version 2 runs while the old A runs. A then admits a run at version 1.
   const m = await migrate(db, 2, `${db}-migrate-v2`);
   if (m.code !== 0) throw new Error('zelkova migrate failed.');
-  const b = await startInstance(db, 'trial-b', { version: 2 });
+  // B starts after A took both runs, so B cannot take a run from the queue first.
   const runId = (await startRun(a, 'trial-wait', 'orphan')).runId;
   const slowId = (await startRun(a, 'trial-slow', 'orphan-step')).runId;
   await waitFor(() => run(db, runId).status === 'waiting', 30_000);
-  await waitFor(() => ranOn([a, b], slowId, 'work', 'step-start'), 30_000);
+  const slowOwner = await waitFor(() => ranOn([a], slowId, 'work', 'step-start'), 30_000);
+  check(slowOwner === a, 'step 4: the old A runs the step of trial-slow before the kill');
+  const b = await startInstance(db, 'trial-b', { version: 2 });
   info('step 4: the version 1 run before the kill', run(db, runId));
   const killed = await stop(a, 'SIGKILL');
   const recovered = await waitFor(() => instanceRow(db, a.id)?.recovered, 30_000);
+  // The sweeper writes its log line after it sets recovered_at.
+  await waitFor(() => recoveryLines(b).length > 0, 5_000, 100);
   check(recovered === true, 'step 4: the version 2 instance recovers the killed version 1 instance', {
     sAfterKill: seconds(instanceRow(db, a.id).recoveredAt - killed.at),
     log: recoveryLines(b).map(({ instance, reason, runs }) => ({ instance, reason, runs })),
   });
   const slowDone = await waitFor(() => run(db, slowId).status === 'succeeded', 60_000);
-  check(slowDone === true, 'step 4: a run of a workflow version that both instances have finishes on the version 2 instance');
+  check(slowDone === true && ranOn([b], slowId, 'work', 'step-start') !== undefined,
+    'step 4: a run of a workflow version that both instances have runs its step again and finishes on the version 2 instance');
   await sleep(35_000);
   const stuck = run(db, runId);
   info('step 4: the version 1 run 35 s after the recovery (sweeper task 5 checks runs older than 30 s)', stuck);
