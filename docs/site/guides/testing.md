@@ -324,9 +324,9 @@ These are the members of `instance.browser`:
 
 | Member | What it does |
 | --- | --- |
-| `seed(name, { owner, state })` | Sets the owner and the session with no check on the worker. The status becomes `active`. Without `owner`, the owner does not change |
+| `seed(name, { owner, state })` | Sets the owner and the session with no check on the worker. The status becomes `active`. Without `owner`, the owner does not change. A new owner also becomes the account of the scheduled session check |
 | `expireSession(name)` | Replaces the session with an empty session. The status does not change until the next session check fails |
-| `completeLogin(name, { state, as })` | Saves the state, or the last seeded state, as a login does. The status becomes `active`, and each re-login wait of the connection gets its answer. `as` is the account ID of the person. The default is the owner |
+| `completeLogin(name, { state, as })` | Saves the state, or the last seeded state, with no check on the worker, as a login does. The status becomes `active`, and each re-login wait of the connection gets its answer. `as` is the account ID of the person. The default is the owner |
 
 To test a site that ended the session, call `site.endSessions()`. Then give a new
 session to `completeLogin` with `{ state: site.newSession() }`.

@@ -11,13 +11,15 @@ export interface TestBrowserConnections {
   /**
    * Sets the owner and the session with no check on the worker. The status becomes
    * `active`. The owner must be an active person. Without `owner`, the owner does not
-   * change. The seed answers no re-login wait.
+   * change. A new owner also becomes the account of the scheduled session check. The
+   * seed answers no re-login wait.
    */
   seed(name: string, options: { owner?: AccountId; state: StorageState }): Promise<void>;
   /** Replaces the session with an empty state, so the next session check fails. The status does not change. */
   expireSession(name: string): Promise<void>;
   /**
-   * Saves the state, or the last seeded state, as a login of the owner does. The status
+   * Saves the state, or the last seeded state, with no check on the worker, as a login of
+   * the owner does. The status
    * becomes `active`, and each open re-login wait of the connection gets its answer.
    * `as` names the person of the login. The default is the owner.
    */
@@ -38,27 +40,34 @@ export function testBrowserConnections(modules: RunningModules): TestBrowserConn
     return row;
   };
 
-  /** Writes the state with no check, and adds 1 to the version, as each write of a session does. */
+  /**
+   * Writes the state with no check, and adds 1 to the version, as each write of a session
+   * does. A new owner also changes the check record in the same transaction.
+   */
   const writeState = async (name: string, state: StorageState, changes: { status?: 'active'; owner?: AccountId }): Promise<void> => {
     const row = await rowOf(name);
     const now = new Date();
-    await store.db
-      .updateTable('browser_connections')
-      .set({
-        session_enc: await store.crypto.encrypt(filterStorageState(state, row.origins), {
-          table: 'browser_connections',
-          column: 'session_enc',
-          rowId: name,
-        }),
-        session_version: sql<number>`session_version + 1` as unknown as number,
-        session_updated_at: now,
-        session_updated_by: changes.owner ?? null,
-        updated_at: now,
-        ...(changes.status !== undefined ? { status: changes.status, expired_at: null } : {}),
-        ...(changes.owner !== undefined ? { owner_id: changes.owner } : {}),
-      })
-      .where('name', '=', name)
-      .execute();
+    const session = await store.crypto.encrypt(filterStorageState(state, row.origins), {
+      table: 'browser_connections',
+      column: 'session_enc',
+      rowId: name,
+    });
+    await store.transaction(async (tx) => {
+      await tx
+        .updateTable('browser_connections')
+        .set({
+          session_enc: session,
+          session_version: sql<number>`session_version + 1` as unknown as number,
+          session_updated_at: now,
+          session_updated_by: changes.owner ?? null,
+          updated_at: now,
+          ...(changes.status !== undefined ? { status: changes.status, expired_at: null } : {}),
+          ...(changes.owner !== undefined ? { owner_id: changes.owner } : {}),
+        })
+        .where('name', '=', name)
+        .execute();
+      if (changes.owner !== undefined) await browser.syncCheck(name, tx);
+    });
   };
 
   return {
