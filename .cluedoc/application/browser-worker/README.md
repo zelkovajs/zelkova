@@ -58,7 +58,7 @@ A browser adapter must not run Chromium in the process of the instance. A crash 
 | --- | --- | --- |
 | Gate | `0.0.0.0:3000` | Passes on only a WebSocket upgrade with `Authorization: Bearer <secret>`. Each other upgrade gets `401`, and each plain request gets `404`. It removes the client headers for the browser, the launch options and a client proxy, and it sets its own |
 | `run-server` | `127.0.0.1:3001` | Launches one Chromium for each connection. It runs without `--unsafe`, so a client cannot give Chromium arguments |
-| Filter proxy | `127.0.0.1:3128` | Passes on a request only to a host and a port on the list of the context. The user name is the list as base64url JSON. The password is an HMAC-SHA256 of the user name with the secret. If the browser closes its connection before the end of a reply, the proxy closes its connection to the site (#629) |
+| Filter proxy | `127.0.0.1:3128` | Passes on a request only to a host and a port on the list of the context. The user name is the list as base64url JSON. The password is an HMAC-SHA256 of the user name with the secret. If the browser closes its connection before the end of a reply, the proxy closes its connection to the site (#629). If the site closes its connection before the end of a reply, the proxy closes its connection to the browser (#636) |
 
 The gate sets the channel `chromium`. The full Chromium then reads the policy file of the image, which sets the WebRTC policy `disable_non_proxied_udp`. The headless shell does not read a policy file. A test showed that a page then finds no ICE candidate.
 
@@ -107,6 +107,7 @@ The dev command does not load the application module, so the dependency in `pack
 
 - A local worker with the Chromium of `playwright-core` checks the gate, the `404` answers, the filter proxy and the output.
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
+- A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
 - The image test builds the image and checks acceptance test 24 and the WebRTC policy. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
 - A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
