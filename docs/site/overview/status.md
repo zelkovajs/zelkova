@@ -13,15 +13,15 @@ also states the main limits of this version, and the reason for each limit.
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
 | 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
-| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
+| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Built. The check by hand against real services is still to do |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
 milestones 1 to 5.
 
-## Parts of later milestones that are available now
+## The parts of milestone 6
 
-Some parts of milestone 6 came early. You can use them now:
+You can use these parts of milestone 6 now:
 
 - two or more instances on one database, with the recovery of the runs of a lost
   instance;
@@ -39,7 +39,8 @@ The operator guides of milestone 6 are also available:
 - [Reach the office through Tailscale](../guides/tailscale.md).
 
 Nobody checked the Tailscale setup on a real tailnet yet. The Tailscale guide marks
-each part that a check on a real tailnet can change.
+each part that a check on a real tailnet can change. The milestone 6 check by hand
+will use a real tailnet.
 
 The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
 milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on
@@ -52,7 +53,6 @@ This version does not have these features.
 
 | Feature | Milestone |
 | --- | --- |
-| Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
 | A check of the 1Password secret store against a real vault. The store and its tests on a fake 1Password client are complete | 7 |
 | More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
