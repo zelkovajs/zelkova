@@ -24,19 +24,15 @@ function alive(pid: number): boolean {
 
 describe('the local worker', () => {
   it('closes after a signal from outside ended the worker process', async () => {
-    const before = new Set(processes().map((row) => row.pid));
     const worker = await startLocalWorker();
     const rows = processes();
-    const pid = rows.find((row) => row.ppid === process.pid && !before.has(row.pid) && row.args.includes('worker.mjs'))!.pid;
+    const pid = rows.find((row) => row.ppid === process.pid && row.args.includes('worker.mjs'))!.pid;
     const runServer = rows.find((row) => row.ppid === pid && row.args.includes('run-server'))!.pid;
-    try {
-      process.kill(pid, 'SIGKILL');
-      // Node reaps the child and sends its `exit` event before `close` starts.
-      await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
-      await worker.close();
-    } finally {
-      // The worker had no time to stop its run-server, so the test stops it.
-      process.kill(runServer, 'SIGKILL');
-    }
+    process.kill(pid, 'SIGKILL');
+    // Node reaps the child and sends its `exit` event before `close` starts.
+    await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
+    // The worker had no time to stop its run-server, so the test stops it.
+    process.kill(runServer, 'SIGKILL');
+    await worker.close();
   });
 });
