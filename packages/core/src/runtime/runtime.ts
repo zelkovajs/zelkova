@@ -99,9 +99,10 @@ export interface RunningRuntime extends RuntimeModule {
   /** Runs one pass of the sweeper now, for tests. The timer runs a pass every `runtime.sweepInterval`. */
   sweep(): Promise<void>;
   /**
-   * Stops the sweeper, the heartbeat and the listener. Then it stops the executor,
-   * which gives the runs up to `runtime.shutdownGrace` to wait, sleep or end. Last, it
-   * sets `stopped_at`.
+   * Stops the sweeper and the listener. Then it stops the executor, which gives the runs
+   * up to `runtime.shutdownGrace` to wait, sleep or end. Last, it stops the heartbeat and
+   * sets `stopped_at`. The heartbeat continues during the drain, so no other instance
+   * finds this instance lost and recovers its runs then.
    */
   close(): Promise<void>;
 }
@@ -273,7 +274,6 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     async close() {
       closed = true;
       await sweeper.stop();
-      await row?.stop();
       retry?.cancel();
       const open = listener;
       listener = null;
@@ -281,8 +281,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       try {
         await executor?.close?.({ graceMs: settings.shutdownGraceMs });
       } finally {
-        // After the engine stopped, or failed to stop, the process ends. So another instance
-        // recovers the remaining runs at its next sweep, not after runtime.instanceTimeout.
+        // The heartbeat continued during the drain (#647). It stops here, after the engine
+        // stopped or failed to stop. The process then ends, so another instance recovers the
+        // remaining runs at its next sweep, not after runtime.instanceTimeout.
         await row?.markStopped();
       }
     },
