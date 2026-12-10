@@ -18,7 +18,15 @@ import { createRelogins } from './relogins.js';
 import { ACCOUNT_SUSPENDED_REASON, createRunService } from './runs.js';
 import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
-import { deleteOldInstancesTask, failEndedRunsTask, recoverInstancesTask, startSweeper, wakeWaitingRunsTask } from './sweeper.js';
+import {
+  cancelOldVersionsTask,
+  deleteOldInstancesTask,
+  enqueueQueuedRunsTask,
+  failEndedRunsTask,
+  recoverInstancesTask,
+  startSweeper,
+  wakeWaitingRunsTask,
+} from './sweeper.js';
 import type { Sweeper, SweeperTask } from './sweeper.js';
 import type { ReloginRuleSource, RuntimeModule } from './types.js';
 
@@ -55,7 +63,7 @@ export interface RuntimeOptions {
    * The instance that this runtime runs as. With it, the runtime writes the row of the
    * instance in `instances`, starts the heartbeat, and runs sweeper tasks 1 and 6. Task 6
    * deletes the rows of old instances. Without it, the runtime writes no row, and the
-   * sweeper runs only tasks 3 and 5.
+   * sweeper runs only tasks 2 to 5.
    */
   instance?: InstanceInfo;
   /**
@@ -236,9 +244,13 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   if (options.instance !== undefined && executor.recover !== undefined) {
     tasks.push(recoverInstancesTask({ store, executor: current, self: options.instance.id, instanceTimeoutMs: settings.instanceTimeoutMs, out }));
   }
+  if (executor.known !== undefined) {
+    tasks.push(enqueueQueuedRunsTask({ store, workflows, executor: current, clock, out }));
+  }
   if (executor.send !== undefined) {
     tasks.push(wakeWaitingRunsTask({ store, executor: current, clock, out }));
   }
+  tasks.push(cancelOldVersionsTask({ store, workflows, runs, instanceTimeoutMs: settings.instanceTimeoutMs, out }));
   if (executor.ended !== undefined) {
     tasks.push(failEndedRunsTask({ store, records, workflows, executor: current, settings, clock, out }));
   }

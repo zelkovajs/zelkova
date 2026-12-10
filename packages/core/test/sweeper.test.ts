@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../src/contracts/index.js';
-import type { RequestId, RunId } from '../src/contracts/index.js';
-import { dbosExecutor } from '../src/runtime/index.js';
+import type { Caller, RequestId, RunId } from '../src/contracts/index.js';
+import { dbosExecutor, memoryExecutor } from '../src/runtime/index.js';
 import type { ExecutorFactory, InstancesTable } from '../src/runtime/index.js';
 import { ENDED_RUN_MESSAGE, recoverLockName } from '../src/runtime/sweeper.js';
 import { tryHoldAdvisoryLock } from '../src/store/index.js';
@@ -53,6 +53,26 @@ class SlowReport {
 @ZelkovaModule({ workflows: [SlowReport], roles: { analyst: ['reports:run'] } })
 class SlowModule {}
 
+/** Version 2 of `slow-report`, as the code of a newer instance. */
+@Workflow({ name: 'slow-report', description: 'Runs three steps.', input: z.object({}), version: 2, permissions: ['reports:run'] })
+class SlowReportV2 extends SlowReport {}
+
+@ZelkovaModule({ workflows: [SlowReportV2], roles: { analyst: ['reports:run'] } })
+class SlowModuleV2 {}
+
+/** A workflow that only `ExtraModule` has, as a workflow that a newer code adds or an older code had. */
+@Workflow({ name: 'extra-report', description: 'Runs one step.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class ExtraReport {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return ctx.step('x', async () => 'done');
+  }
+}
+
+@ZelkovaModule({ workflows: [SlowReport, ExtraReport], roles: { analyst: ['reports:run'] } })
+class ExtraModule {}
+
+type AppModule = typeof SlowModule;
+
 let db: Database;
 let made: Project;
 let system: FakeSystemDatabase;
@@ -81,10 +101,10 @@ interface Instance {
 }
 
 /** Starts an instance with the ID `id` and the DBOS executor on a fake DBOS. */
-async function startInstance(id: string, env: Record<string, string> = {}): Promise<Instance> {
+async function startInstance(id: string, env: Record<string, string> = {}, module: AppModule = SlowModule): Promise<Instance> {
   const dbos = new FakeDbos(system);
   const clock = manualClock(new Date());
-  const app = await Zelkova.create(SlowModule, {
+  const app = await Zelkova.create(module, {
     ...testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: id, ...env }),
     instanceLockClock: clock,
     executor: (deps: ExecutorDeps): ExecutorFactory =>
@@ -104,6 +124,13 @@ async function startInstance(id: string, env: Record<string, string> = {}): Prom
 
 /** Starts a run of `slow-report` on the instance. The run stops in step `b`. */
 async function startRun(instance: Instance): Promise<RunId> {
+  const { runId } = await submitRun(instance);
+  await expect.poll(() => calls).toEqual(['a', 'b']);
+  return runId;
+}
+
+/** Submits a run of the workflow on the instance, and returns at once. */
+async function submitRun(instance: Pick<Instance, 'app'>, workflow = 'slow-report'): Promise<{ runId: RunId; caller: Caller }> {
   const alice = ids('acc');
   await db.pg.query(
     `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', $2, 'active', 'member')`,
@@ -118,12 +145,23 @@ async function startRun(instance: Instance): Promise<RunId> {
       receivedAt: new Date().toISOString(),
       trigger: 'api',
       caller,
-      workflow: 'slow-report',
+      workflow,
       input: {},
     }),
   );
-  await expect.poll(() => calls).toEqual(['a', 'b']);
-  return run.id;
+  return { runId: run.id, caller };
+}
+
+/** Makes each enqueue of the instance fail, as if the instance stopped after it recorded the run. */
+function failEnqueue(instance: Instance): void {
+  instance.dbos.startWorkflow = () => async () => {
+    throw new Error('The instance stopped.');
+  };
+}
+
+/** Moves the creation of the run back by `ms`. */
+async function ageRun(id: RunId, ms: number): Promise<void> {
+  await db.pg.query(`update runs set created_at = now() - $2 * interval '1 millisecond' where id = $1`, [id, ms]);
 }
 
 type InstanceRow = Pick<InstancesTable, 'id' | 'host' | 'stopped_at' | 'recovered_at' | 'last_seen_at' | 'running' | 'logger'>;
@@ -136,6 +174,11 @@ async function instanceRow(id: string): Promise<InstanceRow | undefined> {
 async function runStatus(id: RunId): Promise<{ status: string; error_code: string | null }> {
   const { rows } = await db.pg.query<{ status: string; error_code: string | null }>('select status, error_code from runs where id = $1', [id]);
   return rows[0]!;
+}
+
+async function cancelReason(id: RunId): Promise<string | null> {
+  const { rows } = await db.pg.query<{ cancel_reason: string | null }>('select cancel_reason from runs where id = $1', [id]);
+  return rows[0]!.cancel_reason;
 }
 
 /** Moves the heartbeat of the instance back by `ms`, as if the instance stopped its heartbeat. */
@@ -322,6 +365,161 @@ describe('sweeper task 1', () => {
     b.clock.advance(1);
     await expect.poll(() => b.dbos.recoverCalls).toEqual([['worker-a']]);
     await expect.poll(async () => (await runStatus(runId)).status).toBe('succeeded');
+  });
+});
+
+describe('sweeper task 2', () => {
+  beforeEach(() => {
+    blockFirstCall = false;
+  });
+
+  it('test 23: enqueues on a different instance a run that its instance recorded but never enqueued', async () => {
+    const a = await startInstance('worker-a');
+    failEnqueue(a);
+    const { runId } = await submitRun(a);
+    await a.app.stop();
+    expect(system.workflows.has(runId)).toBe(false);
+
+    const b = await startInstance('worker-b');
+    // A run that is queued for less than 30 seconds stays as it is.
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.started).toEqual([]);
+
+    await ageRun(runId, 31_000);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.started.map((s) => s.workflowID)).toEqual([runId]);
+    await Promise.all(b.dbos.runs);
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    expect(calls).toEqual(['a', 'b', 'c']);
+  });
+
+  it('done 4: two instances that run the task at the same time enqueue a run once', async () => {
+    const a = await startInstance('worker-a');
+    failEnqueue(a);
+    const { runId } = await submitRun(a);
+    await a.app.stop();
+    const b = await startInstance('worker-b');
+    const c = await startInstance('worker-c');
+    await ageRun(runId, 31_000);
+
+    await Promise.all([b.app.modules()!.runtime.sweep(), c.app.modules()!.runtime.sweep()]);
+    await Promise.all([b.app.modules()!.runtime.sweep(), c.app.modules()!.runtime.sweep()]);
+
+    expect([...b.dbos.started, ...c.dbos.started].map((s) => s.workflowID)).toEqual([runId]);
+    await Promise.all([...b.dbos.runs, ...c.dbos.runs]);
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    expect(calls).toEqual(['a', 'b', 'c']);
+  });
+
+  it('leaves a queued run that the engine has', async () => {
+    blockFirstCall = true;
+    const a = await startInstance('worker-a');
+    const runId = await startRun(a);
+    await db.pg.query(`update runs set status = 'queued', started_at = null where id = $1`, [runId]);
+    await ageRun(runId, 31_000);
+    await a.app.modules()!.runtime.sweep();
+    expect(a.dbos.started.map((s) => s.workflowID)).toEqual([runId]);
+    expect(calls).toEqual(['a', 'b']);
+  });
+
+  it('leaves a queued run of a version that this instance does not have', async () => {
+    const a = await startInstance('worker-a', {}, SlowModuleV2);
+    failEnqueue(a);
+    const { runId } = await submitRun(a);
+    await a.app.stop();
+    await ageRun(runId, 31_000);
+
+    const b = await startInstance('worker-b');
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.started).toEqual([]);
+    expect((await runStatus(runId)).status).toBe('queued');
+  });
+
+  it('test 23 on the memory engine of the testing module: a different instance enqueues the run', async () => {
+    const options = testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'memory-a' });
+    const a = await Zelkova.create(SlowModule, {
+      ...options,
+      executor: (deps: ExecutorDeps): ExecutorFactory => async (host) => {
+        const engine = await memoryExecutor({ instantiate: deps.instantiate, tools: deps.tools, out: () => {} }).factory(host);
+        return {
+          ...engine,
+          enqueue: async () => {
+            throw new Error('The instance stopped.');
+          },
+        };
+      },
+    });
+    apps.push(a);
+    await a.start();
+    const { runId } = await submitRun({ app: a });
+    await a.stop();
+    await ageRun(runId, 31_000);
+
+    const b = await Zelkova.create(SlowModule, testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'memory-b' }));
+    apps.push(b);
+    await b.start();
+    await b.modules()!.runtime.sweep();
+    await expect.poll(async () => (await runStatus(runId)).status).toBe('succeeded');
+    expect(calls).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('sweeper task 4', () => {
+  it('done 2: cancels an unfinished run of an older version with the reason upgrade, and the caller sees it', async () => {
+    const a = await startInstance('worker-a');
+    const { runId, caller } = await submitRun(a);
+    await expect.poll(() => calls).toEqual(['a', 'b']);
+
+    const b = await startInstance('worker-b', {}, SlowModuleV2);
+    await b.app.modules()!.runtime.sweep();
+
+    expect(await runStatus(runId)).toEqual({ status: 'cancelled', error_code: null });
+    expect(await cancelReason(runId)).toBe('upgrade');
+    // The engine got the cancel of the workflow too.
+    expect(b.dbos.cancels).toEqual([runId]);
+    const modules = b.app.modules()!;
+    const view = await modules.access.scope(() => modules.runtime.runs.get(caller, runId));
+    expect(view).toMatchObject({ status: 'cancelled', cancelReason: 'upgrade' });
+  });
+
+  it('done 3: leaves an unfinished run of the same or a newer version', async () => {
+    const a = await startInstance('worker-a', {}, SlowModuleV2);
+    const runId = await startRun(a);
+    const b = await startInstance('worker-b');
+    await b.app.modules()!.runtime.sweep();
+    await a.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('running');
+    expect([...a.dbos.cancels, ...b.dbos.cancels]).toEqual([]);
+  });
+
+  it('leaves a finished run of an older version', async () => {
+    blockFirstCall = false;
+    const a = await startInstance('worker-a');
+    const { runId } = await submitRun(a);
+    await expect.poll(async () => (await runStatus(runId)).status).toBe('succeeded');
+    const b = await startInstance('worker-b', {}, SlowModuleV2);
+    await b.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('succeeded');
+    expect(await cancelReason(runId)).toBeNull();
+    expect(b.dbos.cancels).toEqual([]);
+  });
+
+  it('cancels a run of a workflow that this instance does not have only when each live instance started after the run', async () => {
+    const a = await startInstance('worker-a', {}, ExtraModule);
+    failEnqueue(a);
+    const { runId } = await submitRun(a, 'extra-report');
+    const b = await startInstance('worker-b');
+
+    // Instance A started before the run. It can be a newer instance, so the run stays.
+    await b.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('queued');
+
+    // A lost instance does not count.
+    await ageHeartbeat('worker-a', 61_000);
+    await db.pg.query(`update instances set recovered_at = now() where id = 'worker-a'`);
+    await b.app.modules()!.runtime.sweep();
+    expect((await runStatus(runId)).status).toBe('cancelled');
+    expect(await cancelReason(runId)).toBe('upgrade');
   });
 });
 

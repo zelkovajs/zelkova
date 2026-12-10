@@ -242,7 +242,7 @@ export function createRouter(options: RouterOptions): Router {
       try {
         await options.executor().enqueue({ runId, workflow: workflow.name, version: workflow.version });
       } catch (error) {
-        // The run stays queued. The sweeper (milestone 6) gives it to the executor again.
+        // The run stays queued. After 30 seconds, sweeper task 2 gives it to the executor again.
         writeLine(out, 'runtime', 'error', 'The executor did not take a queued run.', {
           runId,
           errorCode: toZelkovaError(error).code,

@@ -344,6 +344,8 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         });
       },
       running: () => limiter.running(),
+      // This engine knows only the runs of its own process. So it suits one instance on a database.
+      known: async (runIds) => runIds.filter((id) => workflows.has(id)),
       async cancel(runId) {
         const wf = workflows.get(runId);
         if (wf === undefined || wf.status === 'SUCCESS' || wf.status === 'ERROR' || wf.status === 'CANCELLED') return;
