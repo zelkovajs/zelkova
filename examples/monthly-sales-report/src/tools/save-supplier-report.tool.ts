@@ -33,7 +33,9 @@ export function parseSupplierCsv(text: string): SupplierRow[] {
   return lines.slice(1).map((line, index) => {
     const [product, units, amount, ...rest] = line.split(',').map((cell) => cell.trim());
     const row = { product: product ?? '', units: Number(units), amount: Number(amount) };
-    if (rest.length > 0 || row.product === '' || !Number.isFinite(row.units) || !Number.isFinite(row.amount)) {
+    // Number('') is 0, so an empty cell needs its own check.
+    const empty = [product, units, amount].some((cell) => cell === undefined || cell === '');
+    if (rest.length > 0 || empty || !Number.isFinite(row.units) || !Number.isFinite(row.amount)) {
       throw new ZelkovaError('non_retryable', `Line ${index + 2} of the supplier report is not a valid row.`, { line: index + 2 });
     }
     return row;

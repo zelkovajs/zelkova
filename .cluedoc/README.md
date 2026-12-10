@@ -226,7 +226,7 @@ Version 6 adds the supplier portal of milestone 7. The portal has no API, so a b
    role "supplier-reader" --> supplier:read, connections:supplier-portal
 ```
 
-A second module adds these parts to `AppModule`, and a second entry file starts it. `AppModule` stays without a browser adapter, so it needs no browser worker. The adapter takes the origin of the portal as a parameter, so a test can give the origin of a fake portal. The example has a fake supplier portal with a test account and a one-time code. A script starts it on the origin that the code declares, for a manual run.
+A second module adds these parts to `AppModule`, and a second entry file starts it. `AppModule` stays without a browser adapter, so `zelkova start` of it needs no browser worker. But `zelkova dev` of each module starts a local worker, because the command reads only the dependencies of the project. The adapter takes the origin of the portal as a parameter, so a test can give the origin of a fake portal. The example has a fake supplier portal with a test account and a one-time code. A script starts it on the origin that the code declares, for a manual run.
 
 The `reports` context routes `monthly/` to the adapter `reports-store`. `AppModule` puts the file system adapter there, and `GoogleDriveAppModule` puts the Google Drive adapter there. The script `dev:gdrive` starts the second module.
 

@@ -47,8 +47,10 @@ pnpm run portal
 ```
 
 The portal listens on `http://127.0.0.1:4310`, and it prints the user name, the
-password and the one-time code. `pnpm run dev:supplier` starts the example with the
-supplier portal.
+password and the one-time code. The default local worker of `zelkova dev` cannot reach
+that address. So start a worker on the host network first, as [The browser
+worker](#the-browser-worker) states. Then run `pnpm run dev:supplier` to start the
+example with the supplier portal.
 
 ## Write the adapter
 

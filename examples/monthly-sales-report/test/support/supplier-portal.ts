@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { startFakeSite } from '@zelkovajs/adapter-browser/testing';
 import type { FakeSite } from '@zelkovajs/adapter-browser/testing';
 
@@ -36,7 +39,8 @@ export function startSupplierPortal(port = 0): Promise<FakeSite> {
 }
 // #endregion fake-portal
 
-if (import.meta.main) {
+// `import.meta.main` needs Node.js 24.2, and the repository allows each Node.js 24.
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const site = await startSupplierPortal(PORTAL_PORT);
   console.log(`The fake supplier portal listens on ${site.origin}.`);
   console.log(`Log in with the user name "${PORTAL_LOGIN.username}", the password "${PORTAL_LOGIN.password}" and the code "${PORTAL_LOGIN.code}".`);

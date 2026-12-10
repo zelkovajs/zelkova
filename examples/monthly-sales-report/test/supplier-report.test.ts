@@ -94,7 +94,7 @@ describe('parseSupplierCsv', () => {
   });
 
   it('refuses a row that is not valid with non_retryable, and names the line', () => {
-    for (const row of ['Widget A,many,3600', 'Widget A,1', ',1,2', 'Widget A,1,2,3']) {
+    for (const row of ['Widget A,many,3600', 'Widget A,1', ',1,2', 'Widget A,,3600', 'Widget A,1,', 'Widget A,1,2,3']) {
       let error: unknown;
       try {
         parseSupplierCsv(`product,units,amount\n${row}\n`);
