@@ -206,6 +206,18 @@ lost, and the run succeeded there after the answer. Because the heartbeat stops 
 `SIGTERM`, the recovery came 4.7 s after `SIGTERM`. With the defaults, it comes about
 60 to 70 s after `SIGTERM`, or 50 to 60 s after the kill.
 
+**Note: 2c after #645 (#670).** The fix of #645 ends the drain when a run is at a wait.
+So the old 2c gave `FAIL`: the instance exited at once and set `stopped_at`. The
+script now starts a run of `trial-slow` with a step of 20 s. It sends `SIGTERM` 2 s
+into the step, so the drain needs 18 s more and `SIGKILL` comes first. The other
+instance runs the step again from its start. So 2c no longer shows the rule for a step
+before a wait. Step 2b still shows it.
+
+A run of `node trial.mjs --only 2` on 2026-12-10 printed `RESULT: all checks passed`.
+`SIGKILL` stopped the process 10 s after `SIGTERM`, and the instance had no
+`stopped_at`. The other instance recovered it as lost 4.7 s after `SIGTERM`, during
+the drain (#647). The step ran again from its start there, and the run succeeded.
+
 **2d. A fenced execution.** The script sent `SIGTERM` 2 s into a step of 8 s, with
 `runtime.instanceTimeout` 5s. The other instance recovered the run during the drain,
 and DBOS fenced the first instance out with `DBOSWorkflowConflictError`. The run
