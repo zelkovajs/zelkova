@@ -170,9 +170,15 @@ const listen = (server, listenPort, listenHost) =>
 const cli = join(dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'cli.js');
 // run-server exits when its stdin closes, but only if it reads stdin. The `--import`
 // makes it read. A worker that a signal ends closes the pipe, so run-server ends too.
-const runServer = spawn(process.execPath, ['--import', 'data:text/javascript,process.stdin.resume()', cli, 'run-server', '--host', '127.0.0.1', '--port', String(serverPort)], {
-  stdio: ['pipe', 'pipe', 'inherit'],
-});
+// Playwright adds its own `close` listener only after run-server listens. Before that,
+// no browser runs, so the preload ends run-server itself.
+const STDIN_PRELOAD = `process.stdin.resume();
+process.stdin.once('close', () => { if (process.stdin.listenerCount('close') === 0) process.exit(0); });`;
+const runServer = spawn(
+  process.execPath,
+  ['--import', `data:text/javascript,${encodeURIComponent(STDIN_PRELOAD)}`, cli, 'run-server', '--host', '127.0.0.1', '--port', String(serverPort)],
+  { stdio: ['pipe', 'pipe', 'inherit'] },
+);
 let stopping = false;
 runServer.on('exit', (code, signal) => {
   if (!stopping) process.stderr.write(`Playwright run-server ended with ${signal ?? `the code ${code}`}.\n`);
