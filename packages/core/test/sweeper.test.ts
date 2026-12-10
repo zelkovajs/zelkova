@@ -60,7 +60,7 @@ class SlowReportV2 extends SlowReport {}
 @ZelkovaModule({ workflows: [SlowReportV2], roles: { analyst: ['reports:run'] } })
 class SlowModuleV2 {}
 
-/** A workflow that only `ExtraModule` has, as a workflow that a newer code adds or an older code had. */
+/** A workflow that only `ExtraModule` has, as a workflow that newer code adds or older code had. */
 @Workflow({ name: 'extra-report', description: 'Runs one step.', input: z.object({}), version: 1, permissions: ['reports:run'] })
 class ExtraReport {
   async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
@@ -504,22 +504,16 @@ describe('sweeper task 4', () => {
     expect(b.dbos.cancels).toEqual([]);
   });
 
-  it('cancels a run of a workflow that this instance does not have only when each live instance started after the run', async () => {
+  it('leaves a run of a workflow that this instance does not have', async () => {
     const a = await startInstance('worker-a', {}, ExtraModule);
     failEnqueue(a);
     const { runId } = await submitRun(a, 'extra-report');
+    // Instance A stops, so instance B is the only live instance, and it started after the run.
+    await a.app.stop();
     const b = await startInstance('worker-b');
-
-    // Instance A started before the run. It can be a newer instance, so the run stays.
     await b.app.modules()!.runtime.sweep();
     expect((await runStatus(runId)).status).toBe('queued');
-
-    // A lost instance does not count.
-    await ageHeartbeat('worker-a', 61_000);
-    await db.pg.query(`update instances set recovered_at = now() where id = 'worker-a'`);
-    await b.app.modules()!.runtime.sweep();
-    expect((await runStatus(runId)).status).toBe('cancelled');
-    expect(await cancelReason(runId)).toBe('upgrade');
+    expect(b.dbos.cancels).toEqual([]);
   });
 });
 

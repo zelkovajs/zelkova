@@ -296,11 +296,10 @@ export const OLD_VERSION_BATCH = 100;
  * instance can still admit a run at the old version. The first new instance cancels it.
  * The task leaves a run of the same or a newer version.
  *
- * The task also cancels a run of a workflow that this instance does not have, but only if
- * the run is older than the start of each live instance. An old instance does not have a
- * workflow that the new code adds. A run of that workflow is newer than the start of a
- * new instance, so the old instance leaves it. A live instance has no `stopped_at`, and
- * its last heartbeat is newer than `runtime.instanceTimeout`.
+ * The task leaves each run of a workflow that this instance does not have. An instance
+ * cannot tell a removed workflow from a workflow that newer code adds, and an old
+ * instance can restart after a new one. `zelkova migrate` cancels the runs of a removed
+ * workflow (`cancelOutdatedRuns`).
  *
  * Each cancel is the guarded change of `runs.cancel`. So it closes the open wait, and
  * then the engine cancels the workflow. A run that finished since the read stays as it is.
@@ -309,18 +308,14 @@ export function cancelOldVersionsTask(options: {
   store: Pick<SystemStore, 'db'>;
   workflows: Pick<WorkflowRegistry, 'all'>;
   runs: Pick<RunService, 'cancelRun'>;
-  instanceTimeoutMs: number;
   out: OutputLine;
 }): SweeperTask {
   const { store, workflows, runs, out } = options;
   const registered = workflows.all();
-  const names = registered.map((workflow) => workflow.name);
-  // The condition uses the time of the database, as the heartbeat does.
-  const oldestLiveStart = sql<Date>`(select min(started_at) from instances where stopped_at is null
-    and last_seen_at >= now() - ${options.instanceTimeoutMs} * interval '1 millisecond')`;
   return {
     name: '4 cancel-old-versions',
     async run() {
+      if (registered.length === 0) return;
       const cancelled: string[] = [];
       let after = '';
       for (;;) {
@@ -330,13 +325,7 @@ export function cancelOldVersionsTask(options: {
           .where('status', 'in', ['queued', 'running', 'waiting'])
           .where('id', '>', after)
           .where((eb) =>
-            eb.or([
-              ...registered.map((workflow) => eb.and([eb('workflow', '=', workflow.name), eb('workflow_version', '<', workflow.version)])),
-              eb.and([
-                names.length === 0 ? sql<boolean>`true` : eb('workflow', 'not in', names),
-                eb('created_at', '<', oldestLiveStart),
-              ]),
-            ]),
+            eb.or(registered.map((workflow) => eb.and([eb('workflow', '=', workflow.name), eb('workflow_version', '<', workflow.version)]))),
           )
           .orderBy('id')
           .limit(OLD_VERSION_BATCH)

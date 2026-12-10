@@ -250,7 +250,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   if (executor.send !== undefined) {
     tasks.push(wakeWaitingRunsTask({ store, executor: current, clock, out }));
   }
-  tasks.push(cancelOldVersionsTask({ store, workflows, runs, instanceTimeoutMs: settings.instanceTimeoutMs, out }));
+  tasks.push(cancelOldVersionsTask({ store, workflows, runs, out }));
   if (executor.ended !== undefined) {
     tasks.push(failEndedRunsTask({ store, records, workflows, executor: current, settings, clock, out }));
   }
