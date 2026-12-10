@@ -104,6 +104,8 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
   let tick: Timer | null = null;
   /** The input events go to the page one after the other, in the order of the console. */
   let inputs: Promise<void> = Promise.resolve();
+  /** The save in progress. A cancel or a timeout waits for it, so its end states the real result. */
+  let saving: Promise<void> = Promise.resolve();
 
   const end = (result: LoginViewResult): Promise<void> => {
     ending ??= (async () => {
@@ -141,8 +143,10 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
         return null;
       });
       if (state === null || ending !== null) return;
+      const saved = options.save(state);
+      saving = saved.catch(() => {});
       try {
-        await options.save(state);
+        await saved;
       } catch (error) {
         writeLine(options.out, 'browser', 'error', 'The login view did not save the session.', {
           connection: options.connection,
@@ -165,7 +169,7 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     }, LOGIN_VIEW_CHECK_MS);
   };
 
-  const timeout = clock.setTimeout(() => void end('timeout'), options.timeoutMs);
+  const timeout = clock.setTimeout(() => void saving.then(() => end('timeout')), options.timeoutMs);
 
   page.onFrame((frame) => {
     // Chromium sends the next frame only after the acknowledgement.
@@ -204,6 +208,9 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
       inputs = sent.catch(() => {});
       return sent;
     },
-    close: () => end('cancelled'),
+    async close() {
+      await saving;
+      return end('cancelled');
+    },
   };
 }
