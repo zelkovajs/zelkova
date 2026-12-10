@@ -2,6 +2,7 @@
 // `@zelkovajs/core/internal` exports this file. It is not a public API. Its names
 // can change in any release, so application code must not import it.
 export { createAccess } from '../access/index.js';
+export { browserAdapterProblems } from '../browser-worker.js';
 export { createIdentity } from '../identity/index.js';
 export type { Account, AccountsTable, CreateOwnerInput } from '../identity/index.js';
 export { createLogger } from '../logger/index.js';

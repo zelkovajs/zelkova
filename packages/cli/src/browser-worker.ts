@@ -10,7 +10,8 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import { StartupError } from '@zelkovajs/core';
-import type { Configuration } from '@zelkovajs/core';
+import type { Configuration, ZelkovaModuleOptions } from '@zelkovajs/core';
+import { browserAdapterProblems } from '@zelkovajs/core/internal';
 
 import type { CliContext } from './context.js';
 
@@ -38,15 +39,21 @@ export interface DevWorker {
 
 /**
  * Starts a local browser worker in Docker, if the project depends on
- * `@zelkovajs/adapter-browser` and the configuration has no `browser.workerUrl`.
- * It builds the image from the `worker/` directory of the installed package. It writes
- * a new secret to `.zelkova/browser-worker.secret`, and publishes the worker port on
- * 127.0.0.1 only.
+ * `@zelkovajs/adapter-browser`, the configuration has no `browser.workerUrl`, and the
+ * application module has a browser adapter. `readModule` reads the module, and the
+ * function calls it only after the first two checks pass. It builds the image from the
+ * `worker/` directory of the installed package. It writes a new secret to
+ * `.zelkova/browser-worker.secret`, and publishes the worker port on 127.0.0.1 only.
  * @returns the worker, or `null` if the project needs no local worker.
  * @throws {StartupError} if Docker is missing, or if the worker does not start.
  */
-export async function startDevWorker(context: CliContext, config: Configuration): Promise<DevWorker | null> {
+export async function startDevWorker(
+  context: CliContext,
+  config: Configuration,
+  readModule: () => Promise<ZelkovaModuleOptions>,
+): Promise<DevWorker | null> {
   if (config.values.browser.workerUrl !== undefined || !dependsOnAdapter(context.cwd)) return null;
+  if (!(await hasBrowserAdapter(context, config, readModule))) return null;
   let workerDir: string;
   try {
     workerDir = join(dirname(createRequire(join(context.cwd, 'package.json')).resolve(`${ADAPTER_PACKAGE}/package.json`)), 'worker');
@@ -111,6 +118,29 @@ function dependsOnAdapter(cwd: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * True if the application module has a browser adapter. The rule is the check of
+ * startup step 2, for a configuration with no `browser.workerUrl`. If the read fails,
+ * the function prints the error and returns false. The application then gets the
+ * same error at its start.
+ */
+async function hasBrowserAdapter(
+  context: CliContext,
+  config: Configuration,
+  readModule: () => Promise<ZelkovaModuleOptions>,
+): Promise<boolean> {
+  let options: ZelkovaModuleOptions;
+  try {
+    options = await readModule();
+  } catch (error) {
+    context.printError(
+      `zelkova dev could not read the application module, so it started no local browser worker. If the module has a browser adapter, restart zelkova dev after the fix. ${(error as Error).message}`,
+    );
+    return false;
+  }
+  return browserAdapterProblems(options.adapters ?? {}, config).length > 0;
 }
 
 /** Runs one `docker` command to its end. */

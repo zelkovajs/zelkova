@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAccess } from '@zelkovajs/core/internal';
 import { MIGRATE_ACTOR } from '@zelkovajs/core/contracts';
 import type { Permission } from '@zelkovajs/core/contracts';
-import { moduleContributions } from '@zelkovajs/core';
+import { moduleContributions, moduleOptionsOf } from '@zelkovajs/core';
+import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 import { createIdentity } from '@zelkovajs/core/internal';
 import { createLogger } from '@zelkovajs/core/internal';
 import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/core/internal';
@@ -25,6 +26,7 @@ import { DEV_KEY_FILE, compileProject, devSetup, main, runDev } from '../src/ind
 import { DEV_WORKER_SECRET_FILE, startDevWorker } from '../src/browser-worker.js';
 import type { CliContext } from '../src/index.js';
 
+const FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
 const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
 
 let pg: PGlite;
@@ -134,6 +136,37 @@ describe('zelkova dev with a browser adapter', () => {
     await writeFile(join(pkg, 'worker', 'Dockerfile'), 'FROM scratch\n');
   }
 
+  /**
+   * Writes `src/main.ts`. zelkova dev reads the module in its own process, which has no
+   * ZELKOVA_DEV. There the entry gives the module `name` of the fixture to Zelkova.create.
+   * The application process has ZELKOVA_DEV, and it cannot import the TypeScript fixture.
+   * There the entry writes the worker settings that it got, and ends. `beforeRead` runs
+   * before the read.
+   */
+  async function devEntry(name: string, beforeRead = ''): Promise<void> {
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(
+      join(dir, 'src', 'main.ts'),
+      `import { writeFileSync } from 'node:fs';
+if (process.env.ZELKOVA_DEV === '1') {
+  writeFileSync('worker.json', JSON.stringify({ url: process.env.ZELKOVA__BROWSER__WORKER_URL, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET }));
+} else {
+  ${beforeRead}
+  const { Zelkova } = await import('@zelkovajs/core');
+  const fixture = await import('${FIXTURE}');
+  await Zelkova.create(fixture.${name});
+}
+`,
+    );
+  }
+
+  /** Waits for the worker settings that the application process writes. */
+  async function workerSettings(): Promise<{ url?: string; secret?: string }> {
+    const settings = join(dir, 'worker.json');
+    for (let i = 0; i < 300 && !existsSync(settings); i++) await new Promise((wait) => setTimeout(wait, 100));
+    return JSON.parse(await readFile(settings, 'utf8')) as { url?: string; secret?: string };
+  }
+
   const calls = async (): Promise<Array<{ args: string[]; secret: string | null } | 'stopped'>> =>
     (await readFile(log, 'utf8').catch(() => ''))
       .split('\n')
@@ -151,17 +184,10 @@ describe('zelkova dev with a browser adapter', () => {
 
   it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
     await browserProject();
-    await mkdir(join(dir, 'src'));
-    // The application writes the worker settings that it got, and ends.
-    await writeFile(
-      join(dir, 'src', 'main.ts'),
-      `import { writeFileSync } from 'node:fs';\nwriteFileSync('worker.json', JSON.stringify({ url: process.env.ZELKOVA__BROWSER__WORKER_URL, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET }));\n`,
-    );
+    await devEntry('BrowserModule');
     const end = new AbortController();
     const done = runDev(context({ env: dockerEnv() }), { signal: end.signal });
-    const settings = join(dir, 'worker.json');
-    for (let i = 0; i < 300 && !existsSync(settings); i++) await new Promise((wait) => setTimeout(wait, 100));
-    const got = JSON.parse(await readFile(settings, 'utf8')) as { url: string; secret: string };
+    const got = (await workerSettings()) as { url: string; secret: string };
     expect(await calls()).not.toContain('stopped');
     end.abort();
     expect(await done).toBe(0);
@@ -181,27 +207,62 @@ describe('zelkova dev with a browser adapter', () => {
     expect(printed.join('\n')).toContain(`Started a local browser worker at ${got.url}.`);
   }, 60_000);
 
-  it('starts no worker when the configuration has browser.workerUrl, or the project has no browser adapter package', async () => {
+  it('starts no worker and reads no module when the configuration has browser.workerUrl, or the project has no browser adapter package', async () => {
+    let reads = 0;
+    const read = async (): Promise<ZelkovaModuleOptions> => {
+      reads++;
+      return moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    };
     const config = (await devSetup(context())).config;
-    expect(await startDevWorker(context({ env: dockerEnv() }), config)).toBeNull();
+    expect(await startDevWorker(context({ env: dockerEnv() }), config, read)).toBeNull();
     await browserProject();
     // A new file name, because Node keeps each imported configuration file.
     await writeFile(join(dir, 'worker.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, browser: { workerUrl: 'ws://worker:3000/' } };\n`);
     const withUrl = (await devSetup(context({ env: { ZELKOVA_CONFIG: 'worker.config.ts' } }))).config;
-    expect(await startDevWorker(context({ env: dockerEnv() }), withUrl)).toBeNull();
+    expect(await startDevWorker(context({ env: dockerEnv() }), withUrl, read)).toBeNull();
+    expect(reads).toBe(0);
+    expect(await calls()).toEqual([]);
+  });
+
+  it('#633: starts no worker for an application module without a browser adapter, in a project with the browser adapter package', async () => {
+    await browserProject();
+    await devEntry('GoodModule');
+    const end = new AbortController();
+    const done = runDev(context({ env: dockerEnv() }), { signal: end.signal });
+    const got = await workerSettings();
+    end.abort();
+    expect(await done).toBe(0);
+    expect(got.url).toBeUndefined();
+    expect(got.secret).toBeUndefined();
+    expect(await calls()).toEqual([]);
+    expect(existsSync(join(dir, DEV_WORKER_SECRET_FILE))).toBe(false);
+    expect(errors).toEqual([]);
+  }, 60_000);
+
+  it('starts no worker, and prints the error, when it cannot read the application module', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), config, () => Promise.reject(new Error('The compile failed.')))).toBeNull();
+    expect(errors.join('\n')).toContain('could not read the application module, so it started no local browser worker');
+    expect(errors.join('\n')).toContain('The compile failed.');
     expect(await calls()).toEqual([]);
   });
 
   it('stops the worker when the command fails after the worker start', async () => {
     await browserProject();
-    await expect(runDev(context({ env: dockerEnv() }), { src: 'missing' })).rejects.toThrow(/ENOENT/);
+    // The entry deletes the source directory while zelkova dev reads it. So the watch of
+    // the source directory fails after the worker start.
+    await devEntry('BrowserModule', `(await import('node:fs')).rmSync(${JSON.stringify(join(dir, 'src'))}, { recursive: true });`);
+    await expect(runDev(context({ env: dockerEnv() }))).rejects.toThrow(/ENOENT/);
+    expect((await calls()).some((call) => call !== 'stopped' && call.args[0] === 'run')).toBe(true);
     expect((await calls()).at(-1)).toBe('stopped');
   });
 
   it('says what to install when Docker is missing', async () => {
     await browserProject();
     const config = (await devSetup(context())).config;
-    await expect(startDevWorker(context({ env: { PATH: join(dir, 'empty') } }), config)).rejects.toThrow(/needs Docker to start a local browser worker\. Install Docker/);
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    await expect(startDevWorker(context({ env: { PATH: join(dir, 'empty') } }), config, read)).rejects.toThrow(/needs Docker to start a local browser worker\. Install Docker/);
   });
 });
 

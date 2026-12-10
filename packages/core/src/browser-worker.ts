@@ -36,6 +36,6 @@ export function browserAdapterProblems(adapters: Readonly<Record<string, Configu
     .filter(([, configured]) => typeof configured?.adapter === 'function' && isBrowserAdapter(configured.adapter))
     .map(
       ([name]) =>
-        `The browser adapter "${name}" needs the setting browser.workerUrl, the URL of the browser worker. zelkova dev starts a local worker.`,
+        `The browser adapter "${name}" needs the setting browser.workerUrl, the URL of the browser worker. zelkova dev starts a local worker at its start. Restart zelkova dev after you add a browser adapter.`,
     );
 }
