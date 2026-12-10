@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 import { z } from 'zod';
 
-import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock, writeLine } from '../contracts/index.js';
+import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } from '../contracts/index.js';
 import { currentOperationCaller } from '../access/index.js';
 import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
@@ -12,6 +12,7 @@ import type { Logger } from '../logger/index.js';
 import { loginViewUrl } from '../runtime/index.js';
 import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
+import type { ManagedSchedules } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type {
@@ -23,6 +24,8 @@ import type {
   StorageState,
 } from '@zelkovajs/adapter-kit/contracts';
 
+import { CHECK_SCHEDULE_PREFIX, CHECK_SESSION_WORKFLOW } from './check-session.js';
+import type { CheckSessionStep } from './check-session.js';
 import { createLeases } from './leases.js';
 import type { LeaseHolder, LeasePurpose } from './leases.js';
 import { browserMigrations, browserRetention } from './migrations.js';
@@ -32,9 +35,9 @@ import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
 // The browser module of SPECS.md, section "Browser connections". This file holds the
-// connection records, the sessions, the port of the browser adapters, the upload codes
-// the rule of the re-login wait and the re-login notice. The scheduled check (#414) and
-// the login view (#417) come later.
+// connection records, the sessions, the port of the browser adapters, the upload codes,
+// the rule of the re-login wait, the re-login notice and the session check on a schedule.
+// The login view (#417) comes later.
 
 export const BROWSER_MODULE = 'browser';
 
@@ -189,6 +192,14 @@ export interface RunningBrowser extends BrowserModule {
    * a connection from `active` to `expired` sends one notice to its owner.
    */
   useNotices(notify: Notify): void;
+  /**
+   * Startup step 7: sets the records of the scheduler, and makes the check record of each
+   * connection agree with its row. From then on, `setCheck` and `setOwner` change the
+   * record in their transaction.
+   */
+  useSchedules(schedules: ManagedSchedules): Promise<void>;
+  /** The step of the built-in workflow `zelkova.browser.check-session`. */
+  checkSession: CheckSessionStep;
   /** The rule source of the re-login waits, for `createRuntime` before its executor starts. */
   reloginRule: ReloginRuleSource;
   /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
@@ -267,6 +278,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   const declared = new Map(options.declarations.map((d) => [d.name, d]));
   let relogins: Relogins | null = null;
   let notify: Notify | null = null;
+  let schedules: ManagedSchedules | null = null;
   const publicUrl = (options.publicUrl ?? '').replace(/\/+$/, '');
 
   const leases = createLeases({
@@ -291,6 +303,33 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
   const audit = (tx: Transaction, actor: AccountId, action: string, name: string, meta: Record<string, string | number | boolean> = {}) =>
     logger.writeInTx(tx, { kind: 'admin', accountId: actor, outcome: 'ok', meta: { action, target: name, ...meta } });
+
+  /**
+   * Makes the check record of the connection agree with its row: one record for an
+   * owner and a check setting, run as the owner. A connection that the code no longer
+   * declares has no record.
+   */
+  const syncSchedule = async (tx: Transaction, row: Pick<ConnectionRow, 'name' | 'owner_id' | 'check_cron' | 'check_timezone' | 'in_use'>): Promise<void> => {
+    if (schedules === null) return;
+    const record = `${CHECK_SCHEDULE_PREFIX}${row.name}`;
+    if (row.owner_id === null || row.check_cron === null || !row.in_use) {
+      await schedules.remove(BROWSER_MODULE, record, tx);
+      return;
+    }
+    await schedules.put(
+      BROWSER_MODULE,
+      {
+        name: record,
+        workflow: CHECK_SESSION_WORKFLOW,
+        input: { connection: row.name },
+        when: { cron: row.check_cron, timezone: row.check_timezone ?? 'UTC' },
+        runAs: row.owner_id as AccountId,
+        missed: 'skip',
+        overlap: 'skip',
+      },
+      tx,
+    );
+  };
 
   /** True if the caller holds zelkova:adapters now. Only a session caller can hold it. */
   const holdsAdapters = async (caller: Caller): Promise<boolean> =>
@@ -454,7 +493,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           .execute();
         await audit(tx, caller.accountId, 'browser.set-check', name, check === null ? { cron: 'none' } : { cron: check.cron, timezone: check.timezone ?? 'UTC' });
       }
-      return rowOf(name, tx);
+      const changed = await rowOf(name, tx);
+      await syncSchedule(tx, changed);
+      return changed;
     });
     return viewOf(row);
   };
@@ -627,6 +668,50 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     },
   };
 
+  /**
+   * The step `check` of `zelkova.browser.check-session`. A failed check marks the
+   * connection `expired` and fails with `credential_rejected`, so the run opens a re-login
+   * wait. An error of the driver leaves the status as it is, and the step retries.
+   */
+  const checkSession: CheckSessionStep = async (name, signal, runId) => {
+    const driver = drivers.get(name);
+    if (!declared.has(name) || driver === undefined) notFound(name);
+    const lease = await leases.acquire(name, 'check', signal, { runId });
+    try {
+      const { state, version } = await sessions.read(name);
+      // With no session, the check fails with no context, as for an operation.
+      const checked = state === null ? null : await driver.check(state).catch((error: unknown) => Promise.reject(toZelkovaError(error)));
+      const now = clock.now();
+      await store.db
+        .updateTable('browser_connections')
+        .set({ last_check_at: now, last_check_ok: checked !== null, updated_at: now })
+        .where('name', '=', name)
+        .execute();
+      if (checked === null) {
+        await sessions.markExpired(name, version);
+        throw new ZelkovaError('source_unavailable', `The session check of ${name} failed.`, {
+          reason: 'credential_rejected',
+          connection: name,
+          sessionVersion: version,
+        });
+      }
+      let written: number;
+      try {
+        written = (await sessions.write(name, checked, version)).version;
+      } catch (error) {
+        // A run or a login saved a newer session first. That session stays, and so does its status.
+        if (error instanceof ZelkovaError && error.code === 'conflict') return { connection: name, ok: true };
+        throw error;
+      }
+      await sessions.markActive(name, written);
+      return { connection: name, ok: true };
+    } finally {
+      await lease.release();
+    }
+  };
+
+  const drivers = new Map<string, BrowserDriver>();
+
   return {
     connections,
     sessions,
@@ -663,6 +748,20 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       notify = chat;
     },
 
+    async useSchedules(managed) {
+      schedules = managed;
+      await store.transaction(async (tx) => {
+        const rows = await tx
+          .selectFrom('browser_connections')
+          .select(['name', 'owner_id', 'check_cron', 'check_timezone', 'in_use'])
+          .orderBy('name')
+          .execute();
+        for (const row of rows) await syncSchedule(tx, row);
+      });
+    },
+
+    checkSession,
+
     async acquire(name, purpose, signal, holder) {
       if (!declared.has(name)) notFound(name);
       return leases.acquire(name, purpose, signal, holder);
@@ -670,7 +769,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
     close: () => leases.close(),
 
-    drivers: new Map(),
+    drivers,
 
     async saveSession(name, state, actor) {
       await saveFromPerson(name, state, actor, 'test');

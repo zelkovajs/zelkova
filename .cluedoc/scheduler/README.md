@@ -94,6 +94,15 @@ The router uses its own connection. An embedded PostgreSQL has one connection, s
 
 The previous run is `last_run_id`, read from the `runs` table in the claim transaction. A firing with no run ID also counts as unfinished. A due time that waits in `queued_due_at` never becomes missed.
 
+### Records of a module
+
+From milestone 7, a module can keep its own records through `ManagedSchedules`. The browser module keeps one record for the session check of each browser connection. The column `managed_by` names the module.
+
+- `put` creates or replaces the record by its name, in the transaction of the module. It checks the timetable and the input, as `create` does. It skips the name rule and the permission check of `runAs`, and it writes no admin entry.
+- A `put` that keeps the timetable keeps `next_due_at`. A `put` for an account that is not active leaves the record disabled with `account-suspended`.
+- `update`, `remove` and `fireNow` refuse such a record with `conflict` and the reason `managed`. `list` and `get` show `managedBy`.
+- The tick sends `managedBy` in the request. The router starts a built-in workflow only for that request, so `create` refuses a built-in workflow as an unknown workflow.
+
 ### Time
 
 `nextDue` in `cron.ts` gives the rule of the spec. It runs croner in UTC on the local clock times of the zone, and `instantOf` maps each local time to an instant. A local time in a gap fires at the end of the gap. A local time that occurs twice fires once, at its first instant.

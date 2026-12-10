@@ -49,7 +49,7 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The scheduled check and the login view come later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The login view comes later.
 
 ## Related Work
 
@@ -65,6 +65,7 @@ Many sites end the other sessions of one account. So the module lets only a set 
 - [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
 - [Console](../console/README.md) — the Connections page, the "Log in" link of a re-login wait, and the expired connections in the Inbox.
 - [Chat session manager](../chat-session-manager/README.md) — `notify` adds the re-login notice to the outbox of each linked registration.
+- [Scheduler](../scheduler/README.md) — the record of the session check of each connection, and the tick that starts its run.
 
 ## Description
 
@@ -157,6 +158,22 @@ At startup step 7, the application gives `chat.notify` to the module. Only the c
 4. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs.
 
 A failed `notify` writes a `warn` line, and the operation goes on. A suspended owner gets no item, because `notify` skips an account that is not active. A connection with the status `needs-login` gets no notice, because its row never changes to `expired`. The notice holds no session data.
+
+### The session check on a schedule
+
+The check setting of a connection is a cron expression and a time zone. For a connection with a check setting, an owner and `in_use`, the module keeps one record `browser:<connection>` through the [scheduler](../scheduler/README.md). The record runs the built-in workflow `zelkova.browser.check-session` as the owner, with `missed: 'skip'` and `overlap: 'skip'`. `setCheck` and `setOwner` change the record in their transaction. At startup step 7, `useSchedules` makes each record agree with its row.
+
+```
+ tick ── router.submit(managedBy: 'browser') ── run as the owner
+                                                   |
+ step "check": lease 'check' → read → BrowserDriver.check(state)
+     state passes ─→ last_check ok → write back → markActive
+     state fails  ─→ last_check failed → markExpired → credential_rejected
+                                                   |
+                                     the runtime opens a re-login wait
+```
+
+The step needs no `connections:<name>`, because it runs only the session check. With no session, the check fails with no context. A `conflict` of the write-back keeps the newer session and its status. An error of the driver leaves the status and the last check, and the step retries. The router lists the built-in workflow to nobody, and starts it only from its record.
 
 ### The secrecy of the session
 

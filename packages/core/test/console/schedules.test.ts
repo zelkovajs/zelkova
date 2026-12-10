@@ -17,6 +17,7 @@ const schedule: Schedule = {
   nextDueAt: null,
   pausedReason: null,
   lastRunId: null,
+  managedBy: null,
 };
 
 describe('the schedule form', () => {

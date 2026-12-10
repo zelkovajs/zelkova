@@ -583,7 +583,7 @@ const SCHEMAS: Json = {
   },
   Schedule: {
     type: 'object',
-    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId'],
+    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId', 'managedBy'],
     properties: {
       id: { type: 'string' },
       name: { type: 'string' },
@@ -603,6 +603,11 @@ const SCHEMAS: Json = {
       nextDueAt: nullableTimestamp,
       pausedReason: { type: ['string', 'null'], enum: ['account-suspended', null] },
       lastRunId: { type: ['string', 'null'] },
+      managedBy: {
+        type: ['string', 'null'],
+        enum: ['browser', null],
+        description: 'The module that keeps the record. A person changes such a record only through that module.',
+      },
     },
   },
   ScheduleList: list('Schedule'),

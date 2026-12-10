@@ -190,6 +190,33 @@ with `non_retryable`, because the tool can have done its action already.
 An operation with `onSourceFailure: 'partial'` also waits for the login. It does not
 return a partial result for a failed session check.
 
+### The session check on a schedule
+
+The check setting finds an expired session before a run needs it. It is a cron
+expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. Set it with
+`PATCH /v1/browser-connections/<name>` and the body
+`{ "check": { "cron": "0 7 * * *", "timezone": "Asia/Seoul" } }`. Send
+`{ "check": null }` to remove it.
+
+- The instance keeps one schedule with the name `browser:<connection>` for the check
+  setting. The schedule runs the built-in workflow `zelkova.browser.check-session` as
+  the owner.
+- A good check records the time of the check, and the status stays `active`.
+- A failed check sets the status `expired`. The check run then opens a re-login wait
+  for the owner, and the next login ends the run.
+- If the site is down, the check run uses its retries. The status does not change.
+- If a check run still waits at the next due time, the scheduler skips that due time.
+
+A connection with no owner cannot get a check setting. If an administrator removes
+the owner, the check setting stays, but the schedule goes. A suspension of the owner
+pauses the schedule. A reactivation does not resume it. Send the check setting again,
+or choose a different owner.
+
+`GET /v1/admin/schedules` lists the schedule with `managedBy: "browser"`. A person
+cannot change, fire or delete it there, and such a request gets `409 conflict`.
+Change the check setting or the owner of the connection instead. Nobody can start the
+built-in workflow, and no list of workflows shows it.
+
 ### The re-login notice
 
 When a session expires, Zelkova sends one notice to the owner of the connection in

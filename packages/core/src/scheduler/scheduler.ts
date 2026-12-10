@@ -21,7 +21,7 @@ import type {
 } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
-import type { Router, WorkflowRegistry } from '../runtime/index.js';
+import type { Router, WorkflowDefinition, WorkflowRegistry } from '../runtime/index.js';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 
 import { checkCron, nextDue } from './cron.js';
@@ -78,8 +78,26 @@ export interface SchedulerAdmin {
   workflows(actor: Caller): Promise<StartableWorkflow[]>;
 }
 
+/**
+ * Milestone 7: the records that a module keeps, such as the session check of a browser
+ * connection. No admin check and no admin entry: the module writes its own admin entry
+ * for the change that caused it.
+ */
+export interface ManagedSchedules {
+  /**
+   * Creates or replaces the record with this name. It is enabled, except while the
+   * `runAs` account is not active: then it stays disabled with `paused_reason`
+   * `account-suspended`.
+   * @throws {ZelkovaError} `invalid_input` for a bad cron expression, time zone, input or account.
+   */
+  put(module: 'browser', input: ScheduleInput, tx?: Transaction): Promise<Schedule>;
+  /** Removes the record with this name, if the module keeps it. */
+  remove(module: 'browser', name: string, tx?: Transaction): Promise<void>;
+}
+
 export interface RunningScheduler {
   admin: SchedulerAdmin;
+  managed: ManagedSchedules;
   /**
    * Disables each enabled schedule that runs as the account, with the reason
    * `account-suspended` and an admin log entry. The application calls it on `account.suspended`.
@@ -122,6 +140,7 @@ interface DueFiring {
   workflow: string;
   inputEnc: Buffer;
   runAs: AccountId;
+  managedBy: 'browser' | null;
 }
 
 const MISSED = ['skip', 'catch-up'] as const;
@@ -137,6 +156,15 @@ function invalid(field: string, message: string): never {
 
 function notFound(id: unknown): never {
   throw new ZelkovaError('not_found', 'The schedule does not exist.', { scheduleId: id });
+}
+
+/** A person changes a record of a module only through that module. */
+function refuseManaged(row: { managed_by: 'browser' | null }): void {
+  if (row.managed_by === null) return;
+  throw new ZelkovaError('conflict', `The ${row.managed_by} module keeps this schedule. Change it through the ${row.managed_by} module.`, {
+    reason: 'managed',
+    managedBy: row.managed_by,
+  });
 }
 
 /** The idempotency key of a firing: `<schedule id>:<due time ISO>`. */
@@ -168,6 +196,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     nextDueAt: row.next_due_at?.toISOString() ?? null,
     pausedReason: row.paused_reason,
     lastRunId: (row.last_run_id as RunId | null) ?? null,
+    managedBy: row.managed_by,
   });
 
   const rowOf = async (id: unknown): Promise<ScheduleRow> => {
@@ -189,17 +218,17 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   };
 
   /**
-   * The checks on save of SPECS.md: the workflow exists, the input passes its schema, the
-   * cron expression and the time zone parse, and `runAs` is an active account that may
-   * start the workflow now.
-   * @throws {ZelkovaError} `invalid_input`, or `permission_denied` that names the account.
+   * The checks of a save that need no account: the workflow exists, the input passes its
+   * schema, and the timetable and the policies parse. Only a module record can name a
+   * built-in workflow.
+   * @returns the workflow.
+   * @throws {ZelkovaError} `invalid_input`.
    */
-  const check = async (id: ScheduleId, input: ScheduleInput, now: Date): Promise<void> => {
-    if (typeof input.name !== 'string' || !isValidName(input.name)) {
-      invalid('name', 'The name of a schedule uses lower-case letters, digits, "-" and "_", and starts with a letter.');
-    }
+  const checkTimetable = (input: ScheduleInput, now: Date, builtIn: boolean): WorkflowDefinition => {
     const workflow = typeof input.workflow === 'string' ? workflows.get(input.workflow) : undefined;
-    if (workflow === undefined) invalid('workflow', `The workflow "${String(input.workflow)}" does not exist.`);
+    if (workflow === undefined || (workflow.managedBy !== undefined) !== builtIn) {
+      invalid('workflow', `The workflow "${String(input.workflow)}" does not exist.`);
+    }
     const parsed = workflow.input.safeParse(input.input);
     if (!parsed.success) {
       throw new ZelkovaError('invalid_input', 'The input does not match the input schema of the workflow.', {
@@ -223,7 +252,21 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     if (!MISSED.includes(input.missed!)) invalid('missed', 'The field missed is skip or catch-up.');
     if (!OVERLAP.includes(input.overlap!)) invalid('overlap', 'The field overlap is skip, queue or parallel.');
     if (typeof input.enabled !== 'boolean') invalid('enabled', 'The field enabled is true or false.');
+    return workflow;
+  };
 
+  /**
+   * The checks on save of SPECS.md: the workflow exists, the input passes its schema, the
+   * cron expression and the time zone parse, and `runAs` is an active account that may
+   * start the workflow now.
+   * @throws {ZelkovaError} `invalid_input`, or `permission_denied` that names the account.
+   */
+  const check = async (id: ScheduleId, input: ScheduleInput, now: Date): Promise<void> => {
+    if (typeof input.name !== 'string' || !isValidName(input.name)) {
+      invalid('name', 'The name of a schedule uses lower-case letters, digits, "-" and "_", and starts with a letter.');
+    }
+    // A built-in workflow is not a workflow of the application, so a person cannot schedule it.
+    const workflow = checkTimetable(input, now, false);
     const runAs = input.runAs;
     const account =
       typeof runAs === 'string' ? await store.db.selectFrom('accounts').select(['kind', 'status']).where('id', '=', runAs).executeTakeFirst() : undefined;
@@ -308,6 +351,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
           workflow: due.workflow,
           input,
           idempotencyKey: firingKey(due.scheduleId, dueAt),
+          ...(due.managedBy !== null ? { managedBy: due.managedBy } : {}),
         }),
       );
       runId = run.id;
@@ -416,7 +460,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     const firing: DueFiring[] = [];
     for (const due of toFire) {
       if (await insertFiring(tx, row.id, due, 'started', now)) {
-        firing.push({ scheduleId: row.id as ScheduleId, dueAt: due, workflow: row.workflow, inputEnc: row.input_enc, runAs: row.run_as as AccountId });
+        firing.push({ scheduleId: row.id as ScheduleId, dueAt: due, workflow: row.workflow, inputEnc: row.input_enc, runAs: row.run_as as AccountId, managedBy: row.managed_by });
       }
     }
 
@@ -435,14 +479,21 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     const rows = await store.db
       .selectFrom('schedule_firings as f')
       .innerJoin('schedules as s', 's.id', 'f.schedule_id')
-      .select(['f.schedule_id', 'f.due_at', 's.workflow', 's.input_enc', 's.run_as'])
+      .select(['f.schedule_id', 'f.due_at', 's.workflow', 's.input_enc', 's.run_as', 's.managed_by'])
       .where('f.outcome', '=', 'started')
       .where('f.run_id', 'is', null)
       .orderBy('f.due_at')
       .limit(CLAIM_LIMIT)
       .execute();
     for (const row of rows) {
-      await fire({ scheduleId: row.schedule_id as ScheduleId, dueAt: row.due_at, workflow: row.workflow, inputEnc: row.input_enc, runAs: row.run_as as AccountId });
+      await fire({
+        scheduleId: row.schedule_id as ScheduleId,
+        dueAt: row.due_at,
+        workflow: row.workflow,
+        inputEnc: row.input_enc,
+        runAs: row.run_as as AccountId,
+        managedBy: row.managed_by,
+      });
     }
   };
 
@@ -540,6 +591,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     async update(actor, id, changes) {
       await requireAdmin(actor, 'admin:schedules');
       const beforeRow = await rowOf(id);
+      refuseManaged(beforeRow);
       const before = await toSchedule(beforeRow);
       const now = clock.now();
       const full = withDefaults({ ...before, ...changes } as ScheduleInput);
@@ -592,8 +644,12 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
 
     async remove(actor, id) {
       await requireAdmin(actor, 'admin:schedules');
+      refuseManaged(await rowOf(id));
       await store.transaction(async (tx) => {
-        const deleted = typeof id === 'string' ? await tx.deleteFrom('schedules').where('id', '=', id).returning('name').executeTakeFirst() : undefined;
+        const deleted =
+          typeof id === 'string'
+            ? await tx.deleteFrom('schedules').where('id', '=', id).where('managed_by', 'is', null).returning('name').executeTakeFirst()
+            : undefined;
         if (deleted === undefined) notFound(id);
         await audit(tx, actor.accountId, 'schedule.remove', id, { name: deleted.name });
       });
@@ -602,6 +658,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     async fireNow(actor, id) {
       await requireAdmin(actor, 'admin:schedules');
       const row = await rowOf(id);
+      refuseManaged(row);
       const now = clock.now();
       const inserted = await store.transaction(async (tx) => {
         const recorded = await insertFiring(tx, row.id, now, 'started', now);
@@ -609,7 +666,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
         return recorded;
       });
       if (!inserted) throw new ZelkovaError('conflict', 'The schedule fired at this moment already. Try again.', { reason: 'fired' });
-      return fire({ scheduleId: row.id as ScheduleId, dueAt: now, workflow: row.workflow, inputEnc: row.input_enc, runAs: row.run_as as AccountId });
+      return fire({ scheduleId: row.id as ScheduleId, dueAt: now, workflow: row.workflow, inputEnc: row.input_enc, runAs: row.run_as as AccountId, managedBy: null });
     },
 
     async firings(actor, id, cursor) {
@@ -642,13 +699,72 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       await requireAdmin(actor, 'admin:schedules');
       return workflows
         .all()
+        .filter((workflow) => workflow.managedBy === undefined)
         .map(({ name, description, version, inputSchema }) => ({ name, description, version, inputSchema }))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     },
   };
 
+  const managed: ManagedSchedules = {
+    async put(module, input, tx) {
+      const save = async (t: Transaction): Promise<ScheduleRow> => {
+        const now = clock.now();
+        const full = withDefaults(input);
+        checkTimetable(full, now, true);
+        const account = await t.selectFrom('accounts').select('status').where('id', '=', full.runAs).executeTakeFirst();
+        if (account === undefined) invalid('runAs', `The account "${String(full.runAs)}" does not exist.`);
+        // The record of an account that is not active stays paused, as a suspension leaves it.
+        const enabled = account.status === 'active';
+        const existing = await t.selectFrom('schedules').selectAll().where('name', '=', full.name).forUpdate().executeTakeFirst();
+        if (existing !== undefined && existing.managed_by !== module) {
+          throw new ZelkovaError('conflict', 'A different schedule uses this name.', { field: 'name', reason: 'name_in_use' });
+        }
+        const id = existing?.id ?? (ids('sch') as ScheduleId);
+        const columns = await columnsOf(id as ScheduleId, { ...full, enabled }, now);
+        // A put that keeps the timetable keeps next_due_at, so a due time that waits for the next tick still fires.
+        if (existing !== undefined && existing.enabled === enabled && existing.cron === columns.cron && existing.timezone === columns.timezone) {
+          columns.next_due_at = existing.next_due_at;
+        }
+        const paused = enabled ? null : 'account-suspended';
+        if (existing !== undefined) {
+          return t
+            .updateTable('schedules')
+            .set({ ...columns, paused_reason: paused, ...(enabled ? {} : { queued_due_at: null }), updated_by: full.runAs, updated_at: now })
+            .where('id', '=', id)
+            .returningAll()
+            .executeTakeFirstOrThrow();
+        }
+        const inserted = await t
+          .insertInto('schedules')
+          .values({
+            id,
+            ...columns,
+            paused_reason: paused,
+            last_run_id: null,
+            queued_due_at: null,
+            managed_by: module,
+            created_by: full.runAs,
+            updated_by: full.runAs,
+            created_at: now,
+            updated_at: now,
+          })
+          .onConflict((conflict) => conflict.column('name').doNothing())
+          .returningAll()
+          .executeTakeFirst();
+        // A different instance inserted the record at the same time, for example at its start. Replace that record.
+        return inserted ?? save(t);
+      };
+      return toSchedule(tx !== undefined ? await save(tx) : await store.transaction(save));
+    },
+
+    async remove(module, name, tx) {
+      await (tx ?? store.db).deleteFrom('schedules').where('name', '=', name).where('managed_by', '=', module).execute();
+    },
+  };
+
   return {
     admin,
+    managed,
 
     async pauseSchedulesOf(accountId) {
       return store.transaction(async (tx) => {
