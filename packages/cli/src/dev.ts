@@ -5,10 +5,11 @@ import { existsSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { transformFile } from '@swc/core';
 
-import { StartupError } from '@zelkovajs/core';
+import { StartupError, readApplicationModule } from '@zelkovajs/core';
 import type { Configuration } from '@zelkovajs/core';
 import { envMasterKeyProvider } from '@zelkovajs/core/internal';
 
@@ -153,19 +154,23 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
   if (setup.inviteUrl !== null) {
     context.print(`The database has no active owner. Open this URL to set the owner's password: ${setup.inviteUrl}`);
   }
-  const worker = await startDevWorker(context, setup.config);
-  if (worker !== null) {
-    setup.env['ZELKOVA__BROWSER__WORKER_URL'] = worker.url;
-    setup.env[WORKER_SECRET_VARIABLE] = worker.secret;
-    context.print(`Started a local browser worker at ${worker.url}.`);
-  }
-
   const src = options.src ?? 'src';
   const entry = options.entry ?? join(src, 'main.ts');
   const compiledEntry = resolve(context.cwd, DEV_BUILD_DIR, relative(resolve(context.cwd, src), resolve(context.cwd, entry))).replace(
     /\.(m?)ts$/,
     '.$1js',
   );
+
+  // The read imports the entry in this process, as `zelkova check` does. The application does not start.
+  const worker = await startDevWorker(context, setup.config, async () => {
+    await compileProject(context.cwd, src);
+    return readApplicationModule(() => import(pathToFileURL(compiledEntry).href));
+  });
+  if (worker !== null) {
+    setup.env['ZELKOVA__BROWSER__WORKER_URL'] = worker.url;
+    setup.env[WORKER_SECRET_VARIABLE] = worker.secret;
+    context.print(`Started a local browser worker at ${worker.url}.`);
+  }
 
   let child: ChildProcess | null = null;
   let timer: NodeJS.Timeout | undefined;

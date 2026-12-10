@@ -69,7 +69,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'dev',
     usage: ['Run from source, and restart on changes'],
     description:
-      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically. If the project depends on `@zelkovajs/adapter-browser` and `browser.workerUrl` is not set, the command also starts a local browser worker in Docker. It writes the worker secret to `.zelkova/browser-worker.secret`, and it stops the worker at its end.',
+      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically. If the application module of the entry has a browser adapter and `browser.workerUrl` is not set, the command also starts a local browser worker in Docker. It writes the worker secret to `.zelkova/browser-worker.secret`, and it stops the worker at its end.',
     options: [
       { name: '--src', value: '<dir>', description: 'The source directory. The default is `src`.' },
       { name: '--entry', value: '<file>', description: 'The entry file in the source directory. The default is `src/main.ts`.' },

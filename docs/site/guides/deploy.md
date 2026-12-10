@@ -409,7 +409,8 @@ with a restart policy of your platform.
 ### The local worker of `zelkova dev`
 
 `zelkova dev` starts a local worker in Docker when two conditions are true. The
-project depends on `@zelkovajs/adapter-browser`, and the configuration has no `browser.workerUrl`.
+application module of the entry has a browser adapter, and the configuration has no
+`browser.workerUrl`. For a module without a browser adapter, the command needs no Docker.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
 At its end, it stops the worker. Without Docker, the command stops and tells you to

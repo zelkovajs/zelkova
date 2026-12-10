@@ -88,7 +88,8 @@ The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@
  zelkova dev
  1. setup              the dev key, the migrations, the owner invitation
  2. worker?            package.json lists @zelkovajs/adapter-browser,
-                       and the configuration has no browser.workerUrl
+                       the configuration has no browser.workerUrl,
+                       and the module of the entry has a browser adapter
  3. secret             a new one in .zelkova/browser-worker.secret, mode 0600
  4. docker build       the worker/ directory of the installed package
  5. docker run         --init, port 127.0.0.1:<free port>:3000, the secret in the environment
@@ -97,7 +98,7 @@ The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@
  8. end                SIGTERM to docker run, so the container stops and goes away
 ```
 
-The dev command does not load the application module, so the dependency in `package.json` marks a browser adapter. Without Docker, the command stops with a message that names Docker.
+The dev command compiles the source and reads the module of the entry, as `zelkova check` does. It applies the rule of the startup step 2 check, so a module without a browser adapter needs no Docker (#633). If the read fails, the command starts no worker and prints the error. Without Docker, the command stops with a message that names Docker.
 
 ### A deployment
 
@@ -109,7 +110,7 @@ The dev command does not load the application module, so the dependency in `pack
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
 - A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
 - The image test builds the image and checks acceptance test 24 and the WebRTC policy. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
-- A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop.
+- A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop. It also checks that a module without a browser adapter starts no worker.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
 
 ## Conclusion
