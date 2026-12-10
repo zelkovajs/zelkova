@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Check the licence of each dependency of the repository against an allow-list.
+// Usage: node scripts/check-licences
+// SPECS.md, section "Deployment", part "The licence check", states the rules.
+// The script prints each package that fails and exits with code 1.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const ALLOWED = new Set([
+  'MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD',
+  'BlueOak-1.0.0', 'Unlicense', 'CC0-1.0', 'MPL-2.0',
+]);
+
+// Each entry names a package whose licence field is not an SPDX ID. A person
+// reads the licence file of the package before an entry goes in. `range` holds
+// comparators, such as `>=1.0.0 <2.0.0`. A bare version matches only that version.
+const EXCEPTIONS = [
+  {
+    name: 'url-template',
+    range: '2.0.8',
+    reason: 'The field is "BSD". The LICENSE file holds the BSD-3-Clause text.',
+  },
+];
+
+// WHITEPAPER.md, section "Tech stack": this package is proprietary. The
+// lockfile names it with a version, `<name>@<version>`, only when it installs
+// it. `@dbos-inc/dbos-sdk` also lists it as an optional peer, with no version.
+const FORBIDDEN = ['@dbos-inc/dbos-enterprise'];
+
+function compare(a, b) {
+  const x = a.split(/[.+-]/).slice(0, 3).map(Number);
+  const y = b.split(/[.+-]/).slice(0, 3).map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+
+function inRange(version, range) {
+  return range.trim().split(/\s+/).every((part) => {
+    const [, op, v] = part.match(/^(>=|<=|>|<|=)?(.+)$/);
+    const c = compare(version, v);
+    return { '>=': c >= 0, '<=': c <= 0, '>': c > 0, '<': c < 0 }[op] ?? version === v;
+  });
+}
+
+// Each part of an AND must pass, and one part of an OR must pass. AND binds
+// tighter than OR. A malformed expression fails.
+function allowed(expression) {
+  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+  let i = 0;
+  const atom = () => {
+    if (tokens[i] === '(') {
+      i++;
+      const ok = or();
+      if (tokens[i++] !== ')') throw new Error('no )');
+      return ok;
+    }
+    const id = tokens[i++];
+    if (id === undefined || /^(AND|OR|WITH)$/i.test(id) || id === ')') throw new Error('no ID');
+    return ALLOWED.has(id);
+  };
+  const and = () => {
+    let ok = atom();
+    while (/^AND$/i.test(tokens[i] ?? '')) { i++; ok = atom() && ok; }
+    return ok;
+  };
+  const or = () => {
+    let ok = and();
+    while (/^OR$/i.test(tokens[i] ?? '')) { i++; ok = and() || ok; }
+    return ok;
+  };
+  try {
+    const ok = or();
+    return ok && i === tokens.length;
+  } catch {
+    return false;
+  }
+}
+
+const failures = [];
+
+const lockfile = readFileSync(`${ROOT}/pnpm-lock.yaml`, 'utf8');
+for (const name of FORBIDDEN) {
+  if (lockfile.includes(`${name}@`)) failures.push(`${name}: pnpm-lock.yaml installs this proprietary package`);
+}
+
+const output = execFileSync('pnpm', ['licenses', 'list', '--json', '--recursive'], {
+  cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
+});
+const groups = output.trim() ? JSON.parse(output) : {};
+let count = 0;
+for (const [group, packages] of Object.entries(groups)) {
+  for (const pkg of packages) {
+    const licence = typeof pkg.license === 'string' ? pkg.license : group;
+    for (const version of pkg.versions ?? [pkg.version]) {
+      count++;
+      if (allowed(licence)) continue;
+      if (EXCEPTIONS.some((e) => e.name === pkg.name && inRange(version, e.range))) continue;
+      failures.push(`${pkg.name}@${version}: ${licence || '(no licence)'}`);
+    }
+  }
+}
+
+if (failures.length) {
+  console.error('check-licences: these packages fail the licence check:');
+  for (const line of failures) console.error(`  ${line}`);
+  console.error('check-licences: SPECS.md, section "Deployment", states the allow-list.');
+  process.exit(1);
+}
+console.log(`check-licences: ${count} package versions pass.`);

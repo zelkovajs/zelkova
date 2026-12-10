@@ -322,6 +322,63 @@ class Gitignore(unittest.TestCase):
         self.assertTrue({".worktrees", ".worktrees/", "/.worktrees/"} & set(lines))
 
 
+class CheckLicences(unittest.TestCase):
+    """scripts/check-licences with a stub `pnpm` that prints a fixture list."""
+
+    LOCK = "packages:\n  '@dbos-inc/dbos-sdk@5.7.0':\n    peerDependencies:\n      '@dbos-inc/dbos-enterprise': ~5.7.0\n"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts/check-licences", self.tmp / "scripts")
+        (self.tmp / "bin").mkdir()
+        pnpm = self.tmp / "bin" / "pnpm"
+        pnpm.write_text(f"#!/bin/sh\ncat '{self.tmp / 'licences.json'}'\n")
+        pnpm.chmod(0o755)
+        self.env = dict(CLEAN_ENV, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}")
+
+    def check(self, packages, lock=LOCK):
+        """Run the check on [(name, version, licence)]."""
+        groups = {}
+        for name, version, licence in packages:
+            groups.setdefault(licence, []).append({"name": name, "versions": [version], "license": licence})
+        (self.tmp / "licences.json").write_text(json.dumps(groups))
+        (self.tmp / "pnpm-lock.yaml").write_text(lock)
+        return run(["node", "scripts/check-licences"], self.tmp, env=self.env)
+
+    def test_allowed_licences_and_the_exception_pass(self):
+        result = self.check([("a", "1.0.0", "MIT"), ("b", "1.0.0", "Apache-2.0 AND MIT"),
+                             ("c", "1.0.0", "(MIT OR CC0-1.0)"), ("d", "1.0.0", "GPL-3.0 OR MIT"),
+                             ("url-template", "2.0.8", "BSD")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gpl_fails_and_names_the_package_version_and_licence(self):
+        result = self.check([("a", "1.0.0", "MIT"), ("bad-gpl", "1.2.3", "GPL-3.0")])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bad-gpl@1.2.3: GPL-3.0", result.stderr)
+        self.assertNotIn("a@1.0.0", result.stderr)
+
+    def test_each_bad_licence_fails(self):
+        for licence in ("MIT AND GPL-3.0", "Unknown", "", "MIT AND", "(MIT", "MIT)",
+                        "Apache-2.0 WITH LLVM-exception", "MIT OR"):
+            result = self.check([("p", "1.0.0", licence)])
+            self.assertEqual(result.returncode, 1, licence)
+            self.assertIn("p@1.0.0", result.stderr, licence)
+
+    def test_exception_covers_only_its_name_and_range(self):
+        for name, version in (("url-template", "2.0.9"), ("url-template", "2.0.8-rc.1"), ("other", "2.0.8")):
+            result = self.check([(name, version, "BSD")])
+            self.assertEqual(result.returncode, 1, name)
+            self.assertIn(f"{name}@{version}: BSD", result.stderr)
+
+    def test_lockfile_with_dbos_enterprise_fails(self):
+        lock = self.LOCK + "  '@dbos-inc/dbos-enterprise@5.7.0':\n    resolution: {}\n"
+        result = self.check([("a", "1.0.0", "MIT")], lock)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("@dbos-inc/dbos-enterprise", result.stderr)
+
+
 class ClaimIssue(Repo):
     def test_claim_creates_ref_label_comment_worktree_and_branch(self):
         result = self.git("sh scripts/claim-issue 7 fix empty-login")
