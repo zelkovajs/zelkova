@@ -8,6 +8,8 @@ sources:
   - docs/decisions/0002-dbos-cancel-and-resume.md
   - docs/decisions/0008-browser-worker-and-login-view.md  # check 8: a step that runs again after a re-login wait
   - trials/0001-dbos-on-pglite/
+  - docs/decisions/0011-several-instances.md  # a crash, a shutdown, a rolling upgrade and two migrate commands on several instances
+  - trials/0011-several-instances/
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
 
@@ -317,6 +319,16 @@ The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds
 | 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
 A task that fails writes a warning, and the next task still runs. A later task joins the same list. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+
+### Several instances: what trial 0011 found
+
+Decision record 0011 ran two `zelkova start` processes on one PostgreSQL server. These limits of the current code follow from it:
+
+- **The drain waits for the end of each run.** `DBOS.shutdown` waits for each workflow of the process to complete. A run at a wait does not complete, so a shutdown with a waiting run takes the full `runtime.shutdownGrace`. Issue #645 fixes it.
+- **No heartbeat during the drain.** The heartbeat stops before the drain. With a grace longer than `runtime.instanceTimeout`, another instance recovers the runs while the first one still executes them. Issue #647 fixes it.
+- **A fenced execution fails the run.** After such a recovery, DBOS fences the old execution out. The wrapper takes the DBOS error for an error of the workflow, and it fails the run with `internal`. Issue #648 fixes it.
+- **A run of a version that no instance has.** Recovery puts the DBOS workflow back in its queue `<workflow>@<version>`. If no live instance reads that queue, the run stays `waiting` or `running`, and sweeper task 5 does not see it. Sweeper task 4 (#613) cancels such a run of an older version.
+- **Two migrate commands.** The second command waits for the lock in an SQL statement. On a database without the DBOS tables, `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` waits for that statement. So the second command fails after `store.statementTimeout`. Issue #646 fixes it.
 
 ### Reads of a run
 
