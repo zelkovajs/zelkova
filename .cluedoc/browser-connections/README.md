@@ -134,7 +134,7 @@ sequenceDiagram
     L->>DB: delete, notify
 ```
 
-A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. The check lease of an upload does not wait for a login view: it fails at once. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
+A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. If a login view is open and no context is free, the check lease of an upload fails at once. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
 
 ### The upload code
 
