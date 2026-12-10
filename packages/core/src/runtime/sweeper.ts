@@ -316,7 +316,7 @@ export function cancelOldVersionsTask(options: {
     name: '4 cancel-old-versions',
     async run() {
       if (registered.length === 0) return;
-      const cancelled: string[] = [];
+      let cancelled = 0;
       let after = '';
       for (;;) {
         const rows = await store.db
@@ -333,12 +333,12 @@ export function cancelOldVersionsTask(options: {
         if (rows.length === 0) break;
         after = rows[rows.length - 1]!.id;
         for (const row of rows) {
-          if (await runs.cancelRun(row, UPGRADE_REASON)) cancelled.push(row.id);
+          if (await runs.cancelRun(row, UPGRADE_REASON)) cancelled += 1;
         }
         if (rows.length < OLD_VERSION_BATCH) break;
       }
-      if (cancelled.length === 0) return;
-      writeLine(out, 'runtime', 'info', 'The sweeper cancelled the unfinished runs of old workflow versions.', { runIds: cancelled });
+      if (cancelled === 0) return;
+      writeLine(out, 'runtime', 'info', 'The sweeper cancelled the unfinished runs of old workflow versions.', { runs: cancelled });
     },
   };
 }

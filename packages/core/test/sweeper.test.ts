@@ -508,7 +508,7 @@ describe('sweeper task 4', () => {
     const a = await startInstance('worker-a', {}, ExtraModule);
     failEnqueue(a);
     const { runId } = await submitRun(a, 'extra-report');
-    // Instance A stops, so instance B is the only live instance, and it started after the run.
+    // Instance B does not have `extra-report`. It cannot tell a removed workflow from a workflow that newer code adds.
     await a.app.stop();
     const b = await startInstance('worker-b');
     await b.app.modules()!.runtime.sweep();
