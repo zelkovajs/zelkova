@@ -185,7 +185,7 @@ function createDrain(): Drain {
   let ended = false;
   const waiters: Array<() => void> = [];
   const runs = new AsyncLocalStorage<DrainRun>();
-  /** Changes the busy count only when the run becomes busy or stops being busy. */
+  /** Changes the busy count only when the run becomes busy or idle. */
   const update = (run: DrainRun): void => {
     const counted = !run.ended && (run.steps > 0 || run.idle === 0);
     if (counted === run.counted) return;
