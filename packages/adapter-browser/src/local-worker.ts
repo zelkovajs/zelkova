@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { BrowserWorker } from '@zelkovajs/adapter-kit/contracts';
@@ -32,6 +32,8 @@ export interface LocalWorker {
   output(): string;
   /** Each file in the download directories of the worker. */
   downloads(): Promise<string[]>;
+  /** The size in bytes of all the files in the download directories of the worker. */
+  downloadBytes(): Promise<number>;
   /** Stops the worker process, and waits for its end. */
   stop(): Promise<void>;
   /** Starts the worker process again on the same ports. */
@@ -84,17 +86,25 @@ export async function startLocalWorker(): Promise<LocalWorker> {
     await ended;
   };
 
+  /** The path of each file in the download directories of the worker. */
+  const files = async (): Promise<string[]> => {
+    const found: string[] = [];
+    for (const entry of await readdir(tmp)) {
+      if (!entry.startsWith('playwright-artifacts-')) continue;
+      for (const file of await readdir(join(tmp, entry), { recursive: true, withFileTypes: true })) if (file.isFile()) found.push(join(file.parentPath, file.name));
+    }
+    return found;
+  };
+
   await start();
   return {
     settings,
     output: () => output,
-    async downloads() {
-      const files: string[] = [];
-      for (const entry of await readdir(tmp)) {
-        if (!entry.startsWith('playwright-artifacts-')) continue;
-        for (const file of await readdir(join(tmp, entry), { recursive: true, withFileTypes: true })) if (file.isFile()) files.push(file.name);
-      }
-      return files;
+    downloads: async () => (await files()).map((path) => basename(path)),
+    async downloadBytes() {
+      // Chromium can delete a file between the list and the stat.
+      const sizes = await Promise.all((await files()).map((path) => stat(path).then((info) => info.size, () => 0)));
+      return sizes.reduce((sum, size) => sum + size, 0);
     },
     stop,
     start,
