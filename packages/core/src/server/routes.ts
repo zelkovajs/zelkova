@@ -175,6 +175,25 @@ export const updateScheduleBody = z.object(scheduleFields).partial().strict();
 export const listFiringsQuery = z.object({ cursor: z.string().min(1).max(512).optional() });
 // Milestone 7: the browser connections. The browser module checks each value again.
 export const browserConnectionParams = z.object({ name: z.string().min(1).max(128) });
+/** The viewport of the login view. The browser module keeps it within 1280 x 720. */
+export const loginViewQuery = z.object({
+  width: z.coerce.number().int().min(1).max(10_000).default(1280),
+  height: z.coerce.number().int().min(1).max(10_000).default(720),
+});
+const point = { x: z.number().finite(), y: z.number().finite(), modifiers: z.number().int().min(0).max(15) };
+/** One input event of the login view (decision 0008, check 6). */
+export const loginViewInput = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('key'), key: z.string().max(64), code: z.string().max(64), keyCode: z.number().int().min(0).max(255), text: z.string().max(8), modifiers: point.modifiers }),
+  z.object({ type: z.literal('text'), text: z.string().min(1).max(10_000) }),
+  z.object({
+    type: z.enum(['mousedown', 'mouseup', 'mousemove']),
+    ...point,
+    button: z.number().int().min(0).max(4),
+    buttons: z.number().int().min(0).max(31),
+    clickCount: z.number().int().min(0).max(10),
+  }),
+  z.object({ type: z.literal('wheel'), ...point, deltaX: z.number().finite(), deltaY: z.number().finite() }),
+]);
 /** The code declares the origins, so a body with `origins` is `invalid_input`. */
 export const patchBrowserConnectionBody = z
   .object({

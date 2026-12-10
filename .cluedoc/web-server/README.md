@@ -98,6 +98,7 @@ sequenceDiagram
 - A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
 - A cookie request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
+- The login view WebSocket (`@fastify/websocket`) is a `GET`, but no CORS rule protects a WebSocket. So its route checks the `Origin` header itself, before the upgrade. A message is at most 64 KiB.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
 - The line of an `/mcp` request also holds the MCP method, and the run ID of a `tasks/*` method. The [MCP server](mcp-server/README.md) paper states how it reads them.
 - The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.

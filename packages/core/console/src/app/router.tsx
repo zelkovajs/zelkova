@@ -21,6 +21,7 @@ import { LandingPage } from './pages/landing.js';
 import { Layout } from './pages/layout.js';
 import { LinkPage } from './pages/link.js';
 import { LinkCallbackPage } from './pages/link-callback.js';
+import { LoginViewPage } from './pages/login-view.js';
 import { LogsPage } from './pages/logs.js';
 import { ModelsPage } from './pages/models.js';
 import { PeoplePage } from './pages/people.js';
@@ -165,9 +166,22 @@ const connectionsRoute = createRoute({ getParentRoute: () => appRoute, path: '/c
 const connectionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/connections/$name',
+  // `login=done` comes from the login view after a saved session.
+  validateSearch: (search: Record<string, unknown>): { login?: 'done' } => (search['login'] === 'done' ? { login: 'done' } : {}),
   component: function Connection() {
     const { name } = connectionRoute.useParams();
-    return <ConnectionPage key={name} name={name} />;
+    const { login } = connectionRoute.useSearch();
+    return <ConnectionPage key={name} name={name} loginDone={login === 'done'} />;
+  },
+});
+
+/** The login view of a browser connection (#417). */
+const loginViewRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/connections/$name/login',
+  component: function LoginView() {
+    const { name } = loginViewRoute.useParams();
+    return <LoginViewPage key={name} name={name} />;
   },
 });
 
@@ -223,7 +237,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

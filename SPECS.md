@@ -3610,7 +3610,7 @@ export interface BrowserConnections {
   /** The CLI login: checks the state on the worker, then saves it. */
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
   /** The login view (#417). */
-  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }): Promise<LoginView>;
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<LoginView>;
 }
 export type UploadCode = { uploadCode: string };
 
@@ -3832,12 +3832,12 @@ The command keeps no copy of the session in a file. No error and no output line 
 **The login view (#417).** The owner, or an administrator, logs in through the console:
 
 1. The page `/connections/<name>/login` opens a WebSocket to `GET /v1/browser-connections/{name}/login-view`. The upgrade route checks the session and the `Origin` header, as `server/authenticate.ts` does for a `POST`. It also checks that the person is the owner or holds `zelkova:adapters`.
-2. The module takes a context lease with the purpose `login-view` and the account of the person. If a different person has the login view open, the server sends `{ "type": "busy", "by": <display name> }` and closes the WebSocket.
+2. The module takes a context lease with the purpose `login-view` and the account of the person. If a different person has the login view open, the server sends `{ "type": "busy", "by": <display name> }` and closes the WebSocket. A new view of the same person on the same instance replaces the old view. So a reload of the page works.
 3. It calls `BrowserDriver.openLoginView` with the stored session or `null`, and a viewport of at most 1280 × 720. The context uses the filter proxy of the allowed origins.
-4. It calls `Page.startScreencast` with JPEG, quality 70. It acknowledges each frame with `Page.screencastFrameAck`, and sends each frame as one binary WebSocket message.
+4. It calls `Page.startScreencast` with JPEG, quality 70. It sends `{ "type": "ready", "width", "height" }` with the viewport. It acknowledges each frame with `Page.screencastFrameAck`, and sends each frame as one binary WebSocket message.
 5. It sends each input event of the view to the page with the `Input` domain of CDP. Decision 0008, check 6, gives the table of the events.
 6. After each navigation of the page, and at most once every 5 seconds, it calls `loggedIn()`. When the check passes, it saves the session as the CLI login does, with `via: 'login-view'`. It then sends `{ "type": "saved" }`, closes the context and releases the lease.
-7. After `browser.loginViewTimeout`, or when the WebSocket closes, it closes the context and saves nothing.
+7. After `browser.loginViewTimeout`, or when the WebSocket closes, it closes the context and saves nothing. It sends `{ "type": "closed", "reason" }` with `cancelled`, `timeout` or `error` before it closes the WebSocket.
 
 The view draws each frame on a canvas with `createImageBitmap`, and takes the keys in a hidden `textarea`. During an input method composition, the view sends no key. At `compositionend` and at a paste, it sends the text with `Input.insertText`. So the view needs no change of the Content-Security-Policy of the console. The login view works only with Chromium, because the screencast is a Chromium feature.
 

@@ -65,7 +65,7 @@ import type { SchedulerAdmin } from '../../src/scheduler/index.js';
 import type { BrowserConnections } from '../../src/browser/index.js';
 import type { ToolsModule } from '../../src/tools/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
-import { registerApi } from '../../src/server/api.js';
+import { LOGIN_VIEW_ROUTE, registerApi } from '../../src/server/api.js';
 import type { ApiOptions, ApiResponses } from '../../src/server/api.js';
 import type { ConsoleLink as ServerConsoleLink } from '../../src/server/index.js';
 
@@ -241,6 +241,8 @@ describe('the response types of the /v1 routes', () => {
     registerApi(api, options);
     // The outbox routes are outside `ApiResponses`, because no caller of the OpenAPI description can use them.
     const outbox = ['GET /adapter/outbox', 'POST /adapter/outbox/ack'];
-    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox].sort());
+    // The login view is a WebSocket with no JSON body.
+    const websocket = [`GET ${LOGIN_VIEW_ROUTE}`];
+    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox, ...websocket].sort());
   });
 });

@@ -2,8 +2,10 @@ import type { AccountId, BrowserConnection, Caller, IssuedUploadCode } from '../
 import type { StoreContribution } from '../store/index.js';
 import type { BrowserSessions, StorageState } from '@zelkovajs/adapter-kit/contracts';
 
+import type { LoginView } from './login-view.js';
+
 // The types in this file are copied from SPECS.md, section "Browser connections", part
-// "2. Public interface". `openLoginView` and `LoginView` come with the login view (#417).
+// "2. Public interface".
 // The core contracts hold `BrowserConnection`, because the console reads it.
 
 export type { BrowserConnection };
@@ -30,6 +32,13 @@ export interface BrowserConnections {
   createUploadCode(caller: Caller, name: string): Promise<IssuedUploadCode>;
   /** The CLI login: checks the state on the worker, then saves it. The check on the worker comes with #412. */
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
+  /**
+   * The login view (#417): the owner or zelkova:adapters, in a session. The viewport is at
+   * most 1280 x 720. An abort of the signal stops the wait for a context.
+   * @throws {ZelkovaError} `conflict` with `details.reason = 'busy'` and `details.by`, the
+   *   display name of the person, when a login view of the connection is open.
+   */
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<LoginView>;
 }
 export type UploadCode = { uploadCode: string };
 

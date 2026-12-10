@@ -75,7 +75,8 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs` | the runs of the person, page by page | `GET /v1/runs` |
 | `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
-| `/connections/<name>` | one browser connection: Log out, Log in with the command line, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `GET /v1/admin/accounts?kind=person` |
+| `/connections/<name>` | one browser connection: Log out, Log in with the command line, Log in in the console, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `GET /v1/admin/accounts?kind=person` |
+| `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
@@ -613,7 +614,7 @@ sequenceDiagram
 - A plain question looks as before. The container uses `white-space: pre-wrap`, so each single line break stays. The class `markdown` in `styles.css` gives back the styles of headings, lists and tables that Tailwind resets.
 - The library `markdown-to-jsx` was already in the bundle through `@rjsf/core`, so the render adds less than 1 kB.
 
-A re-login wait has `wait.relogin`. The run page then shows its question and a "Log in" link to `/connections/<name>/login`, and no form. The server refuses a form answer with `login_required`. A person who may not answer sees a note that names the connection. The login view itself comes with #417.
+A re-login wait has `wait.relogin`. The run page then shows its question and a "Log in" link to `/connections/<name>/login`, and no form. The server refuses a form answer with `login_required`. A person who may not answer sees a note that names the connection.
 
 The inbox also lists each `expired` browser connection that the person owns, with a "Log in" link. For `zelkova:adapters`, it adds each `expired` connection with no active owner: no owner, or an owner in `GET /v1/admin/accounts?status=suspended`. A re-login wait keeps the rule of its old owner, so the administrators find such a connection here.
 
@@ -631,7 +632,7 @@ The console takes the type of the wait from the core contracts with `import type
  portal (/connections/portal)
  [The session of portal expired at 10:02. A person must log in again.]
  Status, Adapter, Allowed origins, Login address, Owner, Last check, Check setting, Session
- Login:          [Log in with the command line]  [Log out]
+ Login:          [Log in in the console]  [Log in with the command line]  [Log out]
  Owner:          [select: No owner | Dana (dana@example.com)]  [Save the owner]       <- zelkova:adapters
  Check setting:  [0 7 * * *] [Asia/Seoul]  [Save the check setting] [Remove ...]      <- zelkova:adapters
 ```
@@ -641,8 +642,33 @@ The console takes the type of the wait from the core contracts with `import type
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
 - Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
 - The page shows "The check does not run" when a check setting has no owner or a suspended owner.
-- The page has no "Log in" button until the login view of #417.
+- "Log in in the console" opens the login view. After a saved session, the login view opens this page with `?login=done`, and the page says that the login is complete.
 - `CopyField` moved from `pages/people.tsx` to `components.tsx`, so both pages share it.
+
+### The login view
+
+`pages/login-view.tsx` is the page `/connections/<name>/login` (#417). The [browser module](../browser-connections/README.md) runs the view on the worker.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant V as Login view page
+    participant S as Server
+    P->>V: open the page
+    V->>S: WebSocket with the viewport
+    S-->>V: ready, then each frame as JPEG
+    P->>V: click on the canvas, keys in the textarea
+    V->>S: one JSON input event each
+    S-->>V: saved
+    V->>V: open /connections/<name>?login=done
+```
+
+- The page draws each frame on a canvas with `createImageBitmap`. A change of the canvas size clears it, so the page sets the size once, at `ready`.
+- A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend` and at a paste, it sends the text.
+- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image.
+- The viewport is the width of the page, at most 1280, with the shape 16:9.
+- `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
+- The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.
 
 ### Steps and cancel on the run page
 

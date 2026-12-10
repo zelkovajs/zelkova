@@ -294,10 +294,10 @@ function AdminForms({
 /**
  * `/connections/<name>`: one browser connection, from `GET /v1/browser-connections/<name>`.
  * The owner and an administrator log it out and create an upload code. An administrator
- * also changes the owner and the check setting. The login view comes with #417, so the
- * page has no "Log in" button yet.
+ * also changes the owner and the check setting. "Log in in the console" opens the login
+ * view. After a saved session, the login view opens this page with `loginDone`.
  */
-export function ConnectionPage({ name }: { name: string }) {
+export function ConnectionPage({ name, loginDone = false }: { name: string; loginDone?: boolean }) {
   const queryClient = useQueryClient();
   const me = useQuery(meQuery).data;
   const permissions = me?.access.permissions ?? [];
@@ -310,7 +310,7 @@ export function ConnectionPage({ name }: { name: string }) {
   });
   const [shown, setShown] = useState<ShownCode | null>(null);
   const [confirmLogOut, setConfirmLogOut] = useState(false);
-  const [notice, setNotice] = useState<MessageKey | null>(null);
+  const [notice, setNotice] = useState<MessageKey | null>(loginDone ? 'connections.loginDone' : null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const changed = async (next: MessageKey): Promise<void> => {
@@ -434,7 +434,13 @@ export function ConnectionPage({ name }: { name: string }) {
       <section aria-labelledby="connection-login">
         <SectionTitle id="connection-login">{t('connections.loginTitle')}</SectionTitle>
         <p className="mb-2 text-sm text-muted-foreground">{t('connections.cliHelp')}</p>
+        <p className="mb-2 text-sm text-muted-foreground">{t('connections.consoleHelp')}</p>
         <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link to="/connections/$name/login" params={{ name: view.name }}>
+              {t('connections.consoleLogin')}
+            </Link>
+          </Button>
           <Button type="button" disabled={pending} onClick={() => createCode.mutate()}>
             {t('connections.cliLogin')}
           </Button>

@@ -24,6 +24,8 @@ import type {
 } from '@zelkovajs/adapter-kit/contracts';
 
 import { createLeases } from './leases.js';
+import { loginViewport, startLoginView } from './login-view.js';
+import type { LoginView, LoginViewResult } from './login-view.js';
 import type { LeaseHolder, LeasePurpose } from './leases.js';
 import { browserMigrations, browserRetention } from './migrations.js';
 import type { BrowserConnectionsTable } from './migrations.js';
@@ -33,8 +35,8 @@ import type { BrowserConnection, BrowserConnections, BrowserModule } from './typ
 
 // The browser module of SPECS.md, section "Browser connections". This file holds the
 // connection records, the sessions, the port of the browser adapters, the upload codes
-// the rule of the re-login wait and the re-login notice. The scheduled check (#414) and
-// the login view (#417) come later.
+// the rule of the re-login wait, the re-login notice and the login view (#417). The
+// scheduled check (#414) comes later.
 
 export const BROWSER_MODULE = 'browser';
 
@@ -50,6 +52,9 @@ export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 export const UPLOAD_CODE_PREFIX = 'zbu_';
 /** The life of an upload code. No setting changes it. */
 export const UPLOAD_CODE_TTL_MS = 10 * 60_000;
+/** How long a new login view waits for an old view of the same person to close. */
+const OWN_VIEW_WAIT_MS = 10_000;
+const OWN_VIEW_RETRY_MS = 250;
 /** How long an upload code row stays after its expiry. */
 const UPLOAD_CODE_PURGE_MS = 24 * 60 * 60_000;
 
@@ -193,7 +198,7 @@ export interface RunningBrowser extends BrowserModule {
   reloginRule: ReloginRuleSource;
   /** Takes a context lease with no permission check, for the check of an upload, the scheduled check and the login view. */
   acquire(name: string, purpose: LeasePurpose, signal: AbortSignal, holder?: LeaseHolder): Promise<BrowserLease>;
-  /** Releases each lease of this instance. The application calls it before the adapters close. */
+  /** Closes each login view and releases each lease of this instance. The application calls it before the adapters close. */
   close(): Promise<void>;
   /**
    * The driver of each browser adapter, by connection. Startup step 6 sets each one from
@@ -268,6 +273,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   let relogins: Relogins | null = null;
   let notify: Notify | null = null;
   const publicUrl = (options.publicUrl ?? '').replace(/\/+$/, '');
+  const drivers = new Map<string, BrowserDriver>();
+  /** The open login views of this instance, with the connection and the person. `close` closes each one. */
+  const views = new Map<LoginView, { name: string; actor: AccountId }>();
 
   const leases = createLeases({
     store,
@@ -546,6 +554,77 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       }
       return viewOf(await saveFromPerson(name, parsed.data as StorageState, actor, 'cli'));
     },
+
+    async openLoginView(caller, name, viewport, signal = new AbortController().signal) {
+      if (caller.via.kind !== 'session') sessionRequired();
+      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const driver = drivers.get(name);
+      if (!declared.has(name) || driver === undefined) {
+        throw new ZelkovaError('source_unavailable', 'This instance has no browser adapter for the connection.', { reason: 'connection_failed', connection: name });
+      }
+      const actor = caller.accountId;
+      const size = loginViewport(viewport);
+      // A new view of the same person replaces the old one, for example after a reload of
+      // the page. The old view can still open, so the new one waits a short time for it.
+      const deadline = clock.now().getTime() + OWN_VIEW_WAIT_MS;
+      let lease: BrowserLease;
+      for (;;) {
+        try {
+          lease = await leases.acquire(name, 'login-view', signal, { accountId: actor });
+          break;
+        } catch (error) {
+          if (!(error instanceof ZelkovaError) || error.details?.['reason'] !== 'busy') throw error;
+          const holder = error.details['accountId'];
+          if (holder === actor && clock.now().getTime() < deadline) {
+            const own = [...views].filter(([, open]) => open.name === name && open.actor === actor);
+            await Promise.allSettled(own.map(([view]) => view.close()));
+            await clock.sleep(OWN_VIEW_RETRY_MS, signal);
+            continue;
+          }
+          const account =
+            typeof holder === 'string' ? await store.db.selectFrom('accounts').select('display_name').where('id', '=', holder).executeTakeFirst() : undefined;
+          throw new ZelkovaError('conflict', 'A different person has the login view of this connection open.', {
+            reason: 'busy',
+            connection: name,
+            by: account?.display_name ?? 'an unknown person',
+          });
+        }
+      }
+      const entry = (meta: Record<string, string>) => store.transaction((tx) => audit(tx, actor, 'browser.login-view', name, meta));
+      let view: LoginView | null = null;
+      let finished: Promise<void> | null = null;
+      // The end runs once: the view ends itself, and an error before the view also ends it.
+      const finish = (result: LoginViewResult): Promise<void> =>
+        (finished ??= (async () => {
+          if (view !== null) views.delete(view);
+          try {
+            await entry({ event: 'end', result });
+          } finally {
+            await lease.release();
+          }
+        })());
+      try {
+        await entry({ event: 'start' });
+        const page = await driver.openLoginView((await sessions.read(name)).state, size);
+        view = await startLoginView({
+          page,
+          viewport: size,
+          timeoutMs: settings.loginViewTimeoutMs,
+          save: async (state) => {
+            await saveFromPerson(name, state, actor, 'login-view');
+          },
+          finish,
+          connection: name,
+          clock,
+          out,
+        });
+      } catch (error) {
+        await finish('error').catch(() => {});
+        throw error;
+      }
+      views.set(view, { name, actor });
+      return view;
+    },
   };
 
   const sessions: BrowserSessions = {
@@ -668,9 +747,12 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       return leases.acquire(name, purpose, signal, holder);
     },
 
-    close: () => leases.close(),
+    async close() {
+      await Promise.allSettled([...views.keys()].map((view) => view.close()));
+      await leases.close();
+    },
 
-    drivers: new Map(),
+    drivers,
 
     async saveSession(name, state, actor) {
       await saveFromPerson(name, state, actor, 'test');

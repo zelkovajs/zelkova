@@ -86,6 +86,17 @@ export async function authenticate(
   return caller;
 }
 
+/**
+ * Refuses a request whose `Origin` header is not an allowed origin of the server. No CORS
+ * rule protects a WebSocket, so the login view route checks the header itself.
+ * @throws {ZelkovaError} `permission_denied` with `details.reason = 'origin'`.
+ */
+export function requireOrigin(origins: ReadonlySet<string>, request: FastifyRequest): void {
+  if (!originAllowed(origins, request.headers.origin)) {
+    throw new ZelkovaError('permission_denied', 'The request comes from an origin that may not use the session cookie.', { reason: 'origin' });
+  }
+}
+
 function originAllowed(origins: ReadonlySet<string>, origin: string | undefined): boolean {
   if (origin === undefined) return false;
   try {

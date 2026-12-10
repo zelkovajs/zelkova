@@ -24,6 +24,7 @@ flowchart LR
         codes["Upload codes: hash only, 10 minutes, one use"]
         port["Port: lease, read, write, mark"]
         leases["Context leases: limit and queue"]
+        view["Login view: screencast and input"]
     end
     adapter["Browser adapter"]
     access["Access management: connections:name"]
@@ -39,6 +40,8 @@ flowchart LR
     port -->|"permission check"| access
     port --> leases --> leaseRows
     port -->|"version check"| rows
+    person -->|"WebSocket"| view --> leases
+    view -->|"save as a login"| rows
 ```
 
 ## Abstract
@@ -49,7 +52,7 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The scheduled check and the login view come later.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, or through the command line with a one-time upload code. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port. The scheduled check comes later.
 
 ## Related Work
 
@@ -157,6 +160,38 @@ At startup step 7, the application gives `chat.notify` to the module. Only the c
 4. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs.
 
 A failed `notify` writes a `warn` line, and the operation goes on. A suspended owner gets no item, because `notify` skips an account that is not active. A connection with the status `needs-login` gets no notice, because its row never changes to `expired`. The notice holds no session data.
+
+### The login view
+
+`login-view.ts` runs one login view (#417). The server route opens it for the owner or `zelkova:adapters`, in a session, from an allowed origin.
+
+```mermaid
+sequenceDiagram
+    participant C as Console
+    participant M as Browser module
+    participant D as Driver of the adapter
+    C->>M: openLoginView(viewport)
+    M->>M: lease "login-view", start entry
+    M->>D: openLoginView(session, viewport)
+    M->>D: Page.startScreencast
+    loop each frame
+        D-->>M: frame
+        M->>D: Page.screencastFrameAck
+        M-->>C: JPEG
+    end
+    C->>M: input event
+    M->>D: Input.* call, in order
+    M->>D: loggedIn(), after a navigation and every 5 seconds
+    D-->>M: filtered state
+    M->>M: save as a login, end entry "saved"
+    M-->>C: saved
+```
+
+- The lease allows one view for each connection. A different person gets `busy` with the display name of the holder. A new view of the same person on this instance replaces the old one, for example after a reload of the page.
+- The view ends at a saved session, a cancel, a closed WebSocket, `browser.loginViewTimeout` or an error. At each end, it closes the context, writes the end entry with the result and releases the lease.
+- A new frame listener gets the last frame at once, because a still page sends no new frame.
+- `close` of the module closes each open view before it releases the leases.
+- No entry holds a frame, a key or the session.
 
 ### The secrecy of the session
 

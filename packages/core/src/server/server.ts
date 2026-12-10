@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import { join } from 'node:path';
 
 import fastifyStatic from '@fastify/static';
+import fastifyWebsocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
@@ -183,6 +184,10 @@ export function createServer(options: ServerOptions): RunningServer {
     }
     throw new ZelkovaError('not_found', 'The path does not exist.');
   });
+
+  // Milestone 7: the WebSocket of the login view. The plugin must come before the routes.
+  // An input event is small, so a message has at most 64 KiB.
+  fastify.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
 
   fastify.register(
     async (api) => {
