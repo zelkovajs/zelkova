@@ -28,12 +28,12 @@
 // A command that throws gives a reply with `error`.
 import { createInterface } from 'node:readline';
 
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
 import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../dist/exports/contracts.js';
 import {
   LlmClient,
-  ModelAdapterKind,
   Tool,
   Workflow,
   Zelkova,
