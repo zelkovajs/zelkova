@@ -1,0 +1,14 @@
+{
+  "name": "trial-0010-tailscale",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "local": "sh local-checks.sh"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
