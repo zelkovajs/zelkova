@@ -236,9 +236,17 @@ export function browserConnectionsPath(name?: string, action?: 'session' | 'uplo
   return action === undefined ? base : `${base}/${action}`;
 }
 
-/** The path of the login view of a browser connection (#417). The console has no route for it yet. */
+/** The path of the login view of a browser connection (#417). */
 export function loginViewPath(name: string): string {
   return `/connections/${encodeURIComponent(name)}/login`;
+}
+
+/** The `ws:` or `wss:` URL of the login view WebSocket on the origin of the page, with the viewport. */
+export function loginViewSocketUrl(name: string, viewport: { width: number; height: number }, page: string): string {
+  const url = new URL(`${browserConnectionsPath(name)}/login-view`, page);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.search = new URLSearchParams({ width: String(viewport.width), height: String(viewport.height) }).toString();
+  return url.toString();
 }
 
 /**

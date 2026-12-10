@@ -14,6 +14,8 @@ export { CHECK_SCHEDULE_PREFIX, CHECK_SESSION_WORKFLOW, CheckSession, browserBui
 export type { CheckSessionStep } from './check-session.js';
 export { LEASES_CHANNEL, LEASE_RETRY_MS } from './leases.js';
 export type { LeaseHolder, LeasePurpose } from './leases.js';
+export { LOGIN_VIEW_CHECK_MS, LOGIN_VIEW_MAX, loginViewport } from './login-view.js';
+export type { LoginView, LoginViewResult, LoginViewState } from './login-view.js';
 export { browserMigrations, browserRetention } from './migrations.js';
 export type { BrowserConnectionsTable, BrowserLeasesTable, BrowserUploadCodesTable } from './migrations.js';
 export { BROWSER_SETTING_DEFAULTS, MIN_LEASE_TTL_MS, resolveBrowserSettings } from './settings.js';

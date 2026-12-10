@@ -145,6 +145,7 @@ through the API:
 | `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
 | `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
+| `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
 
 Each request that changes a connection needs a session. `PUT .../session` also takes
 an upload code. A person who is not the owner and has no `zelkova:adapters` gets `403`. An unknown connection gets `404`. No

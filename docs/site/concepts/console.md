@@ -20,6 +20,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
 | Runs | `/runs` | The runs of the person, page by page |
 | Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
+| Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
@@ -948,8 +949,43 @@ The owner and a person with `zelkova:adapters` can log a connection in again:
 4. Run the command on your computer, and type the code when the command asks.
 
 The dialog shows the code only once. The console does not keep it after the dialog
-closes. The code works for one upload in the next 10 minutes. The login view in the
-browser comes in a later version.
+closes. The code works for one upload in the next 10 minutes.
+
+### Log in in the console
+
+The login view shows the screen of the site in the console. The site runs in a browser
+on the browser worker, so you do not need a browser on your computer. The owner and a
+person with `zelkova:adapters` can open it:
+
+1. Open the page of the connection.
+2. Click **Log in in the console**. The **Log in** link of the Inbox and of a run page
+   opens the same view.
+3. Click the screen, then log in to the site. Type the user name, the password and the
+   one-time code, as on the site itself.
+
+Each click, each key and each paste goes to the site. Text from an input method, for
+example Korean, goes to the site when you complete each word. The view checks the
+login after each new page, and at most once every 5 seconds. When the check passes,
+Zelkova saves the session. Each run that waits for the login then continues. The
+console then opens the page of the connection, and the page says that the login is
+complete.
+
+The view shows the size of the screen, at most 1280 × 720. The site can open only the
+allowed origins of the connection. A link to a different origin shows an error page.
+
+One person at a time can have the view of a connection open. A second person sees the
+name of the first person. If you open the view again in a new tab, the new view
+replaces the old one.
+
+The view closes, and Zelkova saves nothing, in these cases:
+
+- You click **Cancel**.
+- You leave the page or close the tab.
+- The time `browser.loginViewTimeout` passes. The default is 10 minutes.
+
+The view works only with a Chromium browser on the worker. The page opens the WebSocket
+`GET /v1/browser-connections/<name>/login-view`. The route accepts only a request from
+the origin of the console, with a session.
 
 ### Log out
 
@@ -970,7 +1006,8 @@ The Adapters page links each browser adapter to the page of its connection.
 The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.
 It sends `PATCH /v1/browser-connections/<name>`,
 `POST /v1/browser-connections/<name>/upload-codes` and
-`DELETE /v1/browser-connections/<name>/session`.
+`DELETE /v1/browser-connections/<name>/session`. The login view opens
+`GET /v1/browser-connections/<name>/login-view`.
 
 ## Answer a question
 

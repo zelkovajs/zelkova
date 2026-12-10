@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type {} from '@fastify/websocket';
 import type { z } from 'zod';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
@@ -25,6 +26,7 @@ import type {
   InvitedAccount,
   IssuedServiceCredential,
   IssuedUploadCode,
+  LoginViewMessage,
   ServiceCredentialList,
   LinkChallenge,
   LinkCode,
@@ -65,11 +67,12 @@ import type {
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
-import type { UploadCode } from '../browser/index.js';
+import { loginViewport } from '../browser/index.js';
+import type { LoginView, UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
-import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -82,6 +85,8 @@ import {
   adapterParams,
   answerBody,
   browserConnectionParams,
+  loginViewInput,
+  loginViewQuery,
   cancelBody,
   completeLinkBody,
   createScheduleBody,
@@ -134,6 +139,13 @@ export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
  * description has that credential, so `ApiResponses` and the description do not hold them.
  */
 export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
+/**
+ * The route of the login view WebSocket, under `/v1`. It sends no JSON body, so
+ * `ApiResponses` and the OpenAPI description do not hold it.
+ */
+export const LOGIN_VIEW_ROUTE = '/browser-connections/:name/login-view';
+/** The most bytes that wait to go to one login view. Above it, the view skips frames. */
+const LOGIN_VIEW_BUFFER_BYTES = 1024 * 1024;
 /** The header of the one-time upload code of a browser connection. */
 export const UPLOAD_CODE_HEADER = 'zelkova-upload-code';
 /** The routes, with the `/v1` prefix, that take an upload code in place of a credential. */
@@ -965,6 +977,71 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     const code = await browserOf().createUploadCode(caller, name);
     reply.code(201);
     return code;
+  });
+
+  // The login view (#417): a WebSocket. Each binary message to the console is one JPEG
+  // frame. Each text message is a `LoginViewMessage` to the console, or a
+  // `LoginViewInput` from it. No CORS rule protects a WebSocket, so the route checks the
+  // Origin header itself, before the upgrade.
+  api.route({
+    method: 'GET',
+    url: LOGIN_VIEW_ROUTE,
+    websocket: true,
+    preValidation: async (request) => {
+      const caller = options.callerOf(request);
+      if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+      requireOrigin(origins, request);
+      requireSession(caller);
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      parse(loginViewQuery, request.query, 'query');
+      await access.scope(() => browserOf().get(caller, name));
+    },
+    handler: async (socket, request) => {
+      const caller = options.callerOf(request)!;
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      const viewport = parse(loginViewQuery, request.query, 'query');
+      const send = (message: LoginViewMessage): void => {
+        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+      };
+      const left = new AbortController();
+      socket.once('close', () => left.abort());
+      let view: LoginView;
+      try {
+        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal));
+      } catch (error) {
+        const busy = error instanceof ZelkovaError && error.details?.['reason'] === 'busy';
+        send(busy ? { type: 'busy', by: String(error.details?.['by']) } : { type: 'closed', reason: 'error' });
+        socket.close();
+        return;
+      }
+      // The person left the page while the view opened.
+      if (left.signal.aborted) {
+        await view.close();
+        return;
+      }
+      socket.once('close', () => void view.close());
+      send({ type: 'ready', ...loginViewport(viewport) });
+      view.onFrame((jpeg) => {
+        // A slow connection skips frames. The next frame shows the newest screen.
+        if (socket.readyState === socket.OPEN && socket.bufferedAmount < LOGIN_VIEW_BUFFER_BYTES) socket.send(jpeg, { binary: true });
+      });
+      view.onState((state) => {
+        send(state.kind === 'saved' ? { type: 'saved' } : { type: 'closed', reason: state.reason });
+        socket.close();
+      });
+      socket.on('message', (data, binary) => {
+        if (binary) return;
+        let event: unknown;
+        try {
+          event = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        const parsed = loginViewInput.safeParse(event);
+        // A page that closed during an input ends the view through its own state.
+        if (parsed.success) view.input(parsed.data).catch(() => {});
+      });
+    },
   });
 
   // The chat endpoint takes chat service adapters and session callers. A platform user without a

@@ -2921,8 +2921,8 @@ describe('console in the browser: browser connections', () => {
     expect(await page.getByRole('button', { name: 'Log in with the command line' }).count()).toBe(1);
     expect(await page.getByRole('button', { name: 'Log out' }).count()).toBe(1);
     expect(await page.getByRole('button', { name: 'Save the owner' }).count()).toBe(0);
-    // The login view comes with #417, so the page has no "Log in" button yet.
-    expect(await page.getByRole('button', { name: 'Log in', exact: true }).count()).toBe(0);
+    // The owner also opens the login view (#417).
+    expect(await page.getByRole('link', { name: 'Log in in the console' }).getAttribute('href')).toBe('/connections/portal/login');
 
     // The Inbox lists the expired connection with a link to its login view.
     await navLinks(page).getByText('Inbox', { exact: true }).click();
@@ -3087,5 +3087,114 @@ describe('console in the browser: browser connections', () => {
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     await expect.poll(() => listed.count()).toBe(0);
     expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// The login view of SPECS.md, section "Browser connections", part 4 (#417), and section
+// "Console". The driver of the connection opens a page in a local Chromium, so the test
+// sees each key and each click that reaches the site. The test in
+// packages/adapter-browser/test/login-view.test.ts runs the view on the test worker.
+describe('console in the browser: the login view', () => {
+  let alice: Caller;
+  /** The pages of the site that the driver opened. */
+  const sites: Page[] = [];
+  /** The state that the session check gives after a login. */
+  const LOGGED_IN = { cookies: [{ name: 'sid', value: 'view-7c2e', domain: 'crm.example.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] };
+
+  beforeAll(async () => {
+    alice = { accountId: instance.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    await instance.browser.connections.setOwner(alice, 'crm-web', instance.bob.id);
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    instance.browser.drivers.set('crm-web', {
+      check: async () => null,
+      async openLoginView(_state, viewport) {
+        const context = await browser.newContext({ viewport });
+        contexts.push(context);
+        // The site of the connection: a form with two fields.
+        await context.route('**/*', (route) =>
+          route.fulfill({ contentType: 'text/html', body: '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>' }),
+        );
+        const page = await context.newPage();
+        sites.push(page);
+        const cdp = await context.newCDPSession(page);
+        await page.goto('https://crm.example.test/');
+        return {
+          send: (method, params) => cdp.send(method as never, params as never) as Promise<unknown>,
+          onFrame: (listener) => cdp.on('Page.screencastFrame', (frame) => listener({ data: frame.data, sessionId: frame.sessionId })),
+          onNavigate: (listener) => page.on('framenavigated', () => listener()),
+          // The login is complete when both fields hold the values of the test.
+          loggedIn: async () =>
+            (await page.inputValue('#user')) === 'bob' && (await page.inputValue('#note')) === 'note 안녕' ? LOGGED_IN : null,
+          close: () => context.close(),
+        };
+      },
+    });
+  }, BROWSER_TIMEOUT_MS);
+
+  /** Clicks the screen of the view at the field of the site. */
+  async function clickField(view: Page, site: Page, selector: string): Promise<void> {
+    const field = await site.locator(selector).boundingBox();
+    const screen = await view.locator('canvas').boundingBox();
+    const size = site.viewportSize();
+    if (field === null || screen === null || size === null) throw new Error('The field or the screen has no box.');
+    await view.mouse.click(screen.x + ((field.x + 5) * screen.width) / size.width, screen.y + ((field.y + field.height / 2) * screen.height) / size.height);
+  }
+
+  it('the owner clicks and types in the view, an input method gives Korean text, and the saved session opens the connection page', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/connections/crm-web');
+    await page.getByRole('link', { name: 'Log in in the console' }).click();
+    await page.getByRole('heading', { name: 'Log in to crm-web', level: 1 }).waitFor();
+    await page.locator('[data-login-view-size]').getByText('Screen size:', { exact: false }).waitFor();
+    const site = sites.at(-1)!;
+    expect(site.viewportSize()!.width).toBeLessThanOrEqual(1280);
+
+    await clickField(page, site, '#user');
+    await expect.poll(() => site.evaluate('document.activeElement?.id')).toBe('user');
+    await page.keyboard.type('bob');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('note ');
+    // An input method composition in the textarea of the view, as CDP emulates it. Decision
+    // 0008, check 6, used the same emulation. A person still checks a real input method.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: '안녕', selectionStart: 2, selectionEnd: 2 });
+    await cdp.send('Input.insertText', { text: '안녕' });
+    await expect.poll(() => site.inputValue('#user')).toBe('bob');
+    await expect.poll(() => site.inputValue('#note')).toBe('note 안녕');
+
+    // The view runs the session check at most every 5 seconds, then saves the session.
+    await page.locator('[data-connection-notice]').getByText('The login is complete.', { exact: false }).waitFor({ timeout: 20_000 });
+    expect(new URL(page.url()).pathname).toBe('/connections/crm-web');
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'active', session: { updatedBy: instance.bob.id } });
+    expect(site.isClosed()).toBe(true);
+    // The console draws on a canvas and keeps the keys in a textarea, so the Content-Security-Policy reports nothing.
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a second person sees who has the view open; Cancel closes the view and saves nothing', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const owner = await signedIn(instance.bob);
+    await owner.page.goto('/connections/crm-web/login');
+    await owner.page.locator('[data-login-view-size]').waitFor();
+    const site = sites.at(-1)!;
+
+    const admin = await signedIn(instance.alice);
+    await admin.page.goto('/connections/crm-web/login');
+    await admin.page.locator('[data-login-view-notice="busy"]').getByText(`${instance.bob.displayName} has the login view`, { exact: false }).waitFor();
+    expect(sites.at(-1)).toBe(site);
+
+    await owner.page.getByRole('button', { name: 'Cancel' }).click();
+    await owner.page.getByRole('heading', { name: 'crm-web', level: 1 }).waitFor();
+    await expect.poll(() => site.isClosed()).toBe(true);
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'needs-login', session: null });
+
+    // After the cancel, the second person opens the view.
+    await admin.page.getByRole('button', { name: 'Open the login view again' }).click();
+    await admin.page.locator('[data-login-view-size]').waitFor();
+    // A person who leaves the page closes the view too.
+    await admin.page.goto('/connections');
+    await expect.poll(() => sites.at(-1)!.isClosed()).toBe(true);
+    expect(owner.problems).toEqual([]);
+    expect(admin.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

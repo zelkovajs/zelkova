@@ -39,3 +39,24 @@ export const RELOGIN_PREFIX = 'relogin:';
 export function isReloginFailure(code: string, details: Readonly<Record<string, unknown>> | undefined): boolean {
   return code === 'source_unavailable' && details?.['reason'] === 'credential_rejected' && typeof details['connection'] === 'string';
 }
+
+/**
+ * One input event of the login view (#417), from the console to the core. Decision
+ * 0008, check 6, gives the table: the core maps each event to the `Input` domain of
+ * CDP. The modifier bits are Alt 1, Ctrl 2, Meta 4 and Shift 8.
+ */
+export type LoginViewInput =
+  | { type: 'key'; key: string; code: string; keyCode: number; text: string; modifiers: number }
+  | { type: 'text'; text: string }
+  | { type: 'mousedown' | 'mouseup' | 'mousemove'; x: number; y: number; button: number; buttons: number; clickCount: number; modifiers: number }
+  | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number; modifiers: number };
+
+/**
+ * One text message of the login view WebSocket, from the core to the console. Each
+ * binary message is one JPEG frame of the screen.
+ */
+export type LoginViewMessage =
+  | { type: 'ready'; width: number; height: number }
+  | { type: 'busy'; by: string }
+  | { type: 'saved' }
+  | { type: 'closed'; reason: 'cancelled' | 'timeout' | 'error' };
