@@ -100,7 +100,8 @@ export interface RunningRuntime extends RuntimeModule {
   sweep(): Promise<void>;
   /**
    * Stops the sweeper, the heartbeat and the listener. Then it stops the executor,
-   * which gives the runs up to `runtime.shutdownGrace`. Last, it sets `stopped_at`.
+   * which gives the runs up to `runtime.shutdownGrace` to wait, sleep or end. Last, it
+   * sets `stopped_at`.
    */
   close(): Promise<void>;
 }

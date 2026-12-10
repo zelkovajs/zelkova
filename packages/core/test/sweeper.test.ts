@@ -24,9 +24,9 @@ import type { Database, Project } from './support/app.js';
 
 const ids = createIdGenerator(systemClock);
 
-/** Each call of a step. The first call of `b` never returns, as if its process stopped in the step. */
+/** Each call of a step. The first `blocked` calls of `b` never return, as if their process stopped in the step. */
 const calls: string[] = [];
-let blockFirstCall = true;
+let blocked = 1;
 
 @Workflow({ name: 'slow-report', description: 'Runs three steps.', input: z.object({}), version: 1, permissions: ['reports:run'] })
 class SlowReport {
@@ -37,8 +37,8 @@ class SlowReport {
     });
     await ctx.step('b', async () => {
       calls.push('b');
-      if (blockFirstCall) {
-        blockFirstCall = false;
+      if (blocked > 0) {
+        blocked -= 1;
         await new Promise(() => {});
       }
       return 2;
@@ -71,6 +71,21 @@ class ExtraReport {
 @ZelkovaModule({ workflows: [SlowReport, ExtraReport], roles: { analyst: ['reports:run'] } })
 class ExtraModule {}
 
+/** A workflow that waits for an answer after its first step. */
+@Workflow({ name: 'approve-report', description: 'Waits for an answer.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class ApproveReport {
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    await ctx.step('before', async () => {
+      calls.push('before');
+      return 1;
+    });
+    return ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+  }
+}
+
+@ZelkovaModule({ workflows: [SlowReport, ApproveReport], roles: { analyst: ['reports:run'] } })
+class ApproveModule {}
+
 type AppModule = typeof SlowModule;
 
 let db: Database;
@@ -84,7 +99,7 @@ beforeEach(async () => {
   await migrated(db, made.dir);
   system = new FakeSystemDatabase();
   calls.length = 0;
-  blockFirstCall = true;
+  blocked = 1;
 }, 30_000);
 
 afterEach(async () => {
@@ -100,12 +115,15 @@ interface Instance {
   clock: ManualClock;
 }
 
-/** Starts an instance with the ID `id` and the DBOS executor on a fake DBOS. */
+/**
+ * Starts an instance with the ID `id` and the DBOS executor on a fake DBOS. The shutdown
+ * drain waits for a run in a step, so `runtime.shutdownGrace` is short by default.
+ */
 async function startInstance(id: string, env: Record<string, string> = {}, module: AppModule = SlowModule): Promise<Instance> {
   const dbos = new FakeDbos(system);
   const clock = manualClock(new Date());
   const app = await Zelkova.create(module, {
-    ...testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: id, ...env }),
+    ...testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: id, ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '100ms', ...env }),
     instanceLockClock: clock,
     executor: (deps: ExecutorDeps): ExecutorFactory =>
       dbosExecutor({
@@ -196,8 +214,9 @@ describe('the row of an instance', () => {
 
     await a.app.stop();
     expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
-    // The engine got runtime.shutdownGrace for the runs that execute.
-    expect(a.dbos.shutdownOptions).toEqual([{ workflowCompletionTimeoutMS: 30_000 }]);
+    // The queues stop before the drain. DBOS then stops without its own wait for the workflows.
+    expect(a.dbos.deactivations).toBe(1);
+    expect(a.dbos.shutdownOptions).toEqual([undefined]);
   });
 
   it('sets stopped_at also when the engine fails to stop', async () => {
@@ -209,10 +228,13 @@ describe('the row of an instance', () => {
     expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
   });
 
-  it('gives the engine the runtime.shutdownGrace of the configuration', async () => {
-    const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '2s' });
+  it('drains a run in a step for the runtime.shutdownGrace of the configuration', async () => {
+    const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '500ms' });
+    await startRun(a);
+    const started = Date.now();
     await a.app.stop();
-    expect(a.dbos.shutdownOptions).toEqual([{ workflowCompletionTimeoutMS: 2_000 }]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(490);
+    expect(a.dbos.shutdowns).toBe(1);
   });
 
   it('writes last_seen_at again at each runtime.heartbeat', async () => {
@@ -247,6 +269,49 @@ describe('the row of an instance', () => {
     const row = await instanceRow('worker-a');
     expect(row?.stopped_at).toBeNull();
     expect(row?.recovered_at).toBeNull();
+  });
+});
+
+// The shutdown drain of SPECS.md, section "Router and runs", part "Shutdown" (#645).
+describe('the shutdown drain', () => {
+  it('test 18: stops after the grace with two runs in steps, and another instance resumes both', async () => {
+    blocked = 2;
+    const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '300ms' });
+    const first = (await submitRun(a)).runId;
+    const second = (await submitRun(a)).runId;
+    await expect.poll(() => calls.filter((call) => call === 'b').length).toBe(2);
+    const started = Date.now();
+    await a.app.stop();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+    expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
+
+    const b = await startInstance('worker-b');
+    await b.app.modules()!.runtime.sweep();
+    expect([...b.dbos.recovered].sort()).toEqual([first, second].sort());
+    await Promise.all(b.dbos.runs);
+    expect((await runStatus(first)).status).toBe('succeeded');
+    expect((await runStatus(second)).status).toBe('succeeded');
+    // Each step in progress ran again on B. Step `a` ended on A, so it did not run again.
+    expect(calls.filter((call) => call === 'a')).toHaveLength(2);
+    expect(calls.filter((call) => call === 'b')).toHaveLength(4);
+  });
+
+  it('test 40: ends at once with a run at a wait, and another instance recovers the run, which waits there', async () => {
+    const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '30s' }, ApproveModule);
+    const { runId } = await submitRun(a, 'approve-report');
+    await expect.poll(async () => (await runStatus(runId)).status).toBe('waiting');
+    const started = Date.now();
+    await a.app.stop();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect((await instanceRow('worker-a'))?.stopped_at).not.toBeNull();
+
+    const b = await startInstance('worker-b', {}, ApproveModule);
+    await b.app.modules()!.runtime.sweep();
+    expect(b.dbos.recovered).toEqual([runId]);
+    await expect.poll(() => b.dbos.recvs.map((recv) => recv.workflowID)).toEqual([runId]);
+    expect((await runStatus(runId)).status).toBe('waiting');
+    // The step before the wait returned its saved value on B.
+    expect(calls).toEqual(['before']);
   });
 });
 
@@ -370,7 +435,7 @@ describe('sweeper task 1', () => {
 
 describe('sweeper task 2', () => {
   beforeEach(() => {
-    blockFirstCall = false;
+    blocked = 0;
   });
 
   it('test 23: enqueues on a different instance a run that its instance recorded but never enqueued', async () => {
@@ -412,7 +477,7 @@ describe('sweeper task 2', () => {
   });
 
   it('leaves a queued run that the engine has', async () => {
-    blockFirstCall = true;
+    blocked = 1;
     const a = await startInstance('worker-a');
     const runId = await startRun(a);
     await db.pg.query(`update runs set status = 'queued', started_at = null where id = $1`, [runId]);
@@ -493,7 +558,7 @@ describe('sweeper task 4', () => {
   });
 
   it('leaves a finished run of an older version', async () => {
-    blockFirstCall = false;
+    blocked = 0;
     const a = await startInstance('worker-a');
     const { runId } = await submitRun(a);
     await expect.poll(async () => (await runStatus(runId)).status).toBe('succeeded');

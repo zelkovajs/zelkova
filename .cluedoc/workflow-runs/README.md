@@ -294,7 +294,7 @@ sequenceDiagram
     loop every runtime.heartbeat
         A->>T: last_seen_at = now()
     end
-    A->>T: stopped_at at shutdown, after runtime.shutdownGrace
+    A->>T: stopped_at at shutdown, after the drain
     Note over A: or A stops without a shutdown, and last_seen_at gets old
     B->>T: find stopped or lost instances without recovered_at
     B->>B: try the lock zelkova.recover.A, else skip A
@@ -306,7 +306,7 @@ sequenceDiagram
 
 - **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page reads these two columns through `runs.stats()`.
 - **Lost.** An instance without `stopped_at` is lost when its last heartbeat is older than `runtime.instanceTimeout` (60 seconds by default). This value must be at least three heartbeats.
-- **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then DBOS gets `runtime.shutdownGrace` (30 seconds by default) for its runs. After that, the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
+- **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then the DBOS executor drains its runs. It stops the DBOS queues, and it waits until each run waits, sleeps or ends. The wait ends after `runtime.shutdownGrace` (30 seconds by default) at the latest. Then the executor stops DBOS without a wait, and the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 
@@ -334,7 +334,7 @@ Tasks 2 and 4 need care, because several instances run them at the same time:
 
 Decision record 0011 ran two `zelkova start` processes on one PostgreSQL server. These limits of the current code follow from it:
 
-- **The drain waits for the end of each run.** `DBOS.shutdown` waits for each workflow of the process to complete. A run at a wait does not complete, so a shutdown with a waiting run takes the full `runtime.shutdownGrace`. Issue #645 fixes it.
+- **The drain waited for the end of each run.** `DBOS.shutdown` with a timeout waits for each workflow of the process to complete. A run at a wait does not complete, so a shutdown with a waiting run took the full `runtime.shutdownGrace`. Issue #645 fixed it. The executor now counts the runs that execute code, and it gives `DBOS.shutdown` no timeout.
 - **No heartbeat during the drain.** The heartbeat stops before the drain. With a grace longer than `runtime.instanceTimeout`, another instance recovers the runs while the first one still executes them. Issue #647 fixes it.
 - **A fenced execution fails the run.** After such a recovery, DBOS fences the old execution out. The wrapper takes the DBOS error for an error of the workflow, and it fails the run with `internal`. Issue #648 fixes it.
 - **A run of a version that no instance has.** Recovery puts the DBOS workflow back in its queue `<workflow>@<version>`. If no live instance reads that queue, the run stays `waiting` or `running`, and sweeper task 5 does not see it. Sweeper task 4 (#613) cancels such a run of an older version.

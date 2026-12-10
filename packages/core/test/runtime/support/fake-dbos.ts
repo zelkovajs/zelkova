@@ -83,6 +83,11 @@ export class FakeDbos implements DbosApi {
     this.shutdowns += 1;
     this.shutdownOptions.push(options);
   }
+  /** The number of calls of `deactivateEventReceivers`. The fake has no queue, so the call changes nothing else. */
+  deactivations = 0;
+  async deactivateEventReceivers(): Promise<void> {
+    this.deactivations += 1;
+  }
   /**
    * As DBOS 5.7 does, puts each `PENDING` workflow of each executor ID back in its
    * queue. This fake then runs it at once in this process, under its own executor ID.
@@ -170,8 +175,11 @@ export class FakeDbos implements DbosApi {
     this.steps.push({ workflowID, name: config.name, retriesAllowed: config.retriesAllowed, output });
     return output;
   }
+  /** A sleep ends when this promise resolves. Without it, a sleep ends at once. */
+  sleepGate: Promise<void> | undefined;
   async sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
+    await this.sleepGate;
   }
   /** Returns at once if a message waits. Else it waits for `send`. The fake has no timeout and does not save the call. */
   async recv(topic: string, timeoutSeconds: number): Promise<unknown> {
