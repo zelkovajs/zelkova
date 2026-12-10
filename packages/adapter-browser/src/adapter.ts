@@ -351,12 +351,30 @@ async function download(
   context.on('response', onResponse);
   let onOverLimit!: () => void;
   const overLimit = new Promise<null>((resolve) => (onOverLimit = () => resolve(null)));
-  cdp.on('Page.downloadProgress', ({ receivedBytes }) => {
-    if (receivedBytes > maxBytes) onOverLimit();
+  // One action can start more downloads. Only the progress of the download that the call
+  // gives counts. The adapter finds its `guid` from its URL: the first download with that URL.
+  const urls = new Map<string, string>();
+  const over = new Set<string>();
+  let wanted: string | null = null;
+  let guid: string | undefined;
+  const check = (): void => {
+    if (guid === undefined && wanted !== null) guid = [...urls].find(([, url]) => url === wanted)?.[0];
+    if (guid !== undefined && over.has(guid)) onOverLimit();
+  };
+  cdp.on('Page.downloadWillBegin', (event) => {
+    urls.set(event.guid, event.url);
+    check();
+  });
+  cdp.on('Page.downloadProgress', (event) => {
+    if (event.receivedBytes <= maxBytes) return;
+    over.add(event.guid);
+    check();
   });
   try {
     await cdp.send('Page.enable');
     const [file] = await Promise.all([page.waitForEvent('download'), action()]);
+    wanted = file.url();
+    check();
     try {
       // A reply that states a larger length stops the download on the worker at once.
       // A larger reply with no length stops at the first progress over the limit.

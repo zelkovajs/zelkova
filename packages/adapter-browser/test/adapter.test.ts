@@ -92,6 +92,13 @@ class MoreAdapter {
     return { size: file.body.length };
   }
 
+  @BrowserOperation({ input: z.object({ first: z.number().int(), second: z.number().int() }), effect: 'read' })
+  async two(page: Page, { first, second }: { first: number; second: number }, ctx: BrowserOperationContext) {
+    await page.goto(`${portal}/download-two?first=${first}&second=${second}`);
+    const file = await ctx.download(() => page.click('#download'));
+    return { size: file.body.length };
+  }
+
   @BrowserOperation({ input: z.object({}), output: z.object({ ok: z.literal(true) }), effect: 'read' })
   async wrongOutput(page: Page) {
     await page.goto(`${portal}/account`);
@@ -376,6 +383,12 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     const stopped = Date.now();
     while (site.slowConnections > 0 && Date.now() - stopped < 2_000) await new Promise((done) => setTimeout(done, 20));
     expect(site.slowConnections).toBe(0);
+  });
+
+  it('does not stop a small download for the progress of a second, larger download of the same action', async () => {
+    const made = await adapter(memoryPort(site.login()), {}, More);
+    // The second download goes over the limit about 1 second before the first one ends.
+    await expect(call(made, 'two', { first: 512 * 1024, second: 4 * 1024 * 1024 })).resolves.toEqual({ size: 512 * 1024 });
   });
 
   it('acceptance 21: a session that ends while the script runs gives credential_rejected, not internal', async () => {

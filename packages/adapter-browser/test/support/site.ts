@@ -83,6 +83,14 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
         res.on('close', () => clearInterval(timer));
         return;
       }
+      // With `delay=<ms>`, the reply states no length. It sends 1 KiB, and the rest after the delay.
+      if (url.searchParams.has('delay')) {
+        const bytes = fileBytes(size);
+        res.write(bytes.subarray(0, 1024));
+        const timer = setTimeout(() => res.end(bytes.subarray(1024)), Number(url.searchParams.get('delay')));
+        res.on('close', () => clearTimeout(timer));
+        return;
+      }
       // With `chunked`, the reply states no length.
       if (url.searchParams.has('chunked')) {
         const bytes = fileBytes(size);
@@ -116,6 +124,14 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
     }
     if (url.pathname === '/download') {
       res.writeHead(200, headers).end(page(`<a id="download" href="/file?${url.searchParams}">Download</a>`));
+      return;
+    }
+    // One click starts two downloads: the first is slow and small, the second is fast and large.
+    if (url.pathname === '/download-two') {
+      const first = `/file?size=${url.searchParams.get('first')}&delay=1500`;
+      const second = `/file?size=${url.searchParams.get('second')}&chunked=1`;
+      const script = `document.getElementById('download').onclick = () => { location.href = '${first}'; setTimeout(() => (location.href = '${second}'), 200); };`;
+      res.writeHead(200, headers).end(page(`<button id="download">Download all</button><script>${script}</script>`));
       return;
     }
     if (url.pathname === '/orders') {
