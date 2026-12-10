@@ -311,6 +311,34 @@ describe('the shutdown drain of dbosExecutor', () => {
     expect(dbos.steps.filter((s) => s.workflowID === second)).toEqual([]);
   });
 
+  it('starts no run that gets its place of the instance limit during the drain', async () => {
+    const dbos = new FakeDbos();
+    const gates = new Map<string, () => void>();
+    script = async (ctx) =>
+      ctx.step('work', async () => {
+        await new Promise<void>((resolve) => gates.set(ctx.runId, resolve));
+        return 1;
+      });
+    const h = (harness = await start(dbos, { maxRunning: 2 }));
+    const short = await submit(h);
+    const long = await submit(h);
+    await expect.poll(() => gates.size).toBe(2);
+    // The third run waits for a place.
+    const queued = await submit(h);
+    await expect.poll(() => dbos.started.length).toBe(3);
+
+    const closing = timedClose(h);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // One run ends during the drain. Its place goes to the third run, which stops there.
+    gates.get(short)!();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dbos.steps.filter((s) => s.workflowID === queued)).toEqual([]);
+    gates.get(long)!();
+    expect(await closing).toBeLessThan(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dbos.steps.filter((s) => s.workflowID === queued)).toEqual([]);
+  });
+
   it('starts no step in a run that wakes after the drain ended', async () => {
     const dbos = new FakeDbos();
     script = async (ctx) => {

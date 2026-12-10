@@ -152,8 +152,12 @@ interface Drain {
   run<T>(fn: () => Promise<T>): Promise<T>;
   /** Runs `fn` inside `run` as one step of the run. */
   step<T>(fn: () => Promise<T>): Promise<T>;
-  /** Runs `fn` inside `run` as a place at which the run executes no code. */
-  idle<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` inside `run` as a place at which the run executes no code. With `queue`, the
+   * place is the queue for a place of the instance limit. A run that leaves that queue after
+   * the drain started stops there, because the instance takes no new runs then.
+   */
+  idle<T>(fn: () => Promise<T>, queue?: boolean): Promise<T>;
   /** Ends the run inside `run` before its code returns, for example before it gives back its place of the instance limit. */
   leave(): void;
   /**
@@ -177,6 +181,7 @@ interface DrainRun {
 
 function createDrain(): Drain {
   let busy = 0;
+  let closing = false;
   let ended = false;
   const waiters: Array<() => void> = [];
   const runs = new AsyncLocalStorage<DrainRun>();
@@ -213,7 +218,7 @@ function createDrain(): Drain {
         update(run);
       }
     },
-    async idle(fn) {
+    async idle(fn, queue = false) {
       const run = runs.getStore()!;
       run.idle += 1;
       update(run);
@@ -221,7 +226,7 @@ function createDrain(): Drain {
         return await fn();
       } finally {
         // An error also returns to the code of the run, so it stops too.
-        if (ended) await halt();
+        if (ended || (queue && closing)) await halt();
         run.idle -= 1;
         update(run);
       }
@@ -232,6 +237,7 @@ function createDrain(): Drain {
       update(run);
     },
     async settled(ms) {
+      closing = true;
       if (busy === 0) {
         ended = true;
         return;
@@ -284,9 +290,9 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       limiter: {
         // A run in the queue for a place executes no code, so it does not hold up the drain.
         async acquire() {
-          const free = await drain.idle(() => limiter.acquire());
-          // The run leaves the drain before the next run gets its place. So the drain ends
-          // first, and that next run stops at the place.
+          const free = await drain.idle(() => limiter.acquire(), true);
+          // The run leaves the drain before the next run gets its place. So a drain that
+          // waits only for this run ends first.
           return () => {
             drain.leave();
             free();
