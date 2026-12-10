@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { startLocalWorker } from './support/worker.js';
+import { freePort, startLocalWorker } from './support/worker.js';
 
 /** The ID and the command line of each process. */
 function processes(): { pid: number; ppid: number; args: string }[] {
@@ -64,6 +65,41 @@ describe('the local worker', () => {
       // After a failure, the test stops each process that remains.
       for (const pid of [parent.pid!, ...pids]) if (alive(pid)) process.kill(pid, 'SIGKILL');
       await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('stops run-server when a signal ends the worker before run-server listens', async () => {
+    // This preload makes the listen of run-server wait for one minute. The worker then
+    // ends before run-server listens.
+    const hold = `if (process.argv.includes('run-server')) {
+      const { Server } = process.getBuiltinModule('node:net');
+      const listen = Server.prototype.listen;
+      Server.prototype.listen = function (...args) { setTimeout(() => listen.apply(this, args), 60_000); return this; };
+    }`;
+    const worker = spawn(process.execPath, [fileURLToPath(new URL('../worker/worker.mjs', import.meta.url))], {
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=data:text/javascript,${encodeURIComponent(hold)}`,
+        ZELKOVA_BROWSER_WORKER_SECRET: randomBytes(32).toString('hex'),
+        ZELKOVA_WORKER_HOST: '127.0.0.1',
+        ZELKOVA_WORKER_PORT: String(await freePort()),
+        ZELKOVA_WORKER_PROXY_PORT: String(await freePort()),
+        ZELKOVA_WORKER_SERVER_PORT: String(await freePort()),
+      },
+    });
+    let runServer: number | undefined;
+    try {
+      await expect
+        .poll(() => (runServer = processes().find((row) => row.ppid === worker.pid && row.args.includes('run-server'))?.pid), { timeout: 10_000 })
+        .toBeDefined();
+      const ended = new Promise((done) => worker.once('exit', done));
+      worker.kill('SIGKILL');
+      await ended;
+      await expect.poll(() => alive(runServer!), { timeout: 10_000 }).toBe(false);
+    } finally {
+      // After a failure, the test stops each process that remains.
+      for (const pid of [worker.pid!, runServer]) if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL');
     }
   });
 });
