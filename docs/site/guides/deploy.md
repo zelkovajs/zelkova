@@ -345,7 +345,7 @@ Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
 1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
 2. The server waits for the open requests. After `server.shutdownGrace` (default
    `30s`), it closes each connection that is still open.
-3. The instance stops taking runs from its queues. Then it drains its runs. Each run
+3. The instance takes no more runs from its queues. Then it drains its runs. Each run
    continues until it waits for an answer, sleeps or ends. The drain ends when each
    run waits, sleeps or has ended, or after `runtime.shutdownGrace` (default `30s`).
    A run that waits, sleeps or is in a queue does not hold up the drain.
