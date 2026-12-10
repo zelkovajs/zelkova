@@ -97,7 +97,7 @@ A second migrate command tries the lock once a second, between statements. So it
 
 If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 
-During a rolling restart, old instances run on the new schema. So a migration stays compatible with the previous release. The test `packages/core/test/store/migration-compat.test.ts` checks each migration of each part. It allows only these statements: a new table, an index, an added column with no constraint, a dropped `not null`, and a change of data. A unique index goes only on a table of the same migration. The test refuses each code migration, because it cannot read the code. An allow-list in the test names each safe refused migration, with a reason.
+During a rolling restart, old instances run on the new schema. So a migration stays compatible with the previous release. The test `packages/core/test/store/migration-compat.test.ts` checks each migration of each part. It allows only a new table, an index, a dropped `not null` and a change of data. It also allows an added column with no constraint, or with `not null` and a default. A unique index goes only on a table of the same migration. The test refuses each code migration, because it cannot read the code. An allow-list in the test names each safe refused migration, with a reason.
 
 The store also holds a session lock for a long time, on one connection of the pool. A check on that connection tells if the lock still exists. If the database ends such a connection, the process does not crash. The next query on the connection reports the failure.
 
