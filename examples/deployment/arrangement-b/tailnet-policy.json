@@ -1,0 +1,11 @@
+{
+  "tagOwners": {
+    "tag:zelkova-server": ["autogroup:admin"]
+  },
+  "grants": [
+    { "src": ["autogroup:admin"], "dst": ["tag:zelkova-server"], "ip": ["tcp:22", "tcp:443"] }
+  ],
+  "ssh": [
+    { "action": "check", "src": ["autogroup:admin"], "dst": ["tag:zelkova-server"], "users": ["root"] }
+  ]
+}

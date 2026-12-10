@@ -1,0 +1,13 @@
+{
+  "tagOwners": {
+    "tag:zelkova": ["autogroup:admin"],
+    "tag:office-router": ["autogroup:admin"]
+  },
+  "grants": [
+    { "src": ["tag:zelkova"], "dst": ["192.0.2.10/32"], "ip": ["tcp:445"] },
+    { "src": ["tag:zelkova"], "dst": ["192.0.2.20/32"], "ip": ["tcp:5432"] }
+  ],
+  "autoApprovers": {
+    "routes": { "192.0.2.0/24": ["tag:office-router"] }
+  }
+}
