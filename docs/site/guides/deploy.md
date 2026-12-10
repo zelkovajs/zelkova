@@ -490,8 +490,46 @@ The migrations of a version stay compatible with the version before it. So the o
 instances can run on the new schema for a short time. Upgrade in this order:
 
 1. Build the new version.
-2. Run `npx zelkova migrate` once.
-3. Restart the instances one at a time with the new build.
+2. Run `npx zelkova migrate` once, while the old instances run. With the container
+   image, run `migrate` of the new image as a one-off container.
+3. Replace the instances one at a time with the new build. Before the next
+   replacement, wait until `/readyz` of the new instance answers `200`.
+
+### The runs during a rolling upgrade
+
+The runs continue while the instances restart, also the runs that wait for an
+approval.
+
+- `zelkova migrate` cancels each unfinished run of a workflow version that the new
+  code does not have. Each other run continues.
+- A run that waits for a person keeps its wait. The answer of the person resumes the
+  run on a live instance.
+- At the stop of an instance, a different instance recovers its unfinished runs. An
+  instance that restarts with the same ID recovers its own runs at its start.
+  [Recovery of the runs of an instance](#recovery-of-the-runs-of-an-instance) states
+  both cases.
+- During the upgrade, an old instance can still accept a run at the old version. The
+  sweeper of a new instance then cancels that run with the reason `upgrade`.
+
+[Change a workflow](../concepts/workflows-and-runs.md#change-a-workflow) states when a
+change needs a new workflow version.
+
+### A rollback
+
+A rollback replaces the new instances with the old build. Then run `zelkova migrate`
+of the old build once.
+
+A run of a newer workflow version waits in a queue that no old instance reads. The
+command of the old build cancels each such run with the reason `upgrade`. It accepts
+the applied migrations that the old build does not know. The old build runs on the
+new schema, because each migration stays compatible with the version before it.
+
+### One instance
+
+With one instance, a replacement means a short stop. If the new instance has the ID of
+the old instance, it recovers each unfinished run at its start. A Compose file with a
+fixed `ZELKOVA_INSTANCE_ID` gives it that ID.
+[Arrangement B](./arrangement-b.md#upgrade-to-a-new-version) shows the commands.
 
 ### Upgrade from version 0.8: the secret store
 
@@ -573,3 +611,7 @@ fails. So do step 3 immediately after the first instance starts.
 
 - [Configuration](./configuration.md) explains each layer of the configuration.
 - [The master key](./master-key.md) explains the master key and its rotation.
+- [Arrangement A](./arrangement-a.md) and [arrangement B](./arrangement-b.md) state
+  the steps of an operator who runs Zelkova for an organization.
+- [Backup and restore](./backup-and-restore.md) states the backup of the database and
+  the restore steps.

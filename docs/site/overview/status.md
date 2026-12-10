@@ -26,9 +26,20 @@ Some parts of milestone 6 came early. You can use them now:
 - two or more instances on one database, with the recovery of the runs of a lost
   instance;
 - the health endpoints, a graceful shutdown and OpenTelemetry metrics;
-- `zelkova check`.
+- `zelkova check`;
+- the container image of an application, and the rolling upgrade.
 
 [Deploy an instance](../guides/deploy.md) states these parts.
+
+The operator guides of milestone 6 are also available:
+
+- [Arrangement A: run Zelkova in the cloud of the operator](../guides/arrangement-a.md);
+- [Arrangement B: run Zelkova on an office server](../guides/arrangement-b.md);
+- [Backup and restore](../guides/backup-and-restore.md);
+- [Reach the office through Tailscale](../guides/tailscale.md).
+
+Nobody checked the Tailscale setup on a real tailnet yet. The Tailscale guide marks
+each part that a check on a real tailnet can change.
 
 The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
 milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on

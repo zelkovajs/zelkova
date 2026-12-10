@@ -6,7 +6,11 @@ migration or a key rotation.
 | Guide | What it covers |
 | --- | --- |
 | [Configuration](./configuration.md) | The configuration file, the environment overrides, `zelkova check` and `zelkova config` |
-| [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown and the metrics |
+| [Deploy an instance](./deploy.md) | The build, `zelkova migrate`, `zelkova start`, the health endpoints, the shutdown, the metrics and the rolling upgrade |
+| [Arrangement A: run Zelkova in the cloud of the operator](./arrangement-a.md) | Two or more instances, PostgreSQL, Cloud KMS, the office through Tailscale, and the upgrade |
+| [Arrangement B: run Zelkova on an office server](./arrangement-b.md) | One instance with `compose.yaml`, the reverse proxy, the backup job, the maintenance path and the upgrade |
+| [Backup and restore](./backup-and-restore.md) | The backup of the database and the master key, the restore steps, what resumes after a restore, and a lost master key |
+| [Reach the office through Tailscale](./tailscale.md) | The tailnet policy, the office device, the sidecar of an instance, userspace mode, the office NAS and the maintenance path |
 | [The master key](./master-key.md) | The `env` provider, the rules for production and `zelkova keys rewrap` |
 | [Read secrets from 1Password](./1password.md) | The `1password` secret store: the service account, the references, the checks, the rate limits and the errors |
 | [Build a custom console](./custom-console.md) | The sign-in flow, the Origin check, a Vite dev proxy, the errors, run polling, the CSP and the deployment |

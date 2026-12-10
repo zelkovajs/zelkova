@@ -54,6 +54,10 @@ const sidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Configuration', link: '/guides/configuration' },
       { text: 'Deploy an instance', link: '/guides/deploy' },
+      { text: 'Arrangement A', link: '/guides/arrangement-a' },
+      { text: 'Arrangement B', link: '/guides/arrangement-b' },
+      { text: 'Backup and restore', link: '/guides/backup-and-restore' },
+      { text: 'Reach the office through Tailscale', link: '/guides/tailscale' },
       { text: 'The master key', link: '/guides/master-key' },
       { text: 'Read secrets from 1Password', link: '/guides/1password' },
       { text: 'Build a custom console', link: '/guides/custom-console' },

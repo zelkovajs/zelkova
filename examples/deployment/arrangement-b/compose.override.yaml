@@ -1,0 +1,23 @@
+# Arrangement B: the production settings of the instance on an office server. The
+# guide "Arrangement B" of the Zelkova documentation states each step.
+#
+# Put this file beside the compose.yaml of the project. Docker Compose reads a file
+# with this name together with compose.yaml. Delete the ZELKOVA_MASTER_KEY line from
+# compose.yaml first: the instance reads the master key from Cloud KMS here.
+#
+# Compose reads each ${...} value from the file .env in the same directory.
+services:
+  app:
+    environment:
+      NODE_ENV: production
+      ZELKOVA__SERVER__PUBLIC_URL: ${ZELKOVA_PUBLIC_URL:?Set ZELKOVA_PUBLIC_URL.}
+      ZELKOVA_MASTER_KEY_PROVIDER: gcp-kms
+      ZELKOVA_MASTER_KEY_REF: ${ZELKOVA_MASTER_KEY_REF:?Set ZELKOVA_MASTER_KEY_REF.}
+      # The key file of the Google Cloud service account, read-only in the container.
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-service-account.json
+      ZELKOVA_SECRET_STORE: 1password
+      OP_SERVICE_ACCOUNT_TOKEN: ${OP_SERVICE_ACCOUNT_TOKEN:?Set OP_SERVICE_ACCOUNT_TOKEN.}
+    volumes:
+      - ${GCP_KEY_FILE:?Set GCP_KEY_FILE.}:/run/secrets/gcp-service-account.json:ro
+    # More than app.shutdownTimeout (default 45s), so that the shutdown can end before SIGKILL.
+    stop_grace_period: 60s
