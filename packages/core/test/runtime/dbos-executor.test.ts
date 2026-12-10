@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { RunId } from '../../src/contracts/index.js';
@@ -8,19 +9,31 @@ import {
   DBOS_APPLICATION_VERSION,
   IDEMPOTENCY_SECRET,
   RUNTIME_MODULE,
+  Workflow,
   dbosExecutor,
   dbosRuntimeContribution,
 } from '../../src/runtime/index.js';
-import type { RunStatus } from '../../src/runtime/index.js';
+import type { RunStatus, RuntimeSettingsInput, WorkflowContext } from '../../src/runtime/index.js';
 import { FakeDbos } from './support/fake-dbos.js';
 import { newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 let harness: Harness | undefined;
 
+type Script = (ctx: WorkflowContext) => Promise<unknown>;
+let script: Script = async () => null;
+
+@Workflow({ name: 'drained', description: 'Runs the script of the test.', input: z.object({}), version: 1, permissions: ['reports:run'] })
+class Drained {
+  run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return script(ctx);
+  }
+}
+
 afterEach(async () => {
   await harness?.close();
   harness = undefined;
+  script = async () => null;
 });
 
 describe('dbosExecutor', () => {
@@ -96,5 +109,109 @@ describe('dbosExecutor', () => {
     await contribution.upgrade!({ internalKeys } as never);
     expect(created).toEqual([IDEMPOTENCY_SECRET]);
     expect(dbos.migrated).toEqual(['postgres://db/zelkova']);
+  });
+});
+
+// The shutdown drain of SPECS.md, section "Router and runs", part "Shutdown" (#645).
+describe('the shutdown drain of dbosExecutor', () => {
+  async function start(dbos: FakeDbos, settings: RuntimeSettingsInput = {}): Promise<Harness> {
+    return newHarness({
+      settings,
+      workflows: [Drained],
+      executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }),
+    });
+  }
+
+  async function submit(h: Harness): Promise<RunId> {
+    const { run } = await h.access.scope(() => h.runtime.router.submit(request(sessionCaller(h.alice), 'drained', {})));
+    return run.id as RunId;
+  }
+
+  async function statusOf(h: Harness, id: RunId): Promise<RunStatus | undefined> {
+    return (await h.runtime.records.read(id))?.status;
+  }
+
+  /** Closes the harness, and returns the real time of the close in milliseconds. */
+  async function timedClose(h: Harness): Promise<number> {
+    const started = Date.now();
+    await h.close();
+    harness = undefined;
+    return Date.now() - started;
+  }
+
+  it('ends at once when each run waits at a wait, with the default grace of 30s', async () => {
+    const dbos = new FakeDbos();
+    script = async (ctx) => ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+    const h = (harness = await start(dbos));
+    const id = await submit(h);
+    await expect.poll(() => statusOf(h, id)).toBe('waiting');
+
+    expect(await timedClose(h)).toBeLessThan(5_000);
+    // The queues stop before the drain. DBOS then gets no timeout, because it waits for each workflow to end.
+    expect(dbos.deactivations).toBe(1);
+    expect(dbos.shutdownOptions).toEqual([undefined]);
+  });
+
+  it('lets a step in progress end, and stops DBOS when the run then waits', async () => {
+    const dbos = new FakeDbos();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let stepStarted = false;
+    script = async (ctx) => {
+      await ctx.step('work', async () => {
+        stepStarted = true;
+        await gate;
+        return 1;
+      });
+      return ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+    };
+    const h = (harness = await start(dbos));
+    const id = await submit(h);
+    await expect.poll(() => stepStarted).toBe(true);
+
+    const closing = timedClose(h);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(dbos.deactivations).toBe(1);
+    expect(dbos.shutdowns).toBe(0);
+
+    release();
+    expect(await closing).toBeLessThan(5_000);
+    expect(dbos.shutdowns).toBe(1);
+    // The step ended and saved its value. The run then reached its wait before DBOS stopped.
+    expect(dbos.steps.map((s) => s.name)).toContain('work#1');
+    expect(dbos.recvs.map((r) => r.workflowID)).toEqual([id]);
+  });
+
+  it('stops DBOS after runtime.shutdownGrace when a step does not end', async () => {
+    const dbos = new FakeDbos();
+    let stepStarted = false;
+    script = async (ctx) =>
+      ctx.step('work', async () => {
+        stepStarted = true;
+        await new Promise(() => {});
+      });
+    const h = (harness = await start(dbos, { shutdownGrace: '300ms' }));
+    await submit(h);
+    await expect.poll(() => stepStarted).toBe(true);
+
+    const ms = await timedClose(h);
+    expect(ms).toBeGreaterThanOrEqual(290);
+    expect(ms).toBeLessThan(5_000);
+    expect(dbos.shutdowns).toBe(1);
+  });
+
+  it('does not wait for a run in the queue for a place of the instance limit', async () => {
+    const dbos = new FakeDbos();
+    script = async (ctx) => ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
+    const h = (harness = await start(dbos, { maxRunning: 1 }));
+    const first = await submit(h);
+    await expect.poll(() => statusOf(h, first)).toBe('waiting');
+    // The fake starts each workflow at once. The second run then waits for the place that the first run holds.
+    const second = await submit(h);
+    await expect.poll(() => dbos.started.length).toBe(2);
+    expect(await statusOf(h, second)).toBe('queued');
+
+    expect(await timedClose(h)).toBeLessThan(5_000);
+    expect(dbos.shutdowns).toBe(1);
   });
 });

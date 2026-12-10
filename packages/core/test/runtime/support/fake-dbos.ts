@@ -83,6 +83,11 @@ export class FakeDbos implements DbosApi {
     this.shutdowns += 1;
     this.shutdownOptions.push(options);
   }
+  /** The number of calls of `deactivateEventReceivers`. The fake has no queue, so the call changes nothing else. */
+  deactivations = 0;
+  async deactivateEventReceivers(): Promise<void> {
+    this.deactivations += 1;
+  }
   /**
    * As DBOS 5.7 does, puts each `PENDING` workflow of each executor ID back in its
    * queue. This fake then runs it at once in this process, under its own executor ID.

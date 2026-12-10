@@ -30,7 +30,8 @@ export interface Executor {
   enqueue(run: QueuedRun): Promise<void>;
   /**
    * Stops the engine. The runtime calls it from `close`. The engine stops taking runs
-   * from its queues at once. Then it waits up to `graceMs` for the runs that execute.
+   * from its queues at once. Then it waits until each run waits, sleeps or ends, for up
+   * to `graceMs`. A run at a wait does not hold up the stop.
    */
   close?(options?: { graceMs: number }): Promise<void>;
   /**

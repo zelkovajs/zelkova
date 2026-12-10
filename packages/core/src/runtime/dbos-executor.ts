@@ -45,6 +45,8 @@ export interface DbosApi {
   launch(): Promise<void>;
   /** Stops the queues at once. Then it waits up to `workflowCompletionTimeoutMS` for the workflows of this process. */
   shutdown(options?: { workflowCompletionTimeoutMS?: number }): Promise<void>;
+  /** Stops the queues: DBOS starts no more workflows from them. The workflows that execute continue. */
+  deactivateEventReceivers(): Promise<void>;
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow;
   registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown>;
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
@@ -108,6 +110,7 @@ export async function loadDbos(): Promise<DbosApi> {
     setConfig: (config) => DBOS.setConfig(config),
     launch: () => DBOS.launch(),
     shutdown: (options) => DBOS.shutdown(options),
+    deactivateEventReceivers: () => DBOS.deactivateEventReceivers(),
     registerWorkflow: (fn, config) => DBOS.registerWorkflow(fn, config),
     registerQueue: (name, options) => DBOS.registerQueue(name, options),
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
@@ -132,6 +135,60 @@ export async function loadDbos(): Promise<DbosApi> {
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
     listWorkflows: (input) => DBOS.listWorkflows(input),
     listWorkflowSteps: (workflowID) => DBOS.listWorkflowSteps(workflowID),
+  };
+}
+
+/**
+ * Counts the runs of this process that execute code, for the shutdown drain of SPECS.md,
+ * section "Router and runs", part "Shutdown". A run at a wait, in a durable sleep, or in
+ * the queue for a place of the instance limit does not count.
+ */
+interface Drain {
+  /** Runs `fn` as a run that executes code. The engine workflow calls it. */
+  busy<T>(fn: () => Promise<T>): Promise<T>;
+  /** Runs `fn` inside `busy` as a time in which the run executes no code. */
+  idle<T>(fn: () => Promise<T>): Promise<T>;
+  /** Resolves when no run executes code, or after `ms` real milliseconds. */
+  settled(ms: number): Promise<void>;
+}
+
+function createDrain(): Drain {
+  let busy = 0;
+  const waiters: Array<() => void> = [];
+  const check = (): void => {
+    if (busy === 0) for (const waiter of waiters.splice(0)) waiter();
+  };
+  return {
+    async busy(fn) {
+      busy += 1;
+      try {
+        return await fn();
+      } finally {
+        busy -= 1;
+        check();
+      }
+    },
+    async idle(fn) {
+      busy -= 1;
+      check();
+      try {
+        return await fn();
+      } finally {
+        busy += 1;
+      }
+    },
+    async settled(ms) {
+      if (busy === 0) return;
+      // A real timer, as DBOS uses for its own drain: a test clock does not move during close.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        new Promise<void>((resolve) => waiters.push(resolve)),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+        }),
+      ]);
+      clearTimeout(timer);
+    },
   };
 }
 
@@ -162,9 +219,11 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
   return async (host) => {
     const dbos = options.dbos ?? (await loadDbos());
     const limiter = createInstanceLimiter(host.settings.maxRunning);
+    const drain = createDrain();
     const execution = createRunExecution({
       host,
-      limiter,
+      // A run in the queue for a place executes no code, so it does not hold up the drain.
+      limiter: { acquire: () => drain.idle(() => limiter.acquire()), running: () => limiter.running() },
       out: options.out ?? standardOutput,
       ...(options.instantiate !== undefined ? { instantiate: options.instantiate } : {}),
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
@@ -173,9 +232,9 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
     const durable: Durable = {
       // DBOS's own step retries stay off. The wrapper retries by error code.
       step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
-      sleep: (ms) => dbos.sleep(ms),
+      sleep: (ms) => drain.idle(() => dbos.sleep(ms)),
       recv: async (topic, timeoutMs) => {
-        await dbos.recv(topic, recvTimeoutSeconds(timeoutMs));
+        await drain.idle(() => dbos.recv(topic, recvTimeoutSeconds(timeoutMs)));
       },
     };
 
@@ -184,7 +243,7 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       const name = queueName(workflow);
       registered.set(
         name,
-        dbos.registerWorkflow(async (input) => execution.execute(input.runId, durable), { name }),
+        dbos.registerWorkflow(async (input) => drain.busy(() => execution.execute(input.runId, durable)), { name }),
       );
     }
 
@@ -219,8 +278,20 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         // The run ID is the DBOS workflow ID, so a second start returns the first workflow.
         await dbos.startWorkflow(fn, { workflowID: run.runId, queueName: name })({ runId: run.runId });
       },
-      close: (closeOptions) =>
-        dbos.shutdown(closeOptions === undefined ? undefined : { workflowCompletionTimeoutMS: closeOptions.graceMs }),
+      async close(closeOptions) {
+        try {
+          if (closeOptions !== undefined) {
+            // The drain of SPECS.md, part "Shutdown": the queues stop first. Each run then
+            // continues until it waits, sleeps or ends, for up to runtime.shutdownGrace.
+            await dbos.deactivateEventReceivers();
+            await drain.settled(closeOptions.graceMs);
+          }
+        } finally {
+          // `DBOS.shutdown` with a timeout waits until each workflow ends, also a workflow at a wait.
+          // So it gets no timeout. Another instance recovers each remaining run after stopped_at.
+          await dbos.shutdown();
+        }
+      },
       async recover(instanceIds) {
         return (await dbos.recoverWorkflows(instanceIds)).length;
       },

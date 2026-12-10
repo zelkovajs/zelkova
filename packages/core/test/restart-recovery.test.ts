@@ -118,7 +118,8 @@ describe('a restart after a crash', () => {
 
     // The first process starts a run. The run stops in step `b`, as if the process stopped there.
     const before = new FakeDbos(system);
-    const first = await Zelkova.create(SlowModule, dbosOptions(before));
+    // The shutdown drain waits for the run in step `b` until runtime.shutdownGrace ends.
+    const first = await Zelkova.create(SlowModule, dbosOptions(before, { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '100ms' }));
     await first.start();
     const alice = ids('acc');
     await db.pg.query(
