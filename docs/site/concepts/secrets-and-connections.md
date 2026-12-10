@@ -142,7 +142,7 @@ through the API:
 | `GET /v1/browser-connections` | Lists the connections that the caller owns. A person with `zelkova:adapters` gets each connection. |
 | `GET /v1/browser-connections/<name>` | Reads one connection, with its allowed origins and its login address. |
 | `PATCH /v1/browser-connections/<name>` | Sets the owner and the check setting. It needs `zelkova:adapters` in a session. The code declares the origins, so a body with `origins` gets `400 invalid_input`. |
-| `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The status becomes `active`. |
+| `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
 | `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
 
@@ -163,6 +163,19 @@ session:
 - A `GET` of the same connection also takes the code, and it does not use the code up.
 - A used, expired or wrong code gets `401`. A code also stops when the person who made
   it loses the owner role or `zelkova:adapters`.
+
+The instance checks each new session before it saves it. It runs the session check
+of the adapter on the browser worker:
+
+- If the check fails, the reply is `400 invalid_input`. The stored session and the
+  status do not change. The instance does not take the code again.
+- If no browser context is free, or the worker is down, the reply is
+  `503 source_unavailable`. The code stays valid, so the command can send again.
+- After a good save, the `browser.session-saved` admin entry names the person who
+  made the code.
+
+[Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
+states the command.
 
 ### A session that expires during a run
 

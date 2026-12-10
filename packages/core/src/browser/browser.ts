@@ -35,9 +35,9 @@ import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
 // The browser module of SPECS.md, section "Browser connections". This file holds the
-// connection records, the sessions, the port of the browser adapters, the upload codes,
-// the rule of the re-login wait, the re-login notice and the session check on a schedule.
-// The login view (#417) comes later.
+// connection records, the sessions, the port of the browser adapters, the upload codes
+// and the check of an upload, the rule of the re-login wait, the re-login notice and the
+// session check on a schedule. The login view (#417) comes later.
 
 export const BROWSER_MODULE = 'browser';
 
@@ -276,6 +276,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   const out = options.out ?? standardOutput;
   const { store, logger, access } = options;
   const declared = new Map(options.declarations.map((d) => [d.name, d]));
+  const drivers = new Map<string, BrowserDriver>();
   let relogins: Relogins | null = null;
   let notify: Notify | null = null;
   let schedules: ManagedSchedules | null = null;
@@ -378,6 +379,46 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     // The right of an administrator comes from the system role, which a session caller holds.
     if (await holdsAdapters({ accountId: creator, accountKind: account.kind, via: { kind: 'session' } })) return creator;
     return badCode();
+  };
+
+  /** Makes a used upload code valid again, after an upload that got no lease or no worker. */
+  const restoreCode = async (code: string): Promise<void> => {
+    const hash = createHash('sha256').update(code, 'utf8').digest();
+    await store.db.updateTable('browser_upload_codes').set({ used_at: null }).where('code_hash', '=', hash).execute();
+  };
+
+  /**
+   * The check of an uploaded session: a context lease with the purpose `check`, then the
+   * session check of the adapter on the worker.
+   * @returns the state after the filter of the allowed origins.
+   * @throws {ZelkovaError} `invalid_input` when the check fails; `source_unavailable`
+   *   with `context_limit` or `connection_failed` when no lease or no worker is free.
+   */
+  const checkUpload = async (name: string, state: StorageState, actor: AccountId): Promise<StorageState> => {
+    if (!declared.has(name)) {
+      throw new ZelkovaError('invalid_input', 'The code no longer declares the browser connection, so no session check exists.', {
+        connection: name,
+        reason: 'not_in_use',
+      });
+    }
+    const driver = drivers.get(name);
+    if (driver === undefined) {
+      throw new ZelkovaError('source_unavailable', 'The browser connection has no browser worker.', { connection: name, reason: 'connection_failed' });
+    }
+    const lease = await leases.acquire(name, 'check', new AbortController().signal, { accountId: actor });
+    try {
+      const checked = await driver.check(state);
+      if (checked === null) {
+        throw new ZelkovaError('invalid_input', 'The session did not pass the session check of the connection. Log in again.', {
+          connection: name,
+          reason: 'session_check_failed',
+        });
+      }
+      return checked;
+    } finally {
+      // A lease that does not release ends at browser.leaseTtl.
+      await lease.release().catch(() => {});
+    }
   };
 
   /**
@@ -571,8 +612,11 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
     async upload(who, name, state) {
       let actor: AccountId;
+      let code: string | null = null;
       if ('uploadCode' in who) {
-        actor = await checkCode(who.uploadCode, name, true);
+        code = who.uploadCode;
+        // The code is used before anything else, so a second request cannot use it.
+        actor = await checkCode(code, name, true);
       } else {
         if (who.via.kind !== 'session') sessionRequired();
         await requireOwnerOrAdmin(who, await rowOf(name), `browser-connection:${name}`);
@@ -585,7 +629,12 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           issues: parsed.error.issues.map((issue) => ({ path: issue.path.map(String) })),
         });
       }
-      return viewOf(await saveFromPerson(name, parsed.data as StorageState, actor, 'cli'));
+      const checked = await checkUpload(name, parsed.data as StorageState, actor).catch(async (error: unknown) => {
+        // With no lease or no worker, the code stays valid, so the command can send again.
+        if (code !== null && error instanceof ZelkovaError && error.code === 'source_unavailable') await restoreCode(code);
+        throw error;
+      });
+      return viewOf(await saveFromPerson(name, checked, actor, 'cli'));
     },
   };
 
@@ -709,8 +758,6 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       await lease.release();
     }
   };
-
-  const drivers = new Map<string, BrowserDriver>();
 
   return {
     connections,

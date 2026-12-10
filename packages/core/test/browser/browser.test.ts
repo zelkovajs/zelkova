@@ -1,6 +1,7 @@
+import type { BrowserDriver } from '@zelkovajs/adapter-kit/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
+import { ZelkovaError, createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser, resolveBrowserSettings } from '../../src/browser/index.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
@@ -28,6 +29,8 @@ let browser: RunningBrowser;
 let server: RunningServer;
 let carol: AccountId;
 let service: AccountId;
+/** The session check of the fake driver of each connection. By default, each state passes. */
+let check: BrowserDriver['check'];
 
 const DECLARATIONS = [
   { name: 'portal', adapter: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 },
@@ -69,6 +72,13 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
     out: () => {},
   });
   await browser.start();
+  // Startup step 6 sets each driver from `bind`. The fake gives each upload to `check`.
+  for (const { name } of DECLARATIONS) {
+    browser.drivers.set(name, {
+      check: (state) => check(state),
+      openLoginView: () => Promise.reject(new Error('The fake has no login view.')),
+    });
+  }
   server = h.serverWith({ browser: browser.connections });
 }
 
@@ -77,6 +87,7 @@ beforeEach(async () => {
   await h.pg.query('delete from browser_upload_codes');
   await h.pg.query('delete from browser_leases');
   await h.pg.query('delete from browser_connections');
+  check = async (state) => state;
   await startBrowser();
 });
 
@@ -166,6 +177,69 @@ describe('the routes of /v1/browser-connections', () => {
     const { code } = response.json() as { code: string };
     await setOwner(null);
     expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') })).statusCode).toBe(401);
+  });
+
+  it('acceptance 26: an upload with a code runs the session check under a check lease, and the admin entry names the creator of the code', async () => {
+    await setOwner(h.bob.id);
+    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
+    const leases: unknown[] = [];
+    check = async (state) => {
+      leases.push(...(await h.pg.query('select purpose, account_id from browser_leases')).rows);
+      return state;
+    };
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('good') });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
+    expect(leases).toEqual([{ purpose: 'check', account_id: h.bob.id }]);
+    expect((await h.pg.query('select id from browser_leases')).rows).toEqual([]);
+    await h.logger.flush();
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    const entry = logs.items.find((item) => item.meta?.['action'] === 'browser.session-saved');
+    expect(entry).toMatchObject({ kind: 'admin', accountId: h.bob.id, meta: { target: 'portal', via: 'cli' } });
+  });
+
+  it('acceptance 27: a session that fails the check is invalid_input, the stored session and the status stay, and the code is used', async () => {
+    await setOwner(h.bob.id);
+    await browser.connections.upload(session(h.bob.id), 'portal', sessionWith('stored'));
+    const before = await browser.sessions.read('portal');
+    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
+    check = async () => null;
+    const refused = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('bad') });
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'session_check_failed' } } });
+    expect(await browser.sessions.read('portal')).toEqual(before);
+    expect((await call('GET', '/v1/browser-connections/portal', { cookie: h.bob.cookie })).json()).toMatchObject({ status: 'active' });
+    // A session caller gets the same check.
+    const direct = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('bad') });
+    expect(direct.statusCode).toBe(400);
+    check = async (state) => state;
+    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('good') })).statusCode).toBe(401);
+    expect(await browser.sessions.read('portal')).toEqual(before);
+  });
+
+  it('an upload with no worker or no free context is 503, and the code stays valid', async () => {
+    await setOwner(h.bob.id);
+    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
+    check = () => Promise.reject(new ZelkovaError('source_unavailable', 'The worker is down.', { reason: 'connection_failed' }));
+    const down = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    expect(down.statusCode, down.body).toBe(503);
+    expect(down.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'connection_failed' } } });
+
+    // The queue timeout is shorter than the lease TTL, so the jump of the clock does not end the held lease.
+    await startBrowser({ queueTimeout: '30s', leaseTtl: '60s' });
+    check = async (state) => state;
+    const held = await browser.acquire('portal', 'operation', new AbortController().signal);
+    const busy = call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    clock.shift(30_001);
+    const limited = await busy;
+    expect(limited.statusCode, limited.body).toBe(503);
+    expect(limited.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'context_limit' } } });
+    await held.release();
+
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ status: 'active' });
   });
 
   it('acceptance 11: PATCH with origins is invalid_input, and the origins do not change', async () => {
@@ -374,7 +448,9 @@ describe('the context leases', () => {
     clock.shift(3 * 60_000);
     await tick(1_500);
     expect(state.done).toBe(false);
-    await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('after-login'));
+    // The login view (#417) saves the session under its own lease. An upload would wait for a
+    // free context, so the test writes the session through the port.
+    await browser.sessions.write('portal', sessionWith('after-login'), (await browser.sessions.read('portal')).version);
     await view.release();
     const lease = await waiting;
     expect(JSON.stringify((await browser.sessions.read('portal'))?.state)).toContain('after-login');

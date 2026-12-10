@@ -157,8 +157,8 @@ describe('the session check on a schedule', () => {
       { status: 'succeeded', at: '07:00', caller: owner.accountId },
     ]);
     expect(runs[1]!.created_at.getTime() - runs[0]!.created_at.getTime()).toBe(24 * 60 * 60_000);
-    // The first check read the uploaded session, and the second one the session that the first check wrote back.
-    expect(checked.map((state) => state?.cookies[0]?.['value'])).toEqual(['first', 'refreshed']);
+    // The check of the upload read the uploaded session. Each scheduled check read the session that the check before it wrote back.
+    expect(checked.map((state) => state?.cookies[0]?.['value'])).toEqual(['first', 'refreshed', 'refreshed']);
     const view = await connection();
     expect(view.status).toBe('active');
     expect(view.lastCheck).toEqual({ at: runs[1]!.created_at.toISOString(), ok: true });
@@ -185,7 +185,8 @@ describe('the session check on a schedule', () => {
     await modules.browser.connections.upload(owner, 'portal', sessionWith('second'));
     await engine.memory!.idle();
     expect((await checkRuns()).map((item) => item.status)).toEqual(['succeeded']);
-    expect(checked.map((state) => state?.cookies[0]?.['value'])).toEqual(['first', 'second']);
+    // Each upload runs a check of its own. The check run then reads the session that the check of the second upload wrote back.
+    expect(checked.map((state) => state?.cookies[0]?.['value'])).toEqual(['first', 'refreshed', 'second', 'refreshed']);
     expect((await connection()).status).toBe('active');
     expect((await connection()).lastCheck?.ok).toBe(true);
   });

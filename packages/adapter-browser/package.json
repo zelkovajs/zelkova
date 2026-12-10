@@ -19,6 +19,9 @@
     "LICENSE",
     "NOTICE"
   ],
+  "bin": {
+    "zelkova-browser": "dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

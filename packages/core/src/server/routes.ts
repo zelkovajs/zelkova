@@ -654,7 +654,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'PUT /browser-connections/:name/session': {
     summary:
-      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request.',
+      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request. The session check of the adapter runs on the browser worker first. A failed check is 400 `invalid_input`, and nothing changes. With no free context or no worker, the reply is 503 `source_unavailable`, and the code stays valid.',
     params: browserConnectionParams,
     body: storageStateBody,
     status: 200,
