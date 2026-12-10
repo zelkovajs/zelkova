@@ -112,12 +112,19 @@ describe('zelkova dev', () => {
 
 // A fake `docker` command. It writes each call to the file FAKE_DOCKER_LOG. `run` prints
 // the ready line of the worker, and waits for SIGTERM, as `docker run` of the worker does.
+// The first FAKE_DOCKER_BUSY calls of `run` fail, as Docker fails for a port in use.
 const FAKE_DOCKER = `#!${process.execPath}
-const { appendFileSync } = process.getBuiltinModule('node:fs');
+const { appendFileSync, readFileSync } = process.getBuiltinModule('node:fs');
 const log = (line) => appendFileSync(process.env.FAKE_DOCKER_LOG, line + '\\n');
 const args = process.argv.slice(2);
 log(JSON.stringify({ args, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET ?? null }));
 if (args[0] !== 'run') process.exit(0);
+const runs = readFileSync(process.env.FAKE_DOCKER_LOG, 'utf8').split('\\n').filter((line) => line.startsWith('{"args":["run"')).length;
+if (runs <= Number(process.env.FAKE_DOCKER_BUSY ?? 0)) {
+  const published = args[args.indexOf('-p') + 1].split(':');
+  process.stderr.write('docker: Error response from daemon: driver failed programming external connectivity on endpoint x: Bind for ' + published[0] + ':' + published[1] + ' failed: port is already allocated.\\n');
+  process.exit(125);
+}
 process.on('SIGTERM', () => { log('stopped'); process.exit(0); });
 console.log('The browser worker is ready on 0.0.0.0:3000.');
 setInterval(() => {}, 1000);
@@ -256,6 +263,28 @@ if (process.env.ZELKOVA_DEV === '1') {
     await expect(runDev(context({ env: dockerEnv() }))).rejects.toThrow(/ENOENT/);
     expect((await calls()).some((call) => call !== 'stopped' && call.args[0] === 'run')).toBe(true);
     expect((await calls()).at(-1)).toBe('stopped');
+  });
+
+  it('#654: runs the worker again on a new free port when Docker finds the port in use', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    const worker = (await startDevWorker(context({ env: { ...dockerEnv(), FAKE_DOCKER_BUSY: '1' } }), config, read))!;
+    await worker.stop();
+
+    const docker = (await calls()).filter((call) => call !== 'stopped').map((call) => call.args[0]);
+    // A `docker rm` before each `docker run` removes the container of the earlier attempt.
+    expect(docker).toEqual(['build', 'rm', 'run', 'rm', 'run']);
+    const run = (await calls()).filter((call) => call !== 'stopped' && call.args[0] === 'run').at(-1) as { args: string[] };
+    expect(worker.url).toBe(`ws://127.0.0.1:${run.args[run.args.indexOf('-p') + 1]!.split(':')[1]}/`);
+  });
+
+  it('#654: stops with the error of Docker after three ports in use', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    await expect(startDevWorker(context({ env: { ...dockerEnv(), FAKE_DOCKER_BUSY: '3' } }), config, read)).rejects.toThrow(/did not start\.\n.*port is already allocated/);
+    expect((await calls()).filter((call) => call !== 'stopped' && call.args[0] === 'run')).toHaveLength(3);
   });
 
   it('says what to install when Docker is missing', async () => {

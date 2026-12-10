@@ -100,6 +100,8 @@ The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@
 
 The dev command compiles the source and reads the module of the entry, as `zelkova check` does. It applies the rule of the startup step 2 check, so a module without a browser adapter needs no Docker (#633). If the read fails, the command starts no worker and prints the error. Without Docker, the command stops with a message that names Docker.
 
+A different process can take the free port before Docker publishes it. Docker then fails with `port is already allocated` or `address already in use`. The dev command removes the container and goes back to step 5 on a new free port. It tries three ports. After the third failure, it gives the Docker error (#654).
+
 ### A deployment
 
 `compose.yaml` of a new project puts the instance, PostgreSQL and the worker on one network. Only the instance publishes a port, on `127.0.0.1`. The worker service starts only with the profile `browser`, because the template has no browser adapter.
