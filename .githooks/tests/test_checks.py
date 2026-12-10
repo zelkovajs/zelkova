@@ -367,7 +367,7 @@ class CheckLicences(unittest.TestCase):
             self.assertIn("p@1.0.0", result.stderr, licence)
 
     def test_exception_covers_only_its_name_and_range(self):
-        for name, version in (("url-template", "2.0.9"), ("other", "2.0.8")):
+        for name, version in (("url-template", "2.0.9"), ("url-template", "2.0.8-rc.1"), ("other", "2.0.8")):
             result = self.check([(name, version, "BSD")])
             self.assertEqual(result.returncode, 1, name)
             self.assertIn(f"{name}@{version}: BSD", result.stderr)

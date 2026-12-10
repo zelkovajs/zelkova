@@ -14,9 +14,9 @@ const ALLOWED = new Set([
   'BlueOak-1.0.0', 'Unlicense', 'CC0-1.0', 'MPL-2.0',
 ]);
 
-// A package whose licence field is not an SPDX ID. A person reads the licence
-// file of the package before an entry goes in. `range` holds comparators, such as
-// `>=1.0.0 <2.0.0`. A bare version matches only that version.
+// Each entry names a package whose licence field is not an SPDX ID. A person
+// reads the licence file of the package before an entry goes in. `range` holds
+// comparators, such as `>=1.0.0 <2.0.0`. A bare version matches only that version.
 const EXCEPTIONS = [
   {
     name: 'url-template',
@@ -41,7 +41,7 @@ function inRange(version, range) {
   return range.trim().split(/\s+/).every((part) => {
     const [, op, v] = part.match(/^(>=|<=|>|<|=)?(.+)$/);
     const c = compare(version, v);
-    return { '>=': c >= 0, '<=': c <= 0, '>': c > 0, '<': c < 0 }[op] ?? c === 0;
+    return { '>=': c >= 0, '<=': c <= 0, '>': c > 0, '<': c < 0 }[op] ?? version === v;
   });
 }
 
