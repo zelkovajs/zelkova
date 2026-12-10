@@ -27,6 +27,7 @@ export default defineConfig({
       { find: /^@zelkovajs\/core\/testing$/, replacement: `${packagesDir}core/src/testing/index.ts` },
       { find: /^@zelkovajs\/core\/testing\/([a-z-]+)$/, replacement: `${packagesDir}core/src/testing/$1.ts` },
       { find: /^@zelkovajs\/adapter-kit\/(testing|contracts)$/, replacement: `${packagesDir}adapter-kit/src/$1.ts` },
+      { find: /^@zelkovajs\/adapter-browser\/testing$/, replacement: `${packagesDir}adapter-browser/src/testing.ts` },
       { find: /^@zelkovajs\/([a-z-]+)$/, replacement: `${packagesDir}$1/src/index.ts` },
     ],
   },
