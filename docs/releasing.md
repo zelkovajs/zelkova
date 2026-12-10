@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 12 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 12 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -264,6 +264,22 @@ deprecated. Run the loop in a terminal, because npm asks for 2FA:
 
 A release does not stage these packages, so their trusted publishers have no use.
 Delete each one on npmjs.com, in the "Trusted Publisher" section of the package.
+
+## The licence check
+
+The script `scripts/check-licences` checks the licence of each dependency against an
+allow-list. SPECS.md, section "Deployment", states the allow-list and the rules. The
+pre-push hook runs the script first in `CHECK_CMD`. The `Pack` job runs it before
+`pnpm build`.
+
+Run it by hand after `pnpm install`:
+
+    node scripts/check-licences
+
+If a package fails, the script prints its name, its version and its licence. It then
+exits with code 1. If the licence field of the package is not an SPDX ID, read the
+licence file of the package. If that file holds a licence of the allow-list, add an
+entry to the exception list of the script. Otherwise, remove the dependency.
 
 ## Before the release pull request
 

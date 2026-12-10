@@ -5038,7 +5038,7 @@ The script `scripts/check-licences` checks the licence of each dependency of the
 1. It reads `pnpm licenses list --json --recursive`. The list holds the production and the dev dependencies of each package of the workspace.
 2. It checks the licence of each package against the allow-list below. In an SPDX expression, each part of an `AND` must pass, and one part of an `OR` must pass.
 3. It fails on a package with no licence, with an unknown licence or with a licence outside the allow-list. It prints the name, the version and the licence of each such package, and exits with code 1.
-4. It also fails when `pnpm-lock.yaml` names `@dbos-inc/dbos-enterprise`. That package is proprietary, as WHITEPAPER.md, section "Tech stack", states.
+4. It also fails when `pnpm-lock.yaml` names `@dbos-inc/dbos-enterprise`. That package is proprietary, as WHITEPAPER.md, section "Tech stack", states. The lockfile names a version of a package that it installs, such as `@dbos-inc/dbos-enterprise@5.7.0`. The optional peer entry of `@dbos-inc/dbos-sdk` holds no version, so it does not fail the check.
 
 The allow-list holds `MIT`, `ISC`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `BlueOak-1.0.0`, `Unlicense`, `CC0-1.0` and `MPL-2.0`. MPL-2.0 applies its copyleft to each file of the package, and Zelkova changes no such file.
 
