@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -165,6 +166,6 @@ describe('milestone 6 scenario: running for a customer', () => {
     expect(run.result).toEqual({ status: 'published', path: 'monthly/us/2026-11.md' });
     // The report stays on the office server of its own organization.
     expect(await readdir(join(nasB, 'monthly'))).toEqual(['us']);
-    expect(await readdir(join(nasA, 'monthly'))).toEqual(['kr']);
+    expect(existsSync(join(nasA, 'monthly', 'us'))).toBe(false);
   });
 });

@@ -25,11 +25,11 @@ import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.j
 // `pnpm build` first, because each instance runs the build of the core and of the CLI.
 // A PostgreSQL server in Docker, on the loopback address only:
 //
-//   docker run -d --name zelkova-m6-pg -e POSTGRES_PASSWORD=postgres \
+//   docker run -d --name zelkova-test-pg-618 -e POSTGRES_PASSWORD=postgres \
 //     -p 127.0.0.1:55618:5432 postgres:17-alpine
 //   ZELKOVA_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:55618/postgres \
 //     pnpm vitest run packages/core/test/instances-postgres.test.ts
-//   docker rm -f -v zelkova-m6-pg
+//   docker rm -f -v zelkova-test-pg-618
 
 const ENTRY = fileURLToPath(new URL('./support/postgres-report-instance.mjs', import.meta.url));
 const CLI = fileURLToPath(new URL('../../cli/dist/bin.js', import.meta.url));
