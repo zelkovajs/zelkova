@@ -636,8 +636,15 @@ const SCHEMAS: Json = {
       inUse: { type: 'boolean', description: 'False when the code no longer declares the connection.' },
       check: {
         type: ['object', 'null'],
-        required: ['cron', 'timezone'],
-        properties: { cron: { type: 'string' }, timezone: { type: 'string' } },
+        required: ['cron', 'timezone', 'paused'],
+        properties: {
+          cron: { type: 'string' },
+          timezone: { type: 'string' },
+          paused: {
+            type: 'boolean',
+            description: 'True when a suspension of the owner paused the check. A change of the owner or of the check setting turns it on again.',
+          },
+        },
       },
       lastCheck: { type: ['object', 'null'], required: ['at', 'ok'], properties: { at: timestamp, ok: { type: 'boolean' } } },
       expiredAt: nullableTimestamp,

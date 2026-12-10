@@ -641,7 +641,7 @@ The console takes the type of the wait from the core contracts with `import type
 - "Log in with the command line" creates an upload code. A dialog shows the code and the command `zelkova-browser login <name> --url <origin>` once, with copy buttons and a warning. The mutation has `gcTime: 0`, and a close resets it, so no state keeps the code.
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
 - Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
-- The page shows "The check does not run" when a check setting has no owner or a suspended owner.
+- The page shows "The check does not run" when a check setting has no owner or a suspended owner. It also shows it when `check.paused` is `true` (#607). Then a suspension of the owner paused the check record, and the reactivation did not turn it on. A save of the check setting turns it on again.
 - "Log in in the console" opens the login view. After a saved session, the login view opens this page with `?login=done`, and the page says that the login is complete.
 - `CopyField` moved from `pages/people.tsx` to `components.tsx`, so both pages share it.
 

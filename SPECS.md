@@ -3590,7 +3590,7 @@ export interface BrowserConnection {
   name: string; adapter: string; origins: string[]; loginUrl: string;
   owner: AccountId | null; status: BrowserStatus;
   inUse: boolean;                   // false when the code no longer declares the connection
-  check: { cron: string; timezone: string } | null;
+  check: { cron: string; timezone: string; paused: boolean } | null; // paused: the check record is paused (#607)
   lastCheck: { at: Timestamp; ok: boolean } | null;
   expiredAt: Timestamp | null;
   session: { updatedAt: Timestamp; updatedBy: AccountId | null } | null; // never the session itself
@@ -3792,6 +3792,7 @@ A browser operation has no flag of its own for an unsafe write. The tool that ca
 - The record has the name `browser:<connection>`, the workflow `zelkova.browser.check-session` and the input `{ connection }`. It runs as the owner, with `missed: 'skip'` and `overlap: 'skip'`.
 - `setCheck` and `setOwner` create, change or remove the record in their transaction. A connection with no owner has no record, because a schedule runs as an account.
 - `setCheck` refuses a check setting on a connection with no owner with `invalid_input`. `setOwner(null)` keeps the check setting and removes the record. The connection page then shows that the check does not run.
+- A suspension of the owner pauses the record. A reactivation does not turn it on again, as for each other schedule (section Scheduled tasks). While the record stays paused, `check.paused` is `true`, and the connection page shows that the check does not run. A save of the check setting or of the owner turns the record on again while the owner is active (#607).
 - A person cannot change the record through `/v1/admin/schedules`. The Schedules page marks it as a record of the browser module.
 
 The built-in workflow `zelkova.browser.check-session` has one step, `check`. The router admits it only from its own schedule record (section Router and runs). The step does these actions:

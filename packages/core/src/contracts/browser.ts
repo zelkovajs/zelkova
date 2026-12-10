@@ -12,7 +12,9 @@ export interface BrowserConnection {
   name: string; adapter: string; origins: string[]; loginUrl: string;
   owner: AccountId | null; status: BrowserStatus;
   inUse: boolean;                   // false when the code no longer declares the connection
-  check: { cron: string; timezone: string } | null;
+  // paused: a suspension of the owner paused the check record. A reactivation does not turn it on
+  // again. setOwner, setCheck or a start does, while the owner is active.
+  check: { cron: string; timezone: string; paused: boolean } | null;
   lastCheck: { at: Timestamp; ok: boolean } | null;
   expiredAt: Timestamp | null;
   session: { updatedAt: Timestamp; updatedBy: AccountId | null } | null; // never the session itself

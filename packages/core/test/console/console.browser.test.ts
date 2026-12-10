@@ -2964,13 +2964,28 @@ describe('console in the browser: browser connections', () => {
     await page.getByLabel('Time zone').fill('Asia/Seoul');
     await page.getByRole('button', { name: 'Save the check setting' }).click();
     await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('0 7 * * * (Asia/Seoul)');
-    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul' });
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
+
+    // A suspension of the active owner Dana paused the check record, and her reactivation did not
+    // turn it on (#607). This instance keeps no record, so a route of the browser sets `paused`.
+    // check.test.ts tests the value of the API.
+    const paused = '**/v1/browser-connections/crm-web';
+    await page.route(paused, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { check: object | null };
+      await route.fulfill({ response, json: { ...body, check: body.check === null ? null : { ...body.check, paused: true } } });
+    });
+    await page.reload();
+    await page.locator('[data-connection-check]').getByText('a suspension of the owner paused it', { exact: false }).waitFor();
+    await page.unroute(paused);
+    await page.reload();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent()).toBe('0 7 * * * (Asia/Seoul)');
 
     // A wrong cron expression shows the error of the API, and nothing changes.
     await page.getByLabel('Cron expression').fill('not a cron');
     await page.getByRole('button', { name: 'Save the check setting' }).click();
     await expect.poll(() => page.locator('[data-connection-notice]').count()).toBe(0);
-    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul' });
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
 
     // With no owner, the check setting stays, and the page shows that the check does not run.
     await page.getByLabel('New owner').selectOption({ label: 'No owner' });

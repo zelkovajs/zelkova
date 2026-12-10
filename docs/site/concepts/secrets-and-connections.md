@@ -227,7 +227,8 @@ expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. Set it with
 A connection with no owner cannot get a check setting. If an administrator removes
 the owner, the check setting stays, but the schedule goes. A suspension of the owner
 pauses the schedule. A reactivation does not resume it. Send the check setting again,
-or choose a different owner.
+or choose a different owner. While the schedule stays paused, the connection shows
+`check.paused: true`, and the Connections page shows that the check does not run.
 
 `GET /v1/admin/schedules` lists the schedule with `managedBy: "browser"`. A person
 cannot change, fire or delete it there, and such a request gets `409 conflict`.
