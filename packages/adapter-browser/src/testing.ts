@@ -31,6 +31,11 @@ export interface FakeSiteOptions {
   login?: { username: string; password: string; code?: string };
   /** The port on `127.0.0.1`. The default `0` takes a free port. */
   port?: number;
+  /**
+   * When true, each reply to a logged-in visitor sets a new session cookie, as some sites
+   * do. The old cookie stays valid until `endSessions`. The default is false.
+   */
+  refreshCookie?: boolean;
 }
 
 export interface FakeSite {
@@ -83,6 +88,12 @@ export async function startFakeSite(options: FakeSiteOptions = {}): Promise<Fake
     new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
   const newToken = (): string => randomBytes(16).toString('hex');
   const sessionCookie = (sid: string): string => `sid=${sid}; Path=/; HttpOnly; SameSite=Lax`;
+  /** Starts a new session, and gives its cookie. */
+  const newSessionCookie = (): string => {
+    const sid = newToken();
+    sessions.add(sid);
+    return sessionCookie(sid);
+  };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const { pathname } = new URL(req.url ?? '/', origin);
@@ -90,11 +101,7 @@ export async function startFakeSite(options: FakeSiteOptions = {}): Promise<Fake
     if (pathname === '/login') {
       if (req.method !== 'POST') return send(res, 200, loginForm(''));
       if (form.get('username') !== login.username || form.get('password') !== login.password) return send(res, 401, loginForm(wrong));
-      if (login.code === undefined) {
-        const sid = newToken();
-        sessions.add(sid);
-        return redirect(res, '/', sessionCookie(sid));
-      }
+      if (login.code === undefined) return redirect(res, '/', newSessionCookie());
       const token = newToken();
       pending.add(token);
       return redirect(res, '/login/code', `pending=${token}; Path=/login; HttpOnly; SameSite=Lax`);
@@ -105,9 +112,7 @@ export async function startFakeSite(options: FakeSiteOptions = {}): Promise<Fake
       if (req.method !== 'POST') return send(res, 200, codeForm(''));
       if (form.get('code') !== login.code) return send(res, 401, codeForm(wrong));
       pending.delete(token);
-      const sid = newToken();
-      sessions.add(sid);
-      return redirect(res, '/', sessionCookie(sid));
+      return redirect(res, '/', newSessionCookie());
     }
     const sid = cookieOf(req, 'sid');
     if (sid === undefined || !sessions.has(sid)) return redirect(res, '/login');
@@ -115,13 +120,15 @@ export async function startFakeSite(options: FakeSiteOptions = {}): Promise<Fake
       sessions.delete(sid);
       return redirect(res, '/login', 'sid=; Path=/; Max-Age=0');
     }
+    const refreshed = options.refreshCookie === true ? newSessionCookie() : undefined;
     const page = Object.hasOwn(pages, pathname) ? pages[pathname] : undefined;
-    if (page === undefined) return send(res, 404, '<p>Not found</p>');
-    if (typeof page === 'string') return send(res, 200, `<nav><a id="logout" href="/logout">Log out</a></nav><main>${page}</main>`);
+    if (page === undefined) return send(res, 404, '<p>Not found</p>', refreshed);
+    if (typeof page === 'string') return send(res, 200, `<nav><a id="logout" href="/logout">Log out</a></nav><main>${page}</main>`, refreshed);
     res
       .writeHead(200, {
         'content-type': page.contentType ?? 'application/octet-stream',
         'content-disposition': `attachment; filename="${page.fileName.replace(/["\\\r\n]/g, '_')}"`,
+        ...(refreshed !== undefined ? { 'set-cookie': refreshed } : {}),
       })
       .end(typeof page.body === 'string' ? page.body : Buffer.from(page.body));
   };

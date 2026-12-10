@@ -14,6 +14,9 @@ the pages in this order:
    night on a schedule, and start it from a Slack thread.
 6. [Safe with real data](./safe-with-real-data.md): keep the CRM data on a self-hosted
    model, set model budgets, and keep the master key in Google Cloud KMS.
+7. [Automate a website](../guides/browser-adapter.md): read a supplier portal that has
+   no API with a browser adapter. When the session expires, the owner of the
+   connection logs in again.
 
 ## What you need
 
@@ -28,6 +31,7 @@ the pages in this order:
 | A Slack workspace that you own | the page Every night, and from Slack |
 | Ollama, or a different runtime with an OpenAI-compatible API | the page Safe with real data |
 | A Google Cloud project with Cloud KMS | the page Safe with real data |
+| Docker | the browser worker of the page Automate a website |
 
 The test of the new project needs no database and no API key. The test uses an
 embedded PostgreSQL in memory.

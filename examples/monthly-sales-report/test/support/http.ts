@@ -29,7 +29,7 @@ export interface HttpResponse {
  * Sends one request with the session cookie. A write carries the `Origin` header,
  * because the instance refuses a cookie write from a different origin.
  */
-export async function send(session: Session, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<HttpResponse> {
+export async function send(session: Session, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<HttpResponse> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (session.cookie !== '') headers['cookie'] = session.cookie;
   if (method !== 'GET') headers['origin'] = session.url;
