@@ -159,7 +159,7 @@ describe('milestone 4 scenario: every night, and from Slack', () => {
     const runId = fired.body.runId as string;
 
     const run = await runUntil(owner, runId, (r) => r.status === 'waiting');
-    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 5, trigger: 'schedule', status: 'waiting' });
+    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 6, trigger: 'schedule', status: 'waiting' });
     // The logger writes its entries in batches, so the test reads the log until the entry is there.
     const request = await until(async () => (await send(owner, 'GET', `/v1/admin/logs?run=${runId}&kind=request`)).body.items[0]);
     expect(request.accountId).toBe(serviceAccount);

@@ -87,7 +87,7 @@ A failed session check marks the connection expired and gives `credential_reject
 
 ### Test helpers
 
-The entry point `testing` of the package gives a fake site and a local test worker. The test worker runs the same worker script as the container, with the local Chromium and free ports. The [testing module paper](../../testing-module/README.md) states how a test instance uses them.
+The entry point `testing` of the package gives a fake site and a local test worker. The test worker runs the same worker script as the container, with the local Chromium and free ports. The fake site takes a free port, or a fixed port for a manual run. The example project uses a fixed port for its fake supplier portal. The [testing module paper](../../testing-module/README.md) states how a test instance uses them.
 
 ### Downloads
 

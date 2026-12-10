@@ -261,7 +261,7 @@ gives two helpers:
 
 | Helper | What it does |
 | --- | --- |
-| `startFakeSite({ pages, login })` | Starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and files to download |
+| `startFakeSite({ pages, login, port })` | Starts a small HTTP site on `127.0.0.1`. It has a login form, an optional one-time code, a cookie session, pages and files to download |
 | `startTestWorker()` | Starts a local browser worker with the Chromium of `playwright-core`. It needs no container. Its result holds the URL, the secret and the filter proxy of the worker |
 
 Each helper has a `close` function. After `close`, no process and no open port of the
@@ -290,7 +290,9 @@ These are the members of the site:
 
 The login form has the fields `#username` and `#password`, and the button `#submit`.
 With `login.code`, the site then asks for the one-time code in the field `#code`.
-Without `login`, the user name is `user` and the password is `password`.
+Without `login`, the user name is `user` and the password is `password`. The site
+takes a free port of `127.0.0.1`. Give `port` for a fixed port, for example a fake
+site that a person opens in a manual test.
 
 The adapter of these examples reads the orders and downloads the report:
 

@@ -2,17 +2,20 @@
   "name": "monthly-sales-report",
   "version": "0.1.0",
   "private": true,
-  "description": "The example project of milestones 1 to 5: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals, a saved report, a nightly schedule, chat, a restricted CRM context with a self-hosted model, and budgets.",
+  "description": "The example project of milestones 1 to 5 and 7: the monthly-sales-report workflow over a PostgreSQL CRM database, with model tools, approvals, a saved report, a nightly schedule, chat, a restricted CRM context with a self-hosted model, budgets, and a supplier portal with no API.",
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "zelkova dev",
     "dev:gdrive": "zelkova dev --entry src/main.gdrive.ts",
+    "dev:supplier": "zelkova dev --entry src/main.supplier.ts",
     "migrate": "zelkova migrate",
     "typecheck": "tsc -p tsconfig.json",
-    "start": "zelkova start"
+    "start": "zelkova start",
+    "portal": "node test/support/supplier-portal.ts"
   },
   "dependencies": {
+    "@zelkovajs/adapter-browser": "workspace:*",
     "@zelkovajs/adapter-gdrive": "workspace:*",
     "@zelkovajs/adapter-postgres": "workspace:*",
     "@zelkovajs/core": "workspace:*",
@@ -26,6 +29,7 @@
     "@zelkovajs/adapter-kit": "workspace:*",
     "@zelkovajs/cli": "workspace:*",
     "kysely": "0.29.9",
+    "playwright-core": "1.65.1",
     "vitest": "5.1.2"
   }
 }

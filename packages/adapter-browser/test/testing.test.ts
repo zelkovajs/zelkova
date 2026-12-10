@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { useWorker, workerProxy } from '../src/worker.js';
-import { hasChromium } from './support/worker.js';
+import { freePort, hasChromium } from './support/worker.js';
 
 // The test helpers of `@zelkovajs/adapter-browser/testing` (#418), and acceptance test
 // 54 of SPECS.md, section "Browser connections". The guide
@@ -168,6 +168,17 @@ describe('startFakeSite', () => {
       await site.close();
     }
     expect(await listens(portOf(site.origin))).toBe(false);
+  });
+  it('listens on the port of the option, and refuses a port that is in use', async () => {
+    const port = await freePort();
+    const site = await startFakeSite({ port });
+    try {
+      expect(site.origin).toBe(`http://127.0.0.1:${port}`);
+      expect((await fetch(`${site.origin}/login`)).status).toBe(200);
+      await expect(startFakeSite({ port })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    } finally {
+      await site.close();
+    }
   });
 });
 
