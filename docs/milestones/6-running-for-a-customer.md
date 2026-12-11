@@ -12,6 +12,8 @@ automated tests run the same scenario:
   4, 5, 32 and 45 of `SPECS.md`.
 
 A person does each step. Record the result as a comment on issue #618.
+[The comment on issue #618 about the run of 2026-12-11](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
+states the result and each difference from this checklist.
 
 ## What the run uses
 

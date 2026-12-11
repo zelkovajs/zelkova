@@ -13,7 +13,7 @@ also states the main limits of this version, and the reason for each limit.
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
 | 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
-| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Built. The check by hand against real services is still to do |
+| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Complete |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
@@ -38,9 +38,15 @@ The operator guides of milestone 6 are also available:
 - [Backup and restore](../guides/backup-and-restore.md);
 - [Reach the office through Tailscale](../guides/tailscale.md).
 
-Nobody checked the Tailscale setup on a real tailnet yet. The Tailscale guide marks
-each part that a check on a real tailnet can change. The milestone 6 check by hand
-will use a real tailnet.
+The milestone 6 check by hand passed on 2026-12-11. All its instances ran on one
+computer, and they used the `env` secret store.
+[The result of the check](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
+lists each limit of the run.
+
+On 2026-12-11, a check by hand of the Tailscale setup passed on a test tailnet with a
+stand-in office. The milestone 6 check by hand used a test tailnet and the same
+stand-in office. A real NAS and the maintenance path of arrangement B have no check
+yet. The Tailscale guide states each part that the check did not cover.
 
 The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
 milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on
