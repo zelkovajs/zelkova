@@ -2,8 +2,9 @@
 
 - Issue: #610
 - Date: 2026-12-10
-- Status: proposed. The local checks passed on 2026-12-10. No person ran the manual
-  checks on a tailnet yet. The part "The manual run" below states what is still to do.
+- Status: decided. The local checks passed on 2026-12-10. The manual run on a test
+  tailnet passed on 2026-12-11, with two findings. Step 9 of the manual run did not
+  run. The part "The manual run" below states the result.
 
 ## Question
 
@@ -28,13 +29,13 @@ The user has no NAS yet.
 
 | Question | Result |
 | --- | --- |
-| 1. Container mode | **Kernel mode where the platform gives `/dev/net/tun` and `NET_ADMIN`; userspace mode elsewhere.** Kernel mode needs no change in an adapter. The manual run must confirm both modes. |
-| 2. Traffic through userspace mode | **`fetch` through the HTTP proxy with `NODE_USE_ENV_PROXY=1`. `pg` through the SOCKS5 proxy with its `stream` option.** Both passed against the real proxies of tailscaled 1.104.7. No SMB mount is possible in userspace mode. |
+| 1. Container mode | **Kernel mode where the platform gives `/dev/net/tun` and `NET_ADMIN`; userspace mode elsewhere.** Kernel mode needs no change in an adapter. The manual run confirmed both modes. |
+| 2. Traffic through userspace mode | **`fetch` through the HTTP proxy with `NODE_USE_ENV_PROXY=1`. `pg` through the SOCKS5 proxy with its `stream` option.** Both passed against the real proxies of tailscaled 1.104.7, locally and on the tailnet. No SMB mount is possible in userspace mode. |
 | 3. Sidecar or image | **A sidecar** in the network namespace of the application container. The Zelkova image does not change. |
-| 4. Access control | **One tag for the Zelkova instances, and one grant for each host and port.** Tagged devices have no key expiry by default. The manual run must confirm the ACL and the expiry. |
+| 4. Access control | **One tag for the Zelkova instances, and one grant for each host and port.** Tagged devices have no key expiry by default. The manual run confirmed the ACL and the expiry. The ACL limits a device only if the policy has no rule that allows all traffic. |
 | 5. The office NAS | **An SMB mount on a host in kernel mode, or a database on the NAS.** WebDAV does not work through `adapter-http`. The subnet router is an always-on device that the operator supplies. Each point about a real NAS stays open. |
-| 6. Arrangement B | **Tailscale SSH to the office server, with a `check` rule for the operator's staff.** The manual run has an optional step for it. |
-| The manual run on a tailnet | **Not done.** No person ran steps 5 to 9 of `README.md` yet. |
+| 6. Arrangement B | **Tailscale SSH to the office server, with a `check` rule for the operator's staff.** Not checked: step 9 of the manual run did not run. |
+| The manual run on a tailnet | **Passed on 2026-12-11**, steps 5 to 8. Step 9 did not run. The part "The manual run" states two findings. |
 
 ## Versions
 
@@ -133,8 +134,9 @@ What the trial showed:
 
 - Local check 5: tailscaled 1.104.7 in userspace mode ran with no TUN device and no
   added capability. Its SOCKS5 proxy and its HTTP proxy connected to the office hosts.
-- Manual check B (to do) shows the route through `tailscale0` in kernel mode.
-- Manual check C (to do) shows userspace mode through the subnet router.
+- Manual check B showed the route through `tailscale0` in kernel mode. SMB, WebDAV
+  and PostgreSQL worked with no proxy.
+- Manual check C showed userspace mode through the subnet router.
 
 ## Question 2: traffic through userspace mode
 
@@ -142,8 +144,8 @@ Each adapter that reaches the office needs its own proxy path:
 
 | Adapter | Client | Path in userspace mode | Result |
 | --- | --- | --- | --- |
-| `adapter-http` | the global `fetch` of Node.js | `HTTP_PROXY` or `HTTPS_PROXY` at the HTTP proxy, with `NODE_USE_ENV_PROXY=1` | **Pass** locally. Manual check C confirms it on the tailnet. |
-| `adapter-postgres` | `pg` 8.23.1 | the `stream` option of `pg`, with a SOCKS5 stream | **Pass** locally with `socks.mjs`. Needs a change in the package. |
+| `adapter-http` | the global `fetch` of Node.js | `HTTP_PROXY` or `HTTPS_PROXY` at the HTTP proxy, with `NODE_USE_ENV_PROXY=1` | **Pass** locally and in manual check C on the tailnet. |
+| `adapter-postgres` | `pg` 8.23.1 | the `stream` option of `pg`, with a SOCKS5 stream | **Pass** locally and in manual check C, with `socks.mjs`. Needs a change in the package. |
 | `FileSystemAdapter` on an SMB mount | the kernel | none | **Not possible.** A kernel mount cannot use a proxy. |
 | `adapter-browser` | Chromium in the browser worker container, through the filter proxy of the worker | none now: the filter proxy dials each site directly | **Not tested.** See the text below the table. |
 | Cloud services, such as a model or Google Drive | various | not on the tailnet | They need no tailnet. |
@@ -257,16 +259,18 @@ expires after 1 to 90 days. A device that joined with it stays authorized after 
 expires.
 
 **Key expiry.** The Tailscale documents state that a tagged device has key expiry
-disabled by default. Step 5 of the manual run checks it.
+disabled by default. Step 5 of the manual run confirmed it from the containers. The
+router and both operators had their tags and no key expiry.
 
 **The subnet route.** An administrator approves the route in the admin console, or
 `autoApprovers` approves it for the router tag. The trial uses the console, as the user
 asked.
 
 **The ACL check.** The file server also serves WebDAV on 8081. The grants do not allow
-that port. Check `acl` expects a refusal in kernel mode and in userspace mode. The
-manual run must confirm it. A default policy that allows all traffic makes the check
-fail.
+that port. Check `acl` expects a refusal in kernel mode and in userspace mode. In the
+manual run, the check first failed in both modes, because the policy still had the
+default rule that allows all traffic. After the user removed that rule, the check
+passed in both modes. Finding 1 below states the result.
 
 ## Question 5: the office NAS
 
@@ -326,24 +330,146 @@ maintenance path of the operator.
 
 The Tailscale documents state that Tailscale SSH runs on Linux and macOS. It does not
 run on a Synology or QNAP NAS. The router container of the trial runs it with `--ssh`.
-Step 9 of the manual run is optional, and it checks the path from a person's device.
+Step 9 of the manual run checks the path from a person's device. It did not run,
+because the user had no second device in the tailnet. So no check covers this path.
 
 ## The manual run
 
-No person ran the manual steps yet. The run needs a test tailnet, a Linux computer
-with Docker and `/dev/net/tun`, and the Admin role. `README.md` of the trial states the
-steps. The run covers these parts:
+The user and Claude Code ran steps 1 to 8 of `README.md` on 2026-12-11. The run used
+a Linux computer with Docker Compose 5.8.1 and `tailscale/tailscale:v1.104.7`. The
+user did the steps in the admin console and started the Tailscale containers with the
+keys. Claude Code ran each check with placeholder keys and `--no-deps`, so no check
+started a Tailscale container again. The output below shows each tailnet address as
+`100.x.x.x`.
 
-| Step | What it checks |
-| --- | --- |
-| 5 | Both devices join with their tags. The console shows the key expiry and the route that waits for approval. |
-| 6 (check A) | Before the approval, the operator container reaches nothing in the office. |
-| 7 (check B) | Kernel mode: the route goes through `tailscale0`. SMB, WebDAV and PostgreSQL work. Port 8081 is refused. After `tailscale down`, nothing works. |
-| 8 (check C) | Userspace mode: `fetch` works only with `NODE_USE_ENV_PROXY=1`. `pg` works only through the SOCKS5 stream. Port 8081 is refused. |
-| 9 (optional) | Tailscale SSH from a person's device to the office device, with a `check` rule. |
+| Step | What it checks | Result |
+| --- | --- | --- |
+| 1 | The local checks | **Pass**: `RESULT: all local checks passed` |
+| 5 | Both devices join with their tags, with no key expiry. | **Pass** from the containers: the router has `tag:zelkova-trial-router`, both operators have `tag:zelkova-trial`, and no device has a key expiry. |
+| 6 (check A) | Before the approval, the operator container reaches nothing in the office. | **Pass**: 5 of 5 refused |
+| 7 (check B) | Kernel mode: the route goes through `tailscale0`. SMB, WebDAV and PostgreSQL work. Port 8081 is refused. | **Pass** after the change of the policy. Finding 1 states the first result. |
+| 7 (check B), after `tailscale down` | Nothing works with tailscaled down. | **Did not run.** Finding 2 states the reason. |
+| 8 (check C) | Userspace mode: `fetch` works only with `NODE_USE_ENV_PROXY=1`. `pg` works only through the SOCKS5 stream. Port 8081 is refused. | **Pass** after the change of the policy. Finding 1 states the first result. |
+| 9 (optional) | Tailscale SSH from a person's device to the office device, with a `check` rule. | **Did not run.** The user had no second device in the tailnet. |
 
-After the run, add its output to this record, and change the status to "decided". Do
-not add the tailnet name, a device name, an auth key or an email address.
+After the run, the user removed the trial devices, revoked both auth keys and removed
+the entries of the policy. Claude Code removed each container, network, volume and
+image of the trial.
+
+### Finding 1: the default rule that allows all traffic
+
+The first run of checks B and C failed only check `acl`. Both operators reached port
+8081. The tailnet policy still had the default rule that allows all traffic. The user
+removed that rule. Then checks B and C passed, and check `acl` got no answer from port
+8081 in both modes.
+
+So a tailnet of a customer must not keep that rule. With it, the grants do not limit
+`tag:zelkova`, and an instance reaches each port of each office host.
+
+### Finding 2: the sidecar exits when tailscaled leaves the running state
+
+`tailscale down` in `operator-ts` made the container exit with code 1. The log shows
+this line:
+
+```text
+boot: tailscaled left running state (now in state "Stopped"), exiting
+```
+
+The ephemeral device then logged out. The `operator` container had no network
+namespace to join, so the check after `tailscale down` could not run. Check A and
+local check 4 already show that the operator container reaches nothing without
+Tailscale. The README now leaves out `tailscale down`.
+
+For arrangement A, the sidecar exits when tailscaled leaves the running state, and
+the instance then loses its network. `examples/deployment/arrangement-a/compose.yaml`
+sets `restart: unless-stopped` on both services and keeps the state in a volume. So
+Docker starts the sidecar again with its stored login. The `app` container does not
+restart, and it can stay in the old network namespace of the sidecar. Then a person
+restarts `app` too. The trial did not check the instance after such a restart.
+
+### What the run did not check
+
+- Tailscale SSH to the office device: step 9 did not run.
+- A state volume for the sidecar: the trial uses ephemeral devices.
+- `autoApprovers`: an administrator approved the route in the admin console.
+- A cloud address through the proxy of tailscaled on the tailnet.
+- A `5xx` status from tailscaled. In userspace mode, `fetch` got no answer for port
+  8081, and it stopped at its timeout of 5 seconds.
+- Each point about a real NAS, as question 5 lists them.
+
+### Evidence of the manual run
+
+Check A:
+
+```text
+INFO mode: no-tailscale
+PASS check smb: smbclient reads hello.txt over SMB 3: expected refused, got refused {"ms":5050,"detail":"Command failed: smbclient //10.210.0.10/office -U trial%trial-files-only -m SMB3 -t 5 -c get hello.txt -\ndo_connect: Connection to 10.210.0.10 failed (Error NT_STATUS_IO_TIMEOUT)\n"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected refused, got refused {"ms":5003,"detail":"The operation was aborted due to timeout"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected refused, got refused {"ms":5001,"detail":"The operation was aborted due to timeout"}
+PASS check pg: pg connects with no proxy: expected refused, got refused {"ms":5006,"detail":"timeout expired"}
+PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got refused {"ms":5000,"detail":"The operation was aborted due to timeout"}
+RESULT: all checks passed
+```
+
+Check B, the first run, with the rule that allows all traffic:
+
+```text
+INFO mode: kernel
+INFO check route: ip route get 10.210.0.10 "10.210.0.10 dev tailscale0 table 52 src 100.x.x.x uid 0 \n    cache"
+PASS check route: the kernel sends 10.210.0.10 through tailscale0: expected reached, got reached {"ms":1,"detail":"10.210.0.10 dev tailscale0 table 52 src 100.x.x.x uid 0 \n    cache"}
+PASS check smb: smbclient reads hello.txt over SMB 3: expected reached, got reached {"ms":1058,"detail":"hello from the office NAS"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":233,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":148,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check pg: pg connects with no proxy: expected reached, got reached {"ms":519,"detail":{"db":"office","server":"10.210.0.20/32"}}
+FAIL check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got reached {"ms":161,"detail":"hello from the office NAS"}
+RESULT: 1 checks failed
+```
+
+Check B, after the change of the policy:
+
+```text
+INFO mode: kernel
+INFO check route: ip route get 10.210.0.10 "10.210.0.10 dev tailscale0 table 52 src 100.x.x.x uid 0 \n    cache"
+PASS check route: the kernel sends 10.210.0.10 through tailscale0: expected reached, got reached {"ms":2,"detail":"10.210.0.10 dev tailscale0 table 52 src 100.x.x.x uid 0 \n    cache"}
+PASS check smb: smbclient reads hello.txt over SMB 3: expected reached, got reached {"ms":1013,"detail":"hello from the office NAS"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":243,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":151,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check pg: pg connects with no proxy: expected reached, got reached {"ms":488,"detail":{"db":"office","server":"10.210.0.20/32"}}
+PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got refused {"ms":5001,"detail":"The operation was aborted due to timeout"}
+RESULT: all checks passed
+```
+
+Check C, the first run, with the rule that allows all traffic:
+
+```text
+INFO mode: userspace
+INFO check route: ip route get 10.210.0.10 "10.210.0.10 via 172.21.0.1 dev eth0 src 172.21.0.3 uid 0 \n    cache"
+PASS check smb-socks: a TCP connection to port 445 through the SOCKS5 server of tailscaled: expected reached, got reached {"ms":146,"detail":"connected"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":162,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":147,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check webdav-no-env-proxy: fetch with HTTP_PROXY set but no NODE_USE_ENV_PROXY: expected refused, got refused {"ms":5035,"detail":"[DOMException [TimeoutError]: The operation was aborted due to timeout]"}
+PASS check webdav-bad-proxy: fetch with NODE_USE_ENV_PROXY=1 and HTTP_PROXY at a closed port (fetch obeys the proxy): expected refused, got refused {"ms":83,"detail":"    code: 'ECONNREFUSED',"}
+PASS check pg: pg connects with no proxy: expected refused, got refused {"ms":5007,"detail":"timeout expired"}
+PASS check pg-socks: pg connects with the SOCKS5 stream of socks.mjs: expected reached, got reached {"ms":497,"detail":{"db":"office","server":"10.210.0.20/32"}}
+FAIL check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got reached {"ms":148,"detail":"hello from the office NAS"}
+RESULT: 1 checks failed
+```
+
+Check C, after the change of the policy:
+
+```text
+INFO mode: userspace
+INFO check route: ip route get 10.210.0.10 "10.210.0.10 via 172.21.0.1 dev eth0 src 172.21.0.3 uid 0 \n    cache"
+PASS check smb-socks: a TCP connection to port 445 through the SOCKS5 server of tailscaled: expected reached, got reached {"ms":76,"detail":"connected"}
+PASS check webdav-get: fetch reads hello.txt over WebDAV on port 8080: expected reached, got reached {"ms":212,"detail":"hello from the office NAS"}
+PASS check webdav-list: fetch lists contracts/ with PROPFIND: expected reached, got reached {"ms":156,"detail":["/contracts/","/contracts/c-001.txt"]}
+PASS check webdav-no-env-proxy: fetch with HTTP_PROXY set but no NODE_USE_ENV_PROXY: expected refused, got refused {"ms":5037,"detail":"[DOMException [TimeoutError]: The operation was aborted due to timeout]"}
+PASS check webdav-bad-proxy: fetch with NODE_USE_ENV_PROXY=1 and HTTP_PROXY at a closed port (fetch obeys the proxy): expected refused, got refused {"ms":79,"detail":"    code: 'ECONNREFUSED',"}
+PASS check pg: pg connects with no proxy: expected refused, got refused {"ms":5003,"detail":"timeout expired"}
+PASS check pg-socks: pg connects with the SOCKS5 stream of socks.mjs: expected reached, got reached {"ms":449,"detail":{"db":"office","server":"10.210.0.20/32"}}
+PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow: expected refused, got refused {"ms":5000,"detail":"The operation was aborted due to timeout"}
+RESULT: all checks passed
+```
 
 ## Gaps in SPECS
 
@@ -404,4 +530,5 @@ The user was away during the trial. The agent made these choices.
 - SPECS.md gets the gaps above in a later issue.
 - `adapter-postgres` gets a proxy setting only if a deployment must use userspace
   mode.
-- Item 2 of #610 stays open until a person runs steps 5 to 9 of the trial README.
+- The manual run on 2026-12-11 met item 2 of #610. SPECS.md and the Tailscale guide
+  keep a mark on each part that the run did not check.

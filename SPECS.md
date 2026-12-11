@@ -5084,32 +5084,33 @@ The check runs at two points. The pre-push hook runs it first in `CHECK_CMD`. Th
 
 ### 3. The network path to the office
 
-Decision 0010 (#610) states the trial on a stand-in office. No person ran its manual run on a real tailnet yet. A rule below with the mark "(to confirm by #610)" rests on that run. If the manual run shows a different result, change the rule.
+Decision 0010 (#610) states the trial on a stand-in office. Its manual run on a test tailnet passed on 2026-12-11. The run did not check a rule with the mark "(not checked on a tailnet)". If a later check shows a different result, change the rule.
 
 **Arrangement A.** The organization owns the tailnet, as WHITEPAPER.md states. The operator's staff join it as administrators.
 
 - *The sidecar.* tailscaled runs in its own container from the image `tailscale/tailscale`, beside each instance. The instance container shares the network namespace of the sidecar: `network_mode: service:<sidecar>` in Compose, or one Kubernetes pod. The Zelkova image does not hold Tailscale.
-- *Kernel mode.* The sidecar runs in kernel mode on a platform that gives `/dev/net/tun` and the capability `NET_ADMIN`. A VM, a Docker host and a Kubernetes node that allows `NET_ADMIN` are examples. Only the sidecar gets the device and the capability. The sidecar sets `--accept-routes`, because Linux turns it off by default. Each program in the namespace then reaches the office with no proxy (to confirm by #610).
-- *Userspace mode.* The sidecar runs in userspace mode only on a platform with no TUN device, such as Cloud Run. In this mode, a program reaches the tailnet only through the HTTP proxy or the SOCKS5 proxy of tailscaled. v0 supports only HTTP traffic to the office in this mode (to confirm by #610).
-- *The state of the device.* The sidecar keeps its state in a volume of its own instance, with `TS_STATE_DIR`. Its device name is the `ZELKOVA_INSTANCE_ID` of the instance. A one-off auth key with the tag adds the device at its first start. A restart then keeps the device, its name and its approval, and needs no key. Cloud Run and each other platform with no volume for each instance use an ephemeral device instead. An OAuth client of Tailscale then makes its key (to confirm by #610).
+- *Kernel mode.* The sidecar runs in kernel mode on a platform that gives `/dev/net/tun` and the capability `NET_ADMIN`. A VM, a Docker host and a Kubernetes node that allows `NET_ADMIN` are examples. Only the sidecar gets the device and the capability. The sidecar sets `--accept-routes`, because Linux turns it off by default. Each program in the namespace then reaches the office with no proxy.
+- *Userspace mode.* The sidecar runs in userspace mode only on a platform with no TUN device, such as Cloud Run. In this mode, a program reaches the tailnet only through the HTTP proxy or the SOCKS5 proxy of tailscaled. v0 supports only HTTP traffic to the office in this mode.
+- *The state of the device.* The sidecar keeps its state in a volume of its own instance, with `TS_STATE_DIR`. Its device name is the `ZELKOVA_INSTANCE_ID` of the instance. A one-off auth key with the tag adds the device at its first start. A restart then keeps the device, its name and its approval, and needs no key. Cloud Run and each other platform with no volume for each instance use an ephemeral device instead. An OAuth client of Tailscale then makes its key (not checked on a tailnet).
 - *Startup order.* The instance can start before the sidecar has its routes. An adapter that fails to open is then unavailable, as startup step 6 of section Application states. In kernel mode, a later call of `adapter-postgres` connects again.
 
-In userspace mode, these rules apply (to confirm by #610):
+In userspace mode, these rules apply:
 
 - The instance sets `NODE_USE_ENV_PROXY=1`, and points `HTTP_PROXY` and `HTTPS_PROXY` at the HTTP proxy of tailscaled. `adapter-http` and each other `fetch` then go through tailscaled.
-- tailscaled sends each address that is not on the tailnet to the normal network. So the calls to a model and to the key service still work. `NO_PROXY` keeps a host off the proxy.
+- tailscaled sends each address that is not on the tailnet to the normal network. So the calls to a model and to the key service still work. `NO_PROXY` keeps a host off the proxy (not checked on a tailnet).
 - `adapter-postgres` has no proxy setting in v0, so it cannot reach an office database in this mode. A later issue adds a SOCKS5 setting when a deployment needs it.
 - A kernel mount of an SMB or NFS share is not possible in this mode.
-- tailscaled can answer a refused or closed path with a `5xx` status. The HTTP API adapter maps it to `source_unavailable`, as it maps each `5xx`.
+- tailscaled can answer a refused or closed path with a `5xx` status. The HTTP API adapter maps it to `source_unavailable`, as it maps each `5xx` (not checked on a tailnet). In the manual run, a port with no grant gave no answer, and `fetch` stopped at its timeout.
 
-**Access control.** The policy file of the tailnet holds these entries (to confirm by #610):
+**Access control.** The policy file of the tailnet holds these entries:
 
 - The tag `tag:zelkova` for the instances, and the tag `tag:office-router` for the office device. `autogroup:admin` owns both tags, so the invited staff can make auth keys for them.
 - One grant from `tag:zelkova` to each office host and port that an adapter uses. No other grant has `tag:zelkova` as its source.
 - No grant from the office to `tag:zelkova`. Zelkova needs no inbound connection from the tailnet.
-- The approval of the route of the office device, by an administrator in the admin console, or by `autoApprovers` for `tag:office-router`.
+- The approval of the route of the office device by an administrator in the admin console. `autoApprovers` for `tag:office-router` can also approve it (not checked on a tailnet).
+- No rule that allows all traffic. The default policy of a new tailnet has such a rule. With it, `tag:zelkova` reaches each port of each office host, and the grants limit nothing.
 
-A tagged auth key makes a device that belongs to the tag, not to a person. So a person who leaves the organization does not take the device away. A tagged device has no key expiry by default (to confirm by #610).
+A tagged auth key makes a device that belongs to the tag, not to a person. So a person who leaves the organization does not take the device away. A tagged device has no key expiry by default.
 
 **The office device.** The office needs one always-on device that runs Tailscale in kernel mode as the subnet router. The operator supplies a small Linux device for it, ready configured. This device does not depend on the NAS vendor, and it can run Tailscale SSH. The Tailscale package of a NAS cannot run Tailscale SSH. The first real customer settles each point that only a real NAS shows, as decision 0010 lists them.
 
@@ -5122,7 +5123,7 @@ A tagged auth key makes a device that belongs to the tag, not to a person. So a 
 
 **The browser worker (milestone 7).** The browser worker is a separate container, so the sidecar of the instance does not carry its traffic. For an office site, the worker shares the namespace of a sidecar in kernel mode. v0 does not support an office site in userspace mode.
 
-**Arrangement B.** Zelkova runs on an office server and reaches its data on the office network. The tailnet carries only the maintenance path of the operator (to confirm by #610).
+**Arrangement B.** Zelkova runs on an office server and reaches its data on the office network. The tailnet carries only the maintenance path of the operator (not checked on a tailnet).
 
 - The office server joins the organization's tailnet in kernel mode, as the tagged device `tag:zelkova-server`.
 - An `ssh` rule lets the operator's staff log in with Tailscale SSH. Its action is `check`, so a person signs in again before a session.

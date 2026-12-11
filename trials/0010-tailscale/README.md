@@ -108,8 +108,9 @@ Merge these entries into the policy that you have. Do not replace the whole poli
 The grants do not allow port 8081. Check `acl` expects a refusal there.
 
 If the policy still has the default rule that allows all traffic, check `acl` fails.
-Then the tag reaches each port. Remove that rule only in a test tailnet. Otherwise,
-write down the failure and the reason.
+Then the tag reaches each port. The manual run on 2026-12-11 showed this failure in
+checks B and C. Remove that rule only in a test tailnet. Otherwise, write down the
+failure and the reason.
 
 ### 3. Make two auth keys
 
@@ -174,13 +175,17 @@ Expected result: `RESULT: all checks passed`. These are the main lines:
 - `smb`, `webdav-get`, `webdav-list` and `pg` reach the office.
 - `acl` expects a refusal on port 8081. It takes about 5 seconds.
 
-Then take the operator off the tailnet, and run the checks again:
+Step 6 and local check 4 show that the operator container reaches nothing without
+Tailscale. So this step does not take the operator off the tailnet.
 
-    docker compose --profile tailnet exec operator-ts tailscale down
-    docker compose --profile tailnet run --rm -e TRIAL_MODE=no-tailscale operator
+Do not run `tailscale down` in `operator-ts`. The image `tailscale/tailscale` exits
+when tailscaled leaves the running state. With v1.104.7, the container exits with
+code 1, and its log shows this line:
 
-Expected result: `RESULT: all checks passed`. With tailscaled down, each check
-expects a refusal.
+    boot: tailscaled left running state (now in state "Stopped"), exiting
+
+The `operator` container then has no network namespace to join, and no check can
+run.
 
 ### 8. Check C: userspace mode
 
