@@ -687,7 +687,7 @@ sequenceDiagram
 - The page uses that `404` as its sign: a person who may only answer the wait sees no Steps section and no Cancel button. The cancel endpoint has the same rule, so the API still refuses the cancel of such a person.
 - The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
 - A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
-- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended` and `upgrade`. Each other reason shows as text.
+- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended`, `upgrade` and `keys-reset`. Each other reason shows as text.
 - The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
 
 ```mermaid

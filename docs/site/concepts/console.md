@@ -922,6 +922,7 @@ The page of a cancelled run shows the cancel reason:
 | `admin` | An administrator cancelled the run. |
 | `account-suspended` | An administrator suspended the account of the starter. |
 | `upgrade` | A new version of the application does not have this workflow version. |
+| `keys-reset` | Nobody can read the input of the run after the loss of its master key. `zelkova keys reset` cancelled the run. |
 
 A reason of a different value shows as text. The page sends
 `POST /v1/runs/<id>/cancel` with the body `{}`.

@@ -677,6 +677,54 @@ describe('zelkova keys rewrap', () => {
   });
 });
 
+describe('zelkova keys reset', () => {
+  const openWith = (key: Buffer) =>
+    openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(key),
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+
+  it('changes nothing without --confirm-data-loss, and lets the store open with the new key after it', async () => {
+    const lostKey = randomBytes(32);
+    const newKey = randomBytes(32);
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(lostKey) }))).toBe(0);
+    const ctx = { table: 't', column: 'c_enc', rowId: 'r' };
+    const old = await openWith(lostKey);
+    const blob = await old.crypto.encrypt('old row', ctx);
+    await old.close();
+    const { rows: before } = await pg.query<{ id: string }>('select id from data_keys order by id');
+
+    printed = [];
+    expect(await main(['keys', 'reset'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(1);
+    expect(printed[0]).toBe('Nobody can unwrap these 1 data key(s). Each value that they encrypt is lost:');
+    expect(printed[1]).toContain(`  ${before[0]!.id} (env `);
+    expect(printed.at(-1)).toBe('The command changed nothing. To make the change, run: zelkova keys reset --confirm-data-loss');
+    expect((await pg.query('select id from data_keys where lost_at is not null')).rows).toEqual([]);
+
+    printed = [];
+    expect(await main(['keys', 'reset', '--confirm-data-loss'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(0);
+    expect(printed.join('\n')).toContain('Gave a new value to these internal keys: identity.auth-secret, runtime.idempotency-key.');
+    const reopened = await openWith(newKey);
+    await expect(reopened.crypto.decrypt(blob, ctx)).rejects.toMatchObject({ code: 'non_retryable', details: { reason: 'data_key_lost' } });
+    expect(await reopened.crypto.decrypt(await reopened.crypto.encrypt('new row', ctx), ctx)).toBe('new row');
+    await reopened.close();
+
+    // A second run finds nothing lost.
+    expect(await main(['keys', 'reset', '--confirm-data-loss'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(1);
+    expect(errors.join('\n')).toContain('No data key is lost.');
+  });
+
+  it('prints the help, and exits with the code 2 for an unknown option', async () => {
+    expect(await main(['keys', 'reset', '--help'], context())).toBe(0);
+    expect(printed.join('\n')).toContain('Usage: zelkova keys reset [--confirm-data-loss]');
+    expect(await main(['keys', 'reset', '--yes'], context())).toBe(2);
+    expect(errors.join('\n')).toContain('zelkova keys reset does not know: --yes.');
+  });
+});
+
 describe('zelkova secrets', () => {
   /** Writes a credential to the table `secrets`, as v0.8.0 did. */
   async function legacySecret(key: Buffer, name: string, value: string): Promise<void> {

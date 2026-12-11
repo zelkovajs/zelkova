@@ -55,5 +55,5 @@ export {
   loadDbos,
 } from './dbos-executor.js';
 export type { DbosApi, DbosConfigUsed, DbosExecutorOptions, DbosRunInput } from './dbos-executor.js';
-export { UPGRADE_REASON, cancelOutdatedRuns, withUpgradeCancel } from './upgrade.js';
-export type { CancelOutdatedRunsOptions, RuntimeUpgrade, UpgradeWorkflow } from './upgrade.js';
+export { UPGRADE_REASON, cancelOutdatedRuns, cancelRunRows, withUpgradeCancel } from './upgrade.js';
+export type { CancelOutdatedRunsOptions, CancelRunRowsOptions, RuntimeUpgrade, UpgradeWorkflow } from './upgrade.js';

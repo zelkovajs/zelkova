@@ -111,10 +111,69 @@ grant that the organization revoked.
 - The plain records stay in the database: the accounts, the roles, the schedules and
   the record of each run.
 
-This version has no command that starts Zelkova again on that database with a new
-master key. So make a new database with `zelkova migrate` and
-`zelkova accounts create-owner`. The old database keeps its plain records, and a
-person can read them with SQL.
+`zelkova keys reset` starts Zelkova again on the same database with a new master key.
+The plain records stay. Each value that a lost data key encrypts stays unreadable.
+
+### Start again with a new master key
+
+Before you stop the last instance, read what you need from it. A running instance
+still holds the data keys.
+
+1. Stop each instance. The command does not run while an instance sends heartbeats.
+2. Make a new master key, for example a new CryptoKey in Cloud KMS. Set the master
+   key settings to the new key, as for an instance.
+3. List the lost data keys. This run changes nothing:
+
+   ```sh
+   npx zelkova keys reset
+   ```
+
+4. Read the reason of each lost data key. If a key version can come back, restore it,
+   and stop here. A disabled version and a version that waits for its destruction can
+   come back.
+5. Make the change:
+
+   ```sh
+   npx zelkova keys reset --confirm-data-loss
+   ```
+
+6. Start the instances with the new master key.
+7. Run `zelkova accounts reset-factors` for each person with a TOTP factor.
+8. Enter each lost value again, for example the input of each schedule. The list of
+   the schedules fails while a schedule has a lost input. So find each schedule with
+   SQL: `select id, name from schedules`. Delete it with
+   `DELETE /v1/admin/schedules/{id}`, and make it again.
+   A schedule that the code of the application makes gets its input again at the start.
+9. Make a new backup. No instance starts on a backup from before the command.
+
+### What the command changes
+
+The command changes these things:
+
+- It cancels each unfinished run whose input a lost data key encrypts. The reason of
+  the cancel is `keys-reset`. The caller can start the run again.
+- It marks each chat message that waits for its adapter and that a lost data key
+  encrypts as delivered.
+- It marks each lost data key. Then the new master key wraps a new data key.
+- It gives the internal keys new values. So each person signs in again.
+- It writes one `keys.reset` entry to the admin log. The entry holds no key material.
+
+A read of a lost value fails with the code `non_retryable`. The `details` of the error
+hold `reason: "data_key_lost"`. For example, the view of an old run with a result
+fails, and so does the list of the schedules. The Logs page shows each old entry
+without its data.
+
+### When the command stops
+
+The command changes nothing in these cases:
+
+| Case | What to do |
+| --- | --- |
+| An instance still runs | Stop it. After a crash, wait for `runtime.instanceTimeout`. |
+| The key service does not answer | Run the command again later. |
+| The new master key unwraps each data key | Nothing is lost. Start the instances. |
+| A different master key still unwraps a data key | Use [`zelkova keys rewrap`](./master-key.md#change-the-master-key). |
+| A migration is pending | Run `npx zelkova migrate`. It stops at the upgrade hooks, but it applies the migrations first. Run it again after the reset. |
 
 ## Next steps
 

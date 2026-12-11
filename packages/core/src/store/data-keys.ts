@@ -17,13 +17,21 @@ const UNIQUE_VIOLATION = '23505';
 /** An instance reads the ID of the active data key at most once in this time. */
 export const DATA_KEY_CHECK_INTERVAL_MS = 60_000;
 
-type DataKeyRow = { id: string; wrapped_key: Buffer; master_key_provider: string; master_key_ref: string; retired_at: Date | null };
+type DataKeyRow = {
+  id: string;
+  wrapped_key: Buffer;
+  master_key_provider: string;
+  master_key_ref: string;
+  retired_at: Date | null;
+  lost_at: Date | null;
+};
 
-/** The data keys that startup unwrapped. */
+/** The data keys that startup unwrapped, and the IDs of the data keys that `zelkova keys reset` marked lost. */
 interface LoadedKeys {
   activeKeyId: string;
   activeCreatedAt: Date;
   keys: Map<string, Buffer>;
+  lost: Set<string>;
 }
 
 export interface DataKeyringOptions {
@@ -52,7 +60,7 @@ export interface DataKeyringOptions {
 export async function openDataKeyring(options: DataKeyringOptions): Promise<DataKeyring> {
   const { db, provider, clock, out } = options;
   const loaded = await loadDataKeys(db, provider, clock);
-  const keys = loaded.keys;
+  const { keys, lost } = loaded;
   let activeId = loaded.activeKeyId;
   // Startup read the active key just now. So the first check waits a minute, unless that key is due.
   const startedAt = clock.now().getTime();
@@ -60,17 +68,22 @@ export async function openDataKeyring(options: DataKeyringOptions): Promise<Data
     startedAt - loaded.activeCreatedAt.getTime() >= options.rotationMs ? Number.NEGATIVE_INFINITY : startedAt + DATA_KEY_CHECK_INTERVAL_MS;
   let checking: Promise<void> | null = null;
   let closed = false;
-  const loading = new Map<string, Promise<Buffer | null>>();
+  const loading = new Map<string, Promise<Buffer | null | 'lost'>>();
   const newId = monotonicFactory();
 
-  const key = (id: string): Promise<Buffer | null> => {
+  const key = (id: string): Promise<Buffer | null | 'lost'> => {
     const known = keys.get(id);
     if (known !== undefined) return Promise.resolve(known);
+    if (lost.has(id)) return Promise.resolve('lost');
     let pending = loading.get(id);
     if (pending === undefined) {
       pending = (async () => {
         const row = await db.selectFrom('data_keys').selectAll().where('id', '=', id).executeTakeFirst();
         if (row === undefined) return null;
+        if (row.lost_at != null) {
+          lost.add(id);
+          return 'lost' as const;
+        }
         assertSameMasterKey(row, provider);
         const unwrapped = await unwrapFromService(provider, row);
         keys.set(id, unwrapped);
@@ -88,7 +101,7 @@ export async function openDataKeyring(options: DataKeyringOptions): Promise<Data
       .select(['id', 'created_at', 'master_key_provider', 'master_key_ref'])
       .where('retired_at', 'is', null)
       .executeTakeFirst();
-    if (row === undefined || (await key(row.id)) === null) return null;
+    if (row === undefined || !Buffer.isBuffer(await key(row.id))) return null;
     activeId = row.id;
     const ownMasterKey = row.master_key_provider === provider.id && row.master_key_ref === provider.keyRef;
     return { id: row.id, created_at: new Date(row.created_at), ownMasterKey };
@@ -247,16 +260,22 @@ function assertSameMasterKey(row: DataKeyRow, provider: MasterKeyProvider): void
   }
 }
 
+/** Unwraps each data key that is not lost. A lost data key has no key, so the store skips it. */
 async function unwrapAll(db: Kysely<Database>, provider: MasterKeyProvider): Promise<LoadedKeys | null> {
   const rows = await db.selectFrom('data_keys').selectAll().orderBy('id').execute();
   const keys = new Map<string, Buffer>();
+  const lost = new Set<string>();
   let active: { id: string; created_at: Date } | null = null;
   for (const row of rows) {
+    if (row.lost_at != null) {
+      lost.add(row.id);
+      continue;
+    }
     assertSameMasterKey(row, provider);
     keys.set(row.id, await provider.unwrap(Buffer.from(row.wrapped_key)));
     if (row.retired_at === null) active = { id: row.id, created_at: new Date(row.created_at) };
   }
-  return active === null ? null : { activeKeyId: active.id, activeCreatedAt: active.created_at, keys };
+  return active === null ? null : { activeKeyId: active.id, activeCreatedAt: active.created_at, keys, lost };
 }
 
 /** The result of `rewrapDataKeys`. */
@@ -279,6 +298,7 @@ export interface RewrapResult {
  *
  * If the call rewraps a data key, it writes one `keys.rewrap` admin entry in the same
  * transaction. A call that rewraps no data key changes nothing, so it writes no entry.
+ * A data key that `zelkova keys reset` marked lost has no key, so the call skips it.
  * @throws {ZelkovaError} if the two master keys are the same, if a data key uses a
  *   third master key, or if a provider fails.
  */
@@ -301,7 +321,7 @@ export async function rewrapDataKeys(
     // An instance that creates the first data key, or a rotation, waits for the commit.
     // Reads of the data keys continue.
     await sql`lock table data_keys in exclusive mode`.execute(tx);
-    const rows = await tx.selectFrom('data_keys').selectAll().orderBy('id').execute();
+    const rows = await tx.selectFrom('data_keys').selectAll().where('lost_at', 'is', null).orderBy('id').execute();
     const result: RewrapResult = { rewrapped: [], alreadyRewrapped: [] };
     for (const row of rows) {
       if (uses(row, newProvider)) {

@@ -24,7 +24,7 @@ export { defaultContext } from './context.js';
 export type { CliContext } from './context.js';
 export { DEV_BUILD_DIR, DEV_DIR, DEV_KEY_FILE, DEV_OWNER, compileProject, devSetup, runDev } from './dev.js';
 export type { DevOptions, DevSetup } from './dev.js';
-export { KEYS_REWRAP_USAGE } from './keys.js';
+export { KEYS_RESET_USAGE, KEYS_REWRAP_USAGE } from './keys.js';
 
 /**
  * Runs one `zelkova` command. Returns the exit code: 0 for success, 1 for a failure

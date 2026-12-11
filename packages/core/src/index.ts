@@ -29,6 +29,8 @@ export { METRIC_NAMES, TELEMETRY_SETTING_DEFAULTS, metricsUrl } from './telemetr
 export type { TelemetrySettingsInput } from './telemetry.js';
 export type { RuntimeUpgrade, UpgradeWorkflow } from './runtime/index.js';
 export { migrateApplication, migrationStatus, moduleContributions, rewrapApplication, storeAccess } from './bootstrap.js';
+export { KEYS_RESET_REASON, resetApplication } from './keys-reset.js';
+export type { ResetApplicationOptions, ResetReport } from './keys-reset.js';
 export type {
   ContributionOptions,
   CustomExecutorRetention,

@@ -22,6 +22,8 @@ The data key dk_... uses the master key env sha256:..., but this instance has en
 
 If you lose the master key, nobody can unwrap the data keys. The encrypted data and
 the internal keys are then lost. Each session then ends, and each TOTP secret becomes unreadable. Keep a copy of the master key in a safe place outside the database.
+[A lost master key](./backup-and-restore.md#a-lost-master-key) states how
+`zelkova keys reset` starts Zelkova again with a new master key.
 
 ## The `env` provider
 

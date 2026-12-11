@@ -169,8 +169,8 @@ function runtimeContributionOf(options: ContributionOptions): StoreContribution 
 
 // The upgrade hooks of milestone 1 and `zelkova keys rewrap` write admin entries with
 // no data. So the logger of these commands needs no encryption, and the store keeps the
-// data keys closed.
-const noCrypto: Crypto = {
+// data keys closed. `zelkova keys reset` uses it too.
+export const noCrypto: Crypto = {
   encrypt: () => Promise.reject(new Error('The logger of this command has no encryption.')),
   decrypt: () => Promise.reject(new Error('The logger of this command has no encryption.')),
 };

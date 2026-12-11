@@ -72,6 +72,11 @@ export const storeMigrations: Migration[] = [
       )`,
     ],
   },
+  {
+    // #655: `zelkova keys reset` marks each data key that nobody can unwrap. Startup skips it.
+    id: '202612110000_store_lost-data-keys',
+    sql: ['alter table data_keys add column lost_at timestamptz'],
+  },
 ];
 
 /**

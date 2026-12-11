@@ -46,7 +46,14 @@ export function createInternalKeys(db: Kysely<Database>, crypto: Crypto): Intern
  * row of each other kind: old instances still read the table during a rolling restart.
  */
 export async function copyInternalSecrets(store: Pick<SystemStore, 'db' | 'crypto'>): Promise<void> {
-  const rows = await store.db.selectFrom('secrets').select(['name', 'value_enc']).where('kind', '=', 'internal').execute();
+  // A name in `internal_keys` stays as it is. So the hook reads no row that it does not copy, such as a row
+  // that a lost data key encrypts after `zelkova keys reset`.
+  const rows = await store.db
+    .selectFrom('secrets')
+    .select(['name', 'value_enc'])
+    .where('kind', '=', 'internal')
+    .where('name', 'not in', store.db.selectFrom('internal_keys').select('name'))
+    .execute();
   for (const row of rows) {
     const value = await store.crypto.decrypt<string>(Buffer.from(row.value_enc), { table: 'secrets', column: 'value_enc', rowId: row.name });
     const keyEnc = await store.crypto.encrypt(value, keyContext(row.name));

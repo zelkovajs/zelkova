@@ -136,6 +136,18 @@ export const COMMANDS: readonly CommandInfo[] = [
     exitCodes: { 2: 'The command line, the configuration or a master key variable is not valid.' },
   },
   {
+    name: 'keys reset',
+    usage: ['Start again after a lost master key', '(zelkova keys reset --help states the rules)'],
+    description:
+      'Use it only when nobody can unwrap a data key any more. Stop each instance first. Without `--confirm-data-loss`, the command lists the lost data keys and changes nothing. With it, the command marks each lost data key, makes a new data key with the master key of the `ZELKOVA_MASTER_KEY` variables, gives each lost internal key a new value and cancels each unfinished run whose input is lost. Each value that a lost data key encrypts stays unreadable. The command refuses while an instance runs, while the key service does not answer, and while a master key can still unwrap each data key.',
+    options: [{ name: '--confirm-data-loss', description: 'Make the change. Without it, the command changes nothing.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: {
+      0: 'The command made the change.',
+      1: 'The command changed nothing: a check stopped it, or `--confirm-data-loss` was not given.',
+    },
+  },
+  {
     name: 'accounts create-owner',
     usage: [
       'Create the first owner, or a recovery owner',
