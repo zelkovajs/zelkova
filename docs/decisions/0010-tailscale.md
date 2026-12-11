@@ -266,6 +266,12 @@ router and both operators had their tags and no key expiry.
 `autoApprovers` approves it for the router tag. The trial uses the console, as the user
 asked.
 
+The manual run of milestone 6 (#618) on 2026-12-11 tried `autoApprovers`. The policy
+held the entry for the route and the router tag before the router started. The router
+joined with an ephemeral, pre-approved auth key that had the tag and was not reusable.
+It advertised the route, but the route stayed unapproved for more than 20 s. The user
+approved it by hand. No run found the cause.
+
 **The ACL check.** The file server also serves WebDAV on 8081. The grants do not allow
 that port. Check `acl` expects a refusal in kernel mode and in userspace mode. In the
 manual run, the check first failed in both modes, because the policy still had the
@@ -391,7 +397,8 @@ restarts `app` too. The trial did not check the instance after such a restart.
 
 - Tailscale SSH to the office device: step 9 did not run.
 - A state volume for the sidecar: the trial uses ephemeral devices.
-- `autoApprovers`: an administrator approved the route in the admin console.
+- `autoApprovers`: an administrator approved the route in the admin console. A later
+  run saw no automatic approval, as "The subnet route" above states.
 - A cloud address through the proxy of tailscaled on the tailnet.
 - A `5xx` status from tailscaled. In userspace mode, `fetch` got no answer for port
   8081, and it stopped at its timeout of 5 seconds.

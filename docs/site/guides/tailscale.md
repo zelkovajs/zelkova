@@ -25,7 +25,8 @@ The check did not cover these parts:
 
 - a real NAS and a real office device: a container was the subnet router;
 - the state volume of the sidecar: the check used ephemeral devices;
-- `autoApprovers`: an administrator approved the route in the admin console;
+- `autoApprovers`: an administrator approved the route in the admin console. A later
+  run saw no automatic approval, as step 2 states;
 - a call to a model or to the key service through the proxy of tailscaled, and
   `NO_PROXY`;
 - a `5xx` answer from tailscaled in userspace mode;
@@ -60,8 +61,8 @@ office network.
   at `192.0.2.20` gives PostgreSQL on port 5432.
 - No grant has `tag:zelkova` as its destination. Zelkova needs no inbound connection
   from the tailnet.
-- `autoApprovers` approves the route of the office device. Without it, an
-  administrator approves the route in the admin console.
+- `autoApprovers` can approve the route of the office device. In a test run, it did
+  not approve the route. So check the route after step 2.
 
 ::: warning Remove the rule that allows all traffic
 The default policy of a new tailnet has a rule that allows all traffic. With that
@@ -97,8 +98,16 @@ run Tailscale SSH.
    ```
 
 4. Open the URL that the command prints, and sign in as an administrator of the tailnet.
-5. If the policy has no `autoApprovers` entry, approve the route. In **Machines**,
-   open the menu of the device, and select **Edit route settings**.
+5. Check the route of the device in **Machines**. If the route waits for an approval,
+   approve it by hand. Open the menu of the device, and select **Edit route settings**.
+
+::: warning `autoApprovers` did not approve the route
+The manual run of milestone 6 on 2026-12-11 had an `autoApprovers` entry for the
+route. The entry named the router tag. The router joined with an auth key that had the
+tag, and it advertised the route. The route stayed unapproved, and an administrator
+approved it by hand. No run found the cause.
+[Issue #618](https://github.com/zelkovajs/zelkova/issues/618) holds the result.
+:::
 
 ## 3. Run a sidecar beside each instance
 
