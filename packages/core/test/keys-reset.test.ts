@@ -103,7 +103,7 @@ describe('zelkova keys reset', () => {
     await db.pg.exec(`insert into runs select * from copied; drop table copied`);
     await stop(first);
 
-    // The master key is lost. A different key with the same provider and reference cannot unwrap the data key.
+    // The master key is lost. The new `env` key has a different fingerprint, so the command cannot try the old key.
     const lostKey = db.masterKeyProvider;
     const newKey = envMasterKeyProvider(randomBytes(32));
     await expect(startWith(newKey)).rejects.toThrow(/Use the same master key/);
@@ -173,6 +173,45 @@ describe('zelkova keys reset', () => {
     const rewrapped = await rewrapApplication({ access: { connection: db.connection, masterKeyProvider: newKey, databaseUrl: null }, newMasterKeyProvider: later, env: {}, out: () => {} });
     expect(rewrapped.rewrapped).toEqual([done.newDataKey]);
     await startWith(later);
+  });
+
+  it('keeps each data key that the master key still unwraps, and zelkova migrate runs after the reset', async () => {
+    const provider = fakeKeyProvider({ keyRef: 'projects/p/keys/k' });
+    db = { ...db, masterKeyProvider: provider };
+    await migrated(db, made.dir);
+    await stop(await startWith(provider));
+    // A rotation: a second data key is active, and the first one encrypts the internal keys.
+    const [first] = await rows('select id, wrapped_key from data_keys');
+    await db.pg.query('update data_keys set retired_at = now()');
+    await db.pg.query(`insert into data_keys (id, wrapped_key, master_key_provider, master_key_ref) values ('dk_zzsecond', $1, 'fake', $2)`, [
+      await provider.wrap(randomBytes(32)),
+      provider.keyRef,
+    ]);
+    // A row of the table secrets of v0.8.0 that the first data key encrypts.
+    await db.pg.query(`insert into secrets (name, kind, value_enc, updated_by) select name, 'internal', key_enc, $1 from internal_keys`, [MIGRATE_ACTOR]);
+    // The key version of the first data key is destroyed. The key service refuses it for good.
+    const destroyed: MasterKeyProvider = {
+      ...provider,
+      unwrap: (wrapped) =>
+        wrapped.equals(first!['wrapped_key'] as Buffer)
+          ? Promise.reject(new ZelkovaError('non_retryable', 'Google Cloud KMS decrypt failed: FAILED_PRECONDITION'))
+          : provider.unwrap(wrapped),
+    };
+    await expect(startWith(destroyed)).rejects.toThrow(/FAILED_PRECONDITION/);
+
+    const done = await reset(destroyed, true);
+    expect(done).toMatchObject({ changed: true, newDataKey: null, internalKeys: ['identity.auth-secret', 'runtime.idempotency-key'] });
+    expect(done.lost.map((key) => key.id)).toEqual([first!['id']]);
+    expect(await rows('select id, lost_at is not null as lost, retired_at is null as active from data_keys order by id')).toEqual([
+      { id: first!['id'], lost: true, active: false },
+      { id: 'dk_zzsecond', lost: false, active: true },
+    ]);
+
+    // zelkova migrate skips the lost row of secrets, because internal_keys holds the name.
+    db = { ...db, masterKeyProvider: destroyed };
+    await migrated(db, made.dir);
+    const app = await startWith(destroyed);
+    expect(await app.modules()!.store.internalKeys.use('identity.auth-secret')).toMatch(/^[A-Za-z0-9+/]{43}=$/);
   });
 
   it('changes nothing while an instance runs, or while a master key still unwraps a data key', async () => {
