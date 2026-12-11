@@ -244,6 +244,88 @@ describe('access management acceptance tests', () => {
   });
 });
 
+describe('the open of an adapter whose host gives no answer (#690)', () => {
+  /** A crm-db binding whose open waits until the test calls `end`. Each other binding opens at once. */
+  function hangingCrm(fail = false) {
+    const crm = fakeBinding('crm-db');
+    const open = crm.open.bind(crm);
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    let started = false;
+    crm.open = async (credential) => {
+      started = true;
+      await answer;
+      crm.failOpen = fail;
+      return open(credential);
+    };
+    return { crm, end, started: () => started };
+  }
+
+  async function startWithHangingCrm(fail = false) {
+    const clock = manualClock();
+    const hanging = hangingCrm(fail);
+    const warehouse = fakeBinding('warehouse');
+    const pending = startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [hanging.crm, warehouse],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw-1', 'connection.warehouse': 'pw-2' }),
+      clock,
+    });
+    await vi.waitFor(() => expect(hanging.started()).toBe(true));
+    return { clock, hanging, warehouse, pending };
+  }
+
+  it('acceptance 18: startup waits 5 seconds, crm-db is unavailable, and it opens when its open ends', async () => {
+    const { clock, hanging, pending } = await startWithHangingCrm();
+    let ready = false;
+    void pending.then(() => {
+      ready = true;
+    });
+    clock.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ready).toBe(false);
+    clock.advance(1);
+    const f = await pending;
+
+    expect(f.access.connections().map((c) => [c.adapter, c.status, c.lastErrorCode])).toEqual([
+      ['crm-db', 'unavailable', null],
+      ['warehouse', 'available', null],
+    ]);
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    const bob = sessionCaller(BOB);
+    const error = await f.access.scope(() => rejection(f.access.operation(bob, crmFind, async () => 'rows')));
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details).toEqual({ source: 'crm-db' });
+
+    hanging.end();
+    await vi.waitFor(() => expect(f.access.connections()[0]?.status).toBe('available'));
+    const credential = await f.access.scope(() =>
+      f.access.operation(bob, crmFind, async (adapters) => adapters.get<FakeInstance>('crm-db').credential),
+    );
+    expect(credential).toBe('pw-1');
+    expect(f.lines.filter((line) => line.level === 'error')).toEqual([]);
+    await f.access.close();
+    expect(hanging.crm.closed).toHaveLength(1);
+  });
+
+  it('logs a first open that fails after the wait as a failed open, and the adapter stays unavailable', async () => {
+    const { clock, hanging, pending } = await startWithHangingCrm(true);
+    clock.advance(5_000);
+    const f = await pending;
+
+    hanging.end();
+    await vi.waitFor(() => expect(f.access.connections()[0]?.lastErrorCode).toBe('source_unavailable'));
+    expect(f.access.connections()[0]?.status).toBe('unavailable');
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({ level: 'error', msg: 'An adapter did not open. The adapter is unavailable.', adapter: 'crm-db' }),
+    );
+    await f.access.close();
+  });
+});
+
 describe('connection credentials', () => {
   /** Starts an operation on crm-db that waits until the test calls `finish`. */
   function heldOperation(f: Awaited<ReturnType<typeof startAccess>>) {

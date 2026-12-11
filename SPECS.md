@@ -1701,6 +1701,8 @@ Access management has no tables. Role assignments belong to identity, and the ro
 4. Roles assigned in the store but missing from the roles file are logged as one warning each, with the number of accounts holding them, and ignored.
 5. Each `ConnectionBinding` reads its secret and opens its adapter. A missing secret or a failed open marks that adapter unavailable and logs an error; the instance still starts, because administrators set credentials through the console of a running instance.
 
+   Startup waits at most 5 seconds for the opens. An adapter whose open has not ended after 5 seconds is unavailable until the open ends, and startup continues. When the open ends, the adapter becomes available, or the failed open logs its error. Reason: a host that gives no answer holds an open until the connection timeout of the adapter. For the PostgreSQL adapter, that is `statementTimeout`, 30 seconds by default. Without the limit, the instance does not answer HTTP for that time, because the server starts after access management (#690).
+
    From milestone 7, an administrator sets the reference of the credential, and the value comes from the secret store.
 
 **Effective permissions.**
@@ -1763,6 +1765,7 @@ From milestone 7, the `onChange` listener of the secret store starts this swap (
 | The roles file is invalid, names an undeclared permission, or leaves a declared permission ungranted | The instance exits and lists every problem |
 | An assigned role is not in the roles file | Ignored; warned at startup and listed in `explain().ignoredRoles` |
 | An adapter's credential is missing or the adapter failed to open | Operations using it fail with `source_unavailable`; other adapters work |
+| An adapter's open has not ended 5 seconds after startup step 5 began | Startup continues. Until the open ends, operations using the adapter fail with `source_unavailable` |
 | A replaced credential fails to open | The previous instance stays in use; an error is logged |
 | A grant scope names permissions the account no longer holds | The intersection drops them; no error |
 | An operation asks for an adapter its context did not declare | `internal` |
@@ -1799,6 +1802,7 @@ From milestone 7, the secret store holds each value, and the console sets only i
 | 15 | A data context class | It calls its @DataSource client from a method that is not an operation | The call throws internal, and no adapter is touched |
 | 16 | An approval wait with `humanOnly` that Bob may answer | Bob answers through his MCP client, then through the console | The MCP answer is refused; the console answer is accepted |
 | 17 | Milestone 7: a fake secret store with no value for `connection.crm-db` | The instance starts, then the value appears and an administrator starts a reload | The adapter is unavailable at first; the next `crm` operation after the reload succeeds with no restart |
+| 18 | The open of `crm-db` gives no answer | Access management starts | It starts after 5 seconds; `crm-db` is unavailable and a `crm` operation fails with `source_unavailable`; after the open ends, the next `crm` operation succeeds |
 
 #482 builds tests 12 and 17 on the secret store of milestone 7. It also builds the swap of a storage connection.
 
@@ -4384,7 +4388,7 @@ Step 1 refuses a `browser.workerUrl` with no `ZELKOVA_BROWSER_WORKER_SECRET`. `z
 3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. From milestone 7, add `connections:<name>` for each browser connection. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
 4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
-6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open is marked unavailable and does not stop startup.
+6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open becomes unavailable and does not stop startup. Access management waits at most 5 seconds for the open of a data or storage adapter (section Access management, part 4).
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module first in this step. It sets the rule source of the runtime, and it syncs its rows and its schedule records. Access management binds each browser adapter at step 6, so the browser module exists from step 6, before access management. It calls access management only in a call after startup. Its checks of the application module run at step 2.
 8. Start the entry points. `/readyz` answers `200` only now.
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
 
@@ -186,6 +186,68 @@ describe('openCredentialSwap', () => {
     await swap.replace();
     expect(made).toHaveLength(2);
     running.release();
+  });
+
+  it('returns after firstOpenWaitMs with no instance, then reads a change that arrives before the first open ends', async () => {
+    const { clock, state, made, failures, options } = setup();
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const swap = await (async () => {
+      const pending = openCredentialSwap({
+        ...options,
+        firstOpenWaitMs: 5_000,
+        create: () => {
+          const instance = options.create();
+          const open = instance.open.bind(instance);
+          // Only the first instance waits for an answer.
+          instance.open = made.length === 1 ? async (credential) => answer.then(() => open(credential)) : open;
+          return instance;
+        },
+      });
+      await settle();
+      clock.advance(5_000);
+      return pending;
+    })();
+    expect(swap.available).toBe(false);
+
+    state.value = 'key-2';
+    const replaced = swap.replace();
+    end();
+    await replaced;
+    expect(made.map((instance) => instance.credential)).toEqual(['key-1', 'key-2']);
+    expect(swap.current()).toBe(made[1]);
+    await settle();
+    expect(made[0]!.closed).toBe(true);
+    expect(failures).toEqual([]);
+  });
+
+  it('closes without a wait for a first open that runs, and closes its instance when that open ends', async () => {
+    const { clock, made, options } = setup();
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const pending = openCredentialSwap({
+      ...options,
+      firstOpenWaitMs: 5_000,
+      create: () => {
+        const instance = options.create();
+        const open = instance.open.bind(instance);
+        instance.open = async (credential) => answer.then(() => open(credential));
+        return instance;
+      },
+    });
+    await settle();
+    clock.advance(5_000);
+    const swap = await pending;
+
+    await swap.close();
+    expect(made[0]!.closed).toBe(false);
+    end();
+    await vi.waitFor(() => expect(made[0]!.closed).toBe(true));
+    expect(swap.available).toBe(false);
   });
 
   it('reports a failed close of an old instance', async () => {

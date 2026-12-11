@@ -342,6 +342,8 @@ The store also gives a credential swap. A swap holds one instance that a secret 
 
 If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
 
+With `firstOpenWaitMs`, the swap waits only that long for its first open. It then returns with no instance, and the open continues. The close of a swap does not wait for an open that runs. That open closes its instance when it ends.
+
 ### Retention
 
 The retention job deletes expired rows. Each part names its tables with expired rows as retention targets in its contribution. Each row of a target has a `purge_after` time.
