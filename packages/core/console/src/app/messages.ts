@@ -281,6 +281,7 @@ export const en = {
   'run.cancelReason.admin': 'An administrator cancelled the run.',
   'run.cancelReason.account-suspended': 'An administrator suspended the account of the starter, so Zelkova cancelled the run.',
   'run.cancelReason.upgrade': 'A new version of the application does not have this workflow version, so Zelkova cancelled the run.',
+  'run.cancelReason.keys-reset': 'Nobody can read the input of the run after the loss of its master key, so zelkova keys reset cancelled the run.',
   'run.cancel': 'Cancel run',
   'run.cancelTitle': 'Cancel run {id}?',
   'run.cancelText': 'Zelkova stops the run {id} of the workflow {workflow}. You cannot undo this action.',

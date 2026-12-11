@@ -122,7 +122,7 @@ describe('health and info', () => {
       expect(await store.info()).toEqual({
         masterKeyProvider: 'env',
         secretStore: 'fake',
-        lastMigration: { id: '202612100000_store_secret-refs', appliedAt: expect.any(String) },
+        lastMigration: { id: '202612110000_store_lost-data-keys', appliedAt: expect.any(String) },
       });
       await store.close();
     } finally {

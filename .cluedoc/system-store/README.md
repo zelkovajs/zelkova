@@ -6,6 +6,8 @@ sources:
   - packages/adapter-kit/src/secret-store.ts  # the secret store contract
   - packages/secrets-1password/  # the 1password secret store adapter
   - packages/cli/src/secrets.ts  # secrets export and purge
+  - packages/core/src/keys-reset.ts  # the reset after a lost master key
+  - packages/cli/src/keys.ts  # keys rewrap and keys reset
   - SPECS.md  # section "System store"
 ---
 
@@ -108,7 +110,7 @@ The store opens in four steps.
 1. It refuses the test master key provider in production. This check runs before the store opens a connection.
 2. It waits up to 30 seconds for PostgreSQL.
 3. It refuses to start if the database lacks a migration of the code.
-4. It unwraps each data key into memory. If no data key exists, it creates the first one.
+4. It unwraps each data key into memory, but it skips each lost data key. If no data key exists, it creates the first one.
 
 ### Encryption
 
@@ -226,6 +228,34 @@ The command writes one `keys.rewrap` admin entry in the same transaction. The en
 | `newMasterKeyProvider`, `newMasterKeyRef` | the provider and the key reference of the new master key |
 
 The entry holds no key material. For the `env` provider, the key reference is a short SHA-256 fingerprint, not the key. No account runs the command, so the actor is `MIGRATE_ACTOR`. The command starts a logger with no encryption, as `zelkova migrate` does, because the entry has no `data`.
+
+### A lost master key
+
+After the loss of a master key, nobody can unwrap its data keys, and no instance starts. The command `zelkova keys reset` lets the instances start again on the same database with a new master key. The plain records stay. Each value that a lost data key encrypts stays in its row, but nobody can read it again.
+
+```mermaid
+flowchart TD
+  A[Checks: no running instance, no pending migration] --> B[New master key wraps and unwraps a test key]
+  B --> C{Unwrap each data key}
+  C -->|key service does not answer| X[Stop: change nothing]
+  C -->|other master key still works| Y[Stop: use keys rewrap]
+  C -->|no data key lost| Z[Stop: nothing to do]
+  C -->|some data keys lost| D{--confirm-data-loss?}
+  D -->|no| L[List the lost data keys, change nothing]
+  D -->|yes| E[Cancel each unfinished run with a lost input]
+  E --> F[Mark each lost chat outbox item as delivered]
+  F --> G[One transaction: mark lost data keys, new active data key, new internal keys, keys.reset entry]
+```
+
+The command sorts each data key into one of three groups:
+
+- **kept**: its master key unwraps it. The data key stays as it is.
+- **lost**: its key service refuses the unwrap for good, or a different `env` key wraps it. The command sets the lost time on the row.
+- **unsure**: the key service does not answer. Then the command changes nothing, because a second try can work.
+
+A read of a value with a lost data key fails with a clear error. The code is `non_retryable`, so a step does not retry it, and the reason is `data_key_lost`. The log query shows the entry without its data. Each other view fails with the error, for example the view of an old run result. A rewrap skips each lost data key.
+
+The new internal keys end each session, so each person signs in again. Each TOTP factor stops too. The transaction checks that the data keys did not change after the checks, so a second process cannot mix with the change.
 
 ### Secrets
 

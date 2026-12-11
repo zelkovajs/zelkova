@@ -68,10 +68,11 @@ export interface DataKeyring {
   activeKey(): { id: string; key: Buffer };
   /**
    * The data key with the ID. A key that is not in memory comes from the database.
-   * Returns null if no data key has the ID.
+   * Returns null if no data key has the ID, and `'lost'` if `zelkova keys reset` marked
+   * the data key lost.
    * @throws {ZelkovaError} `source_unavailable` if the key service cannot unwrap the key.
    */
-  key(id: string): Promise<Buffer | null>;
+  key(id: string): Promise<Buffer | null | 'lost'>;
   /** Stops the checks. A check that runs ends without a warning. */
   close(): void;
 }
@@ -105,6 +106,7 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
       const aad = additionalData(ctx);
       const parts = decodeBlob(blob);
       const key = parts === null ? null : await keyring.key(parts.keyId);
+      if (key === 'lost') throw lostValue(out, ctx, (parts as BlobParts).keyId);
       if (parts === null || key === null) {
         throw decryptFailure(out, ctx, parts === null ? 'bad layout' : 'unknown data key');
       }
@@ -120,6 +122,25 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
       return JSON.parse(json) as T;
     },
   };
+}
+
+/**
+ * The error of a value whose data key `zelkova keys reset` marked lost. Nobody can read
+ * the value again, so the code is `non_retryable`, and a step does not retry it.
+ */
+function lostValue(out: OutputLine, ctx: EncContext, dataKey: string): ZelkovaError {
+  writeLine(out, 'store', 'warn', 'A value is lost, because its data key is lost.', {
+    table: ctx.table,
+    column: ctx.column,
+    rowId: ctx.rowId,
+    dataKey,
+  });
+  return new ZelkovaError(
+    'non_retryable',
+    `The value in ${ctx.table}.${ctx.column} for row ${ctx.rowId} is lost. Its data key ${dataKey} was lost with its master key, ` +
+      'and zelkova keys reset marked the data key lost.',
+    { table: ctx.table, column: ctx.column, rowId: ctx.rowId, dataKey, reason: 'data_key_lost' },
+  );
 }
 
 /** Writes the error line that names the table, the column and the row, never the content. */

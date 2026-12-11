@@ -258,7 +258,7 @@ create table runs (
   error_code         text,                        -- an ErrorCode when status = 'failed'
   error_step         text,
   error_message_enc  bytea,
-  cancel_reason      text,                        -- e.g. 'user', 'admin', 'upgrade', 'account-suspended'
+  cancel_reason      text,                        -- e.g. 'user', 'admin', 'upgrade', 'account-suspended', 'keys-reset'
   restricted_models  text[],                      -- set once the run reads a restricted context
   restricted_contexts jsonb,                      -- [{ name, models }]: each restricted context the run read, in order, with the models after its first read
   active_ms          bigint not null default 0,   -- time spent running, for the run timeout
@@ -578,7 +578,8 @@ create table data_keys (
   master_key_provider  text not null,            -- MasterKeyProvider.id
   master_key_ref       text not null,            -- MasterKeyProvider.keyRef
   created_at           timestamptz not null default now(),
-  retired_at           timestamptz               -- set when a newer key replaces it for new writes
+  retired_at           timestamptz,              -- set when a newer key replaces it for new writes
+  lost_at              timestamptz               -- #655: set when `zelkova keys reset` marks the key lost
 );
 create unique index data_keys_one_active on data_keys ((true)) where retired_at is null;
 
@@ -617,7 +618,7 @@ The table `secrets` of v0.8.0 holds the encrypted values of milestone 5 in `valu
 
 The additional authenticated data is `table|column|rowId` from the `EncContext`. A blob moved to another row or column, or altered in any way, fails to decrypt.
 
-Data keys are never deleted in v0. Every blob names its data key, so retired keys stay available for reading old rows until those rows are purged.
+Data keys are never deleted in v0. Every blob names its data key, so a retired key stays available for old rows until the retention job deletes them. A lost data key keeps its row too, with `lost_at` set. Part "A lost master key" below states the rules.
 
 ### 4. Behavior
 
@@ -625,11 +626,11 @@ Data keys are never deleted in v0. Every blob names its data key, so retired key
 
 1. Opens the connection pool. If PostgreSQL is unreachable after 30 seconds, it exits with an error.
 2. Compares the migrations in its code with `schema_migrations`. If any migration in its code is not applied, it exits and asks for `zelkova migrate`. Applied migrations that its code does not know, written by a newer version, are allowed.
-3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise it unwraps every data key into memory with the key provider. If the provider fails, it exits. After the start, the instance calls the key service only for a new data key and for the health check. So a key service outage stops restarts and rotation. Running work continues, as "Key rotation" states.
+3. Refuses the `env` master key provider when `NODE_ENV` is `production`. Otherwise it unwraps every data key into memory with the key provider. It skips each data key with `lost_at`, because nobody can unwrap it. If the provider fails, it exits. After the start, the instance calls the key service only for a new data key and for the health check. So a key service outage stops restarts and rotation. Running work continues, as "Key rotation" states.
 4. Milestone 7: reads the value of each secret reference with the secret store adapter, as part "Secrets" states. A failed read does not stop the instance.
 5. Reports healthy only after steps 1 to 3 succeed and step 4 ends.
 
-**The key provider.** `ZELKOVA_MASTER_KEY_PROVIDER` selects the key provider: `env` or `gcp-kms`. The environment selects it, not the application module. The store also opens in `zelkova migrate`, `zelkova migrate --status`, `zelkova keys rewrap`, `zelkova accounts create-owner` and `zelkova accounts reset-factors`, and these commands do not read the application module.
+**The key provider.** `ZELKOVA_MASTER_KEY_PROVIDER` selects the key provider: `env` or `gcp-kms`. The environment selects it, not the application module. The store also opens in `zelkova migrate`, `zelkova migrate --status`, `zelkova keys rewrap`, `zelkova keys reset`, `zelkova accounts create-owner` and `zelkova accounts reset-factors`, and these commands do not read the application module.
 
 - Each instance gets the key provider before startup step 1. So a missing package stops startup before the store opens. In `Zelkova.create`, this happens before step 4 of section Application.
 - The core keeps the `env` provider for development and tests. For each other provider ID, the core holds the name of its package: `gcp-kms` is `@zelkovajs/key-gcp-kms`.
@@ -649,7 +650,7 @@ A key provider from a third party, in a package that the core does not name, is 
 - The package exports `secretStore`, a `SecretStoreModule` (section Adapter kit). The core calls `create({ env: process.env })`. `create` connects to nothing.
 - An unknown ID stops startup with `invalid_input`. The message names the known IDs: "Use env or 1password." A project without the package stops startup, and the message names `pnpm add @zelkovajs/secrets-1password`.
 - An instance refuses the `env` store when `NODE_ENV` is `production`, before it opens the store. The message names `ZELKOVA_SECRET_STORE`. An unset `ZELKOVA_SECRET_STORE` means `env`.
-- Only an instance loads the secret store: `zelkova start`, `zelkova dev` and a test instance. `zelkova migrate`, `zelkova keys rewrap` and the `zelkova accounts` commands read no user credential, so they do not load it.
+- Only an instance loads the secret store: `zelkova start`, `zelkova dev` and a test instance. `zelkova migrate`, the `zelkova keys` commands and the `zelkova accounts` commands read no user credential, so they do not load it.
 - The option `secretStore` of `Zelkova.create` gives a `SecretStoreAdapter`. A test gives a fake store with it, and the core then loads no package.
 
 **The `env` secret store (milestone 7).** Its ID is `env`. A reference is the name of an environment variable that matches `^ZELKOVA_SECRET__[A-Z0-9_]+$`, for example `ZELKOVA_SECRET__CRM_DB`. `validate` refuses each other name with `invalid_input`. So an administrator cannot point a secret at a different variable, such as `ZELKOVA_MASTER_KEY`. The store reads `process.env` once at `create`. An unset variable gives `not_found` for its reference. `revision()` always gives the same text, and `status()` is always `ok`.
@@ -688,6 +689,34 @@ So the test refuses each `drop`, `rename`, change of a column type, `set not nul
   The store never deletes a data key, so startup unwraps one more data key for each rotation period. The store unwraps them one after the other. Part `8f` of the manual run of decision 0006 measures that time.
 - *Master key.* `zelkova keys rewrap` unwraps every data key with the old master key and wraps it with the new one. Encrypted rows are never touched, so the command takes seconds regardless of data size.
   The command writes one `keys.rewrap` admin entry in the rewrap transaction. The entry holds the count of rewrapped data keys and the provider and key reference of the old and the new master key. It never holds key material. No account runs the command, so the actor is `MIGRATE_ACTOR`, as for `zelkova migrate`. If the transaction rolls back, no entry remains. A run that rewraps no data key changes nothing, so it writes no entry.
+  The command skips each data key with `lost_at`.
+
+**A lost master key: `zelkova keys reset` (#655).** Nobody can unwrap a data key after the loss of its master key. The causes are a destroyed key version, a deleted key and a grant that the organization revoked. Then startup step 3 stops each instance. `zelkova keys reset` lets an instance start again on the same database with a new master key. The new master key comes from the usual master key settings, the key of each instance after the command.
+
+The command makes these checks first. Each refusal changes nothing.
+
+1. It refuses the `env` provider when `NODE_ENV` is `production`, as startup step 3 does.
+2. It refuses a database that lacks a migration of a module. With a lost master key, `zelkova migrate` applies the migrations, and then it stops at the upgrade hooks. That is enough for the command.
+3. It refuses while an instance runs: a row of `instances` with no `stopped_at` and a heartbeat within `runtime.instanceTimeout`. A running instance still holds the old data keys, and it can write more values with them.
+4. The new master key wraps a new data key and unwraps it again. If either call fails, the command stops.
+5. The command tries to unwrap each data key without `lost_at`. A data key of the new master key goes to the new key provider. A data key of a different `gcp-kms` key goes to a provider for the provider ID and the key reference of its row. The command marks a data key of a different `env` key lost, because it cannot get that key.
+6. An unwrap that fails with `source_unavailable`, `rate_limited`, `timeout` or `unauthenticated` stops the command. A second try can change that answer, so the command cannot tell if the data key can come back. Each other failure marks the data key lost, with the message of the failure.
+7. It refuses with `conflict` if a different master key still unwraps a data key. `zelkova keys rewrap` is then the command to use.
+8. It refuses with `conflict` if the new master key unwraps each data key.
+
+Without `--confirm-data-loss`, the command then prints each lost data key with its reason, and what it will change. It changes nothing, and it exits with code 1. A person checks the list first. A disabled key version and a version that waits for its destruction can come back. With `--confirm-data-loss`, the command makes these changes, in this order:
+
+1. It cancels each unfinished run whose `input_enc` names a lost data key, with the reason `keys-reset`. The run keeps its row for `runtime.defaultRetention`. The run cannot continue, because nobody can read its input. At the next start, the executor finds the run finished and ends its workflow.
+2. It marks each chat outbox item that a lost data key encrypts as acknowledged. Otherwise the outbox of its adapter fails until the item expires.
+3. In one transaction, it locks `data_keys` against writes. It checks that the data keys did not change after the checks, else it stops with `conflict`. It sets `lost_at` on each lost data key, and `retired_at` on each lost key that has none.
+4. If the command marks the active data key lost, the new master key wraps a new active data key in the same transaction. Each internal key that a lost data key encrypts gets 32 new random bytes.
+5. It writes one `keys.reset` admin entry in the transaction, with the actor `MIGRATE_ACTOR`. The entry holds the count of lost data keys and the ID of the new data key. It also holds the provider and the key reference of the new master key. It holds the counts of internal keys, cancelled runs and outbox items too. It never holds key material.
+
+A failure after step 1 leaves the data keys as they were, so a second run continues. A data key that the new master key unwraps stays as it is. So a partial loss, such as one destroyed key version, loses only the values of the lost data keys.
+
+After the command, the plain records stay: accounts, roles, role assignments, schedules, the record of each run and the log entries. Each value that a lost data key encrypts stays in its row and stays unreadable. `decrypt` of such a value fails with `non_retryable`, and `details` holds the table, the column, the row, the data key and `reason: 'data_key_lost'`. The store writes a `warn` line with the same fields. The log query shows each entry without its data, as for each other failed blob. Each other read fails with the error, for example the view of an old run with a result, and the view of a schedule. #683 tracks the views of a list that holds such a value.
+
+The new `identity.auth-secret` ends each session, so each person signs in again. Each TOTP factor stops, and `zelkova accounts reset-factors` gives each person a new invitation. An administrator enters each lost value again, for example the input of a schedule.
 
 **Secrets.** Milestone 5 keeps each value encrypted in the table `secrets`. Milestone 7 replaces that store with a secret store adapter outside Zelkova (#499). This part states the store of milestone 7. An administrator writes each value in the secret store, for example in 1Password. Zelkova only reads it.
 
@@ -718,13 +747,13 @@ An instance starts while the secret store is not reachable. Each adapter whose s
 - If no row exists, `create(name)` writes 32 random bytes as base64. The upgrade hooks of identity and the runtime call it at each `zelkova migrate`.
 - `use(name)` decrypts the key. A module reads its key once at startup.
 - No API lists, replaces or deletes an internal key. So the kind `internal` and its refusal in the API go away.
-- A lost master key loses the internal keys, as it loses each other encrypted value. Each session then ends, and each TOTP secret becomes unreadable.
+- A lost master key loses the internal keys, as it loses each other encrypted value. Each session then ends, and each TOTP secret becomes unreadable. `zelkova keys reset` gives each lost internal key a new value.
 
 **Upgrade from v0.8.0 (milestone 7).** An installation of v0.8.0 keeps its secrets encrypted in `secrets.value_enc`. The secret store adapter only reads, so Zelkova cannot copy a value into it. The operator copies each value. The upgrade has these steps:
 
 1. Before the upgrade, the operator puts each credential in the secret store. The operator takes each value from its source, or issues a new credential there. `GET /v1/admin/secrets` of v0.8.0 lists the names.
 2. If the operator has no copy of a value, `zelkova secrets export --out <file>` writes the stored values to a file. Part "`zelkova secrets export`" below states the command.
-3. `zelkova migrate` adds `secret_refs` and `internal_keys`. The upgrade hook of the system store runs first. It copies each row of kind `internal` from `secrets` to `internal_keys`, with the same value. So each session, each TOTP secret and each idempotency hash stays valid.
+3. `zelkova migrate` adds `secret_refs` and `internal_keys`. The upgrade hook of the system store runs first. It copies each row of kind `internal` from `secrets` to `internal_keys`, with the same value. It skips a name that `internal_keys` already holds, so it reads no value that `zelkova keys reset` replaced. So each session, each TOTP secret and each idempotency hash stays valid.
 4. The operator rolls out the new version with `ZELKOVA_SECRET_STORE=1password` and `OP_SERVICE_ACCOUNT_TOKEN`. An adapter whose secret has no reference yet is unavailable. The instance still starts.
 5. After the rollout, the administrator sets the reference of each secret with `PUT /v1/admin/secrets/{name}`. A v0.8.0 instance refuses this body, so the administrator waits for the end of the rollout. Each new instance reads the reference at once and opens the adapter, as access management states.
 6. Between steps 4 and 5, each operation and model call that needs a secret fails with `source_unavailable`, and its step retries. So the operator plans a short window for the upgrade, and the release notes state it.
@@ -760,6 +789,8 @@ The migration does not copy a row of kind `connection`, `model` or `adapter`, an
 | The project lacks the package of the provider | Startup stops, and the message names the package and its install command |
 | A data key uses a KMS key version that a person disabled or destroyed | Startup stops at step 3, some minutes after the change in KMS. Shipped adapters, part "Google Cloud KMS", states the rule |
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
+| A blob names a data key with `lost_at` (#655) | `non_retryable` with `details.reason = 'data_key_lost'`; a `warn` line names the table, column, row and data key |
+| `zelkova keys reset` while an instance runs, while the key service does not answer, or while a master key unwraps each data key (#655) | The command changes nothing, and it exits with code 1 |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |
 | `use` on a secret with a reference but no good read (milestone 7) | `source_unavailable`, with the code of the last read in `details.reason` |
@@ -834,8 +865,10 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
 | 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
 | 29 | A new `SqlMigration` with one of `alter table runs drop column note`, `alter column note type text`, `alter column note set not null`, `alter table runs rename column note to notes` or `alter table runs add constraint note_len check (length(note) < 100)` | The compatibility test runs | It fails for each one and names the migration; with an allow-list entry for the migration, it passes |
+| 30 | A database whose master key is lost, with an account, a role, a schedule, a finished run and a waiting run (#655) | `zelkova keys reset --confirm-data-loss` runs with a new master key | An instance starts with the new key; the plain records stay; the waiting run is `cancelled` with reason `keys-reset`; a read of the old result fails with `non_retryable` and `reason: 'data_key_lost'`; one `keys.reset` entry exists |
+| 31 | The database of test 30 (#655) | `zelkova keys reset` runs without `--confirm-data-loss`, or while an instance runs, or with the master key that still unwraps each data key | The command changes nothing |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29. #655 builds tests 30 and 31.
 
 Tests 8 and 11 need several instances or connections at once, so no automated test runs them in v0; see the Testing module. Test 3 runs only in its opt-in test.
 
@@ -4304,6 +4337,7 @@ export interface ZelkovaApplication {
 | `zelkova check` | Loads configuration and runs every startup check that needs no database; for CI |
 | `zelkova migrate` | Applies migrations and runs upgrade hooks, as the system store specifies. `--status` lists applied and pending migrations and changes nothing |
 | `zelkova keys rewrap` | Rewraps data keys under a new master key. It reads the old key from the master key settings and the new key from the same variables with `NEW_` after `ZELKOVA_`, for example `ZELKOVA_NEW_MASTER_KEY` |
+| `zelkova keys reset [--confirm-data-loss]` | Lets instances start again after a lost master key, with the new key of the master key settings, as the system store specifies (#655). Without the flag, it lists the lost data keys and changes nothing |
 | `zelkova accounts create-owner --email --name [--role]... [--entry]` | Creates the first owner, or a recovery owner when none is active. Each `--role` assigns an application role that the roles file declares; an undeclared role stops the command with exit code 2 |
 | `zelkova secrets purge` | Milestone 7, for the upgrade from v0.8.0 only: deletes the user credentials from the table `secrets` after the last v0.8.0 instance stops, as the system store specifies. The next release removes it |
 | `zelkova secrets export --out <file>` | Milestone 7, for the upgrade from v0.8.0 only: writes the stored values of the table `secrets` to a new file with mode `0600`, as the system store specifies. The next release removes it |
@@ -5138,7 +5172,17 @@ WHITEPAPER.md, section "Backup and recovery", states the reasons. The operator b
 - No value that the data keys encrypt is readable again. This includes run inputs, results, answers, step results, the data of log entries and the internal keys. So each session and each TOTP factor stops too.
 - The plain records stay in the database: accounts, roles, schedules and the record of each run.
 
-v0 has no command that starts Zelkova again on that database with a new master key. So the operator makes a new database with `zelkova migrate` and `zelkova accounts create-owner`. The old database keeps its plain records, and a person can read them with SQL. #655 builds a command that keeps the plain records, as WHITEPAPER.md asks.
+`zelkova keys reset` starts Zelkova again on that database with a new master key, and keeps the plain records. Section System store, part "A lost master key", states its rules. The operator follows these steps:
+
+1. While an instance still runs, let the administrators read what they need from it. The instance still holds the data keys.
+2. Stop each instance.
+3. Make a new master key, for example a new CryptoKey. Set the master key settings to it.
+4. Run `zelkova keys reset`. Read the list of lost data keys. If a key version can come back, restore it, and stop here.
+5. Run `zelkova keys reset --confirm-data-loss`.
+6. Start the instances with the new master key.
+7. Run `zelkova accounts reset-factors` for each person with a TOTP factor. The administrators enter each lost value again, such as the input of each schedule.
+
+A backup from before the command holds the lost data keys, so no instance starts on a restore of it. So the operator makes a new backup after the command.
 
 ### 5. Arrangement A: the procedure of the operator
 

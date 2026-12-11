@@ -19,7 +19,7 @@ export const FINISHED_STATUSES: readonly RunStatus[] = ['succeeded', 'failed', '
  * The cancel reasons that Zelkova gives. A caller who cancels a run can give a reason of
  * its own, so `RunView.cancelReason` can hold a different string. The runtime owns it.
  */
-export const CANCEL_REASONS = ['user', 'admin', 'account-suspended', 'upgrade'] as const;
+export const CANCEL_REASONS = ['user', 'admin', 'account-suspended', 'upgrade', 'keys-reset'] as const;
 
 /** A cancel reason that Zelkova gives. */
 export type CancelReason = (typeof CANCEL_REASONS)[number];

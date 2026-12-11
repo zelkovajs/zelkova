@@ -19,6 +19,8 @@ export interface DataKeysTable {
   master_key_ref: string;
   created_at: CreatedAt;
   retired_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when `zelkova keys reset` marks the data key lost. Nobody can unwrap it again. */
+  lost_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /**

@@ -57,13 +57,47 @@ export async function cancelOutdatedRuns(store: SystemStore, options: CancelOutd
   const outdated = rows.filter((row) => !current.has(queueName({ name: row.workflow, version: row.workflow_version })));
   if (outdated.length === 0) return [];
 
+  const cancelled = await cancelRunRows(store, outdated, {
+    reason: UPGRADE_REASON,
+    retentionMs: (row) => retention.get(row.workflow) ?? options.defaultRetentionMs,
+    ...(options.cancelEngine !== undefined ? { cancelEngine: options.cancelEngine } : {}),
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    out,
+  });
+  writeLine(out, 'runtime', 'info', 'The upgrade cancelled the unfinished runs of old workflow versions.', { runs: cancelled.length });
+  return cancelled;
+}
+
+/** How `cancelRunRows` cancels each run. */
+export interface CancelRunRowsOptions {
+  reason: CancelReason;
+  /** The retention of the cancelled run, in milliseconds. */
+  retentionMs(row: RunRow): number;
+  /** Cancels the engine workflow of each cancelled run. Without it, each run stops at its next status check. */
+  cancelEngine?(runIds: readonly RunId[]): Promise<void>;
+  clock?: Clock;
+  out: OutputLine;
+}
+
+/**
+ * Cancels each unfinished run of the rows with the reason. Each cancel is the guarded
+ * change of `runs.cancel`, so it also cancels the open wait. The `upgrade` hook and
+ * `zelkova keys reset` use it. The function writes no data, so the store needs no
+ * encryption.
+ * @returns the IDs of the runs that this call cancelled.
+ */
+export async function cancelRunRows(
+  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto'>,
+  rows: readonly RunRow[],
+  options: CancelRunRowsOptions,
+): Promise<RunId[]> {
+  const { out } = options;
   // The `run.state` entries hold no data. The logger of the hook writes nothing to standard output.
   const logger = createLogger({ store, settings: { stdout: false }, out });
   const records = createRunRecords({ store, logger, clock: options.clock ?? systemClock });
-  const retentionMs = (row: RunRow): number => retention.get(row.workflow) ?? options.defaultRetentionMs;
   const cancelled: RunId[] = [];
   try {
-    for (const first of outdated) {
+    for (const first of rows) {
       let row: RunRow | undefined = first;
       // If the status changed first, the loop reads the run again and tries again, as `runs.cancel` does.
       while (row !== undefined && !FINISHED_STATUSES.includes(row.status)) {
@@ -73,8 +107,8 @@ export async function cancelOutdatedRuns(store: SystemStore, options: CancelOutd
           workflow: row.workflow,
           from: row.status,
           to: 'cancelled',
-          cancelReason: UPGRADE_REASON,
-          retentionMs: retentionMs(row),
+          cancelReason: options.reason,
+          retentionMs: options.retentionMs(row),
         });
         if (changed) {
           cancelled.push(id);
@@ -92,13 +126,13 @@ export async function cancelOutdatedRuns(store: SystemStore, options: CancelOutd
     try {
       await options.cancelEngine(cancelled);
     } catch (error) {
-      writeLine(out, 'runtime', 'warn', 'The engine did not cancel the workflows of the runs of an old version. Each run stops at its next check.', {
+      writeLine(out, 'runtime', 'warn', 'The engine did not cancel the workflows of the cancelled runs. Each run stops at its next check.', {
         runs: cancelled.length,
+        reason: options.reason,
         error: (error as Error).message,
       });
     }
   }
-  writeLine(out, 'runtime', 'info', 'The upgrade cancelled the unfinished runs of old workflow versions.', { runs: cancelled.length });
   return cancelled;
 }
 

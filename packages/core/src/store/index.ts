@@ -54,4 +54,6 @@ export type {
   StoreOptions,
 } from './store.js';
 export type { RewrapResult } from './data-keys.js';
+export { checkDataKeys, resetDataKeys } from './keys-reset.js';
+export type { DataKeyCheck, LostDataKey, ProviderFor, ResetDataKeysResult } from './keys-reset.js';
 export type { OutputLine } from '../contracts/index.js';
