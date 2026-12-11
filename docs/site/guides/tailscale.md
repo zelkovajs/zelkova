@@ -13,11 +13,24 @@ Each machine joins a tailnet with an outbound connection. So the office opens no
 toward the internet. The organization owns the tailnet, and it invites the staff of
 the operator as administrators.
 
-::: warning Not yet checked on a real tailnet
-Zelkova tested this setup on a stand-in office, without a real tailnet. A part with
-the mark <Badge type="warning" text="not yet checked" /> rests on that test only. A
-check on a real tailnet can change it. [Issue #610](https://github.com/zelkovajs/zelkova/issues/610)
-tracks that check.
+::: warning Checked on a test tailnet, not in a real office
+On 2026-12-11, Zelkova checked this setup on a test tailnet with a stand-in office.
+These parts passed:
+
+- the tags, the grants and the approval of the route in the admin console;
+- a sidecar in kernel mode, with SMB, WebDAV and PostgreSQL through the subnet router;
+- a sidecar in userspace mode, with `fetch` through the HTTP proxy.
+
+The check did not cover these parts:
+
+- a real NAS and a real office device: a container was the subnet router;
+- the state volume of the sidecar: the check used ephemeral devices;
+- `autoApprovers`: an administrator approved the route in the admin console;
+- a call to a model or to the key service through the proxy of tailscaled;
+- the maintenance path of arrangement B. Its part has the mark
+  <Badge type="warning" text="not yet checked" />.
+
+[Issue #610](https://github.com/zelkovajs/zelkova/issues/610) holds the result.
 :::
 
 ## The parts of arrangement A
@@ -28,7 +41,7 @@ tracks that check.
 | The sidecar | a container beside each instance | It joins the tailnet for the instance |
 | The tailnet policy | the admin console of Tailscale | It lets each instance reach only the office hosts and ports that its adapters use |
 
-## 1. Write the tailnet policy <Badge type="warning" text="not yet checked" />
+## 1. Write the tailnet policy
 
 Open the admin console of Tailscale, and go to **Access controls**. Merge these
 entries into the policy of the tailnet. Do not replace the whole policy.
@@ -48,14 +61,18 @@ office network.
 - `autoApprovers` approves the route of the office device. Without it, an
   administrator approves the route in the admin console.
 
-A rule that allows all traffic also lets `tag:zelkova` reach each port. Replace such
-a rule with rules for the people of the organization.
+::: warning Remove the rule that allows all traffic
+The default policy of a new tailnet has a rule that allows all traffic. With that
+rule, `tag:zelkova` reaches each port of each office host, and the grants limit
+nothing. The check on a test tailnet showed this. Replace the rule with rules for the
+people of the organization.
+:::
 
 A tagged auth key makes a device that belongs to the tag, not to a person. So a person
 who leaves the organization does not take the device away. A tagged device has no key
 expiry by default.
 
-## 2. Set up the office device <Badge type="warning" text="not yet checked" />
+## 2. Set up the office device
 
 The office needs one always-on device that runs Tailscale in kernel mode. The operator
 supplies a small Linux device for it, ready configured. This device does not depend on
@@ -81,7 +98,7 @@ run Tailscale SSH.
 5. If the policy has no `autoApprovers` entry, approve the route. In **Machines**,
    open the menu of the device, and select **Edit route settings**.
 
-## 3. Run a sidecar beside each instance <Badge type="warning" text="not yet checked" />
+## 3. Run a sidecar beside each instance
 
 tailscaled runs in its own container from the image `tailscale/tailscale`, beside each
 instance. The instance container shares the network namespace of the sidecar. The
@@ -111,11 +128,18 @@ Give the sidecar an auth key only at its first start. Make one key for each inst
 start, make the sidecar again without the key. [Arrangement A](./arrangement-a.md#_4-run-the-instances)
 shows the commands.
 
+The sidecar exits when tailscaled leaves the running state, for example after
+`tailscale down` in the sidecar. The instance then loses its network. The Compose
+file of arrangement A sets `restart: unless-stopped` on the sidecar, so Docker starts
+the sidecar again. The state volume keeps the login of the sidecar, so the sidecar
+needs no key. The check on a test tailnet did not check the instance after such a
+restart.
+
 The instance can start before the sidecar has its routes. An adapter that fails to
 open is then unavailable. In kernel mode, a later call of `adapter-postgres` connects
 again.
 
-## 4. Userspace mode <Badge type="warning" text="not yet checked" />
+## 4. Userspace mode
 
 Use userspace mode only on a platform with no TUN device, such as Cloud Run. In this
 mode, a program reaches the tailnet only through the HTTP proxy or the SOCKS5 proxy of
@@ -139,8 +163,9 @@ export HTTPS_PROXY=http://localhost:1056
 - `adapter-postgres` has no proxy setting. It cannot reach an office database in this
   mode.
 - A kernel mount of an SMB or NFS share is not possible in this mode.
-- tailscaled can answer a refused or closed path with a `5xx` status. The HTTP API
-  adapter maps it to `source_unavailable`, as it maps each `5xx`.
+- A port with no grant gives no answer, so `fetch` stops at its timeout. tailscaled
+  can also answer a refused or closed path with a `5xx` status. The HTTP API adapter
+  maps it to `source_unavailable`, as it maps each `5xx`.
 
 A platform with no volume for each instance, such as Cloud Run, cannot keep the state
 of the sidecar. Use an ephemeral device there. An OAuth client of Tailscale then makes
