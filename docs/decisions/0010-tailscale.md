@@ -383,8 +383,9 @@ Tailscale. The README now leaves out `tailscale down`.
 For arrangement A, the sidecar exits when tailscaled leaves the running state, and
 the instance then loses its network. `examples/deployment/arrangement-a/compose.yaml`
 sets `restart: unless-stopped` on both services and keeps the state in a volume. So
-Docker starts the sidecar again with its stored login. The trial did not check the
-instance after such a restart.
+Docker starts the sidecar again with its stored login. The `app` container does not
+restart, and it can stay in the old network namespace of the sidecar. Then a person
+restarts `app` too. The trial did not check the instance after such a restart.
 
 ### What the run did not check
 

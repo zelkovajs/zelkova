@@ -5097,7 +5097,7 @@ Decision 0010 (#610) states the trial on a stand-in office. Its manual run on a 
 In userspace mode, these rules apply:
 
 - The instance sets `NODE_USE_ENV_PROXY=1`, and points `HTTP_PROXY` and `HTTPS_PROXY` at the HTTP proxy of tailscaled. `adapter-http` and each other `fetch` then go through tailscaled.
-- tailscaled sends each address that is not on the tailnet to the normal network. So the calls to a model and to the key service still work (not checked on a tailnet). `NO_PROXY` keeps a host off the proxy.
+- tailscaled sends each address that is not on the tailnet to the normal network. So the calls to a model and to the key service still work. `NO_PROXY` keeps a host off the proxy (not checked on a tailnet).
 - `adapter-postgres` has no proxy setting in v0, so it cannot reach an office database in this mode. A later issue adds a SOCKS5 setting when a deployment needs it.
 - A kernel mount of an SMB or NFS share is not possible in this mode.
 - tailscaled can answer a refused or closed path with a `5xx` status. The HTTP API adapter maps it to `source_unavailable`, as it maps each `5xx` (not checked on a tailnet). In the manual run, a port with no grant gave no answer, and `fetch` stopped at its timeout.

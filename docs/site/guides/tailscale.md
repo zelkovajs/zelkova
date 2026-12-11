@@ -26,7 +26,9 @@ The check did not cover these parts:
 - a real NAS and a real office device: a container was the subnet router;
 - the state volume of the sidecar: the check used ephemeral devices;
 - `autoApprovers`: an administrator approved the route in the admin console;
-- a call to a model or to the key service through the proxy of tailscaled;
+- a call to a model or to the key service through the proxy of tailscaled, and
+  `NO_PROXY`;
+- a `5xx` answer from tailscaled in userspace mode;
 - the maintenance path of arrangement B. Its part has the mark
   <Badge type="warning" text="not yet checked" />.
 
@@ -132,8 +134,15 @@ The sidecar exits when tailscaled leaves the running state, for example after
 `tailscale down` in the sidecar. The instance then loses its network. The Compose
 file of arrangement A sets `restart: unless-stopped` on the sidecar, so Docker starts
 the sidecar again. The state volume keeps the login of the sidecar, so the sidecar
-needs no key. The check on a test tailnet did not check the instance after such a
-restart.
+needs no key. The instance does not restart, and it can stay in the old network
+namespace of the sidecar. If the instance has no network after the restart, restart
+the instance too:
+
+```sh
+docker compose restart app
+```
+
+The check on a test tailnet did not check the instance after such a restart.
 
 The instance can start before the sidecar has its routes. An adapter that fails to
 open is then unavailable. In kernel mode, a later call of `adapter-postgres` connects
