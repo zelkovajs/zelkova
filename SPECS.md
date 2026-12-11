@@ -5237,8 +5237,12 @@ The Compose file does not require `ZELKOVA_MASTER_KEY`. An empty value is an uns
 | 4 | A fixture with a package under `GPL-3.0` | The licence check runs | It exits with code 1 and names the package, its version and its licence |
 | 5 | The dependencies of the repository | The licence check runs | It exits with code 0 |
 | 6 | A lockfile that names `@dbos-inc/dbos-enterprise` | The licence check runs | It exits with code 1 and names the package |
-| 7 | An instance with a sidecar in kernel mode, and the policy of part 3 | An adapter reads an office host on a port with a grant, then on a port with no grant | The first read works; the second fails with `source_unavailable` |
+| 7 | An instance with a sidecar in kernel mode, and the policy of part 3 | `adapter-postgres` reads an office database on a port with a grant, then on a port with no grant | The first read works; the second fails with `timeout` and `details.reason = 'connect_timeout'` |
 | 8 | A backup of a database with a run at a wait | The restore steps run into a new database, and the instances start | The run waits again and continues after the answer; no step before the wait runs again |
 | 9 | The scenario of milestone 6 in WHITEPAPER.md | It runs | It passes as an automated test and once by hand |
 
-Milestone 6 issues build these tests: #614 builds tests 1 to 3, #615 builds tests 4 to 6, and #618 builds test 9. Tests 7 and 8 need a real tailnet or a person, so no automated test runs them. The manual run of #610 checks test 7. The manual checklist of #618 checks tests 7 and 8.
+Milestone 6 issues build these tests: #614 builds tests 1 to 3, #615 builds tests 4 to 6, and #618 builds test 9. Tests 7 and 8 need a real tailnet or a person, so no automated test runs them. The manual checklist of #618 checks tests 7 and 8.
+
+The manual run of #610 checked only the network part of test 7. A port with no grant gave no answer. That run used `trials/0010-tailscale/checks.mjs`, not an adapter. The manual run of #618 on 2026-12-11 checked test 7 with `adapter-postgres`, and the second read failed with `timeout`.
+
+A port with no grant gives no answer, so the error code comes from the time limit that ends the connection first. `adapter-postgres` uses its `statementTimeout` as the limit of a connection, and it maps the end to `timeout`. `adapter-http` can give `source_unavailable` with `details.reason = 'unreachable'` in place of `timeout`. Node.js `fetch` stops a connection after 10 s. If the `timeout` of the adapter is longer, `fetch` stops first (not checked on a tailnet).

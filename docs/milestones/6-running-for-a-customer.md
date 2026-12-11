@@ -550,8 +550,8 @@ the instances of arrangement A, and Alice starts the report for `2026-11` and `k
     instance b 8082 restart app
     instance c 8083 restart app
 
-- [ ] After the retries of the step, the run fails with the code `source_unavailable`
-      in the step `load-sales`.
+- [ ] The run fails with the code `timeout` in the step `load-sales`. The message
+      states that the PostgreSQL operation `salesByMonth` did not connect in time.
 
 Add the grant again. Write down the time from the start of the run to the failure.
 
