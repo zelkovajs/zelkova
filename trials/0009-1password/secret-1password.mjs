@@ -95,7 +95,8 @@ export function classify(error) {
   }
   if (/right permissions/i.test(message)) return { code: 'permission_denied', retry: false };
   if (error instanceof TimeoutError || /request timeout/i.test(message)) return { code: 'timeout', retry: true };
-  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|unexpected status code in response: 5\d\d|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
+  // A TypeError with a text outside this list is possibly a defect, so it gives `internal` (issue 728).
+  if (/temporarily unavailable|fetch failed|error sending request|unexpected status code in response: 5\d\d|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
     return { code: 'source_unavailable', retry: true };
   }
   return { code: 'internal', retry: false };
