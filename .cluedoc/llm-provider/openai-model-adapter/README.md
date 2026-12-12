@@ -114,7 +114,7 @@ The prompt count of the runtime includes the cached tokens. So the input tokens 
 | Status 500 and more | source unavailable | — |
 | A request that is too long, or status 413 | invalid input | context too long |
 | Status 404 | not found | — |
-| Status 408 | timeout | — |
+| Status 408 | source unavailable | request timeout |
 | A different status 400 or 422 | invalid input | — |
 | No connection | source unavailable | connection failed |
 | A refusal of the model | non retryable | model refused |

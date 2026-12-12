@@ -85,11 +85,13 @@ An adapter throws only `ZelkovaError`, from `@zelkovajs/adapter-kit/contracts`. 
 the error tells Zelkova what to do next. For example, a step retries
 `source_unavailable` and `rate_limited`, and it does not retry `invalid_input`.
 A step also does not retry a `timeout` from an adapter call, because the call already
-waited its full limit.
+waited its full limit. An HTTP `408` reply is not a `timeout`: the server stopped the
+request early. So map it to `source_unavailable`, and the step retries it.
 
 | Situation in the system | Code | `details` |
 | --- | --- | --- |
 | The system cannot be reached, is overloaded or fails | `source_unavailable` | `reason`, for example `unreachable` |
+| The system answers HTTP `408` | `source_unavailable` | `reason: 'request_timeout'` |
 | The system rejects the credential | `source_unavailable` | `reason: 'credential_rejected'` |
 | The system limits the rate of calls | `rate_limited` | `retryAfter` in milliseconds, if the system gives it |
 | The record does not exist | `not_found` | |

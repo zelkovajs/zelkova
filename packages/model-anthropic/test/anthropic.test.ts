@@ -4,9 +4,10 @@ import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 import { modelAdapterKindOf } from '@zelkovajs/adapter-kit/contracts';
 import { modelAdapterConformance } from '@zelkovajs/core/testing';
 
+import { APIError } from '@anthropic-ai/sdk';
 import type Anthropic from '@anthropic-ai/sdk';
 
-import { AnthropicModel, DEFAULT_CONTEXT_TOKENS, retryAfterMs, toParams, toResponse } from '../src/index.js';
+import { AnthropicModel, DEFAULT_CONTEXT_TOKENS, mapError, retryAfterMs, toParams, toResponse } from '../src/index.js';
 import { OPEN_TIMEOUT_MS } from '../src/anthropic.js';
 import { startFakeAnthropic } from './support/fake-anthropic.js';
 import type { FakeAnthropic } from './support/fake-anthropic.js';
@@ -262,6 +263,13 @@ describe('the Anthropic adapter', () => {
     expect(fromDate).toBeLessThanOrEqual(10_000);
     expect(retryAfterMs(new Headers())).toBeUndefined();
     expect(retryAfterMs(undefined)).toBeUndefined();
+  });
+
+  it('maps a 408 reply to source_unavailable with request_timeout, so the step retries it', () => {
+    const reply = APIError.generate(408, { type: 'error', error: { type: 'timeout_error', message: 'Request timeout.' } }, 'Request timeout.', new Headers());
+    const error = mapError(reply, undefined);
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details?.reason).toBe('request_timeout');
   });
 });
 

@@ -2078,7 +2078,7 @@ The wait has the name `relogin:<connection>:<k>`. `k` counts the `#open` steps o
 
 **Timeouts.**
 
-- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, and the step discards its eventual result. The error is `timeout`, and the step retries it like each other retryable error. A `timeout` that an adapter call throws is not a step timeout, and the step does not retry it. That call already waited its full limit, so a retry multiplies the wait.
+- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, and the step discards its eventual result. The error is `timeout`, and the step retries it like each other retryable error. A `timeout` that an adapter call throws is not a step timeout, and the step does not retry it. That call already waited its full limit, so a retry multiplies the wait. An HTTP `408` reply is not a `timeout`. A server sends `408` when its own idle limit ends, so the adapter did not wait its full limit. The HTTP API, Google Drive, Anthropic and OpenAI-compatible adapters map `408` to `source_unavailable` with `details.reason = 'request_timeout'`. The step retries it (#698).
 - Run timeout: `active_ms` counts time spent running, not time queued or waiting. The executor adds to it at every step boundary and before every wait, and checks it there and on a timer while a step runs. Once it passes the workflow's `timeout`, the signal aborts and the run fails with `timeout` without retrying.
 - Wait timeout: handled in the wait itself, as above.
 
@@ -4879,6 +4879,7 @@ Tests 1 to 8 use `fakeZelkova`.
 ## Shipped adapters
 
 This section is a catalog, not a seven-part spec: each adapter implements an interface that is already specified, so only its configuration and its own rules are listed. Every one passes its kind's conformance suite. A credential is always one stored string; where a system needs several values, the string is JSON.
+The HTTP API, Google Drive and model adapters map a `408` reply to `source_unavailable` with `details.reason = 'request_timeout'`. The runtime spec, part "Timeouts", states the reason.
 
 | Adapter | Package | Kind | Credential |
 | --- | --- | --- | --- |
@@ -4916,7 +4917,7 @@ export const crmQueries = {
 - The input schema is a `z.object`. Each of its fields goes to exactly one place: a `:name` field in the path, a name in `query`, or a name in `body`. A field that goes nowhere, a field in two places, or a name that the schema lacks is a startup error. A `GET` operation has no body.
 - The base URL holds no query, no fragment and no user. A path template starts with `/`, and holds no `.` or `..` segment, no query and no fragment. A path value that is empty or that a URL reads as `.` or `..` is `invalid_input`. The adapter does not follow a redirect: a `3xx` status is `internal`.
 - The credential is optional. Without it, the adapter sends no credential. `open` sends no request, so the API rejects a wrong token at the first call.
-- The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. `408` and the adapter's own timeout are `timeout`. `400` and `422` are `invalid_input`. Each other status is `internal`.
+- The reply is the parsed JSON body, or `null` for an empty body. A body that is not JSON, or that fails the `output` schema, is `internal`. The adapter's own timeout is `timeout`. `408` is `source_unavailable` with `details.reason = 'request_timeout'`. `400` and `422` are `invalid_input`. Each other status is `internal`.
 - An error holds the operation name and the status only: no URL, no query value, no header and no body.
 - OAuth access token (issue #351). With `oauth: { tokenUrl }`, the secret holds JSON `{ clientId, clientSecret, refreshToken }`. The token URL is in the code, not in the secret, so a changed secret cannot send the refresh token to a different host. The adapter gets an access token from the refresh token at the first call, and keeps it until shortly before `expires_in`. Concurrent calls share one refresh. If the token endpoint refuses the refresh token or the client (`400`, `401`, `403`), the call fails with `source_unavailable` and `credential_rejected`. If the API answers `401` to a cached token, the adapter refreshes once and sends the request once again. No error holds the access token, the client secret or the refresh token. The command `zelkova-http login` gives the first refresh token with the loopback flow of OAuth and PKCE, and `--manual` reads a pasted redirect address.
 
@@ -4928,7 +4929,7 @@ export const crmQueries = {
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
 `open` of each model adapter ends within 30 seconds. After that time, it fails with `source_unavailable` and the reason `timeout` (section LLM provider, part 4).
-The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
+A `408` reply is `source_unavailable` with `request_timeout`. The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
 
 **OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial and its manual run against OpenAI, Ollama and vLLM.
 
@@ -4968,7 +4969,7 @@ The adapter reads an error body in three forms: `{ error: { message, type, param
 | `5xx` | `source_unavailable` |
 | `400` or `422` with `code: 'context_length_exceeded'` or a message about the context length, and `413` | `invalid_input`, `context_too_long` |
 | `404` | `not_found` |
-| `408` | `timeout` |
+| `408` | `source_unavailable`, `request_timeout` |
 | Each other `400` or `422` | `invalid_input` |
 | A refused connection | `source_unavailable`, `connection_failed` |
 | A message with `refusal` | `non_retryable`, `model_refused` |

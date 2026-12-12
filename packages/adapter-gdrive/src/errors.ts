@@ -38,6 +38,7 @@ interface ErrorBody {
  * - An abort of the signal is `cancelled`.
  * - A full storage quota is `source_unavailable` with `details.reason = 'storage_quota_exceeded'`.
  * - A server error or a network error is `source_unavailable`.
+ * - `408` is `source_unavailable` with `details.reason = 'request_timeout'`. The step retries it.
  *
  * The message holds no part of the credential. The error does not keep a gaxios error as
  * its cause: the request of that error can hold the refresh token or the client secret.
@@ -83,7 +84,7 @@ export function toDriveError(error: unknown, signal?: AbortSignal): ZelkovaError
   if (status === 403) {
     return make('source_unavailable', `Google Drive refused the call: ${text}`, { reason: 'access_refused' });
   }
-  if (status === 408) return make('timeout', 'Google Drive did not answer in time.');
+  if (status === 408) return make('source_unavailable', 'Google Drive did not get the request in time.', { reason: 'request_timeout' });
   if (status !== undefined && status >= 500) {
     return make('source_unavailable', `Google Drive failed with status ${status}.`, { reason: 'server_error' });
   }

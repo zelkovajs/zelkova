@@ -245,6 +245,11 @@ describe('GoogleDriveAdapter', () => {
 
     drive.failNext({ status: 403, reason: 'insufficientFilePermissions' });
     expect((await failure(adapter.get('a.txt', context()))).details?.reason).toBe('access_refused');
+
+    drive.failNext({ status: 408, reason: 'requestTimeout' });
+    const late = await failure(adapter.get('a.txt', context()));
+    expect(late.code).toBe('source_unavailable');
+    expect(late.details?.reason).toBe('request_timeout');
   });
 
   it('fails to open for a shared drive that the service account does not see', async () => {
@@ -257,6 +262,13 @@ describe('GoogleDriveAdapter', () => {
   it('opens when Drive is down, and finds the shared drive at the first call', async () => {
     const later = new GoogleDriveAdapter({ sharedDrive: 'Reports', credentials: 'gdrive' }, { fetch: drive.fetch });
     drive.failNext({ status: 503, reason: 'backendError' });
+    await later.open(drive.key);
+    await expect(later.get('missing.txt', context())).resolves.toBeNull();
+  });
+
+  it('opens after a 408 of Drive, and finds the shared drive at the first call', async () => {
+    const later = new GoogleDriveAdapter({ sharedDrive: 'Reports', credentials: 'gdrive' }, { fetch: drive.fetch });
+    drive.failNext({ status: 408, reason: 'requestTimeout' });
     await later.open(drive.key);
     await expect(later.get('missing.txt', context())).resolves.toBeNull();
   });

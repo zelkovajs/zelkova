@@ -102,6 +102,7 @@ size.
 | `429` because the account has no credit | `source_unavailable`, reason `quota_exceeded` |
 | A different `429` | `rate_limited`, with the wait that the runtime asks for |
 | `5xx`, or no connection | `source_unavailable` |
+| `408` | `source_unavailable`, reason `request_timeout` |
 | A request that is too long | `invalid_input`, reason `context_too_long` |
 | A different `400` or `422` | `invalid_input` |
 | A refusal of the model | `non_retryable`, reason `model_refused` |

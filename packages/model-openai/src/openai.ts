@@ -485,7 +485,7 @@ export function mapStatus(status: number, headers: Headers, text: string): Zelko
     return new ZelkovaError('invalid_input', 'The request is longer than the context of the model.', { ...vendor, reason: 'context_too_long' });
   }
   if (status === 404) return new ZelkovaError('not_found', `The runtime did not find the resource: ${message}`, vendor);
-  if (status === 408) return new ZelkovaError('timeout', 'The runtime did not answer in time.', vendor);
+  if (status === 408) return new ZelkovaError('source_unavailable', 'The runtime did not get the request in time.', { ...vendor, reason: 'request_timeout' });
   if (status === 403) {
     return new ZelkovaError('source_unavailable', `The runtime refused the key for this call: ${message}`, { ...vendor, reason: 'permission_refused' });
   }
