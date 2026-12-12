@@ -46,7 +46,7 @@ A secret has one of three kinds: `connection`, `model` and `adapter`.
 | Store | Use | A reference |
 | --- | --- | --- |
 | `env` | `zelkova dev` and tests. The default. | The name of an environment variable that starts with `ZELKOVA_SECRET__`, such as `ZELKOVA_SECRET__CRM_DB` |
-| `1password` | Production. It needs the package `@zelkovajs/secrets-1password`. [Read secrets from 1Password](../guides/1password.md) shows the setup. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
+| `1password` | Production. It needs the package `@zelkovajs/secrets-op`. [Read secrets from 1Password](../guides/1password.md) shows the setup. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
 
 The `env` store reads the `ZELKOVA_SECRET__*` variables once, when the instance
 starts. It does not start when `NODE_ENV` is `production`, because it keeps each

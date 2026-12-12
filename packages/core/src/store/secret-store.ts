@@ -15,7 +15,7 @@ export const SECRET_STORE_SETTING = 'ZELKOVA_SECRET_STORE';
  * The package of each secret store that the core does not keep. The core keeps `env`.
  * SPECS.md, section "System store", part "4. Behavior", states the rules.
  */
-export const SECRET_STORE_PACKAGES: Readonly<Record<string, string>> = { '1password': '@zelkovajs/secrets-1password' };
+export const SECRET_STORE_PACKAGES: Readonly<Record<string, string>> = { '1password': '@zelkovajs/secrets-op' };
 
 /** The text of the known secret stores in a message: "env or 1password". */
 export const KNOWN_SECRET_STORES = ['env', ...Object.keys(SECRET_STORE_PACKAGES)].join(' or ');

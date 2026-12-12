@@ -8,7 +8,7 @@ import { fakeKeyProvider } from '@zelkovajs/adapter-kit/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { StartupError, loadConfig, storeAccess } from '../../src/index.js';
-import { checkStoreEnvironment, readNewMasterKeyProvider, readStoreEnvironment } from '../../src/store/index.js';
+import { checkStoreEnvironment, readNewMasterKeyProvider, readSecretStore, readStoreEnvironment } from '../../src/store/index.js';
 
 const DATABASE_URL = 'postgres://zelkova@db/zelkova';
 const KEY = 'projects/p/locations/europe-west3/keyRings/r/cryptoKeys/k';
@@ -125,6 +125,18 @@ describe('the key provider loader', () => {
     const access = await storeAccess(config, gcpEnv(), { masterKeyProvider: fake }, dir);
     expect(access.masterKeyProvider).toBe(fake);
     expect(access.databaseUrl).toBe(DATABASE_URL);
+  });
+});
+
+describe('the secret store loader', () => {
+  it('names the package @zelkovajs/secrets-op when the project lacks it', async () => {
+    await expect(readSecretStore({ ZELKOVA_SECRET_STORE: '1password' }, dir)).rejects.toThrow(
+      expect.objectContaining({
+        code: 'invalid_input',
+        message:
+          'ZELKOVA_SECRET_STORE is "1password", but the project has no package @zelkovajs/secrets-op. Install it: pnpm add @zelkovajs/secrets-op',
+      }),
+    );
   });
 });
 

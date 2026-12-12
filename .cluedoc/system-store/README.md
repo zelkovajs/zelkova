@@ -4,7 +4,7 @@ sources:
   - packages/core/src/store/
   - packages/key-gcp-kms/  # the gcp-kms key provider
   - packages/adapter-kit/src/secret-store.ts  # the secret store contract
-  - packages/secrets-1password/  # the 1password secret store adapter
+  - packages/secrets-op/  # the 1password secret store adapter
   - packages/cli/src/secrets.ts  # secrets export and purge
   - packages/core/src/keys-reset.ts  # the reset after a lost master key
   - packages/cli/src/keys.ts  # keys rewrap and keys reset

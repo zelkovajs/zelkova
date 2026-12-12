@@ -4,6 +4,7 @@ This trial does the checks of issue #497. `docs/decisions/0009-1password.md` hol
 results.
 
 - `secret-1password.mjs` is a sketch of a secret store adapter package for 1Password.
+  The package `@zelkovajs/secrets-op` in `packages/secrets-op` came from it.
 - `secret-watch.mjs` is a sketch of the code in the core that reads the secrets and
   sees a change.
 - `fake-1password.mjs` is a fake SDK client. It needs no network and no account.

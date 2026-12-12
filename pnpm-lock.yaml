@@ -462,7 +462,7 @@ importers:
         specifier: workspace:*
         version: link:../core
 
-  packages/secrets-1password:
+  packages/secrets-op:
     dependencies:
       '@1password/sdk':
         specifier: 0.6.0

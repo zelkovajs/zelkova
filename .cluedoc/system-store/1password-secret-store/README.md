@@ -1,7 +1,7 @@
 ---
 title: 1Password secret store
 sources:
-  - packages/secrets-1password/
+  - packages/secrets-op/
   - docs/decisions/0009-1password.md  # the trial that chose the client, the reference form and the limits
   - trials/0009-1password/  # the sketch, the fake client and the manual run
   - docs/site/guides/1password.md  # the guide for users
