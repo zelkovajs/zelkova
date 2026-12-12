@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller, Reply, RunId, RunOutboxItem, ThreadRef } from '../../src/contracts/index.js';
+import { RELOGIN_PREFIX } from '../../src/contracts/index.js';
 import { chatContribution } from '../../src/chat/index.js';
 import { encodeBlob, runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
@@ -158,6 +159,12 @@ describe('the relays', () => {
     expect(question.text).toBe(`The run of send-report waits for an answer, but its question is lost after the loss of its master key.\n${link(waiting)}`);
     // The item keeps its answer form, because a person can still answer the wait (#710).
     expect(question.question).toMatchObject({ consoleUrl: `${PUBLIC_URL}/runs/${waiting}` });
+
+    // A re-login wait with a lost question gets its usual question again, with no answer form.
+    await h.db.pg.query(`update run_waits set name = $1 where run_id = $2`, [`${RELOGIN_PREFIX}supplier-portal:1`, waiting]);
+    const relogin = await relayLost(waiting, `update run_waits set question_enc = $1 where run_id = $2`);
+    expect(relogin.text).toBe(`Log in to supplier-portal again. ${PUBLIC_URL}/connections/supplier-portal/login`);
+    expect(relogin).not.toHaveProperty('question');
 
     // A finished run with a lost result, and a finished run with a lost error message.
     const startIn = async (workflow: string, thread: string): Promise<RunId> => {
