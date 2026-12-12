@@ -124,6 +124,8 @@ An administrator can replace the key of a model while calls run. The system stor
 
 If the fresh adapter does not open, the model keeps its current adapter, and the provider writes an error line. A model with a missing key becomes available when the key arrives. If the secret listener loses its connection, the provider reads each key again when the listener returns. A key that did not change opens no fresh adapter. The provider uses the credential swap of the [System store](../system-store/README.md).
 
+The provider starts its change listener before the first opens. A key can change while startup opens the adapters. The provider keeps the name of that secret until startup ends its wait for the opens. Then each model of that secret reads its key again. [Access management](../access-management/README.md) does the same for a connection credential.
+
 ### One model call
 
 A workflow calls `generate` directly from the workflow code, with a name for the call. The loop reserves the name through the run hooks. A step and a model call share the names of the run. So the loop refuses a name that an earlier step or model call of the run used. The loop and the provider then do these steps:

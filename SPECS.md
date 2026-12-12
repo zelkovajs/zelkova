@@ -2773,6 +2773,8 @@ Prompts and responses are never stored here. A workflow's model turns are saved 
 
 From milestone 7, the `onChange` listener of the secret store starts this swap, as for a connection credential (System store, "The watch of the secrets"). A model key that gets its first value opens its model adapter, and the model becomes available with no restart.
 
+The provider starts its listener before the opens of the model adapters. A key can change while startup opens the adapters. The provider then keeps the name of the secret. When startup ends its wait for the opens, each model of that secret reads its key again. Access management does the same for a connection credential (#700).
+
 **Retention.** The retention job deletes `model_calls` rows 13 months after their creation, and `model_spend` rows 13 months after their last update, so a full year can be compared. Each row holds this time in `purge_after`. The job deletes a `model_spend` row by its `key`. The provider never reads the runs table to decide this.
 
 ### 4. Behavior
