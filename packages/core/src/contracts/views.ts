@@ -18,6 +18,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 export interface RunView {
   id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
   trigger: Trigger;
+  accountId?: AccountId;                              // #708: the starter; only in GET /v1/runs?all=true and ?account=<id>
   createdAt: Timestamp; startedAt: Timestamp | null; finishedAt: Timestamp | null;
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };

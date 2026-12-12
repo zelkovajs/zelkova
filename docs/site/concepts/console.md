@@ -18,7 +18,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
-| Runs | `/runs` | The runs of the person, page by page |
+| Runs | `/runs` | The runs of the person, page by page. With the permission `zelkova:runs-all`, the field **Show** also gives **All runs** and each account. Those lists show the account and the trigger of each run, for example `schedule` |
 | Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
 | Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
 | A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |

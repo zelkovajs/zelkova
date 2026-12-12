@@ -3,6 +3,8 @@ import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/
 import { ApiError, createApiClient } from './api.js';
 import type { BrowserConnectionList, ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
+import type { AccountId } from '../../../src/contracts/ids.js';
+import type { AdminAccount, AdminAccountPage } from '../../../src/contracts/views.js';
 
 /** The one API client of the console. */
 export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(input, init) });
@@ -54,8 +56,16 @@ export const workflowsQuery = queryOptions({
   refetchInterval: LIST_REFRESH_MS,
 });
 
-export function runsPath(limit: number, cursor?: string): string {
+/**
+ * The runs that `GET /v1/runs` lists: the own runs, the runs of each account, or the
+ * runs of one account by its ID. The last two need `zelkova:runs-all`.
+ */
+export type RunScope = 'mine' | 'all' | AccountId;
+
+export function runsPath(limit: number, cursor?: string, scope: RunScope = 'mine'): string {
   const query = new URLSearchParams({ limit: String(limit) });
+  if (scope === 'all') query.set('all', 'true');
+  else if (scope !== 'mine') query.set('account', scope);
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/runs?${query.toString()}`;
 }
@@ -147,6 +157,26 @@ export function accountsPath(kind: 'person' | 'service', limit: number, cursor?:
   const query = new URLSearchParams({ kind, limit: String(limit) });
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/admin/accounts?${query.toString()}`;
+}
+
+/** Each account of the instance: the service accounts first, then the people. It needs `zelkova:accounts`. */
+export async function allAccounts(signal: AbortSignal): Promise<AdminAccount[]> {
+  const items: AdminAccount[] = [];
+  for (const kind of ['service', 'person'] as const) {
+    let cursor: string | undefined;
+    do {
+      const page = await api.request<AdminAccountPage>(accountsPath(kind, 200, cursor), { signal });
+      items.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+  }
+  return items;
+}
+
+/** The display name of an account, with the service name or the email. */
+export function accountLabel(account: AdminAccount): string {
+  const detail = account.kind === 'service' ? account.serviceName : account.email;
+  return detail === null ? account.displayName : `${account.displayName} (${detail})`;
 }
 
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */

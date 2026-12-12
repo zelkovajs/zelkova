@@ -367,7 +367,7 @@ The run service gives these reads.
 | Read | Result |
 | --- | --- |
 | get | the view of one run |
-| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
+| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer. With `all: true` or `account`, which need `zelkova:runs-all`, each run also has `accountId`, the account that started it (#708) |
 | answer | the answer to the open wait of a run |
 | cancel | the cancel of a run, as the section "Cancellation" above states |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |

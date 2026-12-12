@@ -408,6 +408,20 @@ describe('runs.list', () => {
     expect(grant.code).toBe('permission_denied');
   });
 
+  it('issue 708: only the lists with all or account give the account of each run', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    expect(run.accountId).toBeUndefined();
+    const carol = sessionCaller(h.carol);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { all: true }))).items.map((r) => r.accountId)).toEqual([h.alice]);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { account: h.alice }))).items.map((r) => r.accountId)).toEqual([h.alice]);
+    // The own list and a read of one run leave the field out, also for an administrator.
+    expect((await scoped(h, () => h.runtime.runs.list(alice, {}))).items.map((r) => 'accountId' in r)).toEqual([false]);
+    expect('accountId' in (await scoped(h, () => h.runtime.runs.get(alice, run.id)))).toBe(false);
+    expect('accountId' in (await scoped(h, () => h.runtime.runs.get(carol, run.id)))).toBe(false);
+  });
+
   it('issue 47: gives up to LIST_LIMIT_MAX (200) runs on one page, the /v1 maximum', async () => {
     expect(LIST_LIMIT_MAX).toBe(200);
     const h = await start({ settings: { startRate: 1_000 } });

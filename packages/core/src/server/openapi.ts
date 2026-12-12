@@ -93,6 +93,10 @@ const SCHEMAS: Json = {
       workflowVersion: { type: 'integer' },
       status: { type: 'string', enum: [...RUN_STATUSES] },
       trigger: { type: 'string', enum: ['api', 'mcp', 'chat', 'schedule'] },
+      accountId: {
+        type: 'string',
+        description: 'The account that started the run. Only GET /v1/runs with all=true or account=<id> sets it. Both need zelkova:runs-all.',
+      },
       createdAt: timestamp,
       startedAt: nullableTimestamp,
       finishedAt: nullableTimestamp,
