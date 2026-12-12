@@ -41,6 +41,18 @@ place. So the adapter puts each thinking block, and each redacted thinking block
 `vendor` part with the vendor `anthropic`. The LLM provider saves the part and sends it
 back. It does not read the part.
 
+## Open
+
+The adapter opens at startup and after each change of its key. It reads the model from
+the Models API, so a rejected key or an unknown model fails the open. The open ends
+within 30 seconds. An API that gives no answer in that time fails the open with
+`source_unavailable`, reason `timeout`. If the model has no other open adapter, the
+model is then unavailable.
+
+After an open fails, the LLM provider tries the open again. It waits 1 second before the
+first retry, and it doubles the wait after each failed retry, up to 60 seconds. A change
+of the key stops the old retries and opens the adapter with the new key.
+
 ## License
 
 Apache-2.0

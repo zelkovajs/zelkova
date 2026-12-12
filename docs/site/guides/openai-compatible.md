@@ -111,11 +111,16 @@ size.
 The LLM provider retries `rate_limited` and `source_unavailable` in place. The adapter
 itself does not retry.
 
-A runtime that gives no answer holds the open of the adapter. A measurement found 10
-seconds for an address with no route. It found 300 seconds for a host that accepts the
-connection and sends nothing. The instance waits at most 5 seconds for the open at
-startup. Then it starts without the model, and it prints a warning line. The model is
-unavailable until the open ends.
+The open of the adapter ends within 30 seconds. A runtime that gives no answer in that
+time fails the open with `source_unavailable`, reason `timeout`. The instance waits at
+most 5 seconds for the open at startup. Then it starts without the model, and it prints
+a warning line. The model is unavailable until the open ends.
+
+After an open fails, the LLM provider tries the open again. It waits 1 second before the
+first retry, and it doubles the wait after each failed retry, up to 60 seconds. So a
+runtime that comes back gets its model back with no restart. A change of the key stops
+the old retries and opens the adapter with the new key. Each failed retry prints its
+line.
 
 ## Reasoning
 

@@ -2783,6 +2783,12 @@ The provider starts its listener before the opens of the model adapters. A key c
 
 Startup waits at most 5 seconds for the opens of the model adapters. A model whose open has not ended after 5 seconds is unavailable until the open ends, and startup continues with a warning line. When the open ends, the model becomes available, or the failed open logs its line. Reason: a host that gives no answer holds an open until the timeout of the adapter. A measurement of `OpenAIModel.open` found 10 seconds for an address with no route. It found 300 seconds for a host that accepts the connection and sends nothing. `AnthropicModel.open` still waited after 90 seconds, and its SDK timeout is 10 minutes. Without the limit, the instance does not answer HTTP for that time, because the server starts after the LLM provider (#695). Access management has the same limit for data and storage adapters.
 
+Each model adapter ends its open within 30 seconds. After that time, the open fails with `source_unavailable` and `details.reason = 'timeout'`. Reason: an open reads only the model list, so 30 seconds is enough. Without the limit, a host that gives no answer holds the open for up to 10 minutes (#705).
+
+After an open of a model adapter fails, the provider tries the open again. It waits 1 second before the first retry. It doubles the wait at each failed retry, up to 60 seconds. This is the backoff of an in-place retry. The retries stop when an open succeeds, and at shutdown. A key change also stops them: the provider opens the adapter with the new key, and a failed open of that key starts new retries.
+
+A failed read of the key gets no retry. A key that gets a value opens the adapter, as part 3 states. A model with a current adapter keeps it during the retries. Each failed retry logs its line, as a failed first open does. Access management has no retry for a data or storage adapter (#705).
+
 **Checks before every model turn.** These run before every adapter call, not once per `generate`, because a tool call during the loop can change the answer:
 
 1. Workflow calls only: the call is made directly from workflow code, not inside a step, and its name has not been used by another step or model call in the run; otherwise `internal`.
@@ -2840,7 +2846,8 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 | The caller lacks `model:<name>` | `permission_denied` with `details.missing` |
 | The run has read a restricted context that does not approve the model | `model_not_allowed`, `details.reason = 'restricted'`, even partway through a tool loop |
 | A budget is spent | `budget_exceeded`, not retried; the step fails so a person can raise the limit or rerun later |
-| The model's key is missing, or its adapter failed to open | `source_unavailable`, retried |
+| The model's key is missing, or its adapter failed to open | `source_unavailable`, retried. The provider tries a failed open again, as part 4 states |
+| A model's open has not ended after 30 seconds | The open fails with `source_unavailable` and `details.reason = 'timeout'`, and the provider tries it again |
 | A model's open has not ended 5 seconds after the opens began | Startup continues. Until the open ends, a call of the model fails with `source_unavailable`, retried |
 | The provider throttles or fails | Retried in place. Then the step retries `rate_limited` and `source_unavailable`, and it does not retry `timeout` |
 | The request is longer than the model's context | `invalid_input`, `details.reason = 'context_too_long'` |
@@ -2890,8 +2897,9 @@ The testing module's scripted model adapter returns fixed responses in order and
 | 18 | The testing module with a price for `default` | A test sets an account budget of 0 with `budgets.set` and starts a workflow that calls `default` | The model call fails with `budget_exceeded`, and the scripted model is not called |
 | 19 | A run that read `crm` approving `private`, then `hr` approving `hr-model` | A step asks for any model | `model_not_allowed` with reason `restricted`, `allowedModels: []` and `contexts: ['crm', 'hr']`; the message says that no model is approved for all of them, and names `hr` as the context that emptied the list |
 | 20 | The open of `default` gives no answer | The LLM provider starts | It starts after 5 seconds with a warning line; `default` is unavailable and a chat call fails with `source_unavailable`; after the open ends, the next chat call succeeds |
+| 21 | The open of `default` fails because its host is down | The host comes back after a minute | The provider tries the open again after 1, 2, 4, 8, 16 and 32 seconds, then each 60 seconds; the next retry after the host comes back opens `default`, and a chat call succeeds |
 
-Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18. #519 builds test 19. #695 builds test 20.
+Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18. #519 builds test 19. #695 builds test 20. #705 builds test 21.
 
 ## Entry points
 
@@ -4920,6 +4928,7 @@ export const crmQueries = {
 **File system.** Config: `mount`, an absolute directory. The adapter resolves every path under the mount and refuses, with `invalid_input`, any that leaves it after symbolic links are resolved. `put` writes to a temporary file and renames it, so readers never see a half-written file. An unmounted or unreadable directory is `source_unavailable`. The file system keeps no content type, so `contentType` is always `null`.
 
 **Model adapters.** Config: `model` (the vendor's model ID), `credentials`, `price`, and for the OpenAI-compatible adapter `baseUrl`. Both support tools and structured output where the model does, and report it in `capabilities`. `429` is `rate_limited` with the provider's retry delay, overload and `5xx` are `source_unavailable`, a rejected key is `source_unavailable` with `credential_rejected`, and a too-long request is `invalid_input` with `context_too_long`. A vendor block that the model needs again in the next request of the tool loop goes into a `vendor` part. The adapter sends that part back without a change. An adapter ignores a `vendor` part of a different vendor. The Anthropic adapter puts each thinking block and each redacted thinking block, with its signature, into a `vendor` part with the vendor `anthropic`. It does not turn off extended thinking for a call with tools.
+`open` of each model adapter ends within 30 seconds. After that time, it fails with `source_unavailable` and the reason `timeout` (section LLM provider, part 4).
 A `408` reply is `source_unavailable` with `request_timeout`. The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
 
 **OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial and its manual run against OpenAI, Ollama and vLLM.

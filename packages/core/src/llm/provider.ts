@@ -281,7 +281,8 @@ export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, s
  * provider", part "4. Behavior", and opens each model adapter with its key. A missing
  * key or a failed open marks the model unavailable, and startup continues. Startup waits
  * at most `MODEL_OPEN_WAIT_MS` for the opens. A model whose open has not ended then is
- * unavailable until the open ends.
+ * unavailable until the open ends. After a failed open, the provider tries the open again,
+ * with the backoff of `retryDelayMs`.
  * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
  *   `details.problems` lists each problem. The instance then does not start.
  */
@@ -318,7 +319,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (stage !== 'close') lastErrors.set(name, { code: fields.error, at: clock.now().toISOString() });
     if (stage === 'close') {
       writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
-    } else if (replacing) {
+    } else if (replacing && models.get(name)?.swap.available === true) {
       writeLine(out, 'llm', 'error', stage === 'secret'
         ? 'The new key of a model did not read. The model keeps its current adapter.'
         : 'A model adapter did not open with the new key. The model keeps its current adapter.', fields);
@@ -353,6 +354,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         drainTimeoutMs: settings.credentialDrainTimeoutMs,
         clock,
         firstOpenWaitMs: MODEL_OPEN_WAIT_MS,
+        // A host can come back after a failed open, so the provider tries the open again (#705).
+        openRetryDelayMs: (failures) => retryDelayMs(failures, undefined),
         onFailure: failure(name),
       });
       // An open that still runs after the wait gives no failure line, so this line tells the operator.

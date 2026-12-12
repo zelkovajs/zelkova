@@ -45,6 +45,12 @@ export const VENDOR = 'anthropic';
 const SDK_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
+ * The longest time of `open`. An open reads only the model, so it does not need the
+ * long timeout of a call (#705).
+ */
+export const OPEN_TIMEOUT_MS = 30_000;
+
+/**
  * The model adapter for the Anthropic Messages API. It calls the API through the
  * official SDK `@anthropic-ai/sdk`.
  */
@@ -64,8 +70,10 @@ export class AnthropicModel implements ModelAdapter {
 
   /**
    * Opens the adapter with the API key. It reads the model from the Models API, so a
-   * rejected key or an unknown model fails here and not at the first call.
-   * @throws {ZelkovaError} `source_unavailable` if the key is missing or the vendor rejects it.
+   * rejected key or an unknown model fails here and not at the first call. The open ends
+   * within `OPEN_TIMEOUT_MS`.
+   * @throws {ZelkovaError} `source_unavailable` for each failure, with the reason `timeout`
+   *   after `OPEN_TIMEOUT_MS`. The model is then unavailable.
    */
   async open(credential: string | null): Promise<void> {
     if (credential === null || credential.length === 0) {
@@ -79,17 +87,25 @@ export class AnthropicModel implements ModelAdapter {
       maxRetries: 0,
       timeout: SDK_TIMEOUT_MS,
     });
+    // A signal, not the SDK timeout: the SDK timeout ends when the headers arrive, and the
+    // signal also covers the read of the body.
+    const limit = new AbortController();
+    const timer = setTimeout(() => {
+      limit.abort(new ZelkovaError('source_unavailable', `The Anthropic API did not answer in ${OPEN_TIMEOUT_MS / 1000} seconds.`, { reason: 'timeout' }));
+    }, OPEN_TIMEOUT_MS);
     let info: Anthropic.ModelInfo;
     try {
-      info = await client.models.retrieve(this.config.model);
+      info = await client.models.retrieve(this.config.model, null, { signal: limit.signal });
     } catch (error) {
-      const mapped = mapError(error, undefined);
+      const mapped = mapError(error, limit.signal);
       // `open` reports each failure as `source_unavailable`. The model is then unavailable.
       if (mapped.code === 'source_unavailable') throw mapped;
       throw new ZelkovaError('source_unavailable', `The Anthropic model "${this.config.model}" did not open: ${mapped.message}`, {
         ...mapped.details,
         reason: mapped.details?.reason ?? (mapped.code === 'not_found' ? 'model_not_found' : mapped.code),
       }, { cause: error });
+    } finally {
+      clearTimeout(timer);
     }
     this.capabilities = {
       tools: true,
