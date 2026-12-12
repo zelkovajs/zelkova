@@ -110,6 +110,12 @@ size.
 The LLM provider retries `rate_limited` and `source_unavailable` in place. The adapter
 itself does not retry.
 
+A runtime that gives no answer holds the open of the adapter. A measurement found 10
+seconds for an address with no route. It found 300 seconds for a host that accepts the
+connection and sends nothing. The instance waits at most 5 seconds for the open at
+startup. Then it starts without the model, and it prints a warning line. The model is
+unavailable until the open ends.
+
 ## Reasoning
 
 Some runtimes return the reasoning of the model in the field `reasoning` or

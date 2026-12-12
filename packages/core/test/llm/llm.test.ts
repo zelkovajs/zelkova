@@ -54,6 +54,8 @@ interface ScriptedConfig extends ModelConfig {
   /** The credential of each adapter that closed, in close order. */
   closed?: Array<string | null>;
   failOpen?: boolean;
+  /** Runs at the start of each open. The open waits for its promise. */
+  beforeOpen?: () => Promise<void>;
   /** True to report tool support. The default is false. */
   tools?: boolean;
 }
@@ -71,6 +73,7 @@ class ScriptedModel {
   }
 
   async open(credential: string | null): Promise<void> {
+    await this.config.beforeOpen?.();
     if (this.config.failOpen === true) throw new Error('The vendor refused the key.');
     this.credential = credential;
     (this.config.opened ??= []).push(credential);
@@ -908,6 +911,74 @@ describe('LLM provider startup', () => {
 
   it('declares no secret for a model without credentials', () => {
     expect(llmContribution({ default: ScriptedModel.configure(scripted([])) }).secretReferences?.()).toEqual({});
+  });
+});
+
+describe('the open of a model adapter whose host gives no answer (#695)', () => {
+  /** Starts the provider with `default`, whose open waits until the test calls `end`, and `other`, which opens at once. */
+  async function startWithHangingDefault(failOpen = false) {
+    const clock = manualClock();
+    let started = false;
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const config = scripted([{ text: 'Hello.' }], {
+      beforeOpen: async () => {
+        started = true;
+        await answer;
+        config.failOpen = failOpen;
+      },
+    });
+    const other = scripted([]);
+    let ready = false;
+    const pending = start({ models: { default: ScriptedModel.configure(config), other: ScriptedModel.configure(other) }, clock }).then((started) => {
+      ready = true;
+      return started;
+    });
+    await waitUntil(() => started);
+    return { clock, config, end, pending, ready: () => ready };
+  }
+
+  it('startup waits 5 seconds, the model is unavailable, and it opens when its open ends', async () => {
+    const { clock, config, end, pending, ready } = await startWithHangingDefault();
+    clock.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ready()).toBe(false);
+    clock.advance(1);
+    const { h, llm: provider } = await pending;
+
+    expect(provider.available('default')).toBe(false);
+    expect(provider.available('other')).toBe(true);
+    expect((await provider.models()).map((m) => [m.name, m.available, m.lastErrorCode])).toEqual([
+      ['default', false, null],
+      ['other', true, null],
+    ]);
+    expect(h.lines.filter((line) => line.module === 'llm')).toEqual([
+      expect.objectContaining({ level: 'warn', model: 'default', msg: 'A model adapter did not open in 5 seconds. The model is unavailable until the open ends.' }),
+    ]);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    await expect(chat.generate({ instructions: 'Chat.', input: 'Hi.' })).rejects.toMatchObject({ code: 'source_unavailable' });
+    expect(config.calls).toHaveLength(0);
+
+    end();
+    await waitUntil(() => provider.available('default'));
+    expect((await chat.generate({ instructions: 'Chat.', input: 'Hi.' })).text).toBe('Hello.');
+    expect(h.lines.filter((line) => line.module === 'llm')).toHaveLength(1);
+  });
+
+  it('logs a first open that fails after the wait as a failed open, and the model stays unavailable', async () => {
+    const { clock, end, pending } = await startWithHangingDefault(true);
+    clock.advance(5_000);
+    const { h, llm: provider } = await pending;
+
+    end();
+    await waitUntil(async () => (await provider.models())[0]?.lastErrorCode === 'internal');
+    expect(provider.available('default')).toBe(false);
+    expect(h.lines.filter((line) => line.module === 'llm').map((line) => line.msg)).toEqual([
+      'A model adapter did not open in 5 seconds. The model is unavailable until the open ends.',
+      'A model adapter did not open. The model is unavailable.',
+    ]);
   });
 });
 

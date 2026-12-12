@@ -2778,6 +2778,8 @@ From milestone 7, the `onChange` listener of the secret store starts this swap, 
 
 **Startup.** Models come from the application module's `models` field. Each name is valid and unique, each class carries `@ModelAdapterKind`, and `llm.defaultModel` is registered; otherwise the instance exits. A `model_settings` row is created, with `allowed = false`, for any registered model that has none, so a new model is unusable until an administrator allows it. Under `zelkova dev` and in the testing module the new row has `allowed = true` instead, so a developer needs no administrator step. `zelkova dev` tells the application process through `ZELKOVA_DEV=1`, which has no effect when `NODE_ENV` is `production`. An existing row keeps its value in every environment. Until the Models page of the console exists in milestone 5, an administrator allows a model with `PUT /v1/admin/models/{name}`. Each model's permission, `model:<name>`, goes to access management's startup check. Each adapter is opened with its key; a missing key or a failed open marks the model unavailable without stopping the instance.
 
+Startup waits at most 5 seconds for the opens of the model adapters. A model whose open has not ended after 5 seconds is unavailable until the open ends, and startup continues with a warning line. When the open ends, the model becomes available, or the failed open logs its line. Reason: a host that gives no answer holds an open until the timeout of the adapter. A measurement of `OpenAIModel.open` found 10 seconds for an address with no route. It found 300 seconds for a host that accepts the connection and sends nothing. `AnthropicModel.open` still waited after 90 seconds, and its SDK timeout is 10 minutes. Without the limit, the instance does not answer HTTP for that time, because the server starts after the LLM provider (#695). Access management has the same limit for data and storage adapters.
+
 **Checks before every model turn.** These run before every adapter call, not once per `generate`, because a tool call during the loop can change the answer:
 
 1. Workflow calls only: the call is made directly from workflow code, not inside a step, and its name has not been used by another step or model call in the run; otherwise `internal`.
@@ -2836,6 +2838,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 | The run has read a restricted context that does not approve the model | `model_not_allowed`, `details.reason = 'restricted'`, even partway through a tool loop |
 | A budget is spent | `budget_exceeded`, not retried; the step fails so a person can raise the limit or rerun later |
 | The model's key is missing, or its adapter failed to open | `source_unavailable`, retried |
+| A model's open has not ended 5 seconds after the opens began | Startup continues. Until the open ends, a call of the model fails with `source_unavailable`, retried |
 | The provider throttles or fails | Retried in place, then by the step |
 | The request is longer than the model's context | `invalid_input`, `details.reason = 'context_too_long'` |
 | Tools requested from a model without tool support | `invalid_input` |
@@ -2883,8 +2886,9 @@ The testing module's scripted model adapter returns fixed responses in order and
 | 17 | A month with two successful calls and one failed call of one model | An administrator reads `/v1/admin/usage?month=<month>&groupBy=model` | One row with `calls: 3`, `failedCalls: 1`, and the cost of the two successful calls |
 | 18 | The testing module with a price for `default` | A test sets an account budget of 0 with `budgets.set` and starts a workflow that calls `default` | The model call fails with `budget_exceeded`, and the scripted model is not called |
 | 19 | A run that read `crm` approving `private`, then `hr` approving `hr-model` | A step asks for any model | `model_not_allowed` with reason `restricted`, `allowedModels: []` and `contexts: ['crm', 'hr']`; the message says that no model is approved for all of them, and names `hr` as the context that emptied the list |
+| 20 | The open of `default` gives no answer | The LLM provider starts | It starts after 5 seconds with a warning line; `default` is unavailable and a chat call fails with `source_unavailable`; after the open ends, the next chat call succeeds |
 
-Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18. #519 builds test 19.
+Milestone 5 issues build these tests: #480 builds tests 3 and 4. #481 builds tests 5, 6, 12, 14, 16, 17 and 18. #519 builds test 19. #695 builds test 20.
 
 ## Entry points
 
@@ -4388,7 +4392,7 @@ Step 1 refuses a `browser.workerUrl` with no `ZELKOVA_BROWSER_WORKER_SECRET`. `z
 3. Build `DeclaredPermissions` from the registries: every workflow's `permissions`, every tool's, every operation's, and `model:<name>` for each model. From milestone 7, add `connections:<name>` for each browser connection. Run access management's checks on the roles. Report every problem from steps 2 and 3 together, and stop if there is any.
 4. Open the system store: connect, refuse pending migrations, unwrap data keys and, from milestone 7, read the secrets from the secret store. Then take the lock of the instance ID.
 5. Start the logger, then identity. With `identity.requireMfaForAdmins` on, identity ends each session of an owner or an administrator with no factor (Identity, "Sessions from before the rule").
-6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open becomes unavailable and does not stop startup. Access management waits at most 5 seconds for the open of a data or storage adapter (section Access management, part 4).
+6. Start access management, which reads assigned roles for its warning and opens data and storage adapters; then the LLM provider, which opens model adapters. An adapter that fails to open becomes unavailable and does not stop startup. Access management waits at most 5 seconds for the open of a data or storage adapter (section Access management, part 4). The LLM provider waits at most 5 seconds for the open of a model adapter (section LLM provider, part 4).
 7. Start the runtime's executor and sweeper, then the scheduler and the chat session manager. From milestone 7, start the browser module first in this step. It sets the rule source of the runtime, and it syncs its rows and its schedule records. Access management binds each browser adapter at step 6, so the browser module exists from step 6, before access management. It calls access management only in a call after startup. Its checks of the application module run at step 2.
 8. Start the entry points. `/readyz` answers `200` only now.
 

@@ -159,7 +159,8 @@ again.
 
 A host with no grant gives no answer. The instance then waits at most 5 seconds for
 the adapter at startup, and starts without it. The adapter is unavailable until its
-connection timeout ends.
+connection timeout ends. This limit applies to a model adapter too, for example for an
+Ollama host on the tailnet.
 
 ## 4. Userspace mode
 
