@@ -131,7 +131,11 @@ export function InboxPage() {
               <TableRow key={run.id}>
                 {/* The question is untrusted text from the workflow. The render removes raw HTML and script. */}
                 <TableCell className="markdown max-w-md break-words whitespace-pre-wrap" data-inbox-question>
-                  {renderQuestion(run.wait?.question ?? '')}
+                  {run.lost?.includes('wait.question') === true ? (
+                    <span data-lost="wait.question">{t('run.lostValue')}</span>
+                  ) : (
+                    renderQuestion(run.wait?.question ?? '')
+                  )}
                 </TableCell>
                 <TableCell>{run.workflow}</TableCell>
                 <TableCell>{formatTime(run.createdAt)}</TableCell>

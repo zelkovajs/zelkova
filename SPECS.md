@@ -753,11 +753,15 @@ After the command, the plain records stay: accounts, roles, role assignments, sc
 | `RunView` of `GET /v1/runs` and `GET /v1/runs/{id}`, for the starter and an administrator | `result` | No `result` |
 | The same `RunView` | `error.message` | `error` with its code and its step, and an empty `message` |
 | `Schedule` of `GET /v1/admin/schedules` and `GET /v1/admin/schedules/{id}` | `input` | `input: null` |
+| `RunView` of a waiting run in `GET /v1/runs?waiting=mine` and `GET /v1/runs/{id}`, for each caller who sees the wait (#710) | `wait.question` | `wait` with its other fields, and an empty `question` |
+| `StepView` of `GET /v1/runs/{id}/steps` (#710) | `result`, in the `lost` field of the step | No `result` |
 
 - `PATCH /v1/admin/schedules/{id}` of a schedule with a lost input needs a new `input`. Without one, it fails with `invalid_input`, `details.field = 'input'` and `details.reason = 'data_key_lost'`, and the schedule does not change. With one, the new input replaces the lost input, and the schedule is complete again.
 - A firing of a schedule with a lost input records `failed` with `non_retryable`, as before. An administrator gives a new input, or deletes the schedule.
 - A chat session with a lost `messages_enc` ends: the chat session manager deletes it, and the next message starts a new session. A confirm with a lost `input_enc` answers that the proposal is not open any more, as for a closed session.
-- Each other read of a lost value fails with the error, for example the input of a run and the result of a step.
+- A person can answer a wait with a lost question. The answer schema is a plain field, and the answer gets the new data key (#710). If the run then reads a different lost value, that read fails with the error, as before.
+- An MCP task of a waiting run with a lost question states the loss in its status message and in its input request. The answer flow of chat states it too (#710).
+- Each other read of a lost value fails with the error, for example the input of a run.
 
 The new `identity.auth-secret` ends each session, so each person signs in again. Each TOTP factor stops, and `zelkova accounts reset-factors` gives each person a new invitation. An administrator enters each lost value again, for example the input of a schedule. With the `database` store, a lost value can also be a secret (#712).
 
@@ -956,8 +960,9 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 37 | A value of the `database` store, and a lost master key (#712) | `zelkova keys reset --confirm-data-loss` runs, an instance starts, and then an administrator puts a new value | Before the put, `use` fails with `source_unavailable` and `details.reason = 'data_key_lost'`, the list gives that reason, and `zelkova secrets export` skips the name and prints it; after the put, `use` gives the new value |
 | 38 | A v0.8.0 database with `connection.crm-db` in `secrets` (#712) | `zelkova migrate` runs, and an instance starts with `ZELKOVA_SECRET_STORE` not set | `secret_refs` holds `connection.crm-db` with the reference `connection.crm-db`; `use` gives the value of v0.8.0; `zelkova secrets purge` fails with `conflict`, names `connection.crm-db` and deletes nothing |
 | 39 | The database of test 38 after the migration (#712) | An instance starts with the `env` store | The store makes no read of `connection.crm-db`; the list gives `invalid_input` as its last read |
+| 40 | The database of test 30 after the command, and a waiting run with a readable input and a lost question (#710) | The starter reads the steps of the finished run, the waiting run and `GET /v1/runs?waiting=mine` | Each completed step has `lost: ['result']` and no `result`; the waiting run has `lost: ['wait.question']` and `wait.question: ''`; the list holds the waiting run |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29. #655 builds tests 30 and 31. #683 builds test 32 and the run list and the schedule list of test 30. #713 builds tests 33 to 39 and the change of test 23.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29. #655 builds tests 30 and 31. #683 builds test 32 and the run list and the schedule list of test 30. #713 builds tests 33 to 39 and the change of test 23. #710 builds test 40.
 
 Tests 8 and 11 need several instances or connections at once, so no automated test runs them in v0; see the Testing module. Test 3 runs only in its opt-in test.
 
@@ -1981,7 +1986,7 @@ export interface RunView {
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
-  lost?: ('result' | 'error.message')[];              // #683: each field whose value a lost data key encrypted; absent when nothing is lost
+  lost?: ('result' | 'error.message' | 'wait.question')[]; // #683, #710: each field whose value a lost data key encrypted; absent when nothing is lost
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly { name: string; models: readonly string[] }[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
@@ -2006,7 +2011,8 @@ export interface Runs {
   cancel(caller: Caller, id: RunId, reason?: string): Promise<RunView>;
   /** Each step's name, status, attempts, times, and saved result; for the starter and administrators only. */
   steps(caller: Caller, id: RunId): Promise<Array<{ name: string; status: 'retrying' | 'completed' | 'failed'; attempts: number;
-                                                    startedAt: Timestamp; finishedAt: Timestamp | null; result?: unknown; errorCode?: ErrorCode }>>;
+                                                    startedAt: Timestamp; finishedAt: Timestamp | null; result?: unknown; errorCode?: ErrorCode;
+                                                    lost?: 'result'[] /* #710: the result is lost, and the step has no result */ }>>;
   /** For the console's System page; needs zelkova:runs-all. `state` uses runtime.instanceTimeout and the time of the database, as the sweeper does.
    *  `logger` is the logger's health() at the last heartbeat (#598). */
   stats(caller: Caller): Promise<{ byStatus: Record<RunStatus, number>; oldestQueuedSeconds: number | null;
@@ -2226,7 +2232,7 @@ A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Clou
 
 **Reading and listing.** A run is visible to its starter, to any caller who may answer its open wait, and to an administrator in a session with `zelkova:runs-all`; to anyone else, `not_found`. `result` and the error message are included only for the starter and administrators: an approver sees the question, not the result. `list` reads Zelkova's `runs` table: the caller's own runs by default, `waiting: 'mine'` for runs with an open wait the caller may answer, and `all: true` or `account` with `zelkova:runs-all`. Lists are ordered by run ID, newest first, with an opaque cursor.
 
-**Steps of a run.** `runs.steps` asks DBOS for the workflow's steps, groups the attempts `<name>#<n>` under each step name, and decrypts results. Bookkeeping steps the wrapper adds, such as status changes, are left out.
+**Steps of a run.** `runs.steps` asks DBOS for the workflow's steps, groups the attempts `<name>#<n>` under each step name, and decrypts results. It leaves out the bookkeeping steps that the wrapper adds, such as status changes. If a lost data key encrypted a result, the step has no `result` and has `lost: ['result']`. One lost result does not fail the list (#710).
 
 **Settling.** `runs.settle` returns once the run is `waiting` or finished, or after `ms`, whichever comes first. It listens on `zelkova_runs_changed` and also re-reads the run every second, in case a notification is missed. The MCP server uses it for quick runs.
 

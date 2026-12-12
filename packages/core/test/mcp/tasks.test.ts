@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { NonRetryableError, Workflow, ZelkovaModule } from '../../src/index.js';
 import type { AccountId, Caller, RequestId, RunId, RunView, WaitId } from '../../src/contracts/index.js';
 import type { WorkflowContext } from '../../src/index.js';
-import { RUN_FAILED_CODE, successResultOf, taskErrorOf, taskResultOf } from '../../src/mcp/index.js';
+import { RUN_FAILED_CODE, inputRequestsOf, statusMessageOf, successResultOf, taskErrorOf, taskResultOf } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
 
@@ -293,5 +293,28 @@ describe('the MCP Tasks methods', () => {
     const error = taskErrorOf(failed, 'req_1' as RequestId);
     expect(error.message).toMatch(/with the error non_retryable: The error message is lost/);
     expect(error.data?.error.message).toBe('The error message is lost after the loss of its master key.');
+  });
+
+  it('states a wait question that a lost data key encrypted, not an empty question (#710)', () => {
+    const lostText = 'The question is lost after the loss of its master key.';
+    const wait = { id: 'wait_lost' as WaitId, name: 'approve', question: '', answerSchema: { type: 'boolean' }, timeoutAt: null, mayAnswer: true };
+    const run: RunView = {
+      id: 'run_lost' as RunId,
+      workflow: 'monthly-sales-report',
+      workflowVersion: 1,
+      status: 'waiting',
+      trigger: 'mcp',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      startedAt: null,
+      finishedAt: null,
+      lost: ['wait.question'],
+      restrictedModels: null,
+      restrictedContexts: null,
+      wait,
+    };
+    expect(statusMessageOf(run, 'https://zelkova.example')).toContain(`The question: ${lostText}`);
+    expect(inputRequestsOf(run, 'https://zelkova.example')['wait_lost']?.params.message).toBe(lostText);
+    const other = { ...run, wait: { ...wait, mayAnswer: false } };
+    expect(inputRequestsOf(other, 'https://zelkova.example')['wait_lost']?.params.message).toContain(lostText);
   });
 });

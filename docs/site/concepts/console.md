@@ -934,6 +934,10 @@ After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key),
 can read the result or the error message of an old run. The page of the run then
 states this in place of the value. The list of the runs still shows the run.
 
+The same applies to the result of a step and to the question of an open wait. The
+page of the run and the Inbox page state the loss in place of the value. You can still
+answer a wait with a lost question.
+
 ## Cancel a run
 
 The person who started a run can cancel it while it is unfinished. An administrator

@@ -169,7 +169,9 @@ function RunSteps({ steps }: { steps: ReturnType<typeof useRunSteps> }) {
                 <TableCell>{formatTime(step.startedAt)}</TableCell>
                 <TableCell>{formatTime(step.finishedAt) ?? t('run.notSet')}</TableCell>
                 <TableCell className="max-w-md whitespace-normal">
-                  {step.result !== undefined ? (
+                  {step.lost?.includes('result') === true ? (
+                    <span data-lost="result">{t('run.lostValue')}</span>
+                  ) : step.result !== undefined ? (
                     <ValueText value={step.result} label={t('run.step.result', { name: step.name })} />
                   ) : step.errorCode !== undefined ? (
                     <code className="font-mono">{step.errorCode}</code>
@@ -284,9 +286,15 @@ function OpenWait({
   return (
     <section aria-labelledby="run-question">
       <SectionTitle id="run-question">{t('answer.question')}</SectionTitle>
-      <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
-        {renderQuestion(wait.question)}
-      </div>
+      {view.lost?.includes('wait.question') === true ? (
+        <p className="mb-4" data-lost="wait.question">
+          {t('run.lostValue')}
+        </p>
+      ) : (
+        <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
+          {renderQuestion(wait.question)}
+        </div>
+      )}
       {wait.relogin !== undefined ? (
         // Only a saved session ends a re-login wait. The server refuses a form answer with `login_required`.
         mayLogIn ? (

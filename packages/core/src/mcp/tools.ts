@@ -98,6 +98,11 @@ function nameOf(run: RunView): string {
   return `The run ${run.id} of the workflow ${run.workflow}`;
 }
 
+/** The question of the open wait. A lost question (#710) gets a text that states the loss, not an empty text. */
+function questionOf(run: RunView, wait: NonNullable<RunView['wait']>): string {
+  return run.lost?.includes('wait.question') === true ? 'The question is lost after the loss of its master key.' : wait.question;
+}
+
 /**
  * The status message of a task. The model of a client often does not see the forms
  * and the links that the client shows to the person. So the message itself names
@@ -114,10 +119,11 @@ export function statusMessageOf(run: RunView, publicUrl: string): string {
     case 'waiting': {
       const wait = run.wait;
       if (wait === undefined) return `${name} waits for an answer. Follow it in the console: ${link}`;
+      const question = questionOf(run, wait);
       if (wait.mayAnswer) {
-        return `${name} waits for an answer. The question: ${wait.question} The client shows the question to the person as a form, and the run continues after the answer. The console also takes the answer: ${link}`;
+        return `${name} waits for an answer. The question: ${question} The client shows the question to the person as a form, and the run continues after the answer. The console also takes the answer: ${link}`;
       }
-      return `${name} waits for an answer that this client cannot give. The question: ${wait.question} A person must answer it in the Zelkova console: ${link} The run continues after that answer.`;
+      return `${name} waits for an answer that this client cannot give. The question: ${question} A person must answer it in the Zelkova console: ${link} The run continues after that answer.`;
     }
     case 'succeeded':
       return `${name} succeeded.`;
@@ -180,9 +186,10 @@ export interface InputRequest {
 export function inputRequestsOf(run: RunView, publicUrl: string): Record<string, InputRequest> {
   const wait = run.wait;
   if (wait === undefined) return {};
+  const question = questionOf(run, wait);
   if (wait.mayAnswer) {
     return {
-      [wait.id]: { method: 'elicitation/create', params: { mode: 'form', message: wait.question, requestedSchema: formSchemaOf(wait.answerSchema) } },
+      [wait.id]: { method: 'elicitation/create', params: { mode: 'form', message: question, requestedSchema: formSchemaOf(wait.answerSchema) } },
     };
   }
   return {
@@ -190,7 +197,7 @@ export function inputRequestsOf(run: RunView, publicUrl: string): Record<string,
       method: 'elicitation/create',
       params: {
         mode: 'url',
-        message: `A person must answer this question in the Zelkova console: ${wait.question}`,
+        message: `A person must answer this question in the Zelkova console: ${question}`,
         url: consoleLinkOf(publicUrl, run.id),
         elicitationId: wait.id,
       },
