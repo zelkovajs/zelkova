@@ -277,12 +277,9 @@ async function freePort(): Promise<number> {
  * web server with the console files in `consoleRoot`. The test executor runs nothing
  * by itself. A test moves each run with `start` and `succeed`.
  *
- * `identity.requireMfaForAdmins` is off unless `options` turns it on.
- */
-/**
- * Starts the instance of the browser tests. The option `secretStore: 'database'` gives the
- * `database` secret store in place of the fake store. The instance then puts each value
- * of the start in that store.
+ * `identity.requireMfaForAdmins` is off unless `options` turns it on. The option
+ * `secretStore: 'database'` gives the `database` secret store in place of the fake store.
+ * The instance then puts each value of the start in that store.
  */
 export async function startInstance(consoleRoot: string, options: { requireMfaForAdmins?: boolean; secretStore?: 'database' } = {}): Promise<Instance> {
   const port = await freePort();
