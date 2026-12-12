@@ -61,7 +61,8 @@ describe('the worker process', () => {
 });
 
 // The worker runs on this computer with the Chromium of playwright-core. Without that
-// Chromium, run `npx playwright-core install chromium`.
+// Chromium, run this command at the root of the repository:
+// `pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium`.
 describe.skipIf(!existsSync(chromium.executablePath()))('the gate and the filter proxy, on a local worker', () => {
   const secret = randomBytes(32).toString('hex');
   let worker: ChildProcess;

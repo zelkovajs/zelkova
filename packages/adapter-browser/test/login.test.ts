@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -75,7 +76,22 @@ describe('zelkova-browser login: the arguments', () => {
     expect(modes).toEqual([true, false]);
     expect(headers).toEqual(['zbu_abc']);
     expect(text.err).not.toContain('zbu_abc');
-    expect(text.err).toContain('Create a new upload code on the Connections page');
+    // The server message also asks for a new code. The command states the instruction once.
+    expect(text.err.endsWith('The upload code is not valid. Create a new upload code on the Connections page, and run the command again.\n')).toBe(true);
+    expect(text.err.match(/create a new/gi)).toHaveLength(1);
+  });
+
+  it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
+    const { text, streams: s } = streams();
+    const { version } = createRequire(import.meta.url)('playwright-core/package.json') as { version: string };
+    const connection: typeof fetch = async () =>
+      new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'https://portal.test/login', origins: ['https://portal.test'], inUse: true }));
+    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: connection, launch: () => Promise.reject(new Error('no Chromium')) });
+    s.in.write('zbu_abc\n');
+    expect(await exit).toBe(1);
+    expect(text.err).toContain(
+      `The command cannot start Chromium. Run "npx playwright-core@${version} install chromium". In a pnpm project, run "pnpm dlx playwright-core@${version} install chromium". Then run the command again.\n`,
+    );
   });
 });
 
@@ -235,7 +251,8 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
 
     const again = await run(code, async () => {});
     expect(again.exit).toBe(1);
-    expect(again.text.err).toContain('Create a new upload code on the Connections page, and run the command again.');
+    expect(again.text.err.endsWith('The upload code is not valid. Create a new upload code on the Connections page, and run the command again.\n')).toBe(true);
+    expect(again.text.err.match(/create a new/gi)).toHaveLength(1);
     // The GET failed, so the command opened no browser.
     expect(again.browser).toBeNull();
   });

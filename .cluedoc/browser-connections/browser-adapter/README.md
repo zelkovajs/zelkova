@@ -5,6 +5,7 @@ sources:
   - packages/adapter-browser/src/worker.ts  # the shared connection to the worker and the proxy credentials
   - packages/adapter-browser/src/errors.ts  # the map of the errors
   - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
+  - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
   - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
   - packages/adapter-browser/test/login.test.ts  # acceptance tests 26 and 27
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
@@ -131,6 +132,8 @@ sequenceDiagram
 ```
 
 The command keeps no copy of the session in a file. It prints only its own messages and the messages of the instance, so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
+
+A 401 reply means that the code is not valid, because the command sends no other credential. For a 401 reply, the command prints its own message, and the message asks for a new code one time (#709). If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
 
 ## Conclusion
 

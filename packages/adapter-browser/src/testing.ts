@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { BrowserWorker, StorageState } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright-core';
 
+import { INSTALL_CHROMIUM } from './install-chromium.js';
 import { startLocalWorker } from './local-worker.js';
 
 // The test helpers of `@zelkovajs/adapter-browser/testing` (#418). SPECS.md, section
@@ -193,11 +194,12 @@ export interface TestWorker extends BrowserWorker {
 /**
  * Starts a local browser worker: Playwright `run-server` with the local Chromium of
  * `playwright-core`, its gate and its filter proxy, on free ports of `127.0.0.1`. It
- * needs no container. Run `npx playwright-core install chromium` once to get Chromium.
+ * needs no container. It needs the Chromium build of its `playwright-core`. Its error
+ * states the command that installs that build.
  */
 export async function startTestWorker(): Promise<TestWorker> {
   if (!existsSync(chromium.executablePath())) {
-    throw new Error('startTestWorker needs the Chromium of playwright-core. Run: npx playwright-core install chromium');
+    throw new Error(`startTestWorker needs the Chromium of playwright-core. ${INSTALL_CHROMIUM}`);
   }
   const worker = await startLocalWorker();
   const { url, secret, proxy } = worker.settings;

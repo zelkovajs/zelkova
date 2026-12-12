@@ -17,8 +17,10 @@ The command reads no configuration file and no environment variable. It asks for
 upload code on the standard input. On a terminal, the command does not show the code.
 
 The command opens a headed Chromium of `playwright-core` 1.65. If Chromium is not on
-the computer, run `npx playwright-core@1.65 install chromium` first. A different
-version of `playwright-core` installs a different Chromium build.
+the computer, run `npx playwright-core@1.65 install chromium` first. In a pnpm project,
+run `pnpm dlx playwright-core@1.65 install chromium`. A different version of
+`playwright-core` installs a different Chromium build. If Chromium does not start, the
+error of the command states the two install commands.
 
 ## What the command prints
 
