@@ -181,10 +181,13 @@ export function createRunService(options: RunServiceOptions): RunService {
     const view = await viewOf(records, sight.row, sight.full);
     if (sight.wait !== undefined) {
       const wait = sight.wait;
+      // A lost question (#710) does not fail the view, the waiting list or the inbox. The person can still answer.
+      const question = await unlessLost(crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)));
+      if (question === LOST) view.lost = [...(view.lost ?? []), 'wait.question'];
       view.wait = {
         id: wait.id as WaitId,
         name: wait.name,
-        question: await crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)),
+        question: question === LOST ? '' : question,
         answerSchema: wait.answer_schema,
         timeoutAt: wait.timeout_at?.toISOString() ?? null,
         mayAnswer: sight.mayAnswer,

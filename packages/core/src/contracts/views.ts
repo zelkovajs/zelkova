@@ -22,7 +22,7 @@ export interface RunView {
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
-  lost?: ('result' | 'error.message')[];              // #683: each field whose value a lost data key encrypted; absent when nothing is lost
+  lost?: ('result' | 'error.message' | 'wait.question')[]; // #683, #710: each field whose value a lost data key encrypted; absent when nothing is lost
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
@@ -68,6 +68,8 @@ export interface StepView {
   result?: unknown;
   /** The error code of the last attempt of a step that failed or retries. */
   errorCode?: ErrorCode;
+  /** #710: `['result']` if a lost data key encrypted the result. The view then has no `result`. Absent when nothing is lost. */
+  lost?: 'result'[];
 }
 
 /** The steps of a run in the order of their first attempt: the body of `GET /v1/runs/{id}/steps`. */

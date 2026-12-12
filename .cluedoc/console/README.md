@@ -691,6 +691,8 @@ sequenceDiagram
 - The cancel reason shows from the catalog for `user`, `admin`, `account-suspended`, `upgrade` and `keys-reset`. Each other reason shows as text.
 - The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
 - If the view names `result` or `error.message` in `lost`, the page shows a text that nobody can read the value (#683).
+- The page and the inbox show the same text for a lost question of an open wait, `lost: ['wait.question']`. The answer form stays (#710).
+- The Steps section shows the same text for a step with `lost: ['result']` (#710).
 
 ```mermaid
 sequenceDiagram

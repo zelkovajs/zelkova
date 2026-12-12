@@ -265,8 +265,10 @@ A view does not fail because of one lost value (#683). The store gives one share
 | The view of a run | the error message | an empty message |
 | The view of a schedule | the input | no input |
 | A chat session | the messages or the proposal | the session ends |
+| The view of a waiting run | the question of its open wait | an empty question (#710) |
+| A step of a run | the result | no result (#710) |
 
-Each other read of a lost value still fails with the error, for example the result of a step.
+Each other read of a lost value still fails with the error, for example the input of a run.
 
 The new internal keys end each session, so each person signs in again. Each TOTP factor stops too. The transaction checks that the data keys did not change after the checks, so a second process cannot mix with the change.
 
