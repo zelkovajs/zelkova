@@ -45,6 +45,12 @@ export const VENDOR = 'anthropic';
 const SDK_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
+ * The longest time of `open`. An open reads only the model, so it does not need the
+ * long timeout of a call (#705).
+ */
+export const OPEN_TIMEOUT_MS = 30_000;
+
+/**
  * The model adapter for the Anthropic Messages API. It calls the API through the
  * official SDK `@anthropic-ai/sdk`.
  */
@@ -64,8 +70,10 @@ export class AnthropicModel implements ModelAdapter {
 
   /**
    * Opens the adapter with the API key. It reads the model from the Models API, so a
-   * rejected key or an unknown model fails here and not at the first call.
-   * @throws {ZelkovaError} `source_unavailable` if the key is missing or the vendor rejects it.
+   * rejected key or an unknown model fails here and not at the first call. The open ends
+   * within `OPEN_TIMEOUT_MS`.
+   * @throws {ZelkovaError} `source_unavailable` for each failure, with the reason `timeout`
+   *   after `OPEN_TIMEOUT_MS`. The model is then unavailable.
    */
   async open(credential: string | null): Promise<void> {
     if (credential === null || credential.length === 0) {
@@ -81,7 +89,7 @@ export class AnthropicModel implements ModelAdapter {
     });
     let info: Anthropic.ModelInfo;
     try {
-      info = await client.models.retrieve(this.config.model);
+      info = await client.models.retrieve(this.config.model, null, { timeout: OPEN_TIMEOUT_MS });
     } catch (error) {
       const mapped = mapError(error, undefined);
       // `open` reports each failure as `source_unavailable`. The model is then unavailable.

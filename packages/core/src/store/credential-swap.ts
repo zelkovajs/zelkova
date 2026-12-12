@@ -35,6 +35,12 @@ export interface CredentialSwapOptions<T extends CredentialInstance> {
    */
   firstOpenWaitMs?: number;
   /**
+   * The wait before the next try of a failed open. It takes the number of failed opens in
+   * a row, from 1. Without it, a failed open waits for the next `replace`. A failed read
+   * of the secret gets no retry. A `replace` and `close` stop the retries.
+   */
+  openRetryDelayMs?: (failures: number) => number;
+  /**
    * Receives each failure. `replacing` is false at the first open. The error can hold
    * the credential or a vendor reply, so do not write its message.
    */
@@ -92,6 +98,9 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
   let closed = false;
   let running: Promise<void> | undefined;
   let again = false;
+  // The retry of a failed open, and the number of failed opens in a row.
+  let retry: Timer | undefined;
+  let failures = 0;
 
   const report = (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
     try {
@@ -124,8 +133,8 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
     entry.timer = clock.setTimeout(() => void closeEntry(entry), drainTimeoutMs);
   };
 
-  /** Reads the secret and opens a fresh instance. Returns `undefined` after a failure. */
-  const openFresh = async (replacing: boolean, skipDigest?: string): Promise<Entry<T> | 'same' | undefined> => {
+  /** Reads the secret and opens a fresh instance. Returns `undefined` or `'failed'` after a failure. */
+  const openFresh = async (replacing: boolean, skipDigest?: string): Promise<Entry<T> | 'same' | 'failed' | undefined> => {
     let credential: string | null;
     try {
       credential = secret === undefined ? null : await secrets.use(secret);
@@ -147,24 +156,27 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       await Promise.resolve()
         .then(() => instance?.close())
         .catch(() => {});
-      return undefined;
+      return 'failed';
     }
     return { instance: instance!, digest, leases: 0, draining: false, closed: false, timer: undefined };
   };
 
   // False until the first open ends. `onFailure` gets it as `replacing`.
   let attempted = false;
-  const swapOnce = async (): Promise<void> => {
+  /** Returns true if the open failed. */
+  const swapOnce = async (): Promise<boolean> => {
     const fresh = await openFresh(attempted, current?.digest);
     attempted = true;
-    if (fresh === undefined || fresh === 'same') return;
+    if (fresh === 'failed') return true;
+    if (fresh === undefined || fresh === 'same') return false;
     if (closed) {
       await closeEntry(fresh);
-      return;
+      return false;
     }
     const old = current;
     current = fresh;
     if (old !== undefined) drain(old);
+    return false;
   };
 
   const run = (): Promise<void> => {
@@ -174,11 +186,17 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       again = true;
       return running;
     }
+    retry?.cancel();
+    retry = undefined;
     running = (async () => {
+      let failed: boolean;
       do {
         again = false;
-        await swapOnce();
+        failed = await swapOnce();
       } while (again && !closed);
+      failures = failed ? failures + 1 : 0;
+      const delayMs = options.openRetryDelayMs;
+      if (failed && delayMs !== undefined && !closed) retry = clock.setTimeout(() => void run(), delayMs(failures));
     })().finally(() => {
       running = undefined;
     });
@@ -218,11 +236,17 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       };
     },
 
-    replace: run,
+    replace() {
+      // A new value starts a new count of failed opens.
+      failures = 0;
+      return run();
+    },
 
     async close() {
       if (closed) return;
       closed = true;
+      retry?.cancel();
+      retry = undefined;
       // An open to a host that gives no answer can run until its connection timeout, so
       // the close does not wait for it. `swapOnce` closes the instance of that open (#690).
       const entries = [...draining];

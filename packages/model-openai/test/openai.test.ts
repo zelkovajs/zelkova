@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 import { modelAdapterKindOf } from '@zelkovajs/adapter-kit/contracts';
@@ -6,6 +6,7 @@ import type { Message, ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import { modelAdapterConformance } from '@zelkovajs/core/testing';
 
 import { DEFAULT_CONTEXT_TOKENS, isStrictSchema, OpenAIModel, retryAfterMs, toBody, toResponse } from '../src/index.js';
+import { OPEN_TIMEOUT_MS } from '../src/openai.js';
 import { startFakeOpenAI } from './support/fake-openai.js';
 import type { FakeOpenAI, RawReply } from './support/fake-openai.js';
 
@@ -133,6 +134,30 @@ describe('the OpenAI-compatible adapter', () => {
   it('fails open with source_unavailable and model_not_found for an unknown model', async () => {
     const error = await new OpenAIModel({ model: 'gpt-nope', baseUrl: fake.baseUrl }).open(fake.credential).catch((raw: unknown) => raw);
     expect(error).toMatchObject({ code: 'source_unavailable', details: { reason: 'model_not_found' } });
+  });
+
+  it('ends open after OPEN_TIMEOUT_MS with source_unavailable and the reason timeout when the host gives no answer (#705)', async () => {
+    // A fetch that gets no answer: it ends only when its signal aborts. No request leaves this process.
+    const recorded = globalThis.fetch;
+    globalThis.fetch = (_input, init) =>
+      new Promise((_, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let settled = false;
+      const open = new OpenAIModel({ model: MODEL, baseUrl: 'http://127.0.0.1:9/v1' }).open('sk-test-key').catch((raw: unknown) => raw).finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(OPEN_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await open).toMatchObject({ code: 'source_unavailable', details: { reason: 'timeout' } });
+    } finally {
+      vi.useRealTimers();
+      globalThis.fetch = recorded;
+    }
   });
 
   it('fails open with source_unavailable and credential_rejected for a wrong key', async () => {

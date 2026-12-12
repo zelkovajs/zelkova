@@ -110,6 +110,8 @@ If a check fails, the provider does not start, and it lists each problem. Then t
 
 Startup waits at most 5 seconds for the opens. A model host that gives no answer can hold an open for minutes, and the server starts only after the provider. A model whose open has not ended after 5 seconds is unavailable until the open ends, and the provider writes a warning line for it. Access management has the same limit for the data and storage adapters.
 
+Each model adapter ends its open within 30 seconds. After an open fails, the provider tries the open again. It waits 1 second before the first retry, and it doubles the wait after each failed retry, up to 60 seconds. An open that succeeds, a key change and shutdown stop the retries. A missing key gets no retry, because the key change opens the adapter. Access management has no such retry.
+
 ### The allowed setting
 
 Each registered model has one row in the table `model_settings`. The row tells whether an administrator allowed the model. This is the first migration of the provider.

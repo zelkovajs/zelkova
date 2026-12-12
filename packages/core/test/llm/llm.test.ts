@@ -1000,6 +1000,68 @@ describe('the open of a model adapter whose host gives no answer (#695)', () => 
   });
 });
 
+describe('the retry of a failed open of a model adapter (#705)', () => {
+  it('acceptance 21: tries the open again after 1, 2, 4, 8, 16 and 32 seconds, then each 60 seconds, and opens when the host comes back', async () => {
+    const clock = manualClock();
+    const start0 = clock.now().getTime();
+    // The time of each open, in seconds after startup.
+    const tries: number[] = [];
+    const config = scripted([{ text: 'Hello.' }], {
+      failOpen: true,
+      beforeOpen: async () => {
+        tries.push((clock.now().getTime() - start0) / 1_000);
+      },
+    });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    expect(provider.available('default')).toBe(false);
+
+    const llmLines = () => h.lines.filter((line) => line.module === 'llm');
+    for (const waitMs of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      const before = tries.length;
+      clock.advance(waitMs - 1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(tries).toHaveLength(before);
+      clock.advance(1);
+      // The failed open logs its line. The swap then sets the timer of the next retry.
+      await waitUntil(() => llmLines().length === before + 1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(tries).toEqual([0, 1, 3, 7, 15, 31, 63, 123, 183]);
+    // Each failed retry logs its line. The model has no adapter, so the line says that it is unavailable.
+    expect(llmLines()).toHaveLength(9);
+    expect(new Set(llmLines().map((line) => line.msg))).toEqual(
+      new Set(['A model adapter did not open. The model is unavailable.']),
+    );
+
+    // The host comes back. The next retry opens the model.
+    config.failOpen = false;
+    clock.advance(60_000);
+    await waitUntil(() => provider.available('default'));
+    expect(tries).toHaveLength(10);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    expect((await chat.generate({ instructions: 'Chat.', input: 'Hi.' })).text).toBe('Hello.');
+    clock.advance(600_000);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(tries).toHaveLength(10);
+  });
+
+  it('stops the retries at shutdown', async () => {
+    const clock = manualClock();
+    let tries = 0;
+    const config = scripted([], {
+      failOpen: true,
+      beforeOpen: async () => {
+        tries += 1;
+      },
+    });
+    const { llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    await provider.close();
+    clock.advance(600_000);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(tries).toBe(1);
+  });
+});
+
 describe('retries and cost', () => {
   it('waits for retryAfter up to 60 seconds, and backs off from 1 second without it', () => {
     expect(retryDelayMs(1, { retryAfter: '2s' })).toBe(2_000);

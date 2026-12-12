@@ -43,6 +43,12 @@ export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 /** The origin of the OpenAI API. */
 const OPENAI_ORIGIN = 'https://api.openai.com';
 
+/**
+ * The longest time of `open`. An open reads only the model list. A runtime that gives no
+ * answer otherwise holds the open until the timeouts of `fetch` (#705).
+ */
+export const OPEN_TIMEOUT_MS = 30_000;
+
 /** The context size when the configuration and the runtime give none. */
 export const DEFAULT_CONTEXT_TOKENS = 128_000;
 
@@ -97,8 +103,9 @@ export class OpenAIModel implements ModelAdapter {
 
   /**
    * Opens the adapter. It reads the model from `GET /models`, so a rejected key or an
-   * unknown model fails here and not at the first call.
-   * @throws {ZelkovaError} `source_unavailable` for each failure. The model is then unavailable.
+   * unknown model fails here and not at the first call. The open ends within `OPEN_TIMEOUT_MS`.
+   * @throws {ZelkovaError} `source_unavailable` for each failure, with the reason `timeout`
+   *   after `OPEN_TIMEOUT_MS`. The model is then unavailable.
    */
   async open(credential: string | null): Promise<void> {
     const key = credential !== null && credential.length > 0 ? credential : null;
@@ -106,17 +113,23 @@ export class OpenAIModel implements ModelAdapter {
     if (key === null && this.config.baseUrl === undefined) {
       throw new ZelkovaError('source_unavailable', 'The OpenAI model has no API key.', { reason: 'credential_missing' });
     }
+    const limit = new AbortController();
+    const timer = setTimeout(() => {
+      limit.abort(new ZelkovaError('source_unavailable', `The runtime did not answer in ${OPEN_TIMEOUT_MS / 1000} seconds.`, { reason: 'timeout' }));
+    }, OPEN_TIMEOUT_MS);
     let entry: Record<string, unknown>;
     try {
-      const response = await send(`${this.baseUrl}/models`, { method: 'GET', headers: headersOf(key, undefined) }, undefined);
+      const response = await send(`${this.baseUrl}/models`, { method: 'GET', headers: headersOf(key, undefined), signal: limit.signal }, limit.signal);
       entry = findModel(await readJson(response), this.config.model);
     } catch (error) {
-      const mapped = mapError(error, undefined);
+      const mapped = mapError(error, limit.signal);
       if (mapped.code === 'source_unavailable') throw mapped;
       throw new ZelkovaError('source_unavailable', `The model "${this.config.model}" did not open: ${mapped.message}`, {
         ...mapped.details,
         reason: mapped.details?.reason ?? mapped.code,
       }, { cause: error });
+    } finally {
+      clearTimeout(timer);
     }
     const length = entry.max_model_len;
     if (this.config.contextTokens === undefined && typeof length === 'number' && Number.isInteger(length) && length > 0) {

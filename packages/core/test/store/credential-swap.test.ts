@@ -262,3 +262,101 @@ describe('openCredentialSwap', () => {
     expect(failures).toEqual([['close', true]]);
   });
 });
+
+describe('openCredentialSwap with openRetryDelayMs (#705)', () => {
+  /** Waits 1 second, then 2 seconds, then 4 seconds, and so on. */
+  const delays: number[] = [];
+  const openRetryDelayMs = (failures: number): number => {
+    delays.push(failures);
+    return 1_000 * 2 ** (failures - 1);
+  };
+
+  it('tries a failed open again with a longer wait each time, until an open succeeds', async () => {
+    delays.length = 0;
+    const { clock, state, made, failures, options } = setup({ failOpen: true });
+    const swap = await openCredentialSwap({ ...options, openRetryDelayMs });
+    expect(made).toHaveLength(1);
+
+    clock.advance(999);
+    await settle();
+    expect(made).toHaveLength(1);
+    clock.advance(1);
+    await settle();
+    expect(made).toHaveLength(2);
+
+    // The second retry comes 2 seconds after the first retry failed.
+    clock.advance(1_999);
+    await settle();
+    expect(made).toHaveLength(2);
+    state.failOpen = false;
+    clock.advance(1);
+    await settle();
+    expect(made).toHaveLength(3);
+    expect(swap.current()).toBe(made[2]);
+    expect(delays).toEqual([1, 2]);
+    expect(failures).toEqual([['open', false], ['open', true]]);
+
+    // After the open succeeds, nothing tries again.
+    clock.advance(60_000);
+    await settle();
+    expect(made).toHaveLength(3);
+  });
+
+  it('tries a failed open of a new value again and keeps the old instance meanwhile', async () => {
+    delays.length = 0;
+    const { clock, state, made, options } = setup();
+    const swap = await openCredentialSwap({ ...options, openRetryDelayMs });
+    state.value = 'key-2';
+    state.failOpen = true;
+    await swap.replace();
+    expect(swap.current()).toBe(made[0]);
+
+    state.failOpen = false;
+    clock.advance(1_000);
+    await settle();
+    expect(swap.current()!.credential).toBe('key-2');
+    expect(made[0]!.closed).toBe(true);
+  });
+
+  it('starts a new count at a replace, and the replace cancels the wait of the old retry', async () => {
+    delays.length = 0;
+    const { clock, made, options } = setup({ failOpen: true });
+    const swap = await openCredentialSwap({ ...options, openRetryDelayMs });
+    clock.advance(1_000);
+    await settle();
+    expect(delays).toEqual([1, 2]);
+
+    await swap.replace();
+    expect(made).toHaveLength(3);
+    expect(delays).toEqual([1, 2, 1]);
+    // The retry of 2 seconds from before the replace does not run. The new one runs after 1 second.
+    clock.advance(1_000);
+    await settle();
+    expect(made).toHaveLength(4);
+  });
+
+  it('stops the retries at close', async () => {
+    const { clock, made, options } = setup({ failOpen: true });
+    const swap = await openCredentialSwap({ ...options, openRetryDelayMs });
+    await swap.close();
+    clock.advance(60_000);
+    await settle();
+    expect(made).toHaveLength(1);
+  });
+
+  it('gives a failed read of the secret no retry', async () => {
+    const { clock, failures, options } = setup({ value: undefined });
+    await openCredentialSwap({ ...options, openRetryDelayMs });
+    clock.advance(60_000);
+    await settle();
+    expect(failures).toEqual([['secret', false]]);
+  });
+
+  it('gives a failed open no retry without openRetryDelayMs', async () => {
+    const { clock, made, options } = setup({ failOpen: true });
+    await openCredentialSwap(options);
+    clock.advance(60_000);
+    await settle();
+    expect(made).toHaveLength(1);
+  });
+});

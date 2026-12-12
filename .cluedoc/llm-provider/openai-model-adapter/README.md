@@ -67,7 +67,7 @@ OpenAI needs a key, but Ollama and many other runtimes need none. So the key is 
 
 Each failure at open becomes "source unavailable", and the model is then unavailable.
 
-The open has no timeout of its own. A host that gives no answer holds it until a timeout of `fetch`. A measurement found 10 seconds for an address with no route, and 300 seconds for a host that sends nothing. The [LLM provider](../README.md) waits at most 5 seconds for it at startup.
+The open ends within 30 seconds. After that time, it fails as "source unavailable" with the reason `timeout`. Without this limit, a host that sends nothing held the open for 300 seconds. The [LLM provider](../README.md) waits at most 5 seconds for the open at startup, and it tries a failed open again.
 
 ### One call
 

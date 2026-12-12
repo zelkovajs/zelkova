@@ -54,6 +54,8 @@ The provider opens the adapter with the stored key. The adapter then asks the Mo
 
 Before open, the adapter reports a context size of 200,000 tokens and no structured output. It always reports tool support. If the key is missing, open fails as "source unavailable".
 
+The open ends within 30 seconds. After that time, it fails as "source unavailable" with the reason `timeout`. The request of each turn keeps the SDK timeout of 10 minutes, because the provider sets its own call timeout.
+
 ### One call
 
 ```mermaid

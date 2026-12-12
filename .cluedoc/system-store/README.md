@@ -344,6 +344,8 @@ If the new value does not read, or the fresh instance does not open, the old ins
 
 With `firstOpenWaitMs`, the swap waits only that long for its first open. It then returns with no instance, and the open continues. The close of a swap does not wait for an open that runs. That open closes its instance when it ends.
 
+With `openRetryDelayMs`, the swap tries a failed open again after the wait that the function gives. The function gets the number of failed opens in a row. A `replace` cancels the wait and starts a new count. `close` stops the retries. A failed read of the secret gets no retry. The LLM provider sets this option, and access management does not.
+
 ### Retention
 
 The retention job deletes expired rows. Each part names its tables with expired rows as retention targets in its contribution. Each row of a target has a `purge_after` time.
