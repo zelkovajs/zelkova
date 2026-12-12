@@ -185,7 +185,7 @@ Access management also checks each model turn of the LLM provider, as Model prov
 
 With many adapters behind it, access management also holds each adapter's connection credential: the one sign-in that adapter uses to reach its system, in whatever form the system needs — a database user, an API key, a Google service account key, or a NAS login. Connection credentials are stored by access management, never in code, and are not tied to a person. Zelkova's own permissions are therefore the only per-user check; reaching a source with each user's own access there is future work.
 
-From milestone 7, a secret store outside Zelkova holds each connection credential, and Zelkova holds only a reference to it. Access management keeps the value in memory only.
+From milestone 7, a secret store holds each connection credential. The default store keeps it in the Zelkova database, encrypted. With a store outside Zelkova, such as 1Password, Zelkova holds only a reference to it. Access management reads the value through the store, and keeps it in memory.
 
 #### Logger
 
@@ -454,11 +454,13 @@ A Zelkova application is one container image with one process type, deployed on 
 
 Zelkova keeps connection credentials, model API keys and the client secrets of sign-in and channel-linking providers in the system store, encrypted. Zelkova keeps the credentials that it issues itself only as hashes, for example chat service adapter credentials and invitation links. A data key encrypts each secret, and a master key encrypts the data keys. The key store holds the master key: a key service such as AWS KMS, Google Cloud KMS, or HashiCorp Vault. For development, tests, and trials, an environment variable can stand in for the key store. But it is no key store at all: whoever copies the machine has the key and the database together. Zelkova therefore refuses to start in production with the key in an environment variable. Administrators set secrets through the admin API, and secrets are write-only: once stored, no API returns them. Stored run results and logs use the same encryption. Fetching secrets from an external secret manager by reference is future work.
 
-From milestone 7, Zelkova stores no credential that an administrator sets. A secret store outside Zelkova holds each connection credential, model API key and client secret. 1Password is the first secret store. The Zelkova database holds only the name and the reference of each secret, for example `op://Zelkova/crm-db/password`. Zelkova only reads the secret store, and an administrator writes each value there. So a stolen copy of the database and the master key holds no connection credential, model API key or client secret. It still holds the password hashes and the TOTP secrets of the accounts, and the sessions that Zelkova writes itself.
+From milestone 7, a secret store holds each connection credential, model API key and client secret. An instance uses one store. The default store, `database`, keeps each value in the Zelkova database, encrypted, as before milestone 7. An administrator writes each value on the Secrets page, and no API gives it back. So a small organization needs no secret service outside Zelkova.
 
-Each instance reads the secrets at startup, and keeps the last good values in memory. It checks the secret store for a change every 15 minutes, and an administrator can start a reload. A failed read keeps the old value in use. Run data and logs stay encrypted with the data keys and the master key. The keys that Zelkova makes for itself, such as the key of its sessions, stay there too. The read-only secret store cannot hold them.
+A store outside Zelkova is the other choice, and 1Password is the first one. Then the Zelkova database holds only the name and the reference of each secret, for example `op://Zelkova/crm-db/password`. Zelkova only reads that store, and an administrator writes each value there. So a stolen copy of the database and the master key holds no connection credential, model API key or client secret. It still holds the password hashes and the TOTP secrets of the accounts, and the sessions that Zelkova writes itself.
 
-The secret store needs its own credential, for example the token of a 1Password service account. That token comes from the environment, as the master key settings do. A person who reads the environment of an instance gets the token, and with it each secret of the vault. So the platform's secret manager injects the token, and the service account reads only one vault. For development and tests, environment variables can stand in for the secret store. Zelkova refuses that stand-in in production, as it refuses the environment key.
+Each instance reads the secrets at startup, and keeps the last good values in memory. It checks the secret store for a change every 15 minutes, and an administrator can start a reload. A failed read keeps the old value in use. Run data and logs stay encrypted with the data keys and the master key. The keys that Zelkova makes for itself, such as the key of its sessions, stay there too. A store outside Zelkova only reads, so it cannot hold them.
+
+A store outside Zelkova needs its own credential, for example the token of a 1Password service account. That token comes from the environment, as the master key settings do. A person who reads the environment of an instance gets the token, and with it each secret of the vault. So the platform's secret manager injects the token, and the service account reads only one vault. For development and tests, environment variables can stand in for the secret store. Zelkova refuses that stand-in in production, as it refuses the environment key.
 
 ### Who runs what
 
@@ -505,7 +507,7 @@ Restoring the database returns Zelkova to the moment of the backup. Runs that we
 
 Losing the master key cannot be undone. Every encrypted value becomes unreadable: stored secrets, run inputs and results, and the data in logs. Accounts, roles, schedules' timing, and the plain record of what ran survive, so administrators can enter the secrets again and carry on, but past results are gone. The key store's own backup and access controls protect the master key, and whoever runs the key store, the organization or its operator, is responsible for both.
 
-From milestone 7, the database holds no connection credential, model API key or client secret, so a lost master key loses none of them. The secret store keeps them, and its own backup protects them. A lost master key still ends each session, because the master key protects the key of the sessions. Each TOTP factor also stops working. `zelkova accounts reset-factors` gives each person a new invitation.
+From milestone 7, with a store outside Zelkova, the database holds no connection credential, model API key or client secret. So a lost master key loses none of them. That store keeps them, and its own backup protects them. With the default `database` store, a lost master key loses the secrets too, and an administrator enters them again. A lost master key still ends each session, because the master key protects the key of the sessions. Each TOTP factor also stops working. `zelkova accounts reset-factors` gives each person a new invitation.
 
 ## Related work
 
@@ -1256,7 +1258,8 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
-- Governance: the secret store adapter in `@zelkovajs/adapter-kit`, in place of the database secret store, and 1Password in `@zelkovajs/secrets-1password`. Also the swap of a connection credential after a change in the secret store, and the Secrets page. SPECS.md states them.
+- Governance: the secret store adapter in `@zelkovajs/adapter-kit`, and 1Password in `@zelkovajs/secrets-1password`. Also the swap of a connection credential after a change in the secret store, and the Secrets page. SPECS.md states them.
+- Governance: the `database` secret store, the default store (#712). The user decided on 2026-12-12 to bring back a store in the Zelkova database, so a small organization needs no secret service outside Zelkova. The values of v0.8.0 stay in their table, and the upgrade copies no value.
 
 **Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
@@ -1283,7 +1286,7 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | Area | v0 limitation | Why |
 | --- | --- | --- |
 | Data access | Adapters reach every source with one connection credential; Zelkova's permissions are the only per-user check | Keeps identity small and lets scheduled runs work with nobody signed in |
-| Secrets | Secrets live encrypted in the system store. From milestone 7, a secret store outside Zelkova holds them, and 1Password is the only one | Small installations need no extra infrastructure. From milestone 7, each secret store is one more adapter to build and test against a real account |
+| Secrets | Secrets live encrypted in the system store. From milestone 7, this `database` store is the default, and 1Password is the only store outside Zelkova. An instance uses one store | Small installations need no extra infrastructure. Each store outside Zelkova is one more adapter to build and test against a real account |
 | Key services | Google Cloud KMS is the only key service. AWS KMS and Vault transit come when somebody asks for them | Each key service is one more adapter to build and test against a real account |
 | Storage adapters | No S3 adapter. It comes when somebody asks for it | No scenario of v0 needs it |
 | Tenancy | One organization per deployment | Each organization's data stays in a deployment of its own |
