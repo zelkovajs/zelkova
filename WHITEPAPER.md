@@ -677,7 +677,7 @@ const rows = await ctx.step(
 );
 ```
 
-- Transient errors — a network failure, an adapter timeout, a rate limit from the LLM provider — are retried with backoff by default. Adapters and tools mark these errors as transient; an error nobody classified is treated as permanent, so a bug is never retried into repeating its side effects.
+- By default, a step retries a transient error with backoff, for example a network failure or a rate limit from the LLM provider. A step also retries its own step timeout. It does not retry a timeout from an adapter call, because that call already waited its full limit. Adapters and tools mark these errors as transient. The runtime treats an error that nobody classified as permanent. So a retry never makes a bug repeat its side effects.
 - Permanent errors are never retried: a permission denial, input that fails its schema, or a `NonRetryableError` thrown by workflow code.
 - When retries run out, the run fails. It records the step name, the error type, and the message, which callers see when they poll the run.
 

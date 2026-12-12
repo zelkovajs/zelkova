@@ -366,7 +366,7 @@ export class ZelkovaError extends Error {
 | `approval_refused` | No | — | A person declined a model's call to an action tool. Returned to the model as the tool's result; the run continues |
 | `source_unavailable` | Yes | 503 | An adapter could not reach its system |
 | `rate_limited` | Yes | 429 | A system or model provider asked Zelkova to slow down |
-| `timeout` | Yes, for a step timeout | 504 | A step or call took too long. A step retries only its own step timeout. It does not retry a `timeout` that an adapter call or the code of the step throws. A run or wait timeout fails the run without retrying |
+| `timeout` | Yes, for a step timeout | 504 | A step or call took too long. A step retries only its own step timeout. It does not retry a `timeout` that an adapter call or the code of the step throws. A run or wait timeout fails the run, and nothing retries it |
 | `cancelled` | No | — | The run was cancelled; never shown as a failure |
 | `non_retryable` | No | 500 | Thrown by workflow or tool code to stop retries, or by a `repeatSafe: false` tool that was interrupted |
 | `unsupported_client` | No | 400 | An MCP client without the Tasks extension called a workflow tool |
@@ -2031,7 +2031,7 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | A step timeout | Retryable, as `timeout` |
 | A `timeout` that `fn` throws, for example from an adapter call | Permanent |
 | `NonRetryableError`, or a `ZelkovaError` whose code is not retried | Permanent |
-| Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
+| Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable` or `rate_limited`. A call that reaches its own time limit gives `timeout`, and the step does not retry it |
 
 **Waits.** `ctx.waitForInput(options)` runs at the workflow level; inside a step it throws `internal`. The wait's name is `options.name`, or `wait-<n>` for the nth unnamed wait. A wait name that starts with `$` throws `invalid_input`, like a step name. From milestone 7, a wait name that starts with `relogin:` also throws `invalid_input`, because the re-login wait uses that prefix.
 
@@ -2078,7 +2078,7 @@ The wait has the name `relogin:<connection>:<k>`. `k` counts the `#open` steps o
 
 **Timeouts.**
 
-- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, and the step discards its eventual result. The error is `timeout`, and the step retries it like each other retryable error. A `timeout` that an adapter call throws is not a step timeout, and the step does not retry it. That call already waited its full limit, so a retry would multiply the wait.
+- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, and the step discards its eventual result. The error is `timeout`, and the step retries it like each other retryable error. A `timeout` that an adapter call throws is not a step timeout, and the step does not retry it. That call already waited its full limit, so a retry multiplies the wait.
 - Run timeout: `active_ms` counts time spent running, not time queued or waiting. The executor adds to it at every step boundary and before every wait, and checks it there and on a timer while a step runs. Once it passes the workflow's `timeout`, the signal aborts and the run fails with `timeout` without retrying.
 - Wait timeout: handled in the wait itself, as above.
 
