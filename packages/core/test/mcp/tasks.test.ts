@@ -6,9 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { NonRetryableError, Workflow, ZelkovaModule } from '../../src/index.js';
-import type { AccountId, Caller, RunId, RunView, WaitId } from '../../src/contracts/index.js';
+import type { AccountId, Caller, RequestId, RunId, RunView, WaitId } from '../../src/contracts/index.js';
 import type { WorkflowContext } from '../../src/index.js';
-import { RUN_FAILED_CODE, successResultOf, taskResultOf } from '../../src/mcp/index.js';
+import { RUN_FAILED_CODE, successResultOf, taskErrorOf, taskResultOf } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
 
@@ -289,5 +289,9 @@ describe('the MCP Tasks methods', () => {
       expect(result.isError).toBe(true);
       expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('succeeded, but its result is lost') }]);
     }
+    const failed: RunView = { ...run, status: 'failed', error: { code: 'non_retryable', step: 'fetch', message: '' }, lost: ['error.message'] };
+    const error = taskErrorOf(failed, 'req_1' as RequestId);
+    expect(error.message).toMatch(/with the error non_retryable: The error message is lost/);
+    expect(error.data?.error.message).toBe('The error message is lost after the loss of its master key.');
   });
 });

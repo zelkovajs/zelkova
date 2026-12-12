@@ -714,7 +714,7 @@ Without `--confirm-data-loss`, the command then prints each lost data key with i
 
 A failure after step 1 leaves the data keys as they were, so a second run continues. A data key that the new master key unwraps stays as it is. So a partial loss, such as one destroyed key version, loses only the values of the lost data keys.
 
-After the command, the plain records stay: accounts, roles, role assignments, schedules, the record of each run and the log entries. Each value that a lost data key encrypts stays in its row and stays unreadable. `decrypt` of such a value fails with `non_retryable`, and `details` holds the table, the column, the row, the data key and `reason: 'data_key_lost'`. The store writes a `warn` line with the same fields. The log query shows each entry without its data, as for each other failed blob.
+After the command, the plain records stay: accounts, roles, role assignments, schedules, the record of each run and the log entries. Each value that a lost data key encrypts stays in its row and stays unreadable. `decrypt` of such a value fails with `non_retryable`, and `details` holds the table, the column, the row, the data key and `reason: 'data_key_lost'`. The store writes a `warn` line with the same fields, once for each value on each instance (#683). A list reads a lost value again at each refresh, and the line does not repeat. The log query shows each entry without its data, as for each other failed blob.
 
 **The view of a record with a lost value (#683).** A view shows the plain fields of a record with a lost value. It names each lost field in `lost`, a list of field paths. Without a lost value, the view has no field `lost`. One lost value does not fail a list. These views follow the rule:
 
@@ -802,7 +802,7 @@ The migration does not copy a row of kind `connection`, `model` or `adapter`, an
 | The project lacks the package of the provider | Startup stops, and the message names the package and its install command |
 | A data key uses a KMS key version that a person disabled or destroyed | Startup stops at step 3, some minutes after the change in KMS. Shipped adapters, part "Google Cloud KMS", states the rule |
 | A blob fails to decrypt | `internal`; an error line on standard output names the table, column, and row, never the content |
-| A blob names a data key with `lost_at` (#655) | `non_retryable` with `details.reason = 'data_key_lost'`; a `warn` line names the table, column, row and data key |
+| A blob names a data key with `lost_at` (#655) | `non_retryable` with `details.reason = 'data_key_lost'`; a `warn` line names the table, column, row and data key, once for each value on each instance |
 | `zelkova keys reset` while an instance runs, while the key service does not answer, or while a master key unwraps each data key (#655) | The command changes nothing, and it exits with code 1 |
 | Two instances rotate the data key at once | The unique index lets one succeed; the other gets a conflict and loads the winner's key |
 | `use` on a missing secret | `not_found` |

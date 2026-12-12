@@ -255,16 +255,18 @@ export function taskErrorOf(run: RunView, requestId: RequestId): TaskError {
   const failure = run.error;
   if (failure === undefined) return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed.` };
   const step = failure.step !== null ? ` in the step ${failure.step}` : '';
+  // A lost error message (#683) gets a text that states the loss, not an empty message.
+  const message = run.lost?.includes('error.message') === true ? 'The error message is lost after the loss of its master key.' : failure.message;
   const data: ErrorBody = {
     error: {
       code: failure.code,
-      message: failure.message,
+      message,
       requestId,
       runId: run.id,
       ...(failure.step !== null ? { details: { step: failure.step } } : {}),
     },
   };
-  return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed${step} with the error ${failure.code}: ${failure.message}`, data };
+  return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed${step} with the error ${failure.code}: ${message}`, data };
 }
 
 /** The tool error of a run that succeeded, but whose result a lost data key encrypted (#683). */
