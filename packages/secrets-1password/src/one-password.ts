@@ -95,18 +95,21 @@ function referenceError(ref: string, error: ResolveReferenceError): ZelkovaError
 
 /**
  * Sorts a failure of a whole call. The texts come from @1password/sdk-core 0.6.0. The
- * manual run of decision 0009 still has to show the texts of a real run.
+ * manual run of issue 497 on 2026-12-12 showed the texts of an HTTP 401 and an HTTP 5xx.
  */
 function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgain?: boolean } {
   const message = messageOf(error);
   if (error instanceof RateLimitExceededError || /rate limit exceeded/i.test(message)) return { code: 'rate_limited', retry: false };
-  if (error instanceof AuthExpiredError) return { code: 'unauthenticated', retry: false, signInAgain: true };
+  // An HTTP 401 during a session gives "bad credentials ... failed to authenticate". The manual run of 2026-12-12 showed it.
+  if (error instanceof AuthExpiredError || /bad credentials|failed to authenticate/i.test(message)) {
+    return { code: 'unauthenticated', retry: false, signInAgain: true };
+  }
   if (/invalid service account token|service account token had invalid format|not authenticated/i.test(message)) {
     return { code: 'unauthenticated', retry: false };
   }
   if (/right permissions/i.test(message)) return { code: 'permission_denied', retry: false };
   if (error instanceof AttemptTimeout || /request timeout/i.test(message)) return { code: 'timeout', retry: true };
-  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
+  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|unexpected status code in response: 5\d\d|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
     return { code: 'source_unavailable', retry: true };
   }
   return { code: 'internal', retry: false };
@@ -233,8 +236,9 @@ export function createOnePasswordSecretStore(options: OnePasswordOptions): Secre
       const answer = await call('read', (c) => c.secrets.resolveAll(valid));
       for (const ref of valid) {
         const response = answer.individualResponses[ref];
-        if (response?.error !== undefined) results.set(ref, { error: referenceError(ref, response.error) });
-        else if (response?.content !== undefined) results.set(ref, { value: response.content.secret });
+        // The SDK gives `null`, not an absent field, for the field that does not apply.
+        if (response?.error != null) results.set(ref, { error: referenceError(ref, response.error) });
+        else if (response?.content != null) results.set(ref, { value: response.content.secret });
         else results.set(ref, { error: new ZelkovaError('internal', `1Password gave no answer for "${ref}".`, { ref }) });
       }
       return results;

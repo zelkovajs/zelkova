@@ -167,6 +167,12 @@ const storeFor = (fake, extra = {}) => createOnePasswordSecretStore({ token: FAK
   check('check 2: two items with the same title fail with conflict, and the message asks for the ID', twin?.code === 'conflict' && /Use the ID/.test(twin.message), twin?.message);
   check('check 2: the ID form reads one of the two items', result.get(refs[2]).value === 'twin-a');
   check('check 2: a read gives the vault ID and the item ID', result.get(refs[0]).vaultId === VAULTS[0].id && result.get(refs[0]).itemId === 'itm00000000000000000000001');
+  const raw = (await (await fake.createClient({ auth: FAKE_TOKEN })).secrets.resolveAll([refs[0], 'op://Zelkova/no-item/password'])).individualResponses;
+  check(
+    'check 2: as the real SDK, the fake gives error: null for a good read and content: null for a failed one',
+    raw[refs[0]].error === null && raw['op://Zelkova/no-item/password'].content === null,
+    raw,
+  );
 }
 
 // ---------------------------------------------------------------------------------
@@ -295,6 +301,18 @@ const REFERENCES = new Map([
   {
     const { error, fake } = await errorOf((f) => f.fail('resolveAll', sdkError('authExpired')));
     check('check 6: an expired session signs in again once, and the read succeeds', error === null && fake.state.signIns === 2);
+  }
+  {
+    const { error, fake } = await errorOf((f) => f.fail('resolveAll', sdkError('badCredentials')));
+    check('check 6: an HTTP 401 ("bad credentials") signs in again once, and the read succeeds', error === null && fake.state.signIns === 2);
+  }
+  {
+    const { error, fake } = await errorOf((f) => f.fail('resolveAll', sdkError('badCredentials'), 2));
+    check('check 6: a second HTTP 401 fails with unauthenticated', error?.code === 'unauthenticated' && fake.state.signIns === 2, error?.message);
+  }
+  {
+    const { error } = await errorOf((f) => f.fail('resolveAll', sdkError('serverError'), 5));
+    check('check 6: an HTTP 503 fails with source_unavailable after 3 attempts', error?.code === 'source_unavailable' && error.details.attempts === 3, error?.message);
   }
   {
     const { error, store } = await errorOf((f) => f.fail('resolveAll', sdkError('rateLimit'), 5));

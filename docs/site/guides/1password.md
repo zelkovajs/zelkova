@@ -121,6 +121,6 @@ keeps the old value in use.
 | `not_found` | No vault, item, section or field matches the reference | Correct the reference |
 | `conflict` | Two or more items or fields match a name | Use the ID in the reference |
 | `rate_limited` | The service account hit a rate limit of 1Password | Wait. The hourly limit resets one hour after its first request |
-| `source_unavailable`, `timeout` | 1Password did not answer | The store tries 3 times within 30 seconds. The next check reads again |
+| `source_unavailable`, `timeout` | 1Password did not answer, or it gave a server error (HTTP 5xx) | The store tries 3 times within 30 seconds. The next check reads again |
 
 No message holds the token or a secret value.

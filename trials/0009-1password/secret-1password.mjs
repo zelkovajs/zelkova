@@ -83,13 +83,16 @@ export function classify(error) {
   if (error instanceof RateLimitExceededError || /rate limit exceeded/i.test(message)) {
     return { code: 'rate_limited', retry: false };
   }
-  if (error instanceof AuthExpiredError) return { code: 'unauthenticated', retry: false, signInAgain: true };
+  // An HTTP 401 during a session gives "bad credentials ... failed to authenticate". The manual run of 2026-12-12 showed it.
+  if (error instanceof AuthExpiredError || /bad credentials|failed to authenticate/i.test(message)) {
+    return { code: 'unauthenticated', retry: false, signInAgain: true };
+  }
   if (/invalid service account token|service account token had invalid format|not authenticated/i.test(message)) {
     return { code: 'unauthenticated', retry: false };
   }
   if (/right permissions/i.test(message)) return { code: 'permission_denied', retry: false };
   if (error instanceof TimeoutError || /request timeout/i.test(message)) return { code: 'timeout', retry: true };
-  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
+  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|unexpected status code in response: 5\d\d|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
     return { code: 'source_unavailable', retry: true };
   }
   return { code: 'internal', retry: false };
@@ -137,11 +140,14 @@ export function createOnePasswordSecretStore(options) {
     for (;;) {
       attempt += 1;
       const left = limits.deadlineMs - (Date.now() - started);
+      const pending = getClient();
       try {
-        const result = await withTimeout(getClient().then(fn), Math.min(limits.timeoutMs, Math.max(left, 1)));
+        const result = await withTimeout(pending.then(fn), Math.min(limits.timeoutMs, Math.max(left, 1)));
         last = { state: 'ok', code: null, at: new Date().toISOString() };
         return result;
       } catch (error) {
+        // A sign-in with no answer is not kept, so the next attempt signs in again. The package does the same.
+        if (error instanceof TimeoutError && client === pending) client = null;
         const sorted = classify(error);
         if (sorted.signInAgain && !signedInAgain) {
           // The session of the client ended. Sign in again once with the same token.
@@ -189,9 +195,10 @@ export function createOnePasswordSecretStore(options) {
       const answer = await call('read', (c) => c.secrets.resolveAll(valid));
       for (const ref of valid) {
         const response = answer.individualResponses[ref];
-        if (response === undefined) {
+        // The SDK gives `error: null` and `content: null` for a field that it did not set.
+        if (response == null || (response.error == null && response.content == null)) {
           results.set(ref, { error: new ZelkovaError('internal', `1Password gave no answer for "${ref}".`, { ref }) });
-        } else if (response.error !== undefined) {
+        } else if (response.error != null) {
           results.set(ref, { error: referenceError(ref, response.error) });
         } else {
           const { secret, vaultId, itemId } = response.content;
