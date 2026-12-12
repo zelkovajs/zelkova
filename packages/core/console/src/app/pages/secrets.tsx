@@ -12,17 +12,22 @@ import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
+import { Checkbox } from '../ui/checkbox.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
+import { Textarea } from '../ui/textarea.js';
 
 const SECRETS_KEY = ['admin-secrets'] as const;
 
 const KINDS = ['connection', 'model', 'adapter'] as const satisfies readonly SecretView['kind'][];
 
 type Kind = SecretView['kind'];
+
+/** The ID of the `database` secret store. With it, the page sends the value of a secret, not a reference. */
+const DATABASE_STORE = 'database';
 
 function secretPath(name: string): string {
   return `/v1/admin/secrets/${encodeURIComponent(name)}`;
@@ -78,7 +83,19 @@ function LastReadCell({ secret }: { secret: SecretView }) {
 }
 
 /** The confirmation of a delete. It names the secret. */
-function DeleteDialog({ secret, pending, onConfirm, onClose }: { secret: SecretView; pending: boolean; onConfirm: () => void; onClose: () => void }) {
+function DeleteDialog({
+  secret,
+  valueMode,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  secret: SecretView;
+  valueMode: boolean;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
   const values = { name: secret.name };
   return (
     <Dialog aria-labelledby="secret-delete-title" aria-describedby="secret-delete-text" onClose={onClose}>
@@ -87,7 +104,7 @@ function DeleteDialog({ secret, pending, onConfirm, onClose }: { secret: SecretV
           {t('secrets.deleteTitle', values)}
         </DialogTitle>
         <DialogDescription id="secret-delete-text" className="break-all">
-          {t('secrets.deleteText', values)}
+          {t(valueMode ? 'secrets.deleteTextDatabase' : 'secrets.deleteText', values)}
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>
@@ -103,10 +120,13 @@ function DeleteDialog({ secret, pending, onConfirm, onClose }: { secret: SecretV
 }
 
 /**
- * `/admin/secrets`: the secrets of the deployment, from `GET /v1/admin/secrets`. Zelkova
- * keeps only the reference of each secret. The secret store holds each value, so the page
- * never sends, receives or shows a value. The navigation shows the page only to a caller
- * with `zelkova:secrets`. The API checks the permission, and a `403` names it.
+ * `/admin/secrets`: the secrets of the deployment, from `GET /v1/admin/secrets`. With a
+ * store outside Zelkova, the page sets only the reference of each secret, and never sends,
+ * receives or shows a value. With the `database` store, the page sends each value once
+ * from a password field, or from a text area for a value with more than one line. It then
+ * clears the field. It never receives or shows a value.
+ * The navigation shows the page only to a caller with `zelkova:secrets`. The API checks
+ * the permission, and a `403` names it.
  */
 export function SecretsPage() {
   const queryClient = useQueryClient();
@@ -116,13 +136,21 @@ export function SecretsPage() {
   const [deleting, setDeleting] = useState<SecretView | null>(null);
   const [actionError, setActionError] = useState<{ error: unknown; name: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [multiline, setMultiline] = useState(false);
   const refInput = useRef<HTMLInputElement>(null);
+  // The password field and the text area of the `database` store. The page shows one of
+  // them. Only that field holds a value, so no React state and no mutation state keeps a
+  // copy of it.
+  const valueInput = useRef<HTMLInputElement>(null);
+  const valueArea = useRef<HTMLTextAreaElement>(null);
 
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async ({ signal }) => api.request<SecretList>('/v1/admin/secrets', { signal }),
     refetchInterval: LIST_REFRESH_MS,
   });
+
+  const valueMode = secrets.data?.store.id === DATABASE_STORE;
 
   // The master key provider does not change while the instance runs, so the page reads it once.
   const system = useQuery({
@@ -141,14 +169,25 @@ export function SecretsPage() {
     setActionError({ error, name: secret });
   };
 
+  // A `ref` of null sends the value of the shown value field, for the `database` store.
+  // The value keeps each line break of the text area.
   const save = useMutation({
-    mutationFn: (body: { name: string; kind: Kind; ref: string }) =>
-      api.request<null>(secretPath(body.name), { method: 'PUT', body: { kind: body.kind, ref: body.ref } }),
+    mutationFn: (body: { name: string; kind: Kind; ref: string | null }) =>
+      api.request<null>(secretPath(body.name), {
+        method: 'PUT',
+        body:
+          body.ref === null
+            ? { kind: body.kind, value: (valueArea.current ?? valueInput.current)?.value ?? '' }
+            : { kind: body.kind, ref: body.ref },
+      }),
+    onSettled: () => {
+      for (const field of [valueInput.current, valueArea.current]) if (field !== null) field.value = '';
+    },
     onSuccess: (_result, body) => {
       setName('');
       setKind('connection');
       setRef('');
-      return changed(t('secrets.saved', { name: body.name }));
+      return changed(t(body.ref === null ? 'secrets.savedValue' : 'secrets.saved', { name: body.name }));
     },
     onError: (error) => failed(error),
   });
@@ -172,15 +211,15 @@ export function SecretsPage() {
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    save.mutate({ name: name.trim(), kind, ref: ref.trim() });
+    save.mutate({ name: name.trim(), kind, ref: valueMode ? null : ref.trim() });
   };
 
-  /** Puts the name, the kind and the reference of a secret in the form, to replace its reference. */
+  /** Puts the name, the kind and the reference of a secret in the form, to replace its reference or its value. */
   const edit = (secret: SecretView): void => {
     setName(secret.name);
     setKind(secret.kind);
     setRef(secret.ref);
-    refInput.current?.focus();
+    (valueMode ? (valueArea.current ?? valueInput.current) : refInput.current)?.focus();
   };
 
   if (secrets.isPending) return <Loading />;
@@ -200,7 +239,7 @@ export function SecretsPage() {
   return (
     <>
       <PageTitle>{t('secrets.title')}</PageTitle>
-      <p className="mb-4 text-muted-foreground">{t('secrets.intro')}</p>
+      <p className="mb-4 text-muted-foreground">{t(valueMode ? 'secrets.introDatabase' : 'secrets.intro')}</p>
       {secrets.isError && <ErrorMessage error={secrets.error} />}
       {actionError !== null && <ActionError error={actionError.error} name={actionError.name} />}
       {notice !== null && (
@@ -239,7 +278,7 @@ export function SecretsPage() {
 
       <section aria-labelledby="secrets-set">
         <SectionTitle id="secrets-set">{t('secrets.set')}</SectionTitle>
-        <p className="mb-3 text-sm text-muted-foreground">{t('secrets.setText')}</p>
+        <p className="mb-3 text-sm text-muted-foreground">{t(valueMode ? 'secrets.setTextDatabase' : 'secrets.setText')}</p>
         <form aria-labelledby="secrets-set" className="grid gap-3 sm:grid-cols-[1fr_auto_2fr_auto]" onSubmit={submit}>
           <div className="grid gap-1">
             <Label htmlFor="secret-name">{t('secrets.name')}</Label>
@@ -255,25 +294,52 @@ export function SecretsPage() {
               ))}
             </NativeSelect>
           </div>
-          <div className="grid gap-1">
-            <Label htmlFor="secret-ref">{t('secrets.ref')}</Label>
-            <Input
-              id="secret-ref"
-              ref={refInput}
-              value={ref}
-              onChange={(event) => setRef(event.target.value)}
-              required
-              maxLength={1024}
-              autoComplete="off"
-              placeholder="op://Zelkova/crm-db/password"
-              className="font-mono"
-            />
-          </div>
+          {valueMode ? (
+            <div className="grid gap-1">
+              <Label htmlFor="secret-value">{t('secrets.value')}</Label>
+              {multiline ? (
+                <Textarea id="secret-value" ref={valueArea} required rows={6} spellCheck={false} autoComplete="off" className="font-mono" />
+              ) : (
+                <Input id="secret-value" ref={valueInput} type="password" required autoComplete="new-password" />
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-1">
+              <Label htmlFor="secret-ref">{t('secrets.ref')}</Label>
+              <Input
+                id="secret-ref"
+                ref={refInput}
+                value={ref}
+                onChange={(event) => setRef(event.target.value)}
+                required
+                maxLength={1024}
+                autoComplete="off"
+                placeholder="op://Zelkova/crm-db/password"
+                className="font-mono"
+              />
+            </div>
+          )}
           <div className="flex items-end">
             <Button type="submit" disabled={busy}>
               {save.isPending ? t('secrets.savePending') : t('secrets.save')}
             </Button>
           </div>
+          {valueMode && (
+            <div className="grid gap-1 sm:col-span-4">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="secret-multiline"
+                  checked={multiline}
+                  onCheckedChange={(checked) => setMultiline(checked === true)}
+                  aria-describedby="secret-multiline-help"
+                />
+                <Label htmlFor="secret-multiline">{t('secrets.multiline')}</Label>
+              </div>
+              <p id="secret-multiline-help" className="text-xs text-muted-foreground">
+                {t('secrets.multilineHelp')}
+              </p>
+            </div>
+          )}
         </form>
       </section>
 
@@ -317,7 +383,7 @@ export function SecretsPage() {
                         size="sm"
                         variant="outline"
                         disabled={busy}
-                        aria-label={t('secrets.changeLabel', { name: secret.name })}
+                        aria-label={t(valueMode ? 'secrets.changeValueLabel' : 'secrets.changeLabel', { name: secret.name })}
                         onClick={() => edit(secret)}
                       >
                         {t('secrets.change')}
@@ -344,6 +410,7 @@ export function SecretsPage() {
       {deleting !== null && (
         <DeleteDialog
           secret={deleting}
+          valueMode={valueMode}
           pending={remove.isPending}
           onConfirm={() => remove.mutate(deleting)}
           onClose={() => setDeleting(null)}

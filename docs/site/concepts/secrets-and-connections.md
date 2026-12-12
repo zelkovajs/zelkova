@@ -72,10 +72,10 @@ database. [Deploy Zelkova](../guides/deploy.md) states the steps.
 
 ## Set a secret
 
-With the `database` store, an administrator sets the value of a secret through the
-API. With each other store, an administrator sets the reference of a secret on the
-[Secrets](./console.md#secrets) page of the console, or through the API. Each request
-needs a session and the permission `zelkova:secrets`.
+An administrator sets a secret on the [Secrets](./console.md#secrets) page of the
+console, or through the API. With the `database` store, the administrator sets the
+value of the secret. With each other store, the administrator sets its reference. Each
+request needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |

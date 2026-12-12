@@ -105,8 +105,9 @@ const SCHEMAS: Json = {
       cancelReason: { type: 'string' },
       lost: {
         type: 'array',
-        items: { type: 'string', enum: ['result', 'error.message'] },
-        description: 'Each field whose value a lost data key encrypted, after zelkova keys reset. The view does not hold the value. Absent when nothing is lost.',
+        items: { type: 'string', enum: ['result', 'error.message', 'wait.question'] },
+        description:
+          'Each field whose value a lost data key encrypted, after zelkova keys reset. The view does not hold the value. A lost wait.question is an empty string. Absent when nothing is lost.',
       },
       restrictedModels: {
         type: ['array', 'null'],
@@ -175,6 +176,11 @@ const SCHEMAS: Json = {
       finishedAt: nullableTimestamp,
       result: {},
       errorCode: { type: 'string', enum: [...ERROR_CODES] },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['result'] },
+        description: 'The result is lost after zelkova keys reset, and the step has no result. Absent when nothing is lost.',
+      },
     },
   }),
   Account: {

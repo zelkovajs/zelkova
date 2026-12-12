@@ -167,9 +167,11 @@ record, and the field `lost` names each value that it cannot show:
 | A run of `GET /v1/runs` and `GET /v1/runs/{id}` | `["result"]` | No `result` |
 | The same run | `["error.message"]` | The error code and the step, with an empty message |
 | A schedule of `GET /v1/admin/schedules` | `["input"]` | `"input": null` |
+| A waiting run of `GET /v1/runs?waiting=mine` and `GET /v1/runs/{id}` | `["wait.question"]` | The wait, with an empty question |
+| A step of `GET /v1/runs/{id}/steps` | `["result"]`, on the step | No `result` |
 
-In place of a lost result or a lost error message, the console states that nobody can
-read the value.
+In place of a lost result, a lost error message or a lost question, the console states
+that nobody can read the value. A person can still answer a wait with a lost question.
 
 A change of a schedule with a lost input needs a new `input`. Without one,
 `PATCH /v1/admin/schedules/{id}` fails with `invalid_input`, and the `details` hold
@@ -183,8 +185,8 @@ asks again. A chat message about a run states a lost question, a lost result or 
 error message. It has no answer form for a lost question.
 
 Each other read of a lost value fails with the code `non_retryable`. The `details` of
-the error hold `reason: "data_key_lost"`. For example, the result of a step of an old
-run fails. The Logs page shows each old entry without its data.
+the error hold `reason: "data_key_lost"`. For example, a read of the input of an old run fails.
+The Logs page shows each old entry without its data.
 
 ### When the command stops
 

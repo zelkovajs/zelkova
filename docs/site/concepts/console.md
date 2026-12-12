@@ -604,11 +604,21 @@ keeps the last list and shows the error above it.
 
 ## Secrets
 
-The Secrets page shows the secrets of the instance. Zelkova keeps only the reference
-of each secret, for example `op://Zelkova/crm-db/password`. The secret store holds each
-value. The page never sends, receives or shows a value. An owner and an administrator
-have the permission `zelkova:secrets`, so they see the page. If a person without the
+The Secrets page shows the secrets of the instance. An owner and an administrator have
+the permission `zelkova:secrets`, so they see the page. If a person without the
 permission opens `/admin/secrets`, the page names the missing permission.
+
+The form of the page depends on the secret store:
+
+- With the `database` store, the form has a **Value** field. It is a password field.
+  The page sends the value one time, and then clears the field. The page never
+  receives or shows a value. For a value with more than one line, such as a PEM key,
+  select **The value has more than one line**. A text area then replaces the
+  password field.
+- With each other store, such as `env` or `1password`, Zelkova keeps only the
+  reference of each secret, for example `op://Zelkova/crm-db/password`. The secret
+  store holds each value. The form has a **Reference** field. The page never sends,
+  receives or shows a value.
 
 The section **Secret store** shows the ID of the secret store and its status: **OK**,
 **Unavailable** or **Unknown**. After a failed call, it also shows the error code and
@@ -625,12 +635,30 @@ The table **Secrets** shows each secret with these columns:
 | --- | --- |
 | Name | The name of the secret, for example `connection.crm-db` |
 | Kind | **Connection**, **Model** or **Adapter** |
-| Reference | The reference in the secret store. A reference is not a secret |
+| Reference | The reference in the secret store. A reference is not a secret. With the `database` store, the reference is the name of the secret |
 | Used by | The parts that use the secret, for example `adapter:crm-db` |
 | Last change | The ID of the account that changed the secret last, and the time |
 | Last read on this instance | **OK** after a good read. After a failed read, the error code, such as `not_found`. The cell also says if the old value stays in use |
 
 ### Set or change a secret
+
+With the `database` store, do these steps:
+
+1. In the section **Set a secret**, type the name of the secret.
+2. Choose the kind.
+3. Type the value in the **Value** field. If the value has more than one line, first
+   select **The value has more than one line**.
+4. Click **Save**.
+
+The text area shows the value while you type it, so make sure that nobody else can
+see your screen. The page sends each line break of the text area as it is. After the
+response, the page clears the text area, as it does for the password field.
+
+To replace the value of a secret, click **Change** in its row. The form then holds the
+name and the kind. Type the new value, and click **Save**. After the response, the page
+clears the **Value** field. If the save fails, type the value again.
+
+With each other store, do these steps:
 
 1. Put the value in the secret store.
 2. In the section **Set a secret**, type the name of the secret.
@@ -639,9 +667,10 @@ The table **Secrets** shows each secret with these columns:
 5. Click **Save**.
 
 To change the reference of a secret, click **Change** in its row. The form then holds
-the name, the kind and the reference. Type the new reference, and click **Save**. Each
-instance reads the new reference at once. A part that uses the secret then opens with
-the new value, with no restart.
+the name, the kind and the reference. Type the new reference, and click **Save**.
+
+With each store, each instance reads the new value or the new reference at once. A
+part that uses the secret then opens with the new value, with no restart.
 
 ### Reload the secrets
 
@@ -652,9 +681,10 @@ instance. Without a reload, each instance finds the change at its next check.
 ### Delete a secret
 
 Click **Delete** in the row of the secret. A dialog names the secret. Click the button
-that names the secret again to delete it. The value stays in the secret store. If a
-part uses the secret, Zelkova refuses the delete, and the page names each part that
-uses it.
+that names the secret again to delete it. With the `database` store, Zelkova deletes
+the value too. With each other store, the value stays in the secret store. If a part
+uses the secret, Zelkova refuses the delete, and the page names each part that uses
+it.
 
 The page reads `GET /v1/admin/secrets`. The list refreshes every 15 seconds. The page
 reads the master key provider once from `GET /v1/admin/system`. Each administrator can
@@ -910,6 +940,10 @@ can use no model**. A run that read no restricted context does not show the fiel
 After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
 can read the result or the error message of an old run. The page of the run then
 states this in place of the value. The list of the runs still shows the run.
+
+The same applies to the result of a step and to the question of an open wait. The
+page of the run and the Inbox page state the loss in place of the value. You can still
+answer a wait with a lost question.
 
 ## Cancel a run
 

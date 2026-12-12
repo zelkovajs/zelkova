@@ -7,10 +7,13 @@ import { fakeKeyProvider } from '@zelkovajs/adapter-kit/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { MIGRATE_ACTOR, ZelkovaError, createIdGenerator, systemClock } from '../src/contracts/index.js';
-import type { AccountId, RequestId, RunId } from '../src/contracts/index.js';
+import type { AccountId, RequestId, RunId, WaitId } from '../src/contracts/index.js';
 import { Zelkova, loadConfig, resetApplication, rewrapApplication } from '../src/index.js';
 import type { StartedApplication } from '../src/index.js';
 import { exportSecretsApplication } from '../src/bootstrap.js';
+import { encContext } from '../src/runtime/records.js';
+import { waitEncContext } from '../src/runtime/waits.js';
+import type { EngineStep } from '../src/runtime/executor.js';
 import { envMasterKeyProvider } from '../src/store/index.js';
 import type { MasterKeyProvider } from '../src/store/index.js';
 import { AppModule, BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from './support/app.js';
@@ -34,9 +37,21 @@ afterEach(async () => {
   await db.close();
 }, HOOK_TIMEOUT_MS);
 
-/** Starts the application with the master key. */
-async function startWith(key: MasterKeyProvider, engine?: TestEngine): Promise<StartedApplication> {
-  const app = await Zelkova.create(AppModule, testOptions({ ...db, masterKeyProvider: key }, made.dir, {}, engine));
+/**
+ * Starts the application with the master key. The in-memory engine of a new instance
+ * starts empty. DBOS keeps the steps in the database, so `oldSteps` gives the steps of
+ * an earlier instance to this one.
+ */
+async function startWith(key: MasterKeyProvider, engine?: TestEngine, oldSteps?: Map<string, EngineStep[]>): Promise<StartedApplication> {
+  const options = testOptions({ ...db, masterKeyProvider: key }, made.dir, {}, engine);
+  const executor = options.executor!;
+  if (oldSteps !== undefined) {
+    options.executor = (deps) => async (host) => {
+      const inner = await executor(deps)(host);
+      return { ...inner, steps: async (runId) => oldSteps.get(runId) ?? (await inner.steps!(runId)) };
+    };
+  }
+  const app = await Zelkova.create(AppModule, options);
   try {
     await app.start();
   } catch (error) {
@@ -114,6 +129,10 @@ describe('zelkova keys reset', () => {
       [failed, messageEnc],
     );
     await db.pg.exec(`insert into runs select * from copied; drop table copied`);
+    // The steps of the finished run, and the question of a wait, with the old data key (#710).
+    const oldSteps = new Map([[run.id as string, engine.memory!.saved(run.id)!.steps]]);
+    const askedId = ids('wait') as WaitId;
+    const questionEnc = await modules.store.crypto.encrypt('Send the report?', waitEncContext('question_enc', askedId));
     await stop(first);
 
     // The master key is lost. The new `env` key has a different fingerprint, so the command cannot try the old key.
@@ -155,7 +174,7 @@ describe('zelkova keys reset', () => {
     ]);
 
     // An instance starts with the new master key, and the plain records stay.
-    const second = await startWith(newKey, engine);
+    const second = await startWith(newKey, engine, oldSteps);
     const after = second.modules()!;
     expect(await rows('select email, system_role from accounts where id = $1', [alice])).toEqual([{ email: 'alice@example.com', system_role: 'owner' }]);
     expect(await rows('select role from role_assignments where account_id = $1', [alice])).toEqual([{ role: 'analyst' }]);
@@ -177,6 +196,33 @@ describe('zelkova keys reset', () => {
       ]),
     );
     expect(items.find((item) => item.id === failed)?.error).toEqual({ code: 'non_retryable', step: 'fetch', message: '' });
+
+    // The steps of the old run show each step with no result, and name the lost result (#710).
+    const steps = await scope(() => after.runtime.runs.steps(caller, run.id));
+    expect(steps.length).toBeGreaterThan(0);
+    for (const step of steps) {
+      expect(step).toMatchObject({ status: 'completed', lost: ['result'] });
+      expect(step).not.toHaveProperty('result');
+    }
+
+    // A partial loss: a waiting run with a readable input and a lost question (#710).
+    const asked = ids('run') as RunId;
+    const inputEnc = await after.store.crypto.encrypt({ month: '2026-11' }, encContext('input_enc', asked));
+    await db.pg.exec(`create temp table copied as select * from runs where id = '${waiting}'`);
+    await db.pg.query(`update copied set id = $1, status = 'waiting', cancel_reason = null, finished_at = null, purge_after = null, input_enc = $2`, [asked, inputEnc]);
+    await db.pg.exec(`insert into runs select * from copied; drop table copied`);
+    await db.pg.query(
+      `insert into run_waits (id, run_id, name, status, question_enc, answer_schema, answerable_by) values ($1, $2, 'approve', 'open', $3, $4, $5)`,
+      [askedId, asked, questionEnc, JSON.stringify({ type: 'boolean' }), JSON.stringify({ starter: true })],
+    );
+    const waitingView = await scope(() => after.runtime.runs.get(caller, asked));
+    expect(waitingView).toMatchObject({
+      status: 'waiting',
+      lost: ['wait.question'],
+      wait: { id: askedId, name: 'approve', question: '', answerSchema: { type: 'boolean' }, mayAnswer: true },
+    });
+    const inbox = await scope(() => after.runtime.runs.list(caller, { waiting: 'mine' }));
+    expect(inbox.items.map((item) => [item.id, item.lost, item.wait?.question])).toEqual([[asked, ['wait.question'], '']]);
 
     // A read of a lost value in the store still gives a clear error.
     const [stored] = await rows('select result_enc from runs where id = $1', [run.id]);

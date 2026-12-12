@@ -39,7 +39,7 @@ import type { RunningScheduler } from '../../../src/scheduler/index.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
-import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store/index.js';
+import type { Database, OpenSystemStore, SecretKind, StoreOptions } from '../../../src/store/index.js';
 
 // The testing module owns the PGlite connection. The tests import its source file
 // by a relative path.
@@ -193,7 +193,10 @@ export interface Instance {
   /** The public URL, for example `http://localhost:41234`. */
   url: string;
   pg: PGlite;
-  /** The fake secret store. A reference is a key of its map, for example `vault/connection.crm-db`. */
+  /**
+   * The fake secret store. A reference is a key of its map, for example `vault/connection.crm-db`.
+   * An instance with the `database` store does not use it.
+   */
   secretStore: FakeSecretStore;
   /** Runs an operation of the adapter `crm-db` as Alice, and returns the credential that its open instance uses. */
   crmCredential(): Promise<string | null>;
@@ -274,9 +277,11 @@ async function freePort(): Promise<number> {
  * web server with the console files in `consoleRoot`. The test executor runs nothing
  * by itself. A test moves each run with `start` and `succeed`.
  *
- * `identity.requireMfaForAdmins` is off unless `options` turns it on.
+ * `identity.requireMfaForAdmins` is off unless `options` turns it on. The option
+ * `secretStore: 'database'` gives the `database` secret store in place of the fake store.
+ * The instance then puts each value of the start in that store.
  */
-export async function startInstance(consoleRoot: string, options: { requireMfaForAdmins?: boolean } = {}): Promise<Instance> {
+export async function startInstance(consoleRoot: string, options: { requireMfaForAdmins?: boolean; secretStore?: 'database' } = {}): Promise<Instance> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
 
@@ -301,7 +306,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
-    secretStore,
+    secretStore: options.secretStore ?? secretStore,
     contributions,
     nodeEnv: 'test',
     out: () => {},
@@ -459,11 +464,15 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
+  const seedSecret = async (name: string, kind: SecretKind, value: string): Promise<void> =>
+    options.secretStore === 'database'
+      ? store.secrets.put(name, kind, { value }, alice.id)
+      : putSecret({ store, secretStore }, name, kind, value, alice.id);
   for (const provider of ['slack', 'discord', 'oidc']) {
-    await putSecret({ store, secretStore }, `identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET, alice.id);
+    await seedSecret(`identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET);
   }
   // The put of the CRM password opens `crm-db`, with no restart. The tests start after it opens.
-  await putSecret({ store, secretStore }, 'connection.crm-db', 'connection', CRM_PASSWORD, alice.id);
+  await seedSecret('connection.crm-db', 'connection', CRM_PASSWORD);
   for (let attempt = 0; access.connections().find((c) => c.adapter === 'crm-db')?.status !== 'available'; attempt += 1) {
     if (attempt === 100) throw new Error('The adapter crm-db did not open.');
     await new Promise((resolve) => setTimeout(resolve, 20));

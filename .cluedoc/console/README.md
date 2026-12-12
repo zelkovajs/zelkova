@@ -249,7 +249,10 @@ The console imports the registration and connection types and `zelkova:adapters`
 
 ### The Secrets page
 
-The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It comes after Adapters. Zelkova keeps only the reference of each secret, so the page never sends, receives or shows a value.
+The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It comes after Adapters. The form depends on the ID of the secret store in `store.id` of the list:
+
+- With a store outside Zelkova, such as `fake`, `env` or `1password`, Zelkova keeps only the reference of each secret. The form has a Reference field, and the page never sends, receives or shows a value.
+- With the `database` store, the form has a Value field of type password, and no Reference field. The page sends each value once, and never receives or shows a value. For a value such as a PEM key, the check box "The value has more than one line" gives a text area.
 
 ```
  Secrets (/admin/secrets, pages/secrets.tsx)
@@ -262,6 +265,7 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
 ```
 
 - "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
+- With the `database` store, "Save" sends `{ kind, value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name and the kind in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
 - "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
 - A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
 - A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.
@@ -691,6 +695,8 @@ sequenceDiagram
 - The cancel reason shows from the catalog for `user`, `admin`, `account-suspended`, `upgrade` and `keys-reset`. Each other reason shows as text.
 - The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
 - If the view names `result` or `error.message` in `lost`, the page shows a text that nobody can read the value (#683).
+- The page and the inbox show the same text for a lost question of an open wait, `lost: ['wait.question']`. The answer form stays (#710).
+- The Steps section shows the same text for a step with `lost: ['result']` (#710).
 
 ```mermaid
 sequenceDiagram
@@ -818,7 +824,9 @@ The Schedules tests run a scheduler in the instance with a tick of one hour, so 
 
 The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
 
-The instance of the browser tests binds `crm-db` to the secret `connection.crm-db` in the fake secret store. The Secrets tests change its reference on the page. Then an operation of `crm-db` uses the new password, with no restart, and no response or page holds a value. They also reload after a change in the fake store and show a failed read. Then they refuse to delete a secret in use, and delete a secret after the confirmation. A member who opens `/admin/secrets` gets the `403` message that names `zelkova:secrets`.
+The instance of the browser tests binds `crm-db` to the secret `connection.crm-db` in the fake secret store. The Secrets tests change its reference on the page. Then an operation of `crm-db` uses the new password, with no restart, and no response or page holds a value. They also reload after a change in the fake store and show a failed read. Then they refuse to delete a secret in use, and delete a secret after the confirmation. A member who opens `/admin/secrets` gets the `403` message that names `zelkova:secrets`. A route of the browser gives the store ID `env`, and the page still has a Reference field and no Value field.
+
+A second instance of the browser tests uses the `database` secret store. Its Secrets test adds a secret and replaces the CRM password in the Value field. Then an operation of `crm-db` uses the new password, with no restart. Each `PUT` body holds the value once. After each save, the field is empty, and no page and no response holds a value, also after a reload of the page. A second Secrets test saves a value with more than one line from the text area. The `PUT` body keeps each line break, and the text area is empty after the save. No page and no response holds a line of the value.
 
 A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 

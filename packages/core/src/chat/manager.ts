@@ -180,6 +180,7 @@ const TEXT = {
   mayNotAnswer: 'You cannot answer this question.',
   threadWaits: 'You cannot answer the open question of this thread. Write in a different thread to start a workflow.',
   waitClosed: 'This question is not open any more.',
+  questionLost: 'The question is lost after the loss of its master key.',
   loginRequired: 'This run waits for a new login. Open the link in the question, and log in there. A chat reply cannot end this wait.',
   answerUnclear: 'I did not understand your answer. Write it again, or answer in the Zelkova console.',
 };
@@ -446,7 +447,11 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         }
         throw error;
       }
-      if (view.status === 'waiting' && view.wait?.mayAnswer === true) return { runId: view.id, workflow: view.workflow, wait: view.wait };
+      if (view.status === 'waiting' && view.wait?.mayAnswer === true) {
+        // A lost question (#710) gets a text that states the loss, not an empty text.
+        const question = view.lost?.includes('wait.question') === true ? TEXT.questionLost : view.wait.question;
+        return { runId: view.id, workflow: view.workflow, wait: { ...view.wait, question } };
+      }
       refused = true;
     }
     return refused ? 'refused' : null;

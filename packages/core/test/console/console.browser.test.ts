@@ -60,9 +60,9 @@ interface Tab {
   dialogs: string[];
 }
 
-/** A new browser context without cookies, and one page in it. */
-async function newTab(): Promise<Tab> {
-  const context = await browser.newContext({ baseURL: instance.url });
+/** A new browser context without cookies, and one page in it. The default base URL is that of the main instance. */
+async function newTab(baseURL: string = instance.url): Promise<Tab> {
+  const context = await browser.newContext({ baseURL });
   contexts.push(context);
   const page = await context.newPage();
   const tab: Tab = { page, problems: [], dialogs: [] };
@@ -1690,6 +1690,21 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('secrets: with the env store, the page takes a reference and has no value field', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // A route of the browser gives the ID of the `env` store, as an instance with ZELKOVA_SECRET_STORE=env does.
+    await page.route('**/v1/admin/secrets', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { store: object };
+      await route.fulfill({ response, json: { ...body, store: { ...body.store, id: 'env' } } });
+    });
+    await page.goto('/admin/secrets');
+    await page.locator('[data-store-id]').getByText('env', { exact: true }).waitFor();
+    await page.getByLabel('Reference', { exact: true }).waitFor();
+    expect(await page.getByLabel('Value', { exact: true }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('models: an owner allows a model, sets and removes a budget for an account, and reads the usage of a month', async () => {
     // Bob made two successful calls of `default` and one failed call this month.
     const call = async (cost: number, errorCode: string | null) =>
@@ -3218,5 +3233,134 @@ describe('console in the browser: the login view', () => {
     await expect.poll(() => sites.at(-1)!.isClosed()).toBe(true);
     expect(owner.problems).toEqual([]);
     expect(admin.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// SPECS.md, section "Console", part "Secrets": with the `database` secret store, the form
+// has a write-only value field (#712). Test 6 of the console: no page and no response
+// holds a value after the save.
+describe('console in the browser: the database secret store', () => {
+  let stored: Instance;
+
+  beforeAll(async () => {
+    stored = await startInstance(consoleRoot, { secretStore: 'database' });
+  }, BROWSER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await stored?.close();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('secrets: an owner adds a secret and replaces the CRM password; the page sends each value once and never shows it after the save', async () => {
+    const ADDED = 'model-key-db-1';
+    const NEW_PASSWORD = 'crm-password-db-2';
+    expect(await stored.crmCredential()).toBe(CRM_PASSWORD);
+    const { page, problems } = await newTab(stored.url);
+    await page.goto('/sign-in');
+    await signIn(page, stored.alice);
+    await landingHeading(page).waitFor();
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    expect(await page.locator('[data-store-id]').textContent()).toBe('database');
+    // The form has a password field for the value, and no field for a reference.
+    const value = page.getByLabel('Value', { exact: true });
+    expect(await value.getAttribute('type')).toBe('password');
+    expect(await page.getByLabel('Reference', { exact: true }).count()).toBe(0);
+
+    // A new secret.
+    await page.getByLabel('Name', { exact: true }).fill('model.extra');
+    await page.getByLabel('Kind', { exact: true }).selectOption('model');
+    await value.fill(ADDED);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of model.extra.').waitFor();
+    await page.locator('[data-secret="model.extra"]').waitFor();
+    expect(await value.inputValue()).toBe('');
+
+    // A new value for the CRM password. The next CRM operation uses it, with no restart.
+    const crm = page.locator('[data-secret="connection.crm-db"]');
+    await crm.getByRole('button', { name: 'Change the value of connection.crm-db' }).click();
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
+    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
+    expect(await value.inputValue()).toBe('');
+    await value.fill(NEW_PASSWORD);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of connection.crm-db.').waitFor();
+    expect(await value.inputValue()).toBe('');
+    await expect.poll(() => stored.crmCredential(), PAGE_WAIT).toBe(NEW_PASSWORD);
+    // The page sent each value once, and no reference.
+    expect(puts).toEqual([
+      { kind: 'model', value: ADDED },
+      { kind: 'connection', value: NEW_PASSWORD },
+    ]);
+
+    // No page holds a value after the save, also after a reload. No response holds a value.
+    const values = [ADDED, NEW_PASSWORD, CRM_PASSWORD, FAKE_CLIENT_SECRET];
+    for (const item of values) expect(await page.content(), item).not.toContain(item);
+    await page.reload();
+    await crm.locator('[data-last-read="ok"]').waitFor();
+    expect(await value.inputValue()).toBe('');
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const item of values) {
+      expect(texts.filter((text) => text.includes(item)), item).toEqual([]);
+      expect(content, item).not.toContain(item);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  // Issue 733: a value with more than one line, such as a PEM key, goes from a text area.
+  it('secrets: an owner saves a value with more than one line from the text area; the PUT body keeps each line break', async () => {
+    const LINES = ['-----BEGIN PRIVATE KEY-----', 'pem-line-db-1-MIIEvQIBADANBg', 'pem-line-db-2-kqhkiG9w0BAQEF', '-----END PRIVATE KEY-----'];
+    const PEM = `${LINES.join('\n')}\n`;
+    const { page, problems } = await newTab(stored.url);
+    await page.goto('/sign-in');
+    await signIn(page, stored.alice);
+    await landingHeading(page).waitFor();
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    const value = page.getByLabel('Value', { exact: true });
+    expect(await value.getAttribute('type')).toBe('password');
+    // The check box replaces the password field with a text area.
+    await page.getByRole('checkbox', { name: 'The value has more than one line' }).click();
+    const area = page.locator('textarea#secret-value');
+    await area.waitFor();
+    expect(await page.locator('input#secret-value').count()).toBe(0);
+    expect(await area.getAttribute('spellcheck')).toBe('false');
+    expect(await area.getAttribute('autocomplete')).toBe('off');
+
+    await page.getByLabel('Name', { exact: true }).fill('adapter.pem');
+    await page.getByLabel('Kind', { exact: true }).selectOption('adapter');
+    await area.fill(PEM);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of adapter.pem.').waitFor();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    expect(await area.inputValue()).toBe('');
+    expect(puts).toEqual([{ kind: 'adapter', value: PEM }]);
+
+    // No page holds a line of the value after the save, also after a reload. No response holds one.
+    const items = LINES.slice(1, 3);
+    for (const item of items) expect(await page.content(), item).not.toContain(item);
+    await page.reload();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const item of items) {
+      expect(texts.filter((text) => text.includes(item)), item).toEqual([]);
+      expect(content, item).not.toContain(item);
+    }
+    expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });
