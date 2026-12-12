@@ -760,7 +760,7 @@ After the command, the plain records stay: accounts, roles, role assignments, sc
 - A firing of a schedule with a lost input records `failed` with `non_retryable`, as before. An administrator gives a new input, or deletes the schedule.
 - A chat session with a lost `messages_enc` ends: the chat session manager deletes it, and the next message starts a new session. A confirm with a lost `input_enc` answers that the proposal is not open any more, as for a closed session.
 - A person can answer a wait with a lost question. The answer schema is a plain field, and the answer gets the new data key (#710). If the run then reads a different lost value, that read fails with the error, as before.
-- An MCP task of a waiting run with a lost question states the loss in its status message and in its input request (#710).
+- An MCP task of a waiting run with a lost question states the loss in its status message and in its input request. The answer flow of chat states it too (#710).
 - Each other read of a lost value fails with the error, for example the input of a run.
 
 The new `identity.auth-secret` ends each session, so each person signs in again. Each TOTP factor stops, and `zelkova accounts reset-factors` gives each person a new invitation. An administrator enters each lost value again, for example the input of a schedule. With the `database` store, a lost value can also be a secret (#712).
