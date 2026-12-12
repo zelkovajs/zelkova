@@ -294,6 +294,9 @@ describe('the open of an adapter whose host gives no answer (#690)', () => {
       ['crm-db', 'unavailable', null],
       ['warehouse', 'available', null],
     ]);
+    expect(f.lines.filter((line) => line.level === 'warn' && line.module === 'access')).toEqual([
+      expect.objectContaining({ adapter: 'crm-db', msg: expect.stringContaining('did not open in 5 seconds') }),
+    ]);
     f.roles.set(BOB, { appRoles: ['sales-analyst'] });
     const bob = sessionCaller(BOB);
     const error = await f.access.scope(() => rejection(f.access.operation(bob, crmFind, async () => 'rows')));

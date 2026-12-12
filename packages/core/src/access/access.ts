@@ -219,6 +219,12 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         firstOpenWaitMs: ADAPTER_OPEN_WAIT_MS,
         onFailure: failure(state),
       });
+      // An open that still runs after the wait gives no failure line, so this line tells the operator.
+      if (!state.swap.available && state.lastErrorCode === null) {
+        writeLine(out, 'access', 'warn', `An adapter did not open in ${ADAPTER_OPEN_WAIT_MS / 1000} seconds. The adapter is unavailable until the open ends.`, {
+          adapter: binding.adapter,
+        });
+      }
     }),
   );
   // A change can arrive while the adapters open. Each such adapter reads its credential again.

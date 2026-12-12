@@ -133,6 +133,8 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       report('secret', error, replacing);
       return undefined;
     }
+    // close() does not wait for an open that runs, so a read that ends after close() opens nothing.
+    if (closed) return undefined;
     const digest = createHash('sha256').update(credential ?? '').digest('hex');
     if (digest === skipDigest) return 'same';
     let instance: T | undefined;
