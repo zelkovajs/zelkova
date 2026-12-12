@@ -116,8 +116,9 @@ start made 9 and 11 HTTP requests. Assume 11 requests for each start.
 An instance that fails at startup and restarts each 10 seconds uses 1,000 requests in
 about 15 to 19 minutes. That is the hourly limit of each token on the Teams, Families
 and Individual plans. On the Families and Individual plans, it is also the daily limit
-of the account. Each deployment of the account then cannot read 1Password until the
-daily window resets.
+of the account. On the Teams and Business plans, a loop that runs for some hours also
+uses the daily limit of the account. Each deployment of the account then cannot read
+1Password until the daily window resets.
 :::
 
 To prevent this loss of access, do these steps:
