@@ -5,10 +5,10 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
-import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
+import type { AdminAccount } from '../../../../src/contracts/views.js';
 import { ApiError } from '../api.js';
 import type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList, StartableWorkflow } from '../api.js';
-import { LIST_REFRESH_MS, accountsPath, api, schedulesPath } from '../client.js';
+import { LIST_REFRESH_MS, accountLabel, allAccounts, api, schedulesPath } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { describeError, missingPermissions } from '../errors.js';
@@ -40,25 +40,6 @@ const OUTCOME_VARIANTS: Record<Firing['outcome'], BadgeVariant> = {
   'skipped-overlap': 'outline',
   failed: 'destructive',
 };
-
-/** Each account of the instance for `runAs`: the service accounts first, then the people. */
-async function allAccounts(signal: AbortSignal): Promise<AdminAccount[]> {
-  const items: AdminAccount[] = [];
-  for (const kind of ['service', 'person'] as const) {
-    let cursor: string | undefined;
-    do {
-      const page = await api.request<AdminAccountPage>(accountsPath(kind, 200, cursor), { signal });
-      items.push(...page.items);
-      cursor = page.next;
-    } while (cursor !== undefined);
-  }
-  return items;
-}
-
-function accountLabel(account: AdminAccount): string {
-  const detail = account.kind === 'service' ? account.serviceName : account.email;
-  return detail === null ? account.displayName : `${account.displayName} (${detail})`;
-}
 
 function nameOf(accounts: readonly AdminAccount[] | undefined, id: string): string {
   const account = accounts?.find((item) => item.id === id);

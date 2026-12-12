@@ -307,7 +307,14 @@ export function createRunService(options: RunServiceOptions): RunService {
       const rows = await select.orderBy('id', 'desc').limit(limit + 1).execute();
 
       const page = rows.slice(0, limit);
-      const items = await Promise.all(page.map((row) => viewOf(records, row, true)));
+      // Only the queries that need zelkova:runs-all name the starter of each run (#708).
+      const admin = query.all === true || query.account !== undefined;
+      const items = await Promise.all(
+        page.map(async (row) => {
+          const view = await viewOf(records, row, true);
+          return admin ? { ...view, accountId: row.caller_account_id as AccountId } : view;
+        }),
+      );
       const last = page[page.length - 1];
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
     },
