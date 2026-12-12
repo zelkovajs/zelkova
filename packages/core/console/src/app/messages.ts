@@ -499,6 +499,9 @@ export const en = {
   'secrets.kind.adapter': 'Adapter',
   'secrets.ref': 'Reference',
   'secrets.value': 'Value',
+  'secrets.multiline': 'The value has more than one line',
+  'secrets.multilineHelp':
+    'A text area shows the value while you type it. The page sends each line break as it is, and then clears the field.',
   'secrets.save': 'Save',
   'secrets.savePending': 'Saving…',
   'secrets.saved': 'Zelkova saved the reference of {name}.',

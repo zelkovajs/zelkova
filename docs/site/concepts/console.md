@@ -612,7 +612,9 @@ The form of the page depends on the secret store:
 
 - With the `database` store, the form has a **Value** field. It is a password field.
   The page sends the value one time, and then clears the field. The page never
-  receives or shows a value.
+  receives or shows a value. For a value with more than one line, such as a PEM key,
+  select **The value has more than one line**. A text area then replaces the
+  password field.
 - With each other store, such as `env` or `1password`, Zelkova keeps only the
   reference of each secret, for example `op://Zelkova/crm-db/password`. The secret
   store holds each value. The form has a **Reference** field. The page never sends,
@@ -644,8 +646,13 @@ With the `database` store, do these steps:
 
 1. In the section **Set a secret**, type the name of the secret.
 2. Choose the kind.
-3. Type the value in the **Value** field.
+3. Type the value in the **Value** field. If the value has more than one line, first
+   select **The value has more than one line**.
 4. Click **Save**.
+
+The text area shows the value while you type it, so make sure that nobody else can
+see your screen. The page sends each line break of the text area as it is. After the
+response, the page clears the text area, as it does for the password field.
 
 To replace the value of a secret, click **Change** in its row. The form then holds the
 name and the kind. Type the new value, and click **Save**. After the response, the page

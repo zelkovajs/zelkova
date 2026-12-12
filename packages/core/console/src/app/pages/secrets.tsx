@@ -12,11 +12,13 @@ import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
+import { Checkbox } from '../ui/checkbox.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
+import { Textarea } from '../ui/textarea.js';
 
 const SECRETS_KEY = ['admin-secrets'] as const;
 
@@ -121,7 +123,8 @@ function DeleteDialog({
  * `/admin/secrets`: the secrets of the deployment, from `GET /v1/admin/secrets`. With a
  * store outside Zelkova, the page sets only the reference of each secret, and never sends,
  * receives or shows a value. With the `database` store, the page sends each value once
- * from a password field, and then clears the field. It never receives or shows a value.
+ * from a password field, or from a text area for a value with more than one line. It then
+ * clears the field. It never receives or shows a value.
  * The navigation shows the page only to a caller with `zelkova:secrets`. The API checks
  * the permission, and a `403` names it.
  */
@@ -133,10 +136,13 @@ export function SecretsPage() {
   const [deleting, setDeleting] = useState<SecretView | null>(null);
   const [actionError, setActionError] = useState<{ error: unknown; name: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [multiline, setMultiline] = useState(false);
   const refInput = useRef<HTMLInputElement>(null);
-  // The password field of the `database` store. Only this field holds a value, so no
-  // React state and no mutation state keeps a copy of it.
+  // The password field and the text area of the `database` store. The page shows one of
+  // them. Only that field holds a value, so no React state and no mutation state keeps a
+  // copy of it.
   const valueInput = useRef<HTMLInputElement>(null);
+  const valueArea = useRef<HTMLTextAreaElement>(null);
 
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
@@ -163,15 +169,19 @@ export function SecretsPage() {
     setActionError({ error, name: secret });
   };
 
-  // A `ref` of null sends the value of the password field, for the `database` store.
+  // A `ref` of null sends the value of the shown value field, for the `database` store.
+  // The value keeps each line break of the text area.
   const save = useMutation({
     mutationFn: (body: { name: string; kind: Kind; ref: string | null }) =>
       api.request<null>(secretPath(body.name), {
         method: 'PUT',
-        body: body.ref === null ? { kind: body.kind, value: valueInput.current?.value ?? '' } : { kind: body.kind, ref: body.ref },
+        body:
+          body.ref === null
+            ? { kind: body.kind, value: (valueArea.current ?? valueInput.current)?.value ?? '' }
+            : { kind: body.kind, ref: body.ref },
       }),
     onSettled: () => {
-      if (valueInput.current !== null) valueInput.current.value = '';
+      for (const field of [valueInput.current, valueArea.current]) if (field !== null) field.value = '';
     },
     onSuccess: (_result, body) => {
       setName('');
@@ -209,7 +219,7 @@ export function SecretsPage() {
     setName(secret.name);
     setKind(secret.kind);
     setRef(secret.ref);
-    (valueMode ? valueInput : refInput).current?.focus();
+    (valueMode ? (valueArea.current ?? valueInput.current) : refInput.current)?.focus();
   };
 
   if (secrets.isPending) return <Loading />;
@@ -287,7 +297,11 @@ export function SecretsPage() {
           {valueMode ? (
             <div className="grid gap-1">
               <Label htmlFor="secret-value">{t('secrets.value')}</Label>
-              <Input id="secret-value" ref={valueInput} type="password" required autoComplete="new-password" />
+              {multiline ? (
+                <Textarea id="secret-value" ref={valueArea} required rows={6} spellCheck={false} autoComplete="off" className="font-mono" />
+              ) : (
+                <Input id="secret-value" ref={valueInput} type="password" required autoComplete="new-password" />
+              )}
             </div>
           ) : (
             <div className="grid gap-1">
@@ -310,6 +324,22 @@ export function SecretsPage() {
               {save.isPending ? t('secrets.savePending') : t('secrets.save')}
             </Button>
           </div>
+          {valueMode && (
+            <div className="grid gap-1 sm:col-span-4">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="secret-multiline"
+                  checked={multiline}
+                  onCheckedChange={(checked) => setMultiline(checked === true)}
+                  aria-describedby="secret-multiline-help"
+                />
+                <Label htmlFor="secret-multiline">{t('secrets.multiline')}</Label>
+              </div>
+              <p id="secret-multiline-help" className="text-xs text-muted-foreground">
+                {t('secrets.multilineHelp')}
+              </p>
+            </div>
+          )}
         </form>
       </section>
 

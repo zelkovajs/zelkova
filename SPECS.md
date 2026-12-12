@@ -4288,6 +4288,7 @@ From milestone 7 (#490), the Secrets page never sees a value of a store outside 
 
 - The form has a name, a kind and a reference, for example `op://Zelkova/crm-db/password`. A reference is not a secret, so the page shows it.
 - From #712, with the `database` store, the form has a name, a kind and the write-only value field of the rule above, and no reference. The value goes to the server once, as that rule states.
+- A value can have more than one line, for example a PEM key (#733). The value field is a password field. A check box, "The value has more than one line", replaces it with a text area. The text area has `spellcheck=false` and `autocomplete=off`. Its help text states that the text area shows the value while the administrator types it. The page clears the text area after each response, as it does for the password field. The value goes to the server with each line break as the text area holds it. The page does not change the line endings.
 - The list shows each secret with its kind, its reference and the modules that use it. It also shows who changed it last and when, and its last read on this instance. A failed read shows its code, such as `not_found`, and says whether the old value stays in use.
 - The page shows the ID of the secret store and its status, and the master key provider.
 - A Reload button calls `POST /v1/admin/secrets/reload`. The page says to use it after a change in the secret store, and shows the changed names.
