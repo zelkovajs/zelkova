@@ -198,9 +198,28 @@ describe('steps and retries', () => {
     await drive(h, clock, id, 1_000);
 
     expect((await view(h, id)).result).toBe('done');
+    expect(signals).toHaveLength(2);
     expect(signals[0]!.aborted).toBe(true);
     expect((signals[0]!.reason as ZelkovaError).code).toBe('timeout');
     expect((await stepEntries(h, id)).map((e) => e.error_code)).toEqual(['timeout', null]);
+  });
+
+  it('does not retry a timeout that the function of the step throws, and fails the run with timeout', async () => {
+    const h = await start();
+    let calls = 0;
+    // An adapter gives this error when its own call takes too long. Only a step timeout is retried.
+    script = async (_input, ctx) =>
+      ctx.step('read-crm', async () => {
+        calls += 1;
+        throw new ZelkovaError('timeout', 'The CRM did not answer in time.', { operation: 'read' });
+      });
+
+    const id = await submit(h);
+    await waitUntil(async () => (await status(h, id)) === 'failed');
+
+    expect(calls).toBe(1);
+    expect((await view(h, id)).error).toEqual({ code: 'timeout', step: 'read-crm', message: 'The CRM did not answer in time.' });
+    expect((await stepEntries(h, id)).map((e) => [e.error_code, e.meta])).toEqual([['timeout', { attempt: 1, retry: false }]]);
   });
 
   it('stops the retries for a NonRetryableError, and gives non_retryable', async () => {
