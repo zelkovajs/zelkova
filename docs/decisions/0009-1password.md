@@ -2,9 +2,11 @@
 
 - Issue: #497
 - Date: 2026-12-10
-- Status: proposed. The automated checks passed on 2026-12-10. No person ran the
-  manual check against a real 1Password vault yet. The part "The manual run" below
-  states what is still to do.
+- Status: proposed. The automated checks passed on 2026-12-10. On 2026-12-12, one
+  person ran the manual check against a real 1Password vault with the code of the
+  trial, and it passed. The part "The manual run of 2026-12-12" below states the
+  result. Issue 589 runs the same check against the package, and then sets the status
+  to "decided".
 
 The issue names the number `0008`. The browser worker trial (#407) has that number,
 so this record and its trial use `0009`.
@@ -39,7 +41,7 @@ reference to it. The contract of the secret store is in `@zelkovajs/adapter-kit`
 | 5. A change in 1Password | **A check of the vault content version, and a manual reload.** Only a new content version reads the references again. Only a changed value calls `onChange`. |
 | 6. Errors | **Pass** with the fake. Each failure has a code. Only a network failure, a timeout and an unavailable service get a retry. No message holds the token. |
 | 7. Tests | **A fake secret store from a map** for the tests of the core, and **a fake SDK client** for the tests of the package. A fake server over HTTP cannot answer the SDK. |
-| 8. The manual run against a real vault | **Not done.** No person ran `manual.mjs` against a real vault yet. |
+| 8. The manual run against a real vault | **Pass** on 2026-12-12, with the code of the trial and the fixes of issue 717. The first three runs found four defects. The part "The manual run of 2026-12-12" below states the result. |
 
 ## Versions
 
@@ -250,6 +252,9 @@ An instance makes these calls:
 The manual run measures the HTTP requests of each call. The trial cannot count them
 without an account.
 
+Note of 2026-12-12: the manual run measured 9 requests for a startup and 1 request for
+a check with no change. The part "The manual run of 2026-12-12" states the numbers.
+
 Each instance checks on its own. So the number of checks for each day is the number of
 instances, multiplied by 1,440 divided by the interval in minutes. With three instances
 and an interval of 5 minutes, the checks alone use 864 calls each day. That is near the
@@ -289,6 +294,9 @@ part "Gaps in SPECS" states it.
 The manual run (part `8k`) checks the content version with a real change. The trial
 does not know how fast `contentVersion` increases after a change.
 
+Note of 2026-12-12: in the manual run, the content version increased after a change
+of a value. The run did not measure the delay.
+
 ## Check 6: errors
 
 | Case | What the SDK gives | Code | Retry |
@@ -306,6 +314,9 @@ does not know how fast `contentVersion` increases after a change.
 
 The texts in the table come from the strings of `@1password/sdk-core` 0.6.0. The
 manual run shows the texts of a real run.
+
+Note of 2026-12-12: the manual run gave different texts for a network failure and
+for an HTTP 503. The part "The manual run of 2026-12-12" states the real texts.
 
 Each call of the adapter follows these rules. They are the rules of decision 0006, with 3
 attempts in place of 4:
@@ -332,6 +343,9 @@ removes the token from each message.
 
 ## The manual run
 
+Note of 2026-12-12: the next sentence is no longer true. The part "The manual run of
+2026-12-12" below states the run.
+
 No person ran `manual.mjs` against a real vault yet. The run needs a 1Password account,
 a test vault and a service account with read access to that vault. `README.md` of the
 trial states the steps. The run covers these parts:
@@ -354,6 +368,180 @@ Parts `8g` to `8j` replace the `fetch` of Node.js after the sign-in. So the answ
 part `8h` come from the script, not from 1Password.
 
 After the run, add its output to this record, and change the status to "decided".
+
+Note of 2026-12-12: the part below holds the output of the run. The status stays
+"proposed" until issue 589 runs the same check against the package.
+
+## The manual run of 2026-12-12
+
+One person ran `manual.mjs` against a test vault of a real 1Password account. The
+service account had only the read permission on that vault. The run used
+`@1password/sdk` 0.6.0 and Node.js v24.23.0. The optional part of `8f`, with the token
+of a deleted service account, did not run.
+
+### The four defects
+
+The first three runs found four defects. Issue 717 fixed them in the package and in
+the trial. The last run used the code of issue 717.
+
+1. `resolveAll` gives `error: null` for a good read, not an absent `error`. The sketch
+   and the package took `null` as an error, so each real read failed. The fakes left
+   `error` out, so no test found the defect.
+2. An HTTP 401 during a session gave this text:
+   `bad credentials, please retry: failed to authenticate`. The adapter gave
+   `internal`. Now it gives `unauthenticated` and signs in again one time.
+3. An HTTP 503 gave `unexpected status code in response: 503 Service Unavailable`. The
+   adapter gave `internal`. Now each 5xx text gives `source_unavailable`, with a retry.
+4. Only the sketch had this defect. A sign-in with no answer stayed as the client after
+   the timeout, so the sketch never read again (`8j`). Now the sketch drops it. The
+   package dropped it already.
+
+Issue 718 then decided the rule for the text `you are not authenticated`. The text
+gives `unauthenticated`, and the store does not sign in again, because a failed
+sign-in gives this text. The store does not keep a failed sign-in, so the next call
+signs in again.
+
+The harness of the trial also had two defects, and issue 717 fixed them. A `Response`
+that the script made had an empty `url`, and the SDK then threw outside the promise.
+The 65-second timer of `8i` had `unref()`, so Node.js ended the script early.
+
+### The output of the last run
+
+The block is a copy from the comment on the issue. It holds all `PASS` lines and some
+`INFO` lines, and it groups the `INFO` lines after the first `RESULT` line. So its
+order is not the order of the script. The block cuts the `INFO 8a` line. It shows
+`<vault-id>`, `<item-id>` and `<id>` in place of the IDs.
+
+```text
+PASS 8a: the sign-in and the first revision succeed {"ms":3034}
+PASS 8b: the read of the test reference gives a value {"ms":899,"length":15,"sha256":"3248420e0d53e88a","vaultId":"<vault-id>","itemId":"<item-id>"}
+PASS 8c: the ID form and an upper-case vault name give the same value {"ms":902,"digests":["3248420e0d53e88a","3248420e0d53e88a","3248420e0d53e88a"]}
+PASS 8d: the good reference still reads in the same call
+PASS 8d: a reference with vaultNotFound fails with not_found {"code":"not_found","message":"1Password cannot read \"op://zelkova-trial-no-vault/x/password\" (vaultNotFound)."}
+PASS 8d: a reference with itemNotFound fails with not_found {"code":"not_found","message":"1Password cannot read \"op://Zelkova Trial/zelkova-trial-no-item/password\" (itemNotFound)."}
+PASS 8d: a reference with fieldNotFound fails with not_found {"code":"not_found","message":"1Password cannot read \"op://Zelkova Trial/trial-secret/zelkova-trial-no-field\" (fieldNotFound)."}
+PASS 8e: two revisions with no change are equal {"revision":"<vault-id>:2"}
+PASS 8f: a wrong token fails with unauthenticated, and the message holds no token {"code":"unauthenticated","attempts":1,"message":"1Password revision failed: invalid service account token, please make sure you provide a valid service account token as parameter:  service account deserialization failed, please create another token","requests":0}
+PASS 8g: a network failure is retried, then fails with source_unavailable {"ms":331,"code":"source_unavailable","attempts":3,"message":"1Password read failed: error resolving secret reference: unable to retrieve vaults: request library compatibility issue, check that the your environment uses compatible versions: reqwest library: error sending request"}
+PASS 8h: an HTTP 401 answer fails with unauthenticated {"ms":9,"code":"unauthenticated","attempts":1,"message":"1Password read failed: authentication error: you are not authenticated"}
+PASS 8h: an HTTP 429 answer fails with rate_limited {"ms":3,"code":"rate_limited","attempts":1,"message":"1Password read failed: authentication error: rate limit exceeded"}
+PASS 8h: an HTTP 503 answer fails with source_unavailable {"ms":198,"code":"source_unavailable","attempts":3,"message":"1Password read failed: authentication error: unexpected status code in response: 503 Service Unavailable"}
+PASS 8i: a request with no answer fails with timeout within the deadline {"ms":15005,"code":"timeout","attempts":3}
+PASS 8j: after the failures, the same client reads again
+PASS 8: no output line holds a token or a secret value
+RESULT: all checks passed
+
+INFO 8a: the HTTP requests of the sign-in and one vaults.list {"count":6,"requests":["POST my.1password.com/api/v3/auth/start","POST my.1password.com/api/v2/auth","POST my.1password.com/api/v2/auth/confirm-key","POST my.1password.com/api/v2/auth/complete","GET my.1password.com/api/v1/vaults","GET my
+INFO 8b: the HTTP requests of one read {"count":3,"requests":["GET my.1password.com/api/v1/vaults","GET my.1password.com/api/v1/vault/<id>/items/overviews","POST my.1password.com/api/v3/vault/<id>/items/batch"]}
+INFO 8c: the HTTP requests of one read of three references {"count":3,"requests":["GET my.1password.com/api/v1/vaults","GET my.1password.com/api/v1/vault/<id>/items/overviews","POST my.1password.com/api/v3/vault/<id>/items/batch"]}
+INFO 8d: the HTTP requests of one read of four references {"count":3,"requests":["GET my.1password.com/api/v1/vaults","GET my.1password.com/api/v1/vault/<id>/items/overviews","POST my.1password.com/api/v3/vault/<id>/items/batch"]}
+INFO 8e: the HTTP requests of two revisions {"count":2,"requests":["GET my.1password.com/api/v1/vaults","GET my.1password.com/api/v1/vaults"]}
+INFO 8i: the SDK itself with a request that gets no answer {"ms":65067,"result":"no answer in 65 s"}
+
+PASS 8k: the revision changed after the change in 1Password {"before":"<vault-id>:2","after":"<vault-id>:3"}
+PASS 8k: the read gives the new value {"before":"3248420e0d53e88a","after":"74fb6f657ab9be95"}
+PASS 8: no output line holds a token or a secret value
+RESULT: all checks passed
+```
+
+### The answers of the run
+
+**1. The client.** `@1password/sdk` 0.6.0 signed in with a read-only service account,
+and it read the test reference on Node.js v24.23.0. No output line held the token or a
+secret value.
+
+**2. The reference form.** The ID form, the name form and an upper-case vault name gave
+the same value (`8c`). A missing vault, item and field each gave `not_found` for that
+reference only (`8d`). The good reference in the same call still gave its value.
+
+**3. Read only.** The read permission on one vault was sufficient for each call of the
+adapter.
+
+**4. The HTTP requests.** The run measured these numbers:
+
+| Call | Time | HTTP requests |
+| --- | --- | --- |
+| The sign-in and the first `vaults.list` (`8a`) | 3,034 ms | 6: four `POST` requests to the `auth` paths, then two `GET` requests |
+| One `resolveAll` of one reference (`8b`) | 899 ms | 3: `GET /api/v1/vaults`, `GET /api/v1/vault/<id>/items/overviews` and `POST /api/v3/vault/<id>/items/batch` |
+| One `resolveAll` of three references (`8c`) | 902 ms | 3, the same requests |
+| One `resolveAll` of four references, with one missing vault (`8d`) | not measured | 3, the same requests |
+| One `vaults.list` for the revision (`8e`) | not measured | 1: `GET /api/v1/vaults` |
+
+So a startup makes 9 requests: 6 for the sign-in and the `vaults.list`, and 3 for the
+`resolveAll`. A check with no change makes 1 request. A check after a change makes 4
+requests. More references in one vault did not add a request. The run did not measure
+references in two or more vaults.
+
+The estimate of check 4 holds, because each check with no change is one request. Three
+instances with an interval of 15 minutes make 288 requests each day for the checks.
+
+**5. A change in 1Password.** Two revisions with no change were equal (`8e`). After the
+person changed the value in 1Password, the revision changed from `<vault-id>:2` to
+`<vault-id>:3` (`8k`). The next read gave the new value. The run did not measure the
+time from the change to the new content version.
+
+**6. Errors.** The SDK gave these texts. The adapter puts each text after
+`1Password read failed:` or `1Password revision failed:`.
+
+| Part | Failure | Text of the SDK | Code | Attempts |
+| --- | --- | --- | --- | --- |
+| `8f` | A token with one changed character | `invalid service account token, ... service account deserialization failed, please create another token`, with no HTTP request | `unauthenticated` | 1 |
+| `8d` | A missing vault, item or field | `vaultNotFound`, `itemNotFound`, `fieldNotFound` | `not_found` | |
+| `8g` | `fetch` throws after the sign-in | `error resolving secret reference: unable to retrieve vaults: request library compatibility issue, ... reqwest library: error sending request` | `source_unavailable` | 3 |
+| `8h` | An HTTP 401 | `authentication error: you are not authenticated` | `unauthenticated` | 1 |
+| `8h` | An HTTP 429 | `authentication error: rate limit exceeded` | `rate_limited` | 1 |
+| `8h` | An HTTP 503 | `authentication error: unexpected status code in response: 503 Service Unavailable` | `source_unavailable` | 3 |
+| `8i` | No answer | none | `timeout` | 3 |
+
+- The answers of `8h` come from the script, not from 1Password.
+- The table of check 6 estimated `TypeError: fetch failed` for a network failure. The
+  SDK puts the failure of `fetch` in its own text. The adapter finds
+  `error sending request` in that text.
+- The table of check 6 estimated `the service is temporarily unavailable` for an
+  unavailable service. An HTTP 503 gives a different text, and defect 3 came from it.
+- The SDK checks the token before it sends a request. So a token with one changed
+  character fails with no HTTP request. The run did not show the text for the token of
+  a deleted service account.
+- In the earlier runs, an HTTP 401 in a live session gave this text:
+  `bad credentials, please retry: failed to authenticate`. In the last run, each text
+  of `8h` has the prefix `authentication error:`. Issue 718 found that a failed sign-in
+  gives `you are not authenticated`. The store does not keep a failed sign-in. So the
+  429 and 503 parts probably met a new sign-in, not a call in a live session.
+
+**The SDK has no timeout of its own.** The SDK alone did not end a request with no
+answer in 65 seconds (`8i`). The adapter used the short limits of `manual.mjs`: 5
+seconds for each attempt and 15 seconds for the call. It ended with `timeout` after
+15,005 ms and 3 attempts. The script replaced `fetch` with a function that never
+answers. So the run does not show the limits of the `fetch` of Node.js itself. After
+the failures, the same store read again (`8j`).
+
+**7. The tests.** The fakes followed the types of the SDK, not its real answers. So no
+automated test found defect 1. Issue 717 changed the fakes: they give `null` in the
+field that does not apply, as the real SDK does. A fake cannot replace the manual run.
+Issue 589 runs the manual check against the package before the package ships.
+
+### Gaps in SPECS that the run shows
+
+Issues 717 and 718 put the answers of `resolveAll`, the 401 and 5xx texts and the rule
+for `you are not authenticated` in SPECS.md. This record changes the part "1Password"
+of SPECS.md for the measured request counts. These gaps stay:
+
+1. **A restart loop.** A startup makes 9 requests. At one start each 10 seconds, an
+   instance uses the hourly limit of 1,000 requests for each token in about 19
+   minutes. On the Families and Individual plans, it also uses the daily limit of the
+   account in the same time. All service accounts of the account share that limit. So
+   each deployment of the account loses access until the daily window resets. SPECS.md
+   does not state this risk to the operator. The restart policy of the deployment sets
+   the delay between starts, so the gap needs text, not code. Issue 724 adds the
+   warning.
+2. **The token of a deleted service account.** The run did not show its text, so
+   SPECS.md keeps it as an estimate. Issue 589 can run the optional part of `8f`.
+3. **The delay of `contentVersion`.** The run did not measure it, so SPECS.md keeps it
+   as an estimate. With a check every 15 minutes, a delay of some seconds has no effect.
+4. **The message of a network failure.** The SDK text tells the administrator to check
+   the versions of a request library. That advice is wrong for a network failure.
+   SPECS.md does not state the message of a network failure. Issue 723 adds a clear
+   message to the package.
 
 ## Gaps in SPECS
 
@@ -444,3 +632,5 @@ smallest option that fits SPECS.md and WHITEPAPER.md.
 - A deployment needs a 1Password account and a service account with the read
   permission on the vault of Zelkova.
 - Item 7 of #497 stays open until a person runs `manual.mjs` against a real vault.
+  Note of 2026-12-12: a person ran it, and the run passed. Issue 589 runs the same
+  check against the package.
