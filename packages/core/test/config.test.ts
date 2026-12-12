@@ -130,6 +130,7 @@ describe('configuration', () => {
       styleSrc: [],
       imgSrc: [],
       fontSrc: ['https://fonts.gstatic.com'],
+      mediaSrc: [],
       connectSrc: [],
     });
     const config = await loadConfig({

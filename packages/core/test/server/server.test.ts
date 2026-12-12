@@ -2141,6 +2141,7 @@ describe('resolveConsoleSettings', () => {
     const csp = {
       connectSrc: ['https://api.example.com', 'wss://events.example.com:8443'],
       fontSrc: ['https://fonts.gstatic.com', 'data:'],
+      mediaSrc: ['https://storage.googleapis.com', 'data:'],
       imgSrc: ['https://*.images.example.com/avatars/', 'data:'],
       styleSrc: ['https://fonts.googleapis.com', "'sha256-AbC+/12_-xyz='"],
       scriptSrc: ["'sha384-q1w2e3=='"],
@@ -2149,6 +2150,7 @@ describe('resolveConsoleSettings', () => {
       "default-src 'self'; script-src 'self' 'sha384-q1w2e3=='; " +
         "style-src 'self' https://fonts.googleapis.com 'sha256-AbC+/12_-xyz='; " +
         "img-src 'self' https://*.images.example.com/avatars/ data:; font-src 'self' https://fonts.gstatic.com data:; " +
+        "media-src 'self' https://storage.googleapis.com data:; " +
         "connect-src 'self' https://api.example.com wss://events.example.com:8443; frame-ancestors 'none'; base-uri 'none'",
     );
   });
@@ -2173,6 +2175,9 @@ describe('resolveConsoleSettings', () => {
     ['imgSrc', 'blob:'],
     ['imgSrc', "'sha256-abc='"],
     ['fontSrc', 'wss://fonts.example.com'],
+    ['mediaSrc', 'blob:'],
+    ['mediaSrc', 'http://media.example.com'],
+    ['mediaSrc', 'wss://media.example.com'],
     ['connectSrc', 'ws://events.example.com'],
     ['connectSrc', ''],
   ])('refuses the source %s %j', (key, source) => {

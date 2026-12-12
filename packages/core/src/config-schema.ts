@@ -279,6 +279,7 @@ export const CONFIG_SCHEMA = z.strictObject({
         styleSrc: optional(z.array(z.string()), `More sources for \`style-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
         imgSrc: optional(z.array(z.string()), `More sources for \`img-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
         fontSrc: optional(z.array(z.string()), `More sources for \`font-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        mediaSrc: optional(z.array(z.string()), `More sources for \`media-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
         connectSrc: optional(
           z.array(z.string()),
           'More sources for `connect-src`. Use an `https` or `wss` source with a host, such as `https://api.example.com`.',
@@ -434,6 +435,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.styleSrc', 'list'],
   ['console.csp.imgSrc', 'list'],
   ['console.csp.fontSrc', 'list'],
+  ['console.csp.mediaSrc', 'list'],
   ['console.csp.connectSrc', 'list'],
   ['mcp.quickRunWait', 'string'],
   ['mcp.toolsListTtl', 'string'],

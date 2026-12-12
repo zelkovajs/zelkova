@@ -126,6 +126,8 @@ export interface ConsoleCspInput {
   imgSrc?: readonly string[];
   /** `console.csp.fontSrc`: `https` sources and `data:`. */
   fontSrc?: readonly string[];
+  /** `console.csp.mediaSrc`: `https` sources and `data:`. */
+  mediaSrc?: readonly string[];
   /** `console.csp.connectSrc`: `https` and `wss` sources. */
   connectSrc?: readonly string[];
 }
@@ -143,7 +145,7 @@ export const CONSOLE_SETTING_DEFAULTS = {
   enabled: true,
   title: 'Zelkova',
   links: [],
-  csp: { scriptSrc: [], styleSrc: [], imgSrc: [], fontSrc: [], connectSrc: [] },
+  csp: { scriptSrc: [], styleSrc: [], imgSrc: [], fontSrc: [], mediaSrc: [], connectSrc: [] },
 } as const satisfies Required<Omit<ConsoleSettingsInput, 'root'>>;
 
 /** The default Content-Security-Policy of SPECS.md, section "Console", part 4. */
@@ -167,6 +169,7 @@ const CSP_DIRECTIVES: readonly CspDirective[] = [
   { key: 'styleSrc', name: 'style-src', hash: true, data: false, wss: false, rule: `${HTTPS_RULE}, or a hash, such as 'sha256-<base64>'` },
   { key: 'imgSrc', name: 'img-src', hash: false, data: true, wss: false, rule: `${HTTPS_RULE}, or data:` },
   { key: 'fontSrc', name: 'font-src', hash: false, data: true, wss: false, rule: `${HTTPS_RULE}, or data:` },
+  { key: 'mediaSrc', name: 'media-src', hash: false, data: true, wss: false, rule: `${HTTPS_RULE}, or data:` },
   { key: 'connectSrc', name: 'connect-src', hash: false, data: false, wss: true, rule: 'an https or wss source with a host, such as https://api.example.com' },
 ];
 
