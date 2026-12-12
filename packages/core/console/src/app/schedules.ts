@@ -92,7 +92,8 @@ export function changesOf(schedule: Schedule, next: ScheduleInput): Partial<Sche
   };
   if (next.name !== schedule.name) set('name');
   if (next.workflow !== schedule.workflow) set('workflow');
-  if (stableJson(next.input) !== stableJson(schedule.input)) set('input');
+  // A lost input (#683) needs a new one in each change.
+  if (schedule.lost !== undefined || stableJson(next.input) !== stableJson(schedule.input)) set('input');
   const before = schedule.when;
   const after = next.when;
   const sameWhen =

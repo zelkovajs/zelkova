@@ -714,7 +714,20 @@ Without `--confirm-data-loss`, the command then prints each lost data key with i
 
 A failure after step 1 leaves the data keys as they were, so a second run continues. A data key that the new master key unwraps stays as it is. So a partial loss, such as one destroyed key version, loses only the values of the lost data keys.
 
-After the command, the plain records stay: accounts, roles, role assignments, schedules, the record of each run and the log entries. Each value that a lost data key encrypts stays in its row and stays unreadable. `decrypt` of such a value fails with `non_retryable`, and `details` holds the table, the column, the row, the data key and `reason: 'data_key_lost'`. The store writes a `warn` line with the same fields. The log query shows each entry without its data, as for each other failed blob. Each other read fails with the error, for example the view of an old run with a result, and the view of a schedule. #683 tracks the views of a list that holds such a value.
+After the command, the plain records stay: accounts, roles, role assignments, schedules, the record of each run and the log entries. Each value that a lost data key encrypts stays in its row and stays unreadable. `decrypt` of such a value fails with `non_retryable`, and `details` holds the table, the column, the row, the data key and `reason: 'data_key_lost'`. The store writes a `warn` line with the same fields. The log query shows each entry without its data, as for each other failed blob.
+
+**The view of a record with a lost value (#683).** A view shows the plain fields of a record with a lost value. It names each lost field in `lost`, a list of field paths. Without a lost value, the view has no field `lost`. One lost value does not fail a list. These views follow the rule:
+
+| View | Lost field | What the view shows in its place |
+| --- | --- | --- |
+| `RunView` of `GET /v1/runs` and `GET /v1/runs/{id}`, for the starter and an administrator | `result` | No `result` |
+| The same `RunView` | `error.message` | `error` with its code and its step, and an empty `message` |
+| `Schedule` of `GET /v1/admin/schedules` and `GET /v1/admin/schedules/{id}` | `input` | `input: null` |
+
+- `PATCH /v1/admin/schedules/{id}` of a schedule with a lost input needs a new `input`. Without one, it fails with `invalid_input`, `details.field = 'input'` and `details.reason = 'data_key_lost'`, and the schedule does not change. With one, the new input replaces the lost input, and the schedule is complete again.
+- A firing of a schedule with a lost input records `failed` with `non_retryable`, as before. An administrator gives a new input, or deletes the schedule.
+- A chat session with a lost `messages_enc` ends: the chat session manager deletes it, and the next message starts a new session. A confirm with a lost `input_enc` answers that the proposal is not open any more, as for a closed session.
+- Each other read of a lost value fails with the error, for example the input of a run and the result of a step.
 
 The new `identity.auth-secret` ends each session, so each person signs in again. Each TOTP factor stops, and `zelkova accounts reset-factors` gives each person a new invitation. An administrator enters each lost value again, for example the input of a schedule.
 
@@ -865,10 +878,11 @@ From milestone 7, the token of the secret store, such as `OP_SERVICE_ACCOUNT_TOK
 | 27 | A fake secret store in which one reference does not exist | The instance starts, then a check runs with no new revision | The startup read gives `not_found` for that name only; the check makes no `read` call |
 | 28 | The same v0.8.0 database after the migration | `zelkova secrets purge` runs | `connection.crm-db` is gone from `secrets`; both `internal` rows stay; one `secrets.purge` entry holds the names and no value |
 | 29 | A new `SqlMigration` with one of `alter table runs drop column note`, `alter column note type text`, `alter column note set not null`, `alter table runs rename column note to notes` or `alter table runs add constraint note_len check (length(note) < 100)` | The compatibility test runs | It fails for each one and names the migration; with an allow-list entry for the migration, it passes |
-| 30 | A database whose master key is lost, with an account, a role, a schedule, a finished run and a waiting run (#655) | `zelkova keys reset --confirm-data-loss` runs with a new master key | An instance starts with the new key; the plain records stay; the waiting run is `cancelled` with reason `keys-reset`; a read of the old result fails with `non_retryable` and `reason: 'data_key_lost'`; one `keys.reset` entry exists |
+| 30 | A database whose master key is lost, with an account, a role, a schedule, a finished run, a failed run and a waiting run (#655) | `zelkova keys reset --confirm-data-loss` runs with a new master key | An instance starts with the new key; the plain records stay; the waiting run is `cancelled` with reason `keys-reset`; a store read of the old result fails with `non_retryable` and `reason: 'data_key_lost'`; one `keys.reset` entry exists. The run list shows the old runs with `lost: ['result']` and `lost: ['error.message']`, and the schedule list shows the schedule with `input: null` and `lost: ['input']` (#683) |
+| 32 | The database of test 30 after the command (#683) | An administrator changes the schedule without a new input, and then with a new input | The first change fails with `invalid_input` and `details.reason = 'data_key_lost'`; the second one succeeds, and the schedule has no `lost` field after it |
 | 31 | The database of test 30 (#655) | `zelkova keys reset` runs without `--confirm-data-loss`, or while an instance runs, or with the master key that still unwraps each data key | The command changes nothing |
 
-Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29. #655 builds tests 30 and 31.
+Milestone 5 issues build these tests: #487 builds tests 6, 14, 17, 18 and 19, and #486 builds tests 15 and 16. Milestone 7 issues build these tests: #499 builds tests 12 and 20 to 28. Milestone 6 issues build these tests: #646 builds test 3 as an opt-in test on a local PostgreSQL server, and #616 builds test 29. #655 builds tests 30 and 31. #683 builds test 32 and the run list and the schedule list of test 30.
 
 Tests 8 and 11 need several instances or connections at once, so no automated test runs them in v0; see the Testing module. Test 3 runs only in its opt-in test.
 
@@ -1892,6 +1906,7 @@ export interface RunView {
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
+  lost?: ('result' | 'error.message')[];              // #683: each field whose value a lost data key encrypted; absent when nothing is lost
   restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
   restrictedContexts: readonly { name: string; models: readonly string[] }[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
@@ -3392,6 +3407,7 @@ export interface Schedule extends Required<Omit<ScheduleInput, 'when'>> {
   pausedReason: 'account-suspended' | null;
   lastRunId: RunId | null;
   managedBy: 'browser' | null;         // milestone 7: a record that a module keeps
+  lost?: 'input'[];                    // #683: the input is lost, and `input` is null; absent when nothing is lost
 }
 
 /** Milestone 7: the records that a module keeps, such as the session check of a browser connection.

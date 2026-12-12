@@ -139,11 +139,10 @@ still holds the data keys.
 
 6. Start the instances with the new master key.
 7. Run `zelkova accounts reset-factors` for each person with a TOTP factor.
-8. Enter each lost value again, for example the input of each schedule. The list of
-   the schedules fails while a schedule has a lost input. So find each schedule with
-   SQL: `select id, name from schedules`. Delete it with
-   `DELETE /v1/admin/schedules/{id}`, and make it again.
-   A schedule that the code of the application makes gets its input again at the start.
+8. Enter each lost value again, for example the input of each schedule. The
+   Schedules page of the console marks each schedule with a lost input. Click
+   **Edit**, enter the input again, and click **Save**. A schedule that the code of
+   the application makes gets its input again at the start.
 9. Make a new backup. No instance starts on a backup from before the command.
 
 ### What the command changes
@@ -158,10 +157,33 @@ The command changes these things:
 - It gives the internal keys new values. So each person signs in again.
 - It writes one `keys.reset` entry to the admin log. The entry holds no key material.
 
-A read of a lost value fails with the code `non_retryable`. The `details` of the error
-hold `reason: "data_key_lost"`. For example, the view of an old run with a result
-fails, and so does the list of the schedules. The Logs page shows each old entry
-without its data.
+### The lost values after the command
+
+A list does not fail because of one lost value. A view shows the plain fields of the
+record, and the field `lost` names each value that it cannot show:
+
+| View | `lost` | The view shows |
+| --- | --- | --- |
+| A run of `GET /v1/runs` and `GET /v1/runs/{id}` | `["result"]` | No `result` |
+| The same run | `["error.message"]` | The error code and the step, with an empty message |
+| A schedule of `GET /v1/admin/schedules` | `["input"]` | `"input": null` |
+
+In place of a lost result or a lost error message, the console states that nobody can
+read the value.
+
+A change of a schedule with a lost input needs a new `input`. Without one,
+`PATCH /v1/admin/schedules/{id}` fails with `invalid_input`, and the `details` hold
+`field: "input"` and `reason: "data_key_lost"`. So the **Pause** button of the console
+fails for such a schedule too. Until you change it, each firing fails with
+`non_retryable`.
+
+A chat conversation with lost messages starts again at the next message. A proposal
+with a lost input is not open any more. The person
+asks again.
+
+Each other read of a lost value fails with the code `non_retryable`. The `details` of
+the error hold `reason: "data_key_lost"`. For example, the result of a step of an old
+run fails. The Logs page shows each old entry without its data.
 
 ### When the command stops
 

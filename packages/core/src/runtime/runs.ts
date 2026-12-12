@@ -2,6 +2,7 @@ import { ZelkovaError, hasIdPrefix, isErrorCode, standardOutput, writeLine } fro
 import type { AccountId, CancelReason, Caller, Clock, OutputLine, RunId, WaitId } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
+import { LOST, unlessLost } from '../store/index.js';
 import type { SystemStore } from '../store/index.js';
 
 import { RUN_STATUSES } from './migrations.js';
@@ -83,13 +84,21 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
     // Context names come from the code, so they are not organization data either.
     restrictedContexts: row.restricted_contexts,
   };
-  if (full && row.result_enc !== null) view.result = await records.result(row);
+  // SPECS.md, section System store, part "A lost master key": a lost value does not fail the view.
+  const lost: NonNullable<RunView['lost']> = [];
+  if (full && row.result_enc !== null) {
+    const result = await unlessLost(records.result(row));
+    if (result === LOST) lost.push('result');
+    else view.result = result;
+  }
   if (row.error_code !== null && isErrorCode(row.error_code) && full) {
     // The message of an `internal` error describes a bug. The core contracts never show it to a caller.
-    const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : ((await records.errorMessage(row)) ?? '');
-    view.error = { code: row.error_code, step: row.error_step, message };
+    const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : await unlessLost(records.errorMessage(row));
+    if (message === LOST) lost.push('error.message');
+    view.error = { code: row.error_code, step: row.error_step, message: message === LOST ? '' : (message ?? '') };
   }
   if (row.cancel_reason !== null) view.cancelReason = row.cancel_reason;
+  if (lost.length > 0) view.lost = lost;
   return view;
 }
 

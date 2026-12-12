@@ -124,6 +124,23 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
   };
 }
 
+/** The mark of a value that a lost data key encrypted. `unlessLost` gives it. */
+export const LOST: unique symbol = Symbol('lost');
+
+/**
+ * Waits for the read of an encrypted value. Gives `LOST` if a lost data key encrypted
+ * the value, so that a view can name the field in `lost` (SPECS.md, section System
+ * store, part "A lost master key"). Each other error goes to the caller.
+ */
+export async function unlessLost<T>(read: Promise<T>): Promise<T | typeof LOST> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof ZelkovaError && error.code === 'non_retryable' && error.details?.['reason'] === 'data_key_lost') return LOST;
+    throw error;
+  }
+}
+
 /**
  * The error of a value whose data key `zelkova keys reset` marked lost. Nobody can read
  * the value again, so the code is `non_retryable`, and a step does not retry it.

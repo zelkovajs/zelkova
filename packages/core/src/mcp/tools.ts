@@ -237,6 +237,7 @@ export function detailedTaskOf(run: RunView, publicUrl: string, requestId: Reque
  */
 export function taskResultOf(run: RunView): ToolResult {
   const summary: TextContent = { type: 'text', text: `${nameOf(run)} succeeded.` };
+  if (run.lost?.includes('result') === true) return lostResultOf(run);
   if (run.result === undefined) return { content: [summary], isError: false };
   return {
     content: [summary, { type: 'text', text: JSON.stringify(run.result) }],
@@ -266,6 +267,12 @@ export function taskErrorOf(run: RunView, requestId: RequestId): TaskError {
   return { code: RUN_FAILED_CODE, message: `${nameOf(run)} failed${step} with the error ${failure.code}: ${failure.message}`, data };
 }
 
+/** The tool error of a run that succeeded, but whose result a lost data key encrypted (#683). */
+function lostResultOf(run: RunView): ToolResult {
+  const text = `${nameOf(run)} succeeded, but its result is lost. Its data key was lost with the master key, and zelkova keys reset marked the data key lost.`;
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
 /** True for a plain JSON object, which MCP accepts as `structuredContent`. */
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -276,6 +283,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * object, as structured content too.
  */
 export function successResultOf(run: RunView): ToolResult {
+  if (run.lost?.includes('result') === true) return lostResultOf(run);
   const text = run.result === undefined ? `The run ${run.id} succeeded with no result.` : JSON.stringify(run.result);
   return {
     content: [{ type: 'text', text }],

@@ -495,6 +495,10 @@ If a different change came first, or a firing has no run yet, the save fails wit
 message. Click **Reload the schedule**. The form then shows the current values. Make
 the change again, and click **Save**.
 
+After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
+can read the input of an old schedule. The row of such a schedule states this. Click **Edit**, enter the input again, and click **Save**. A change
+without a new input fails, and so does **Pause**.
+
 A suspension of the account pauses each schedule that runs as that account. The row
 then shows the reason. A reactivation of the account does not resume the schedule.
 Reactivate the account or choose a different one. Then click **Resume**.
@@ -899,6 +903,12 @@ person who can see the run sees the field.
 If the contexts that the run read approve no common model, the field states **The run
 can use no model**. A run that read no restricted context does not show the field.
 [Restricted contexts](restricted-contexts.md) states the rule.
+
+## A lost value of a run
+
+After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
+can read the result or the error message of an old run. The page of the run then
+states this in place of the value. The list of the runs still shows the run.
 
 ## Cancel a run
 

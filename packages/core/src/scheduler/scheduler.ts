@@ -22,6 +22,7 @@ import type {
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import type { Router, WorkflowDefinition, WorkflowRegistry } from '../runtime/index.js';
+import { LOST, unlessLost } from '../store/index.js';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '../store/index.js';
 
 import { checkCron, nextDue } from './cron.js';
@@ -183,21 +184,27 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   const requireAdmin = (actor: Caller, attempt: string): Promise<void> =>
     access.scope(() => access.require(actor, [SCHEDULES_PERMISSION], { attempt }));
 
-  const toSchedule = async (row: ScheduleRow): Promise<Schedule> => ({
-    id: row.id as ScheduleId,
-    name: row.name,
-    workflow: row.workflow,
-    input: await store.crypto.decrypt(row.input_enc, encContext(row.id)),
-    when: row.cron !== null ? { cron: row.cron, timezone: row.timezone } : { at: row.run_at!.toISOString() },
-    runAs: row.run_as as AccountId,
-    missed: row.missed,
-    overlap: row.overlap,
-    enabled: row.enabled,
-    nextDueAt: row.next_due_at?.toISOString() ?? null,
-    pausedReason: row.paused_reason,
-    lastRunId: (row.last_run_id as RunId | null) ?? null,
-    managedBy: row.managed_by,
-  });
+  // SPECS.md, section System store, part "A lost master key": a lost input does not fail the view.
+  const toSchedule = async (row: ScheduleRow): Promise<Schedule> => {
+    const input = await unlessLost(store.crypto.decrypt(row.input_enc, encContext(row.id)));
+    const schedule: Schedule = {
+      id: row.id as ScheduleId,
+      name: row.name,
+      workflow: row.workflow,
+      input: input === LOST ? null : input,
+      when: row.cron !== null ? { cron: row.cron, timezone: row.timezone } : { at: row.run_at!.toISOString() },
+      runAs: row.run_as as AccountId,
+      missed: row.missed,
+      overlap: row.overlap,
+      enabled: row.enabled,
+      nextDueAt: row.next_due_at?.toISOString() ?? null,
+      pausedReason: row.paused_reason,
+      lastRunId: (row.last_run_id as RunId | null) ?? null,
+      managedBy: row.managed_by,
+    };
+    if (input === LOST) schedule.lost = ['input'];
+    return schedule;
+  };
 
   const rowOf = async (id: unknown): Promise<ScheduleRow> => {
     const row =
@@ -593,6 +600,12 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       const beforeRow = await rowOf(id);
       refuseManaged(beforeRow);
       const before = await toSchedule(beforeRow);
+      if (before.lost !== undefined && changes.input === undefined) {
+        throw new ZelkovaError('invalid_input', 'The input of the schedule is lost after zelkova keys reset. Send a new input with the change.', {
+          field: 'input',
+          reason: 'data_key_lost',
+        });
+      }
       const now = clock.now();
       const full = withDefaults({ ...before, ...changes } as ScheduleInput);
       await check(id, full, now);

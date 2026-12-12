@@ -6,9 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { NonRetryableError, Workflow, ZelkovaModule } from '../../src/index.js';
-import type { AccountId, Caller, RunId, WaitId } from '../../src/contracts/index.js';
+import type { AccountId, Caller, RunId, RunView, WaitId } from '../../src/contracts/index.js';
 import type { WorkflowContext } from '../../src/index.js';
-import { RUN_FAILED_CODE } from '../../src/mcp/index.js';
+import { RUN_FAILED_CODE, successResultOf, taskResultOf } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
 
@@ -269,5 +269,25 @@ describe('the MCP Tasks methods', () => {
   it('refuses tasks/update without a task ID with -32602', async () => {
     const response = await rpc('tasks/update', { inputResponses: {} });
     expect(response['error'].code).toBe(-32602);
+  });
+
+  it('states a result that a lost data key encrypted as a tool error, not as a run with no result (#683)', () => {
+    const run: RunView = {
+      id: 'run_lost' as RunId,
+      workflow: 'monthly-sales-report',
+      workflowVersion: 1,
+      status: 'succeeded',
+      trigger: 'mcp',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      startedAt: null,
+      finishedAt: null,
+      lost: ['result'],
+      restrictedModels: null,
+      restrictedContexts: null,
+    };
+    for (const result of [taskResultOf(run), successResultOf(run)]) {
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('succeeded, but its result is lost') }]);
+    }
   });
 });
