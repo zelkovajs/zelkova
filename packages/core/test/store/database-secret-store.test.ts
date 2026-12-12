@@ -242,6 +242,22 @@ describe('the upgrade from v0.8.0 with the database store', () => {
     }
   });
 
+  it('a running instance reads a reference that a later zelkova migrate adds, through the notification', async () => {
+    const store = await openSystemStore({ ...harness.options, secretStore: 'database' });
+    try {
+      // A v0.8.0 instance writes a new name during the rollout. It has no reference yet.
+      const valueEnc = await store.crypto.encrypt('new-v080-value', { table: 'secrets', column: 'value_enc', rowId: 'model.openai' });
+      await sql`insert into secrets (name, kind, value_enc, updated_by) values ('model.openai', 'model', ${valueEnc}, ${MIGRATE_ACTOR})`.execute(store.db);
+      await expect(store.secrets.use('model.openai')).rejects.toMatchObject({ code: 'not_found' });
+
+      await migrate(harness.options);
+      await settle();
+      expect(await store.secrets.use('model.openai')).toBe('new-v080-value');
+    } finally {
+      await store.close();
+    }
+  });
+
   it('acceptance 39: an instance with the env store makes no read of the reference, and lists invalid_input', async () => {
     const env = envSecretStore({ ZELKOVA_SECRET__CRM_DB: 'from-env' });
     const refs: string[][] = [];
