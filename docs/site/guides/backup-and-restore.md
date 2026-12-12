@@ -179,7 +179,8 @@ fails for such a schedule too. Until you change it, each firing fails with
 
 A chat conversation with lost messages starts again at the next message. A proposal
 with a lost input is not open any more. The person
-asks again.
+asks again. A chat message about a run states a lost question, a lost result or a lost
+error message. It has no answer form for a lost question.
 
 Each other read of a lost value fails with the code `non_retryable`. The `details` of
 the error hold `reason: "data_key_lost"`. For example, the result of a step of an old

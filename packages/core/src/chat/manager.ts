@@ -537,7 +537,12 @@ export function createChat(options: ChatOptions): ChatSessionManager {
           .where('status', '=', 'open')
           .executeTakeFirst();
         if (wait === undefined) return null;
-        const question = await store.crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id));
+        const question = await unlessLost(store.crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)));
+        // A lost question (#732) gets an item that states the loss, with no answer form. So the relay does not fail at each sweep.
+        if (question === LOST) {
+          const text = `The run of ${row.workflow} waits for an answer, but its question is lost after the loss of its master key.\nOpen the run in the Zelkova console: ${link}`;
+          return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text } };
+        }
         // Only a login ends a re-login wait. The question holds the login view link, and the
         // item has no `question` field, so an adapter shows no answer form for it.
         if (reloginConnection(wait.name) !== undefined) return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text: question } };
@@ -554,12 +559,14 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         };
       }
       case 'succeeded': {
-        const text = resultText(await records.result(row), settings.maxResultChars);
+        const result = await unlessLost(records.result(row));
+        const text = result === LOST ? `The run of ${row.workflow} succeeded, but its result is lost after the loss of its master key.` : resultText(result, settings.maxResultChars);
         return { event: 'succeeded', item: { ...base, kind: 'result', text: `${text}\n\nOpen the run in the Zelkova console: ${link}` } };
       }
       case 'failed': {
         // The starter may read the message. The message of an `internal` error describes a bug, so nobody sees it.
-        const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : ((await records.errorMessage(row)) ?? '');
+        const read = row.error_code === 'internal' ? INTERNAL_MESSAGE : await unlessLost(records.errorMessage(row));
+        const message = read === LOST ? 'The error message is lost after the loss of its master key.' : (read ?? '');
         const text = `The run of ${row.workflow} failed with the error ${row.error_code ?? 'internal'}: ${message}\nOpen the run in the Zelkova console: ${link}`;
         return { event: 'failed', item: { ...base, kind: 'failed', text } };
       }
