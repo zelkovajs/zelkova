@@ -114,9 +114,9 @@ function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgai
   if (error instanceof AttemptTimeout || /request timeout/i.test(message)) return { code: 'timeout', retry: true };
   // A network failure. The SDK text of the manual run of 2026-12-12 asks for a check of
   // the versions of a request library, so the message names the network failure first (issue 723).
-  if (error instanceof TypeError || /fetch failed|error sending request|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
-    return { code: 'source_unavailable', retry: true, unreachable: true };
-  }
+  // A TypeError with a different text is possibly a defect, so its message does not state the network.
+  const unreachable = /fetch failed|error sending request|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message);
+  if (unreachable || error instanceof TypeError) return { code: 'source_unavailable', retry: true, unreachable };
   if (/temporarily unavailable|unexpected status code in response: 5\d\d/i.test(message)) return { code: 'source_unavailable', retry: true };
   return { code: 'internal', retry: false };
 }
