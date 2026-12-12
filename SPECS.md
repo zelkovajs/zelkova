@@ -5116,7 +5116,7 @@ The tests of the package use a fake KMS over HTTP, so they need no network. The 
 | 6 | A key without the IAM role | The provider wraps | The call fails at once, and the message names `roles/cloudkms.cryptoKeyEncrypterDecrypter` (#486) |
 | 7 | Data keys under `env` | `zelkova keys rewrap` runs to `gcp-kms` on the fake KMS | Each data key moves, and a second run changes nothing (#486) |
 
-**1Password (milestone 7).** The package `@zelkovajs/secrets-op` reads each secret from 1Password (#500). Its store ID is `1password`. It exports `secretStore`, a `SecretStoreModule`, with a `default` export condition. Decision record 0009 states the trial. No person has run its manual check against a real vault yet. The rules below that need that run say so.
+**1Password (milestone 7).** The package `@zelkovajs/secrets-op` reads each secret from 1Password (#500). Its store ID is `1password`. It exports `secretStore`, a `SecretStoreModule`, with a `default` export condition. Decision record 0009 states the trial. On 2026-12-12, one person ran its manual check against a real vault with the code of the trial, and it passed. Issue 589 runs the same check against the package.
 
 - *The client.* The package uses `@1password/sdk` with a service account. It pins the exact version 0.6.0, because a new minor version of a version 0 SDK can break the interface. It does not use a 1Password Connect server. A Connect mode can come later, when a user asks for it.
 - *The credential.* `create` reads `OP_SERVICE_ACCOUNT_TOKEN` from `env`. A missing token fails `create` with `invalid_input`, and the message names the variable. `create` connects to nothing. The first call signs in, and the package keeps one client for the life of the process.
@@ -5126,14 +5126,13 @@ The tests of the package use a fake KMS over HTTP, so they need no network. The 
 - *Errors.* A wrong token gives `unauthenticated`. An expired session signs in again once, and the call tries again. An HTTP 401 during a session ("bad credentials") also signs in again once. If it occurs again, it gives `unauthenticated`. The text `you are not authenticated` gives `unauthenticated` and does not sign in again, because a failed sign-in gives it (#718). The store does not keep a failed sign-in, so the next call signs in again. A missing permission gives `permission_denied`. A rate limit gives `rate_limited`. A network failure, an unavailable service and an HTTP 5xx give `source_unavailable`, with a retry. The package removes the token from each message.
 - *Answers of `resolveAll`.* For each reference, the SDK gives `null` in the field that does not apply. Its type states an absent field. The package takes a missing or `null` `error` as a good read, and a missing or `null` `content` as no value.
 - *Timeouts and retries.* The SDK has no timeout of its own. In the manual run of issue 497, a request with no answer did not end in 65 seconds. So each attempt has 10 seconds. A call tries up to 3 times, with exponential backoff from 250 ms and jitter. All attempts of one call end within 30 seconds. A rate limit gets no retry, because the hourly window of 1Password resets only after one hour.
-- *The rate limits.* 1Password counts each request of a service account. The smallest daily limit is 1,000 requests for each account, on the Families and Individual plans. All service accounts of the account share it. Startup makes a sign-in, one `vaults.list` and one `resolveAll`. Each check makes one `vaults.list`, and one `resolveAll` after a change. So the default check interval is `15m`, and the minimum is `5m`. One instance at `5m` makes 288 checks each day.
+- *The rate limits.* 1Password counts each request of a service account. The smallest daily limit is 1,000 requests for each account, on the Families and Individual plans. All service accounts of the account share it. Startup makes a sign-in, one `vaults.list` and one `resolveAll`. In the manual run, these were 9 HTTP requests: 6 for the sign-in and the `vaults.list`, and 3 for the `resolveAll`. Each check makes one `vaults.list`, which is 1 request. After a change, the check also makes one `resolveAll`, which is 3 requests for one or more references in one vault. So the default check interval is `15m`, and the minimum is `5m`. One instance at `5m` makes 288 checks each day.
 - *A proxy.* The SDK sends each request with the global `fetch` of Node.js. So behind a proxy, the deployment sets `NODE_USE_ENV_PROXY=1`, as for Google Cloud KMS.
 - *The terms of use.* The 1Password API and SDK Terms of Service govern the use of the API. Each deployment uses its own service account.
 
-The manual run of decision 0009 still has to show these points. Until then, they are estimates:
+In the manual run, the revision changed after a change of a value in 1Password, and the next read gave the new value. The run did not show these points, so they stay estimates:
 
-- the number of HTTP requests of a sign-in, a `vaults.list` and a `resolveAll`;
-- the error text of a revoked token, and of a network failure after the sign-in;
+- the error text of the token of a deleted service account;
 - how fast `contentVersion` increases after a change of a value in 1Password.
 
 Section 7.2(b) of the terms forbids the 1Password marks in a product name without written consent. The user decides whether the package name needs that consent.
