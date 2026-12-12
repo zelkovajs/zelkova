@@ -97,7 +97,9 @@ Run these commands in a new terminal, in `examples/monthly-sales-report`:
 
 `zelkova dev` starts no local worker when `browser.workerUrl` has a value.
 
-- [ ] The command prints `"msg":"Zelkova started."` with `"workflows":2`.
+- [ ] The command prints `"msg":"Zelkova started."` with `"workflows":3`. The
+      application has two workflows. The browser module adds the third workflow,
+      `zelkova.browser.check-session`, because the application has a browser adapter.
 - [ ] `docker ps` shows no worker container other than `zelkova-m7-worker`.
 
 Then do steps 4 to 6 of `docs/milestones/3-from-an-ai-assistant.md`, with these
@@ -140,7 +142,7 @@ Do these steps as the owner:
 The CLI login opens a Chromium window on the computer of the command. Install that
 Chromium once, at the root of the repository:
 
-    npx playwright-core install chromium
+    pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium
 
 Do these steps as Alice:
 

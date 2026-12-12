@@ -24,7 +24,8 @@ import { SUPPLIER_CSV, startSupplierPortal } from './support/supplier-portal.js'
 // The browser adapter of the supplier portal on a real browser. The test starts the fake
 // supplier portal, a local browser worker and the example with the supplier portal on
 // `startTestInstance`. It never reaches a real website. It needs the Chromium of
-// playwright-core: run `npx playwright-core install chromium` once.
+// playwright-core. Run this command once at the root of the repository:
+// `pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium`.
 
 const DRAFT = '# Sales summary for kr, 2026-11\n\nAcme led the month with 120,000.';
 const INPUT = { month: '2026-11', region: 'kr', sendReminders: false, supplier: true };

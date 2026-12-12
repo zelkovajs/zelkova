@@ -266,8 +266,10 @@ gives two helpers:
 
 Each helper has a `close` function. After `close`, no process and no open port of the
 helper stays. If the test process ends before `close`, the worker of `startTestWorker`
-stops too. `startTestWorker` needs Chromium on the computer. To get it, run
-`npx playwright-core install chromium` once.
+stops too. `startTestWorker` needs the Chromium build of `playwright-core` 1.65 on the
+computer. To get it, run `npx playwright-core@1.65 install chromium` once. In a pnpm
+project, `npx` does not find the command, so run
+`pnpm dlx playwright-core@1.65 install chromium`.
 
 ### Start a fake site
 

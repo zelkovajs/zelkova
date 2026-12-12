@@ -27,8 +27,9 @@ import { PORTAL_LOGIN, startSupplierPortal } from './support/supplier-portal.js'
 // The test starts the fake supplier portal, a local browser worker and the example with
 // the supplier portal on `startTestInstance`. A chat service adapter in memory stands in
 // for Slack. Only the model, the database servers and the website are replaced. The test
-// never reaches a real website. It needs the Chromium of playwright-core: run
-// `npx playwright-core install chromium` once.
+// never reaches a real website. It needs the Chromium of playwright-core. Run this
+// command once at the root of the repository:
+// `pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium`.
 // docs/milestones/7-websites-without-an-api.md runs the same scenario by hand.
 
 const DRAFT = '# Sales summary for kr, 2026-11\n\nAcme led the month with 120,000.';

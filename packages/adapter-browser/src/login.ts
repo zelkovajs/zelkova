@@ -1,10 +1,11 @@
-import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import type { Interface } from 'node:readline';
 
 import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright-core';
 import type { Browser } from 'playwright-core';
+
+import { INSTALL_CHROMIUM } from './install-chromium.js';
 
 // The command `zelkova-browser login` of SPECS.md, section "Browser connections",
 // part 4, "The CLI login". The person logs in on their own computer, and the command
@@ -29,9 +30,6 @@ export interface LoginOptions {
 }
 
 export const LOGIN_USAGE = 'Usage: zelkova-browser login <connection> --url <instance URL>\n';
-
-/** The version of playwright-core. Its Chromium build is the build that the command launches. */
-const PLAYWRIGHT_VERSION = (createRequire(import.meta.url)('playwright-core/package.json') as { version: string }).version;
 
 /** The text after an error of a used code. */
 const NEW_CODE = 'Create a new upload code on the Connections page, and run the command again.';
@@ -133,8 +131,11 @@ interface Connection {
  */
 async function apiError(response: Response, used = false): Promise<string> {
   const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  // The command sends only the upload code, so 401 means that the code is not valid. The
+  // message of the server also asks for a new code, so the command uses its own text.
+  if (response.status === 401) return `The upload code is not valid. ${NEW_CODE}`;
   const message = body?.error?.message ?? `The instance answered with the status ${response.status}.`;
-  return used || response.status === 401 ? `${message} ${NEW_CODE}` : message;
+  return used ? `${message} ${NEW_CODE}` : message;
 }
 
 /**
@@ -176,7 +177,7 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
 
     browser = await launch().catch(() => {
-      throw new LoginError(`The command cannot start Chromium. Run "npx playwright-core@${PLAYWRIGHT_VERSION} install chromium", and run the command again.`);
+      throw new LoginError(`The command cannot start Chromium. ${INSTALL_CHROMIUM} Then run the command again.`);
     });
     const context = await browser.newContext();
     const page = await context.newPage();
