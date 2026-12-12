@@ -125,7 +125,7 @@ flowchart LR
 
 For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The question ends with `Do you approve this call?`, which the answer buttons of a chat answer. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
 
-`run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws, so the sub-step retries it. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
+`run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws. The sub-step then applies the retry rule of the error code. For example, it retries "source_unavailable", and it does not retry a "timeout" of an adapter call. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
 
 ### Restricted contexts
 
@@ -187,7 +187,7 @@ Each operation has a failure policy: fail or partial.
 flowchart LR
     call["Adapter call"] -->|"success"| value["Value"]
     call -->|"unavailable, timeout or rate limit"| policy{"Failure policy"}
-    policy -->|"fail"| error["The operation fails; the step retries it"]
+    policy -->|"fail"| error["The operation fails; the step retries an unavailable adapter or a rate limit, not a timeout"]
     policy -->|"partial"| empty["No value; the adapter goes in the unavailable list"]
     call -->|"other error"| error2["The operation fails"]
 ```
