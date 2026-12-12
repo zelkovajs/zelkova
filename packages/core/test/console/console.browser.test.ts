@@ -2447,12 +2447,18 @@ describe('console in the browser', () => {
     const bobRunId = ((await bobRun.json()) as { id: string }).id;
 
     const { page, problems } = await signedIn(instance.alice);
+    const queries: URLSearchParams[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/v1/runs') queries.push(url.searchParams);
+    });
     await page.goto('/runs');
     const scope = page.getByLabel('Show');
     await scope.waitFor();
-    // My runs is the default, and it shows no run of a different account.
+    // My runs is the default. It reads only the own runs, and it shows no run of a different account.
     expect(await scope.inputValue()).toBe('mine');
-    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    await expect.poll(() => queries.length, PAGE_WAIT).toBeGreaterThan(0);
+    expect(queries.filter((query) => query.has('all') || query.has('account'))).toEqual([]);
     expect(await page.getByRole('link', { name: bobRunId }).count()).toBe(0);
 
     await scope.selectOption('all');
