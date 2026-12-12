@@ -268,7 +268,7 @@ asked.
 
 The manual run of milestone 6 (#618) on 2026-12-11 tried `autoApprovers`. The policy
 held the entry for the route and the router tag before the router started. The router
-joined with an ephemeral, pre-approved auth key that had the tag and was not reusable.
+joined with an ephemeral auth key that had the tag and was not reusable.
 It advertised the route, but the route stayed unapproved for more than 20 s. The user
 approved it by hand. No run found the cause.
 
