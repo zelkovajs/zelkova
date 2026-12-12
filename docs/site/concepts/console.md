@@ -323,15 +323,16 @@ such change. From 1.0, no breaking change comes inside one major version.
 ### Assets from a different origin
 
 The web server sends a Content-Security-Policy with each response. By default, the
-console can load scripts, styles, images and fonts only from its own origin. If a
+console can load scripts, styles, images, fonts and media only from its own origin. If a
 custom console loads assets from a CDN, add the sources to the setting `console.csp`
 in `zelkova.config.ts`.
 
-The setting has five lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc` and
-`connectSrc`. Each list accepts an `https` source with a host, such as
+The setting has six lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc`, `mediaSrc`
+and `connectSrc`. Each list accepts an `https` source with a host, such as
 `https://cdn.example.com` or `https://*.example.com`. `scriptSrc` and `styleSrc` also
-accept a hash, such as `'sha256-<base64>'`. `imgSrc` and `fontSrc` also accept
-`data:`, and `connectSrc` also accepts a `wss` source.
+accept a hash, such as `'sha256-<base64>'`. `imgSrc`, `fontSrc` and
+`mediaSrc` also accept `data:`, and `connectSrc` also accepts a `wss` source.
+`mediaSrc` adds sources for `<audio>` and `<video>`.
 
 Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 `'unsafe-eval'`. The setting can only add sources. The policy always keeps

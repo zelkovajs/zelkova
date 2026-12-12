@@ -346,7 +346,7 @@ default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'
 
 The policy sets these limits on a console:
 
-- The console loads scripts, styles, images and fonts only from its own origin.
+- The console loads scripts, styles, images, fonts and media only from its own origin.
 - The page holds no inline script and no inline style. The browser refuses each one.
 - The console cannot use `eval` or `new Function`.
 - An asset in a `data:` URL does not load. So the example sets `assetsInlineLimit: 0`
@@ -356,8 +356,8 @@ The policy sets these limits on a console:
 <<< ../../../examples/custom-console/console/vite.config.ts#build
 
 If the console loads assets from a CDN, add the sources to `console.csp`. The setting
-accepts `https` sources, hashes for scripts and styles, and `data:` for images and
-fonts. It never accepts `'unsafe-inline'` or `'unsafe-eval'`.
+accepts `https` sources, hashes for scripts and styles, and `data:` for images, fonts
+and media. It never accepts `'unsafe-inline'` or `'unsafe-eval'`.
 [Assets from a different origin](../concepts/console.md#assets-from-a-different-origin)
 states each rule.
 

@@ -4335,7 +4335,7 @@ From milestone 7, the log out of a browser connection needs one too.
 | `console.root` | string: the directory of a custom console, relative to the project root | none: the built-in console |
 | `console.title` | string: the name of the built-in console | `Zelkova` |
 | `console.links` | list of `{ label, href }` shown on the landing page at `/` | `[]` |
-| `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src` or `connect-src` | `[]` each |
+| `console.csp.scriptSrc`, `console.csp.styleSrc`, `console.csp.imgSrc`, `console.csp.fontSrc`, `console.csp.mediaSrc`, `console.csp.connectSrc` | list of sources that the server adds to `script-src`, `style-src`, `img-src`, `font-src`, `media-src` or `connect-src` | `[]` each |
 
 The built-in console shows `console.title` in the page title of each page, in the header, on the consent page and on My account. A message that tells what Zelkova did keeps the name `Zelkova`. The web server writes the value, HTML-escaped, into the `<title>` element of `index.html`, so the sign-in page also shows it. A custom console, from `console.root` or from the `consoleRoot` option, keeps its `index.html` unchanged. Startup refuses an empty title.
 
@@ -4346,10 +4346,10 @@ Each `href` of `console.links` is a path on the origin of the console, such as `
 **The decision about the CSP.** The policy stays fixed by default, and an application can add sources with `console.csp`. A custom console often loads fonts or images from a CDN, so a fixed policy is too strict for it. The setting can only add sources. These rules apply:
 
 - Each directive starts with `'self'`, and the server adds the sources of the setting after it. `script-src` is always in the header. Each other directive is in the header only if the setting gives it a source. Otherwise `default-src 'self'` applies to it.
-- The order of the directives is `default-src`, `script-src`, `style-src`, `img-src`, `font-src`, `connect-src`, `frame-ancestors`, `base-uri`.
+- The order of the directives is `default-src`, `script-src`, `style-src`, `img-src`, `font-src`, `media-src`, `connect-src`, `frame-ancestors`, `base-uri`.
 - Each directive accepts an `https` source with a host, such as `https://cdn.example.com` or `https://*.example.com`. The source can have a port and a path. A wildcard covers the subdomains of one domain, so `https://*.com` is not valid.
 - `scriptSrc` and `styleSrc` also accept a hash: `'sha256-<base64>'`, `'sha384-<base64>'` or `'sha512-<base64>'`.
-- `imgSrc` and `fontSrc` also accept `data:`. `connectSrc` also accepts a `wss` source with a host.
+- `imgSrc`, `fontSrc` and `mediaSrc` also accept `data:`. `connectSrc` also accepts a `wss` source with a host.
 - Startup refuses each other value at step 1, and `zelkova check` and `zelkova config` report it. So the setting refuses `*`, a scheme without a host such as `https:`, `http:` sources, `data:` in `scriptSrc`, `'unsafe-inline'`, `'unsafe-eval'`, `'strict-dynamic'`, a nonce, and a value with a space, a semicolon, a comma or a quote.
 - `console.csp` has no key for `default-src`, `frame-ancestors` or `base-uri`. Startup refuses an unknown key. So `frame-ancestors 'none'` and `base-uri 'none'` stay in each response.
 
