@@ -7,7 +7,7 @@ import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
  * - `401` and `403` are `source_unavailable` with `details.reason = 'credential_rejected'`.
  * - `404` is `not_found`, and `409` is `conflict`.
  * - `429` is `rate_limited`, with `details.retryAfter` if the API sends `Retry-After`.
- * - `408` is `timeout`.
+ * - `408` is `source_unavailable` with `details.reason = 'request_timeout'`. The step retries it.
  * - `5xx` is `source_unavailable`, with `details.retryAfter` if the API sends `Retry-After`.
  * - `400` and `422` are `invalid_input`.
  * - A redirect is `internal`. The adapter does not follow a redirect, because the base URL is fixed.
@@ -29,7 +29,7 @@ export function toHttpError(operation: string, status: number, headers: Headers)
   if (status === 404) return make('not_found', `${where} failed with status 404: the API did not find the record.`);
   if (status === 409) return make('conflict', `${where} failed with status 409: the API reported a conflict.`);
   if (status === 429) return make('rate_limited', `${where} failed with status 429: the API limited the rate of calls.`, retry);
-  if (status === 408) return make('timeout', `${where} failed with status 408: the API did not answer in time.`);
+  if (status === 408) return make('source_unavailable', `${where} failed with status 408: the API did not get the request in time.`, { reason: 'request_timeout' });
   if (status >= 500) return make('source_unavailable', `${where} failed with status ${status}.`, { reason: 'server_error', ...retry });
   if (status === 400 || status === 422) return make('invalid_input', `${where} failed with status ${status}: the API refused the request.`);
   if (status >= 300 && status < 400) {

@@ -177,7 +177,8 @@ error and an address with no code.
 | `401` or `403` | `source_unavailable`, with the reason `credential_rejected` |
 | The token endpoint refuses the refresh token or the client | `source_unavailable`, with the reason `credential_rejected` |
 | `404` | `not_found` |
-| `408`, or no reply before `timeout` | `timeout` |
+| `408` | `source_unavailable`, with the reason `request_timeout`. The step tries again |
+| No reply before `timeout` | `timeout`. The step does not try again |
 | `409` | `conflict` |
 | `429` | `rate_limited`. If the API sends `Retry-After`, the runtime waits that time before a retry |
 | `5xx`, or a network error | `source_unavailable` |

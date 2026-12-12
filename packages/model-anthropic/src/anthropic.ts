@@ -312,7 +312,7 @@ export function mapError(error: unknown, signal: AbortSignal | undefined): Zelko
     return new ZelkovaError('not_found', `The Anthropic API did not find the resource: ${message}`, vendor, { cause: error });
   }
   if (status === 408) {
-    return new ZelkovaError('timeout', 'The Anthropic API did not answer in time.', vendor, { cause: error });
+    return new ZelkovaError('source_unavailable', 'The Anthropic API did not get the request in time.', { ...vendor, reason: 'request_timeout' }, { cause: error });
   }
   if (status === 403) {
     return new ZelkovaError('source_unavailable', `The Anthropic API refused the key for this call: ${message}`, { ...vendor, reason: 'permission_refused' }, { cause: error });

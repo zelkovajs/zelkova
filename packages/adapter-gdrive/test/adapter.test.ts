@@ -245,6 +245,11 @@ describe('GoogleDriveAdapter', () => {
 
     drive.failNext({ status: 403, reason: 'insufficientFilePermissions' });
     expect((await failure(adapter.get('a.txt', context()))).details?.reason).toBe('access_refused');
+
+    drive.failNext({ status: 408, reason: 'requestTimeout' });
+    const late = await failure(adapter.get('a.txt', context()));
+    expect(late.code).toBe('source_unavailable');
+    expect(late.details?.reason).toBe('request_timeout');
   });
 
   it('fails to open for a shared drive that the service account does not see', async () => {

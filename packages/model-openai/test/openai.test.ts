@@ -252,7 +252,7 @@ describe('the OpenAI-compatible adapter', () => {
     ['Ollama { error: "text" }', { status: 400, body: { error: 'registry.ollama.ai/library/gemma3:1b does not support tools' } }, 'invalid_input', undefined],
     ['404 for an unknown model', { status: 404, body: { error: { message: 'The model `nope` does not exist.', code: 'model_not_found' } } }, 'not_found', undefined],
     ['403', { status: 403, body: { error: { message: 'The project has no access to the model.' } } }, 'source_unavailable', 'permission_refused'],
-    ['408', { status: 408, body: { error: { message: 'Request timeout.' } } }, 'timeout', undefined],
+    ['408', { status: 408, body: { error: { message: 'Request timeout.' } } }, 'source_unavailable', 'request_timeout'],
     ['413', { status: 413, body: 'Request Entity Too Large' }, 'invalid_input', 'context_too_long'],
     ['422 without a context message', { status: 422, body: { error: { message: 'temperature is not supported with this model.' } } }, 'invalid_input', undefined],
     ['a 200 reply that is not JSON', { status: 200, body: '<html>proxy</html>' }, 'internal', undefined],
