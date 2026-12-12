@@ -343,6 +343,9 @@ removes the token from each message.
 
 ## The manual run
 
+Note of 2026-12-12: the next sentence is no longer true. The part "The manual run of
+2026-12-12" below states the run.
+
 No person ran `manual.mjs` against a real vault yet. The run needs a 1Password account,
 a test vault and a service account with read access to that vault. `README.md` of the
 trial states the steps. The run covers these parts:
@@ -404,8 +407,10 @@ The 65-second timer of `8i` had `unref()`, so Node.js ended the script early.
 
 ### The output of the last run
 
-The output cuts the `INFO 8a` line. It shows `<vault-id>`, `<item-id>` and `<id>` in
-place of the IDs.
+The block is a copy from the comment on the issue. It holds all `PASS` lines and some
+`INFO` lines, and it groups the `INFO` lines after the first `RESULT` line. So its
+order is not the order of the script. The block cuts the `INFO 8a` line. It shows
+`<vault-id>`, `<item-id>` and `<id>` in place of the IDs.
 
 ```text
 PASS 8a: the sign-in and the first revision succeed {"ms":3034}
@@ -523,9 +528,12 @@ of SPECS.md for the measured request counts. These gaps stay:
 
 1. **A restart loop.** A startup makes 9 requests. At one start each 10 seconds, an
    instance uses the hourly limit of 1,000 requests for each token in about 19
-   minutes. SPECS.md does not state this risk to the operator. The restart policy of
-   the deployment sets the delay between starts. So the gap needs text in SPECS.md, not
-   code.
+   minutes. On the Families and Individual plans, it also uses the daily limit of the
+   account in the same time. All service accounts of the account share that limit. So
+   each deployment of the account loses access until the daily window resets. SPECS.md
+   does not state this risk to the operator. The restart policy of the deployment sets
+   the delay between starts, so the gap needs text, not code. Issue 724 adds the
+   warning.
 2. **The token of a deleted service account.** The run did not show its text, so
    SPECS.md keeps it as an estimate. Issue 589 can run the optional part of `8f`.
 3. **The delay of `contentVersion`.** The run did not measure it, so SPECS.md keeps it
