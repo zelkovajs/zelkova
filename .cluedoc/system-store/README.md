@@ -253,7 +253,18 @@ The command sorts each data key into one of three groups:
 - **lost**: its key service refuses the unwrap for good, or a different `env` key wraps it. The command sets the lost time on the row.
 - **unsure**: the key service does not answer. Then the command changes nothing, because a second try can work.
 
-A read of a value with a lost data key fails with a clear error. The code is `non_retryable`, so a step does not retry it, and the reason is `data_key_lost`. The log query shows the entry without its data. Each other view fails with the error, for example the view of an old run result. A rewrap skips each lost data key.
+A read of a value with a lost data key fails with a clear error. The code is `non_retryable`, so a step does not retry it, and the reason is `data_key_lost`. The log query shows the entry without its data. A rewrap skips each lost data key.
+
+A view does not fail because of one lost value (#683). The store gives one shared read for this: it returns a lost mark in place of the error. Each view that uses it shows the plain fields of the record, and names each lost field in the field `lost`:
+
+| View | Lost field | In its place |
+| --- | --- | --- |
+| The view of a run | the result | no result |
+| The view of a run | the error message | an empty message |
+| The view of a schedule | the input | no input |
+| A chat session | the messages or the proposal | the session ends |
+
+Each other read of a lost value still fails with the error, for example the result of a step.
 
 The new internal keys end each session, so each person signs in again. Each TOTP factor stops too. The transaction checks that the data keys did not change after the checks, so a second process cannot mix with the change.
 

@@ -103,6 +103,11 @@ const SCHEMAS: Json = {
         properties: { code: { type: 'string', enum: [...ERROR_CODES] }, step: { type: ['string', 'null'] }, message: { type: 'string' } },
       },
       cancelReason: { type: 'string' },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['result', 'error.message'] },
+        description: 'Each field whose value a lost data key encrypted, after zelkova keys reset. The view does not hold the value. Absent when nothing is lost.',
+      },
       restrictedModels: {
         type: ['array', 'null'],
         items: { type: 'string' },
@@ -607,6 +612,11 @@ const SCHEMAS: Json = {
         type: ['string', 'null'],
         enum: ['browser', null],
         description: 'The module that keeps the record. A person changes such a record only through that module.',
+      },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['input'] },
+        description: 'The input is lost after zelkova keys reset, and input is null. A change of the schedule then needs a new input. Absent when nothing is lost.',
       },
     },
   },

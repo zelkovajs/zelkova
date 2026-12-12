@@ -29,7 +29,7 @@ import type { ChatClient } from '../llm/index.js';
 import type { Message } from '@zelkovajs/adapter-kit/contracts';
 import { INTERNAL_MESSAGE, reloginConnection, waitEncContext } from '../runtime/index.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
-import { advisoryLockKey } from '../store/index.js';
+import { LOST, advisoryLockKey, unlessLost } from '../store/index.js';
 import type { StoreContribution, SystemStore } from '../store/index.js';
 
 import { chatMigrations, chatRetention } from './migrations.js';
@@ -224,12 +224,18 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       await store.db.deleteFrom('chat_sessions').where('id', '=', row.id).execute();
       return null;
     }
+    // A session whose messages a lost data key encrypted ends too, so the next message starts again (#683).
+    const messages = await unlessLost(store.crypto.decrypt<StoredMessage[]>(row.messages_enc, encContext('messages_enc', row.id)));
+    if (messages === LOST) {
+      await store.db.deleteFrom('chat_sessions').where('id', '=', row.id).execute();
+      return null;
+    }
     return {
       id: row.id as ChatSessionId,
       state: row.state,
       workflow: row.workflow,
       turns: row.turns,
-      messages: await store.crypto.decrypt<StoredMessage[]>(row.messages_enc, encContext('messages_enc', row.id)),
+      messages,
       answer: row.run_id !== null && row.wait_id !== null ? { runId: row.run_id as RunId, waitId: row.wait_id as WaitId } : null,
     };
   };
@@ -298,7 +304,12 @@ export function createChat(options: ChatOptions): ChatSessionManager {
   const start = async (caller: Caller, thread: ThreadRef, threadKey: string, session: Session): Promise<Reply> => {
     const row = await store.db.selectFrom('chat_sessions').select('input_enc').where('id', '=', session.id).executeTakeFirst();
     if (row === undefined || row.input_enc === null || session.workflow === null) return { kind: 'message', text: TEXT.notOpen };
-    const input = await store.crypto.decrypt(row.input_enc, encContext('input_enc', session.id));
+    const input = await unlessLost(store.crypto.decrypt(row.input_enc, encContext('input_enc', session.id)));
+    // A lost proposal ends the session, as a closed one (#683).
+    if (input === LOST) {
+      await close(session);
+      return { kind: 'message', text: TEXT.notOpen };
+    }
     let run: Awaited<ReturnType<typeof router.submit>>['run'];
     try {
       ({ run } = await router.submit({
@@ -483,7 +494,9 @@ export function createChat(options: ChatOptions): ChatSessionManager {
   const sendAnswer = async (caller: Caller, session: Session): Promise<Reply> => {
     const row = await store.db.deleteFrom('chat_sessions').where('id', '=', session.id).returning('input_enc').executeTakeFirst();
     if (row === undefined || row.input_enc === null || session.answer === null) return { kind: 'message', text: TEXT.notOpen };
-    const value = await store.crypto.decrypt(row.input_enc, encContext('input_enc', session.id));
+    // The delete above ended the session, so a lost answer needs no more change (#683).
+    const value = await unlessLost(store.crypto.decrypt(row.input_enc, encContext('input_enc', session.id)));
+    if (value === LOST) return { kind: 'message', text: TEXT.notOpen };
     return answerRun(caller, session.answer.runId, session.answer.waitId, value);
   };
 

@@ -8,11 +8,13 @@ export * from './secret-store.js';
 export * from './locks.js';
 export {
   BLOB_VERSION,
+  LOST,
   NONCE_LENGTH,
   TAG_LENGTH,
   additionalData,
   decodeBlob,
   encodeBlob,
+  unlessLost,
 } from './crypto.js';
 export type { BlobParts } from './crypto.js';
 export {

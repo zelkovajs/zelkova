@@ -79,6 +79,9 @@ export interface DataKeyring {
 
 /** Makes the `Crypto` of the store. */
 export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
+  // The values that this instance warned about. A list view reads a lost value at each refresh,
+  // so the store warns once for each value (#683).
+  const warned = new Set<string>();
   return {
     async encrypt(value, ctx) {
       const aad = additionalData(ctx);
@@ -106,7 +109,7 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
       const aad = additionalData(ctx);
       const parts = decodeBlob(blob);
       const key = parts === null ? null : await keyring.key(parts.keyId);
-      if (key === 'lost') throw lostValue(out, ctx, (parts as BlobParts).keyId);
+      if (key === 'lost') throw lostValue(out, ctx, (parts as BlobParts).keyId, warned);
       if (parts === null || key === null) {
         throw decryptFailure(out, ctx, parts === null ? 'bad layout' : 'unknown data key');
       }
@@ -124,17 +127,38 @@ export function createCrypto(keyring: DataKeyring, out: OutputLine): Crypto {
   };
 }
 
+/** The mark of a value that a lost data key encrypted. `unlessLost` gives it. */
+export const LOST: unique symbol = Symbol('lost');
+
+/**
+ * Waits for the read of an encrypted value. Gives `LOST` if a lost data key encrypted
+ * the value, so that a view can name the field in `lost` (SPECS.md, section System
+ * store, part "A lost master key"). Each other error goes to the caller.
+ */
+export async function unlessLost<T>(read: Promise<T>): Promise<T | typeof LOST> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof ZelkovaError && error.code === 'non_retryable' && error.details?.['reason'] === 'data_key_lost') return LOST;
+    throw error;
+  }
+}
+
 /**
  * The error of a value whose data key `zelkova keys reset` marked lost. Nobody can read
  * the value again, so the code is `non_retryable`, and a step does not retry it.
  */
-function lostValue(out: OutputLine, ctx: EncContext, dataKey: string): ZelkovaError {
-  writeLine(out, 'store', 'warn', 'A value is lost, because its data key is lost.', {
-    table: ctx.table,
-    column: ctx.column,
-    rowId: ctx.rowId,
-    dataKey,
-  });
+function lostValue(out: OutputLine, ctx: EncContext, dataKey: string, warned: Set<string>): ZelkovaError {
+  const value = `${ctx.table}|${ctx.column}|${ctx.rowId}`;
+  if (!warned.has(value)) {
+    warned.add(value);
+    writeLine(out, 'store', 'warn', 'A value is lost, because its data key is lost.', {
+      table: ctx.table,
+      column: ctx.column,
+      rowId: ctx.rowId,
+      dataKey,
+    });
+  }
   return new ZelkovaError(
     'non_retryable',
     `The value in ${ctx.table}.${ctx.column} for row ${ctx.rowId} is lost. Its data key ${dataKey} was lost with its master key, ` +

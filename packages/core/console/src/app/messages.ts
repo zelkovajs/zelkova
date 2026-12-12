@@ -274,6 +274,7 @@ export const en = {
   'run.error': 'Error',
   'run.errorStep': 'Step {step}',
   'run.noResult': 'The run has no result.',
+  'run.lostValue': 'Nobody can read this value after the loss of its master key.',
   'run.following': 'This page shows each change of the run when it occurs.',
   'run.followFailed': 'The page cannot get the changes of the run now. It tries again in a few seconds.',
   'run.notSet': '—',
@@ -734,6 +735,7 @@ export const en = {
   'schedules.pausedReason.managed':
     'Paused because the account is suspended. After a reactivation, save the check setting of the connection again, or choose a different owner.',
   'schedules.managedBy.browser': 'The session check of a browser connection. Change it on the Connections page.',
+  'schedules.inputLost': 'Nobody can read the input after the loss of its master key. Edit the schedule, and enter the input again.',
   'schedules.edit': 'Edit',
   'schedules.editLabel': 'Edit {name}',
   'schedules.pause': 'Pause',

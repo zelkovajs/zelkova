@@ -448,13 +448,19 @@ export function RunPage({ id }: { id: string }) {
             <code className="font-mono">{view.error.code}</code>
             {view.error.step !== null && <> · {t('run.errorStep', { step: view.error.step })}</>}
           </p>
-          <ValueText value={view.error.message} label={t('run.error')} />
+          {view.lost?.includes('error.message') === true ? <p data-lost="error.message">{t('run.lostValue')}</p> : <ValueText value={view.error.message} label={t('run.error')} />}
         </section>
       )}
       {view.status === 'succeeded' && (
         <section aria-labelledby="run-result">
           <SectionTitle id="run-result">{t('run.result')}</SectionTitle>
-          {view.result === undefined ? <p>{t('run.noResult')}</p> : <ValueText value={view.result} label={t('run.result')} />}
+          {view.lost?.includes('result') === true ? (
+            <p data-lost="result">{t('run.lostValue')}</p>
+          ) : view.result === undefined ? (
+            <p>{t('run.noResult')}</p>
+          ) : (
+            <ValueText value={view.result} label={t('run.result')} />
+          )}
         </section>
       )}
       {!answererOnly && <RunSteps steps={steps} />}

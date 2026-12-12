@@ -152,8 +152,10 @@ function ScheduleForm({
   const queryClient = useQueryClient();
   const [base, setBase] = useState(schedule);
   const [draft, setDraft] = useState<ScheduleDraft>(() => draftOf(schedule));
-  const [input, setInput] = useState<unknown>(schedule?.input);
-  const [inputText, setInputText] = useState(() => (schedule === undefined ? '{}' : JSON.stringify(schedule.input, null, 2)));
+  // A lost input (#683) starts as an empty form, so the administrator enters it again.
+  const known = schedule?.lost === undefined ? schedule : undefined;
+  const [input, setInput] = useState<unknown>(known?.input);
+  const [inputText, setInputText] = useState(() => (known === undefined ? '{}' : JSON.stringify(known.input, null, 2)));
   const [jsonError, setJsonError] = useState(false);
   const workflow = workflows.find((item) => item.name === draft.workflow.trim());
   const update = (changes: Partial<ScheduleDraft>): void => setDraft((current) => ({ ...current, ...changes }));
@@ -175,8 +177,8 @@ function ScheduleForm({
     const fresh = await queryClient.fetchQuery({ queryKey: [...SCHEDULES_KEY, base.id], queryFn: () => api.request<Schedule>(schedulesPath(base.id)), staleTime: 0 });
     setBase(fresh);
     setDraft(draftOf(fresh));
-    setInput(fresh.input);
-    setInputText(JSON.stringify(fresh.input, null, 2));
+    setInput(fresh.lost === undefined ? fresh.input : undefined);
+    setInputText(fresh.lost === undefined ? JSON.stringify(fresh.input, null, 2) : '{}');
     save.reset();
     await queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
   };
@@ -305,6 +307,11 @@ function ScheduleForm({
         <Checkbox id="schedule-enabled" checked={draft.enabled} onCheckedChange={(checked) => update({ enabled: checked === true })} />
         <Label htmlFor="schedule-enabled">{t('schedules.enabled')}</Label>
       </div>
+      {base?.lost !== undefined && (
+        <p className="text-sm text-destructive" data-lost="input">
+          {t('schedules.inputLost')}
+        </p>
+      )}
       {workflow !== undefined ? (
         // The key gives a new form for each workflow. A change of the workflow also clears the input.
         <ThemedForm
@@ -609,6 +616,11 @@ export function SchedulesPage() {
                     {schedule.managedBy !== null && (
                       <p className="mt-1 text-xs font-normal text-muted-foreground" data-managed-by={schedule.managedBy}>
                         {t(`schedules.managedBy.${schedule.managedBy}` as MessageKey)}
+                      </p>
+                    )}
+                    {schedule.lost !== undefined && (
+                      <p className="mt-1 text-xs font-normal text-destructive" data-lost="input">
+                        {t('schedules.inputLost')}
                       </p>
                     )}
                   </TableCell>

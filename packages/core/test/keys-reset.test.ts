@@ -101,6 +101,15 @@ describe('zelkova keys reset', () => {
     await db.pg.exec(`create temp table copied as select * from runs where id = '${run.id}'`);
     await db.pg.query(`update copied set id = $1, status = 'waiting', finished_at = null, purge_after = null, result_enc = null`, [waiting]);
     await db.pg.exec(`insert into runs select * from copied; drop table copied`);
+    // A failed run: a copy of the finished run, with an error message.
+    const failed = ids('run') as RunId;
+    const messageEnc = await modules.store.crypto.encrypt('The source is gone.', { table: 'runs', column: 'error_message_enc', rowId: failed });
+    await db.pg.exec(`create temp table copied as select * from runs where id = '${run.id}'`);
+    await db.pg.query(
+      `update copied set id = $1, status = 'failed', result_enc = null, error_code = 'non_retryable', error_step = 'fetch', error_message_enc = $2`,
+      [failed, messageEnc],
+    );
+    await db.pg.exec(`insert into runs select * from copied; drop table copied`);
     await stop(first);
 
     // The master key is lost. The new `env` key has a different fingerprint, so the command cannot try the old key.
@@ -150,15 +159,44 @@ describe('zelkova keys reset', () => {
     expect(await rows('select status, cancel_reason from runs where id = $1', [waiting])).toEqual([{ status: 'cancelled', cancel_reason: 'keys-reset' }]);
     expect(await rows('select name, cron from schedules where id = $1', [schedule.id])).toEqual([{ name: 'nightly', cron: '0 7 * * *' }]);
 
-    // A read of a lost value gives a clear error.
-    const lost = await after.access.scope(() => after.runtime.runs.get(caller, run.id)).catch((error: unknown) => error);
-    expect(lost).toMatchObject({
+    // A view shows the plain fields of a record with a lost value, and names the lost field (#683).
+    const scope = <T>(fn: () => Promise<T>): Promise<T> => after.access.scope(fn);
+    const oldRun = await scope(() => after.runtime.runs.get(caller, run.id));
+    expect(oldRun).toMatchObject({ id: run.id, status: 'succeeded', lost: ['result'] });
+    expect(oldRun).not.toHaveProperty('result');
+    const { items } = await scope(() => after.runtime.runs.list(caller, {}));
+    expect(items.map((item) => [item.id, item.status, item.lost])).toEqual(
+      expect.arrayContaining([
+        [run.id, 'succeeded', ['result']],
+        [failed, 'failed', ['error.message']],
+        [waiting, 'cancelled', undefined],
+      ]),
+    );
+    expect(items.find((item) => item.id === failed)?.error).toEqual({ code: 'non_retryable', step: 'fetch', message: '' });
+
+    // A read of a lost value in the store still gives a clear error.
+    const [stored] = await rows('select result_enc from runs where id = $1', [run.id]);
+    const read = await after.store.crypto
+      .decrypt(stored!['result_enc'] as Buffer, { table: 'runs', column: 'result_enc', rowId: run.id })
+      .catch((error: unknown) => error);
+    expect(read).toMatchObject({
       code: 'non_retryable',
       details: { table: 'runs', column: 'result_enc', rowId: run.id, reason: 'data_key_lost' },
     });
-    expect((lost as Error).message).toContain('zelkova keys reset marked the data key lost');
-    const lostSchedule = await after.access.scope(() => after.scheduler.admin.get(caller, schedule.id)).catch((error: unknown) => error);
-    expect(lostSchedule).toMatchObject({ code: 'non_retryable', details: { reason: 'data_key_lost' } });
+    expect((read as Error).message).toContain('zelkova keys reset marked the data key lost');
+
+    // The schedule list shows the schedule with no input. A change needs a new input (#683).
+    const schedules = after.scheduler.admin;
+    expect(await scope(() => schedules.list(caller))).toEqual([expect.objectContaining({ id: schedule.id, name: 'nightly', input: null, lost: ['input'] })]);
+    await expect(scope(() => schedules.update(caller, schedule.id, { enabled: false }))).rejects.toMatchObject({
+      code: 'invalid_input',
+      details: { field: 'input', reason: 'data_key_lost' },
+    });
+    expect(await rows('select enabled from schedules where id = $1', [schedule.id])).toEqual([{ enabled: true }]);
+    const updated = await scope(() => schedules.update(caller, schedule.id, { input: { month: '2026-12' }, enabled: false }));
+    expect(updated).toMatchObject({ input: { month: '2026-12' }, enabled: false });
+    expect(updated).not.toHaveProperty('lost');
+    expect(await scope(() => schedules.get(caller, schedule.id))).toMatchObject({ input: { month: '2026-12' } });
 
     // A new run encrypts with the new data key.
     const { run: next } = await submit(after);

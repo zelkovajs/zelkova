@@ -213,6 +213,7 @@ The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelk
 - "Fire now" sends `POST /v1/admin/schedules/<id>/fire`. The page shows the link of the run, or the error code of a failed firing. Then it opens the firings of the schedule.
 - The next due time of a cron schedule shows in the time zone of the schedule, with the zone name. A one-off time shows in the time zone of the browser.
 - A schedule that a suspension paused shows the text of `pausedReason` under its status.
+- A schedule with `lost: ['input']` shows a note under its name, and the form shows the same note (#683). The form starts with an empty input, and each save of a change sends the input.
 
 The console imports `Schedule`, `ScheduleInput`, `Firing` and the list types from `contracts/schedules.ts` with `import type`. `zelkova:schedules` moved to `contracts/values.ts`, and the scheduler exports it again.
 
@@ -689,6 +690,7 @@ sequenceDiagram
 - A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
 - The cancel reason shows from the catalog for `user`, `admin`, `account-suspended`, `upgrade` and `keys-reset`. Each other reason shows as text.
 - The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
+- If the view names `result` or `error.message` in `lost`, the page shows a text that nobody can read the value (#683).
 
 ```mermaid
 sequenceDiagram
