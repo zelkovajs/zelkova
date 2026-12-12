@@ -2433,6 +2433,94 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('runs, issue 708: an owner lists all runs and the runs of one account, each with its account and trigger', async () => {
+    const jobId = await serviceAccount('runs-job', 'Runs job', ['reporter']);
+    const fire = await aliceRequest('POST', `/v1/admin/schedules/${await scheduleId('runs-page-report', jobId)}/fire`, {});
+    expect(fire.status).toBe(200);
+    const scheduled = ((await fire.json()) as { runId: string }).runId;
+    const bobRun = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
+      method: 'POST',
+      headers: { cookie: await instance.sessionCookie(instance.bob), origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { month: '2026-10' } }),
+    });
+    expect(bobRun.status).toBe(202);
+    const bobRunId = ((await bobRun.json()) as { id: string }).id;
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/runs');
+    const scope = page.getByLabel('Show');
+    await scope.waitFor();
+    // My runs is the default, and it shows no run of a different account.
+    expect(await scope.inputValue()).toBe('mine');
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect(await page.getByRole('link', { name: bobRunId }).count()).toBe(0);
+
+    await scope.selectOption('all');
+    const bobRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: bobRunId }) });
+    await bobRow.waitFor();
+    expect(await page.getByRole('columnheader').allTextContents()).toEqual(['Run', 'Workflow', 'Account', 'Trigger', 'Status', 'Created']);
+    // The name comes from GET /v1/admin/accounts, which can answer after the runs.
+    await expect.poll(() => bobRow.getByRole('cell').nth(2).textContent(), PAGE_WAIT).toBe('Bob');
+    expect(await bobRow.getByRole('cell').nth(3).textContent()).toBe('api');
+    const jobRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: scheduled }) });
+    expect(await jobRow.getByRole('cell').nth(2).textContent()).toBe('Runs job');
+    expect(await jobRow.getByRole('cell').nth(3).textContent()).toBe('schedule');
+
+    // The choice lists the service accounts too.
+    await scope.selectOption({ label: 'Runs job (runs-job)' });
+    await expect.poll(() => page.getByRole('link', { name: bobRunId }).count(), PAGE_WAIT).toBe(0);
+    await page.getByRole('link', { name: scheduled }).waitFor();
+    expect(await page.getByRole('row').filter({ hasText: 'Bob' }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('runs, issue 708: "Show more" of All runs reads the next page with all=true and the cursor', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      expect((await aliceRequest('POST', '/v1/workflows/monthly-sales-report/runs', { input: { month: '2026-10' } })).status).toBe(202);
+    }
+    const { page, problems } = await signedIn(instance.alice);
+    const requests: URL[] = [];
+    // One run on each page, so the two runs above give a second page.
+    await page.route((url) => url.pathname === '/v1/runs', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('all') !== 'true') return route.continue();
+      requests.push(url);
+      url.searchParams.set('limit', '1');
+      await route.continue({ url: url.toString() });
+    });
+    await page.goto('/runs');
+    await page.getByLabel('Show').selectOption('all');
+    const links = page.getByRole('main').getByRole('link', { name: /^run_/ });
+    await expect.poll(() => links.count(), PAGE_WAIT).toBe(1);
+    const first = await links.first().textContent();
+    await page.getByRole('button', { name: 'Show more' }).click();
+    await expect.poll(() => links.count(), PAGE_WAIT).toBe(2);
+    expect(await links.first().textContent()).toBe(first);
+    const next = requests.find((url) => url.searchParams.has('cursor'));
+    expect(next?.searchParams.get('all')).toBe('true');
+    expect(next?.searchParams.has('account')).toBe(false);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('runs, issue 708: a member without zelkova:runs-all sees no choice and only the own runs', async () => {
+    const { page, problems } = await newTab();
+    const queries: URLSearchParams[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/v1/runs') queries.push(url.searchParams);
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await landingHeading(page).waitFor();
+    await page.goto('/runs');
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    await expect.poll(() => queries.length, PAGE_WAIT).toBeGreaterThan(0);
+    expect(await page.getByLabel('Show').count()).toBe(0);
+    expect(await page.getByRole('columnheader', { name: 'Account' }).count()).toBe(0);
+    expect(queries.filter((query) => query.has('all') || query.has('account'))).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: an owner pauses and resumes a schedule, and deletes it after the confirmation that names it', async () => {
     await scheduleId('pause-report', await serviceAccount('pause-job', 'Pause job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);

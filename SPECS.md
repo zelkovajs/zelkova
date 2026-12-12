@@ -1974,7 +1974,7 @@ export class NonRetryableError extends Error {} // becomes ZelkovaError('non_ret
 // @zelkovajs/runtime/index.ts — what other modules use
 import type { InternalRequest, Caller } from '@zelkovajs/contracts/request';
 import type { ErrorCode } from '@zelkovajs/contracts/errors';
-import type { RunId, WaitId, Timestamp } from '@zelkovajs/contracts/ids';
+import type { AccountId, RunId, WaitId, Timestamp } from '@zelkovajs/contracts/ids';
 import type { StoreContribution } from '@zelkovajs/store';
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
@@ -1982,6 +1982,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 export interface RunView {
   id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
   trigger: InternalRequest['trigger'];
+  accountId?: AccountId;                              // #708: the starter; only in list with all or account
   createdAt: Timestamp; startedAt: Timestamp | null; finishedAt: Timestamp | null;
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
@@ -2231,6 +2232,8 @@ A run that waits at a wait waits again on the other instance, and no finished st
 A platform can give less time after `SIGTERM` than `runtime.shutdownGrace`. Cloud Run, for example, gives 10 seconds by default. Then the platform stops the process before it sets `stopped_at`. The heartbeat of that instance stops with the process. So the sweeper finds the instance lost `runtime.instanceTimeout` after the kill, and recovers its runs then. The design covers this case, and the recovery only comes later.
 
 **Reading and listing.** A run is visible to its starter, to any caller who may answer its open wait, and to an administrator in a session with `zelkova:runs-all`; to anyone else, `not_found`. `result` and the error message are included only for the starter and administrators: an approver sees the question, not the result. `list` reads Zelkova's `runs` table: the caller's own runs by default, `waiting: 'mine'` for runs with an open wait the caller may answer, and `all: true` or `account` with `zelkova:runs-all`. Lists are ordered by run ID, newest first, with an opaque cursor.
+
+**The starter in a list (#708).** Only the queries `all: true` and `account` set `accountId`, the account that started each run. Each other view leaves it out, so an approver does not see the starter.
 
 **Steps of a run.** `runs.steps` asks DBOS for the workflow's steps, groups the attempts `<name>#<n>` under each step name, and decrypts results. It leaves out the bookkeeping steps that the wrapper adds, such as status changes. If a lost data key encrypted a result, the step has no `result` and has `lost: ['result']`. One lost result does not fail the list (#710).
 
@@ -4173,7 +4176,7 @@ The console's interface is its pages. It is built with React and TypeScript into
 | Landing page | `/` | Everyone, when `console.links` has entries | `GET /v1/me` |
 | Home | `/home` | Everyone | `GET /v1/workflows`, `GET /v1/runs`, `GET /v1/runs?waiting=mine` |
 | Workflows | `/workflows`, `/workflows/<name>` | Everyone | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
-| Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs` |
+| Runs | `/runs` | Everyone; `all` and `account` filters for administrators | `GET /v1/runs`. For `zelkova:runs-all`, the field "Show" gives "My runs" (the default), "All runs" and each account from `GET /v1/admin/accounts`. Those two lists add the columns Account (`accountId`) and Trigger (#708) |
 | Run detail | `/runs/<id>` | The starter, answerers of its wait, administrators | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `/logs`, `/answer`, `/cancel` |
 | Inbox | `/inbox` | Everyone | `GET /v1/runs?waiting=mine`. From milestone 7, also `GET /v1/browser-connections`: each connection of the person with the status `expired`, with a "Log in" link. A person with `zelkova:adapters` also sees each `expired` connection with no active owner (#416) |
 | My account | `/account` | Everyone | `GET /v1/me`, `/v1/me/links`, `POST /v1/me/links` for the button "Connect Slack for chat", `/v1/me/grants`, `/auth/*` for passwords, passkeys, and two-factor. Milestone 5: if `GET /auth/passkey/generate-register-options` answers `403` with the code `fresh_session_required`, the page asks the person to sign in again, then returns to `/account` |

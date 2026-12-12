@@ -107,13 +107,23 @@ export function ValueText({ value, label }: { value: unknown; label: string }) {
   );
 }
 
-export function RunTable({ runs }: { runs: readonly RunView[] }) {
+/**
+ * A table of runs. With `accountName`, the table also shows the account that started each
+ * run and the trigger. Only the lists for `zelkova:runs-all` give the account of a run.
+ */
+export function RunTable({ runs, accountName }: { runs: readonly RunView[]; accountName?: (id: string) => string }) {
   return (
     <Table className="mb-4">
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t('runs.column.run')}</TableHead>
           <TableHead scope="col">{t('runs.column.workflow')}</TableHead>
+          {accountName !== undefined && (
+            <>
+              <TableHead scope="col">{t('runs.column.account')}</TableHead>
+              <TableHead scope="col">{t('runs.column.trigger')}</TableHead>
+            </>
+          )}
           <TableHead scope="col">{t('runs.column.status')}</TableHead>
           <TableHead scope="col">{t('runs.column.created')}</TableHead>
         </TableRow>
@@ -127,6 +137,12 @@ export function RunTable({ runs }: { runs: readonly RunView[] }) {
               </Link>
             </TableCell>
             <TableCell>{run.workflow}</TableCell>
+            {accountName !== undefined && (
+              <>
+                <TableCell>{run.accountId === undefined ? '' : accountName(run.accountId)}</TableCell>
+                <TableCell>{run.trigger}</TableCell>
+              </>
+            )}
             <TableCell>
               <StatusBadge status={run.status} />
             </TableCell>
