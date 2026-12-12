@@ -70,7 +70,7 @@ If `open` fails, throw a `ZelkovaError` with the code `source_unavailable`. The
 instance still starts. The adapter is unavailable, and the instance prints a line for
 it.
 
-The startup of a data or storage adapter waits at most 5 seconds for `open`. If
+The startup of a data, storage or model adapter waits at most 5 seconds for `open`. If
 `open` takes more time, the instance starts without the adapter. The adapter is then
 unavailable until `open` ends, and the instance prints a warning line for it.
 

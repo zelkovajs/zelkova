@@ -108,6 +108,8 @@ At startup, the provider checks the list of models:
 
 If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the secret store has no key, or the adapter does not open, the model becomes unavailable. The provider keeps the error code and its time for `models()`. The other models start as usual.
 
+Startup waits at most 5 seconds for the opens. A model host that gives no answer can hold an open for minutes, and the server starts only after the provider. A model whose open has not ended after 5 seconds is unavailable until the open ends, and the provider writes a warning line for it. Access management has the same limit for the data and storage adapters.
+
 ### The allowed setting
 
 Each registered model has one row in the table `model_settings`. The row tells whether an administrator allowed the model. This is the first migration of the provider.

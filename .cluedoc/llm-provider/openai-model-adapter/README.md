@@ -67,6 +67,8 @@ OpenAI needs a key, but Ollama and many other runtimes need none. So the key is 
 
 Each failure at open becomes "source unavailable", and the model is then unavailable.
 
+The open has no timeout of its own. A host that gives no answer holds it until a timeout of `fetch`. A measurement found 10 seconds for an address with no route, and 300 seconds for a host that sends nothing. The [LLM provider](../README.md) waits at most 5 seconds for it at startup.
+
 ### One call
 
 The adapter changes a model request into one request body. The system prompt becomes the first message. The adapter sends the temperature only when the request has it. It sends the idempotency key of the turn as a header.

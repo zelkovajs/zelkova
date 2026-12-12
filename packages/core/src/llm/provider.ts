@@ -36,6 +36,13 @@ export const RETRY_AFTER_MAX_MS = 60_000;
 // The console reads these values, so the core contracts hold them.
 export { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS };
 
+/**
+ * The longest time that startup waits for the first open of a model adapter. A host that
+ * gives no answer holds an open until the timeout of the adapter. Access management has
+ * the same limit for a data or storage adapter (#695).
+ */
+const MODEL_OPEN_WAIT_MS = 5_000;
+
 /** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
 export const RETRY_BACKOFF_FIRST_MS = 1_000;
 
@@ -272,7 +279,9 @@ export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, s
 /**
  * Starts the LLM provider. It runs the startup checks of SPECS.md, section "LLM
  * provider", part "4. Behavior", and opens each model adapter with its key. A missing
- * key or a failed open marks the model unavailable, and startup continues.
+ * key or a failed open marks the model unavailable, and startup continues. Startup waits
+ * at most `MODEL_OPEN_WAIT_MS` for the opens. A model whose open has not ended then is
+ * unavailable until the open ends.
  * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
  *   `details.problems` lists each problem. The instance then does not start.
  */
@@ -329,8 +338,15 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         create: () => new configured.target(config),
         drainTimeoutMs: settings.credentialDrainTimeoutMs,
         clock,
+        firstOpenWaitMs: MODEL_OPEN_WAIT_MS,
         onFailure: failure(name),
       });
+      // An open that still runs after the wait gives no failure line, so this line tells the operator.
+      if (!swap.available && !lastErrors.has(name)) {
+        writeLine(out, 'llm', 'warn', `A model adapter did not open in ${MODEL_OPEN_WAIT_MS / 1000} seconds. The model is unavailable until the open ends.`, {
+          model: name,
+        });
+      }
       models.set(name, { name, kind: modelAdapterKindOf(configured.target)!, config, swap });
     }),
   );
