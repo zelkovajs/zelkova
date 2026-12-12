@@ -10,6 +10,7 @@ results.
 - `fake-1password.mjs` is a fake SDK client. It needs no network and no account.
 - `checks.mjs` does the automated checks 1 to 8. It needs no network and no token.
 - `manual.mjs` does the manual check 8 against a real 1Password vault. A person runs it.
+  It tests the sketch or the package. The part "Test the package" below states how.
 
 The trial has its own `package.json` and its own lockfile, outside the pnpm workspace.
 Run each command below in this directory, `trials/0009-1password`.
@@ -25,6 +26,10 @@ The script prints one `PASS`, `FAIL` or `INFO` line for each result. The last li
 
 Check 8 runs `manual.mjs` against the fake, with `ZELKOVA_TRIAL_FAKE=1`. The fake
 sends no HTTP request, so parts `8g` to `8j` print an `INFO` line and do nothing.
+
+Check 8 runs `manual.mjs` in the sketch mode and in the package mode. The package mode
+needs the built package. If the package has no build, check 8 prints an `INFO` line
+and does only the sketch mode.
 
 ## The manual run with 1Password
 
@@ -119,3 +124,72 @@ Then clean up:
 1. Delete the service account `zelkova-trial`.
 2. Delete the vault `Zelkova Trial`.
 3. Unset the variable: `unset OP_SERVICE_ACCOUNT_TOKEN`.
+
+## Test the package
+
+By default, `manual.mjs` tests the sketch `secret-1password.mjs`. To test the package
+`@zelkovajs/secrets-op`, set `TRIAL_ADAPTER=package`. The script then loads
+`packages/secrets-op/dist/index.js`. The package uses its own `createClient` and its
+own copy of the SDK.
+
+Do steps 1 and 2 of "The manual run with 1Password" first. You can use the vault,
+the item and the service account of a sketch run. After the package run, do the
+cleanup of step 6 of that part.
+
+### 1. Build the package
+
+Run these commands in the repository root, not in the trial directory:
+
+    pnpm install --frozen-lockfile
+    pnpm --filter '@zelkovajs/secrets-op...' build
+
+### 2. Run the main checks with the package
+
+Run these commands in the trial directory, `trials/0009-1password`. Set `LOG_DIR` to a
+directory outside the repository. Each run writes its output to a log file there.
+
+    pnpm install --ignore-workspace --frozen-lockfile
+    export LOG_DIR=/tmp
+    export TRIAL_ADAPTER=package
+    export ZELKOVA_TRIAL_REF='op://Zelkova Trial/trial-secret/password'
+    read -rs OP_SERVICE_ACCOUNT_TOKEN
+    export OP_SERVICE_ACCOUNT_TOKEN
+    node manual.mjs 2>&1 | tee "$LOG_DIR/trial-0009-package-main.log"
+
+The command `read -rs` shows no prompt and no text. Paste the token, and then push
+Enter. The token stays in the memory of the shell only. Do not put it in a file, an
+issue or a chat.
+
+The first line of the run names the file of the package and its version. Part `8c`
+also does one direct call of the SDK, outside the package. The package gives no vault
+ID and no item ID, so this call gets them for the ID form of the reference.
+
+### 3. Optional: the token of a deleted service account
+
+To check part `8f` with a deleted service account, make that token as step 3 of "The manual run
+with 1Password" states. Then run these commands:
+
+    read -rs ZELKOVA_TRIAL_REVOKED_TOKEN
+    export ZELKOVA_TRIAL_REVOKED_TOKEN
+    node manual.mjs 2>&1 | tee "$LOG_DIR/trial-0009-package-revoked.log"
+    unset ZELKOVA_TRIAL_REVOKED_TOKEN
+
+### 4. Change the value, and run part 8k
+
+1. In 1Password, change the value of the password field of `trial-secret`.
+2. Run part `8k`:
+
+       node manual.mjs after-change 2>&1 | tee "$LOG_DIR/trial-0009-package-after-change.log"
+
+If part `8k` fails, wait 1 minute, and run it again. Write down the time between the
+change and the first pass.
+
+The package mode keeps its own state file. So a sketch run and a package run do not
+change the state of each other.
+
+### 5. Record the result
+
+Copy the log files into a comment on #589. Then do the cleanup of step 6 of "The
+manual run with 1Password". Then run this command:
+
+    unset OP_SERVICE_ACCOUNT_TOKEN TRIAL_ADAPTER

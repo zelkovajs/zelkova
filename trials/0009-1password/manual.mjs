@@ -2,6 +2,7 @@
 //
 //   node manual.mjs                 parts 8a to 8j
 //   node manual.mjs after-change    part 8k, after a person changes the value in 1Password
+//   TRIAL_ADAPTER=package node manual.mjs    the same parts, with the package
 //
 // The script reads these variables. README.md states the steps.
 //
@@ -13,23 +14,49 @@
 // - ZELKOVA_TRIAL_FAKE=1: the script uses the fake of fake-1password.mjs in place of
 //   1Password. checks.mjs uses it. The parts that need the network of the SDK then
 //   print an INFO line and do nothing.
+// - TRIAL_ADAPTER: `sketch` (the default) tests the sketch secret-1password.mjs.
+//   `package` tests the built package @zelkovajs/secrets-op in packages/secrets-op/dist.
+//   The package then uses its own `createClient` and its own copy of the SDK. Only
+//   the fake mode gives the package the `createClient` of the fake.
 //
 // The script prints no secret value. It prints the length of the value and the first
 // 16 hex digits of its SHA-256. It counts the HTTP requests of the SDK: the SDK sends
 // each request with the global fetch of Node.js.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createClient as sdkCreateClient } from '@1password/sdk';
 
 import { FAKE_TOKEN, createFakeOnePassword } from './fake-1password.mjs';
-import { createOnePasswordSecretStore } from './secret-1password.mjs';
 
 const fakeMode = process.env.ZELKOVA_TRIAL_FAKE === '1';
 const mode = process.argv[2] ?? 'main';
-const stateFile = join(tmpdir(), `zelkova-trial-0009${fakeMode ? '-fake' : ''}.json`);
+const adapterMode = process.env.TRIAL_ADAPTER || 'sketch';
+if (adapterMode !== 'sketch' && adapterMode !== 'package') {
+  console.error(`TRIAL_ADAPTER "${adapterMode}" is not known. Use sketch or package.`);
+  process.exit(2);
+}
+const packageMode = adapterMode === 'package';
+const stateFile = join(tmpdir(), `zelkova-trial-0009${packageMode ? '-package' : ''}${fakeMode ? '-fake' : ''}.json`);
+
+// The sketch, or the built package.
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PACKAGE_FILE = join(ROOT, 'packages', 'secrets-op', 'dist', 'index.js');
+let lib;
+if (packageMode) {
+  if (!existsSync(PACKAGE_FILE)) {
+    console.error(`${relative(ROOT, PACKAGE_FILE)} does not exist. In the repository root, run "pnpm install", then "pnpm --filter '@zelkovajs/secrets-op...' build".`);
+    process.exit(2);
+  }
+  lib = await import(pathToFileURL(PACKAGE_FILE).href);
+  const { version } = JSON.parse(readFileSync(join(dirname(PACKAGE_FILE), '..', 'package.json'), 'utf8'));
+  console.log(`INFO 8: the adapter package ${JSON.stringify({ file: relative(ROOT, PACKAGE_FILE), version })}`);
+} else {
+  lib = await import('./secret-1password.mjs');
+}
 
 let failures = 0;
 const lines = [];
@@ -96,10 +123,20 @@ const network = (name) => {
   return false;
 };
 
-const store = createOnePasswordSecretStore({ token, createClient, integrationVersion: 'trial-0009' });
+// Makes a store of the sketch or of the package. Out of the fake mode, the package gets
+// no `createClient`, so it uses its own. The package has no `integrationVersion`: it
+// sends its own version.
+function makeStore(t, limits) {
+  if (!packageMode) return lib.createOnePasswordSecretStore({ token: t, createClient, integrationVersion: 'trial-0009', limits });
+  return lib.createOnePasswordSecretStore({
+    token: t,
+    ...(fakeMode ? { createClient } : {}),
+    ...(limits ? { timeoutMs: limits.timeoutMs, attempts: limits.attempts, deadlineMs: limits.deadlineMs, baseDelayMs: limits.backoffMs } : {}),
+  });
+}
+const store = makeStore(token);
 // A store with short limits, for the parts that replace fetch.
-const quickStore = (t = token) =>
-  createOnePasswordSecretStore({ token: t, createClient, limits: { timeoutMs: 5_000, attempts: 3, deadlineMs: 15_000, backoffMs: 100 } });
+const quickStore = (t = token) => makeStore(t, { timeoutMs: 5_000, attempts: 3, deadlineMs: 15_000, backoffMs: 100 });
 const time = async (fn) => {
   const started = performance.now();
   const result = await fn();
@@ -115,7 +152,7 @@ const failureOf = async (fn) => {
 };
 
 async function main() {
-  info('8: mode', { fake: fakeMode, sdk: '@1password/sdk 0.6.0', node: process.version });
+  info('8: mode', { adapter: adapterMode, fake: fakeMode, sdk: '@1password/sdk 0.6.0', node: process.version });
 
   // 8a: the first call signs in. revision() is the cheapest call of the adapter.
   {
@@ -148,7 +185,16 @@ async function main() {
   // 8c: the ID form and a different letter case give the same value. One read of three references.
   {
     const field = ref.slice('op://'.length).split('/').slice(2).join('/');
-    const idRef = `op://${first.vaultId}/${first.itemId}/${field}`;
+    // The package gives no vault ID and no item ID. So in package mode, one direct call
+    // of the SDK, outside the package, gets them.
+    let ids = first;
+    if (packageMode) {
+      const answer = await (await sdkClient()).secrets.resolveAll([ref]);
+      ids = answer.individualResponses[ref]?.content ?? {};
+      take();
+      info('8c: the package gives no IDs, so a direct call of the SDK got them', { found: ids.vaultId !== undefined && ids.itemId !== undefined });
+    }
+    const idRef = `op://${ids.vaultId}/${ids.itemId}/${field}`;
     const upperRef = ref.replace(/^op:\/\/([^/]+)/, (_, vault) => `op://${vault.toUpperCase()}`);
     const { result, ms } = await time(() => store.read([ref, idRef, upperRef]));
     const taken = take();
@@ -277,11 +323,15 @@ async function main() {
   }
 }
 
-// One read with a client of the SDK, with no adapter around it.
+// A client of the SDK, with no adapter around it.
 let rawClient;
-async function sdkRead(r) {
+async function sdkClient() {
   rawClient ??= await createClient({ auth: token, integrationName: 'Zelkova trial', integrationVersion: '0009' });
-  return rawClient.secrets.resolve(r);
+  return rawClient;
+}
+// One read with that client.
+async function sdkRead(r) {
+  return (await sdkClient()).secrets.resolve(r);
 }
 
 async function afterChange() {

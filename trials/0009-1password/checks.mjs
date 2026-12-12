@@ -8,12 +8,12 @@
 // 5. How Zelkova sees a change in 1Password: a check of the revision, and a reload.
 // 6. Errors: a wrong token, a missing item, a rate limit, a network failure.
 // 7. A fake secret store for the automated tests of the core.
-// 8. manual.mjs against the fake.
+// 8. manual.mjs against the fake, with the sketch and with the built package.
 //
 // Run: node checks.mjs
 // The script prints one PASS, FAIL or INFO line for each result, and a RESULT line.
 import { execFile } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -460,14 +460,22 @@ function createMemorySecretStore(values) {
 }
 
 // ---------------------------------------------------------------------------------
-// Check 8: manual.mjs against the fake.
-for (const args of [[], ['after-change']]) {
-  const result = await run(process.execPath, ['manual.mjs', ...args], { cwd: here, env: { ...process.env, ZELKOVA_TRIAL_FAKE: '1' } }).catch((error) => error);
-  const output = result.stdout ?? '';
-  check(`check 8: manual.mjs ${args.join(' ') || 'main'} passes against the fake`, output.includes('RESULT: all checks passed') && !output.includes(FAKE_TOKEN), {
-    lines: output.trim().split('\n').length,
-    last: output.trim().split('\n').at(-1),
-  });
+// Check 8: manual.mjs against the fake, with the sketch and with the built package.
+const packageBuilt = existsSync(join(here, '..', '..', 'packages', 'secrets-op', 'dist', 'index.js'));
+if (!packageBuilt) {
+  info("check 8: the package mode did not run. In the repository root, run \"pnpm install\", then \"pnpm --filter '@zelkovajs/secrets-op...' build\"", null);
+}
+for (const adapter of packageBuilt ? ['sketch', 'package'] : ['sketch']) {
+  for (const args of [[], ['after-change']]) {
+    const env = { ...process.env, ZELKOVA_TRIAL_FAKE: '1', TRIAL_ADAPTER: adapter };
+    const result = await run(process.execPath, ['manual.mjs', ...args], { cwd: here, env }).catch((error) => error);
+    const output = result.stdout ?? '';
+    const passed = output.includes('RESULT: all checks passed') && !output.includes(FAKE_TOKEN);
+    check(`check 8: manual.mjs ${args.join(' ') || 'main'} in the ${adapter} mode passes against the fake`, passed && (adapter === 'sketch' || output.includes('packages/secrets-op/dist/index.js')), {
+      lines: output.trim().split('\n').length,
+      last: output.trim().split('\n').at(-1),
+    });
+  }
 }
 
 console.log(failures === 0 ? 'RESULT: all checks passed' : `RESULT: ${failures} check(s) failed`);
