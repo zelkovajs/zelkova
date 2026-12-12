@@ -2,9 +2,10 @@
 
 A connection is the path from the instance to an outside system, such as a database
 or a model vendor. A secret is the credential of a connection, such as a password or
-an API key. A secret store outside Zelkova, such as 1Password, holds the value of each
-secret. The instance keeps only the name and the reference of each secret. It keeps no
-credential of an administrator in its database.
+an API key. A secret store holds the value of each secret. The default store is
+`database`: the instance keeps each value in its own database, encrypted with the data
+keys. A store outside Zelkova, such as 1Password, can hold the values instead. Then the
+instance keeps only the name and the reference of each secret.
 
 ## Connections in the application module
 
@@ -45,26 +46,41 @@ A secret has one of three kinds: `connection`, `model` and `adapter`.
 
 | Store | Use | A reference |
 | --- | --- | --- |
-| `env` | `zelkova dev` and tests. The default. | The name of an environment variable that starts with `ZELKOVA_SECRET__`, such as `ZELKOVA_SECRET__CRM_DB` |
+| `database` | The default, also in production. It needs no package and no token. | The name of the secret, such as `connection.crm-db` |
+| `env` | `zelkova dev` and tests. The default of `zelkova dev`. | The name of an environment variable that starts with `ZELKOVA_SECRET__`, such as `ZELKOVA_SECRET__CRM_DB` |
 | `1password` | Production. It needs the package `@zelkovajs/secrets-op`. [Read secrets from 1Password](../guides/1password.md) shows the setup. | A 1Password secret reference, such as `op://Zelkova/crm-db/password` |
+
+An instance uses one store. Each instance of a deployment must use the same store.
+
+The `database` store keeps each value in the table `secrets`, encrypted with the data
+keys. So a small organization needs no secret service outside Zelkova. An
+administrator writes each value through Zelkova. A value that one instance writes
+reaches each other instance at once. `zelkova keys rewrap` keeps each value readable.
+After `zelkova keys reset`, nobody can read a value of a lost data key. Then an
+administrator writes the value again.
 
 The `env` store reads the `ZELKOVA_SECRET__*` variables once, when the instance
 starts. It does not start when `NODE_ENV` is `production`, because it keeps each
 credential beside the process in plain text.
 
-The instance only reads the secret store. Write each value in the secret store
-itself, for example in the 1Password app.
+The instance only reads the `env` store and the `1password` store. Write each value
+in the store itself, for example in the 1Password app.
+
+To move from the `database` store to 1Password, `zelkova secrets export` writes each
+value to a file. After the move, `zelkova secrets purge` deletes the values from the
+database. [Deploy Zelkova](../guides/deploy.md) states the steps.
 
 ## Set a secret
 
-An administrator sets the reference of a secret on the
+With the `database` store, an administrator sets the value of a secret through the
+API. With each other store, an administrator sets the reference of a secret on the
 [Secrets](./console.md#secrets) page of the console, or through the API. Each request
 needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |
-| `GET /v1/admin/secrets` | Lists the name, the kind and the reference of each secret, the parts that use it, the last change and the last read. It also gives the ID and the status of the secret store. |
-| `PUT /v1/admin/secrets/<name>` | Stores the reference of a secret, or replaces it. The body holds `kind` and `ref`. A body with `value` gets `400 invalid_input`. |
+| `GET /v1/admin/secrets` | Lists the name, the kind and the reference of each secret, the parts that use it, the last change and the last read. A failed read also gives its reason, such as `data_key_lost`. The answer also gives the ID and the status of the secret store. |
+| `PUT /v1/admin/secrets/<name>` | Stores a secret, or replaces it. With the `database` store, the body holds `kind` and `value`, and a body with `ref` gets `400 invalid_input`. With each other store, the body holds `kind` and `ref`, and a body with `value` gets `400 invalid_input`. |
 | `POST /v1/admin/secrets/reload` | Reads each reference again on each instance. The answer lists the names whose value changed. |
 | `DELETE /v1/admin/secrets/<name>` | Deletes a secret. The instance refuses to delete a secret that a part uses. |
 
@@ -84,7 +100,7 @@ use.
 
 The instance reads a value again at these events:
 
-- An administrator sets the reference with `PUT`.
+- An administrator sets the value or the reference with `PUT`.
 - An administrator calls `POST /v1/admin/secrets/reload`. Do this after a change in
   the secret store.
 - The check finds a new revision of the secret store. The setting

@@ -104,9 +104,9 @@ describe('the upgrade from v0.8.0', () => {
 
   it('acceptance 26: zelkova secrets export writes each value to a new file with mode 0600, and no value elsewhere', async () => {
     const file = join(dir, 'secrets.jsonl');
-    const names = await exportStoredSecrets({ ...harness.options, contributions: v080(), logger: fakeLogger, file });
+    const exported = await exportStoredSecrets({ ...harness.options, contributions: v080(), logger: fakeLogger, file });
 
-    expect(names).toEqual(['connection.crm-db']);
+    expect(exported).toEqual({ names: ['connection.crm-db'], skipped: [] });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     const lines = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as unknown);
     expect(lines).toEqual([{ name: 'connection.crm-db', kind: 'connection', value: CRM_VALUE }]);
@@ -137,21 +137,20 @@ describe('the upgrade from v0.8.0', () => {
     });
     await migrate({ ...harness.options, contributions: current() });
 
+    // #712: the hook of zelkova migrate gives the value the reference of the database store, so the value is in use.
+    await expect(purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger })).rejects.toMatchObject({
+      code: 'conflict',
+      details: { reason: 'database_store', secrets: ['connection.crm-db'] },
+    });
     // A credential with no reference possibly has no copy in the secret store yet.
+    await harness.pg.query(`delete from secret_refs`);
     await expect(purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger })).rejects.toMatchObject({
       code: 'conflict',
       details: { reason: 'no_reference', secrets: ['connection.crm-db'] },
     });
     expect(await secretRows()).toHaveLength(3);
 
-    const store = await openSystemStore({ ...harness.options, contributions: current() });
-    store.attachLogger(fakeLogger);
-    try {
-      await store.secrets.put('connection.crm-db', 'connection', 'vault/crm', admin);
-    } finally {
-      await store.close();
-    }
-    expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger })).toEqual(['connection.crm-db']);
+    expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger, force: true })).toEqual(['connection.crm-db']);
 
     expect(await secretRows()).toEqual([
       { name: AUTH, kind: 'internal' },
@@ -169,8 +168,21 @@ describe('the upgrade from v0.8.0', () => {
     }
   });
 
+  it('deletes a credential with a reference of a different store without force', async () => {
+    await migrate({ ...harness.options, contributions: current() });
+    const store = await openSystemStore({ ...harness.options, contributions: current() });
+    store.attachLogger(fakeLogger);
+    try {
+      await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/crm' }, admin);
+    } finally {
+      await store.close();
+    }
+    expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger })).toEqual(['connection.crm-db']);
+  });
+
   it('deletes a credential with no reference only with force', async () => {
     await migrate({ ...harness.options, contributions: current() });
+    await harness.pg.query(`delete from secret_refs`);
     expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger, force: true })).toEqual(['connection.crm-db']);
     expect(await secretRows()).toHaveLength(2);
   });

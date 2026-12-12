@@ -93,8 +93,8 @@ describe('the secret listener after a loss', () => {
     harness.secretStore.set('vault/vendor', 'key-1');
     harness.secretStore.set('vault/vendor-2', 'key-2');
     harness.secretStore.set('vault/other', 'other-1');
-    await writer.secrets.put('model.vendor', 'model', 'vault/vendor', admin);
-    await writer.secrets.put('model.other', 'model', 'vault/other', admin);
+    await writer.secrets.put('model.vendor', 'model', { ref: 'vault/vendor' }, admin);
+    await writer.secrets.put('model.other', 'model', { ref: 'vault/other' }, admin);
     await settle();
     const made = { vendor: [] as Instance[], other: [] as Instance[] };
     const open = (name: 'vendor' | 'other'): Promise<CredentialSwap<Instance>> =>
@@ -121,7 +121,7 @@ describe('the secret listener after a loss', () => {
     const reconnect = await droppable.lose();
     expect((await store.health()).checks['secretNotifications']).toBe('not listening');
     // The store does not receive this notification.
-    await writer.secrets.put('model.vendor', 'model', 'vault/vendor-2', admin);
+    await writer.secrets.put('model.vendor', 'model', { ref: 'vault/vendor-2' }, admin);
     await settle();
     expect(seen).toEqual([]);
     expect(vendor.current()?.credential).toBe('key-1');

@@ -56,10 +56,10 @@ describe('SecretStore', () => {
   it('stores the reference, uses the value from the secret store, replaces, lists and deletes a secret', async () => {
     harness.secretStore.set('vault/openai', 'sk-first');
     harness.secretStore.set('vault/openai-2', 'sk-second');
-    await store.secrets.put('model.openai', 'model', 'vault/openai', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/openai' }, admin);
     expect(await store.secrets.use('model.openai')).toBe('sk-first');
 
-    await store.secrets.put('model.openai', 'model', 'vault/openai-2', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/openai-2' }, admin);
     expect(await store.secrets.use('model.openai')).toBe('sk-second');
 
     const list = await store.secrets.list();
@@ -72,7 +72,7 @@ describe('SecretStore', () => {
         updatedAt: expect.any(String),
         updatedBy: admin,
         hasValue: true,
-        lastRead: { at: expect.any(String), code: null },
+        lastRead: { at: expect.any(String), code: null, reason: null },
       },
     ]);
 
@@ -82,7 +82,7 @@ describe('SecretStore', () => {
   });
 
   it('writes an admin entry with the name, the reference and the actor in the transaction of each put and delete', async () => {
-    await store.secrets.put('model.openai', 'model', 'vault/openai', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/openai' }, admin);
     await store.secrets.delete('model.openai', admin);
     const meta = { secret: 'model.openai', secretKind: 'model', ref: 'vault/openai' };
     expect(await readFakeLogs(store)).toEqual([
@@ -98,14 +98,14 @@ describe('SecretStore', () => {
       },
     };
     store.attachLogger(failing);
-    await expect(store.secrets.put('model.openai', 'model', 'vault/openai', admin)).rejects.toThrow('not available');
+    await expect(store.secrets.put('model.openai', 'model', { ref: 'vault/openai' }, admin)).rejects.toThrow('not available');
     expect(await store.secrets.list()).toEqual([]);
   });
 
   it('refuses put, delete and reload before a logger is attached', async () => {
     const bare = await openSystemStore(harness.options);
     try {
-      await expect(bare.secrets.put('model.a', 'model', 'vault/a', admin)).rejects.toMatchObject({ code: 'internal' });
+      await expect(bare.secrets.put('model.a', 'model', { ref: 'vault/a' }, admin)).rejects.toMatchObject({ code: 'internal' });
       await expect(bare.secrets.reload(admin)).rejects.toMatchObject({ code: 'internal' });
       expect(await bare.secrets.list()).toEqual([]);
     } finally {
@@ -115,7 +115,7 @@ describe('SecretStore', () => {
 
   it('acceptance 9: the delete of a secret that adapter:crm-db references fails with conflict and names the adapter', async () => {
     harness.secretStore.set('vault/crm', 'postgres://crm');
-    await store.secrets.put('connection.crm-db', 'connection', 'vault/crm', admin);
+    await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/crm' }, admin);
 
     const failure = await store.secrets.delete('connection.crm-db', admin).catch((error: unknown) => error);
 
@@ -130,7 +130,7 @@ describe('SecretStore', () => {
   it('acceptance 12: the value appears in no log entry, API response and no column of any table', async () => {
     const marker = 'MARKER-7f3a9c-secret-value';
     harness.secretStore.set('vault/anthropic', marker);
-    await store.secrets.put('model.anthropic', 'model', 'vault/anthropic', admin);
+    await store.secrets.put('model.anthropic', 'model', { ref: 'vault/anthropic' }, admin);
     expect(await store.secrets.use('model.anthropic')).toBe(marker);
     const list = await store.secrets.list();
     expect(await store.secrets.reload(admin)).toEqual([]);
@@ -156,7 +156,7 @@ describe('SecretStore', () => {
   });
 
   it('gives source_unavailable with the code of the last read for a reference with no good read', async () => {
-    await store.secrets.put('model.openai', 'model', 'vault/missing', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/missing' }, admin);
     await expect(store.secrets.use('model.openai')).rejects.toMatchObject({
       code: 'source_unavailable',
       details: { secret: 'model.openai', reason: 'not_found' },
@@ -165,14 +165,14 @@ describe('SecretStore', () => {
   });
 
   it('refuses a reference that the adapter refuses, and writes nothing', async () => {
-    await expect(store.secrets.put('model.openai', 'model', '', admin)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.secrets.put('model.openai', 'model', { ref: '' }, admin)).rejects.toMatchObject({ code: 'invalid_input' });
     const refusing = await openSystemStore({
       ...harness.options,
       secretStore: { ...fakeSecretStore(), validate: () => { throw new ZelkovaError('invalid_input', 'A wrong form.'); } },
     });
     refusing.attachLogger(fakeLogger);
     try {
-      await expect(refusing.secrets.put('model.openai', 'model', 'bad', admin)).rejects.toMatchObject({ code: 'invalid_input' });
+      await expect(refusing.secrets.put('model.openai', 'model', { ref: 'bad' }, admin)).rejects.toMatchObject({ code: 'invalid_input' });
     } finally {
       await refusing.close();
     }
@@ -187,11 +187,11 @@ describe('SecretStore', () => {
     });
     envStore.attachLogger(fakeLogger);
     try {
-      await expect(envStore.secrets.put('connection.crm-db', 'connection', 'ZELKOVA_MASTER_KEY', admin)).rejects.toMatchObject({
+      await expect(envStore.secrets.put('connection.crm-db', 'connection', { ref: 'ZELKOVA_MASTER_KEY' }, admin)).rejects.toMatchObject({
         code: 'invalid_input',
       });
       expect(await envStore.secrets.list()).toEqual([]);
-      await envStore.secrets.put('connection.crm-db', 'connection', 'ZELKOVA_SECRET__CRM_DB', admin);
+      await envStore.secrets.put('connection.crm-db', 'connection', { ref: 'ZELKOVA_SECRET__CRM_DB' }, admin);
       expect(await envStore.secrets.use('connection.crm-db')).toBe('postgres://crm');
     } finally {
       await envStore.close();
@@ -200,11 +200,11 @@ describe('SecretStore', () => {
 
   it('accepts a secret name with a dot and refuses a name that does not match the name rule', async () => {
     harness.secretStore.set('vault/slack', 'client-secret');
-    await store.secrets.put('identity.link.slack', 'adapter', 'vault/slack', admin);
+    await store.secrets.put('identity.link.slack', 'adapter', { ref: 'vault/slack' }, admin);
     expect(await store.secrets.use('identity.link.slack')).toBe('client-secret');
 
     for (const name of ['Model.OpenAI', 'model..openai', 'model.', '.model', 'model openai', `model.${'a'.repeat(64)}`]) {
-      await expect(store.secrets.put(name, 'model', 'vault/slack', admin)).rejects.toMatchObject({
+      await expect(store.secrets.put(name, 'model', { ref: 'vault/slack' }, admin)).rejects.toMatchObject({
         code: 'invalid_input',
         message: expect.stringContaining('Each part starts with a lowercase letter'),
         details: { secret: name },
@@ -221,14 +221,14 @@ describe('SecretStore', () => {
 
     expect((await store.secrets.list()).map((secret) => secret.name)).toEqual([name]);
     await expect(store.secrets.use(name)).rejects.toMatchObject({ code: 'source_unavailable' });
-    await expect(store.secrets.put(name, 'model', 'vault/y', admin)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.secrets.put(name, 'model', { ref: 'vault/y' }, admin)).rejects.toMatchObject({ code: 'invalid_input' });
     await store.secrets.delete(name, admin);
     expect(await store.secrets.list()).toEqual([]);
   });
 
   it('refuses an unknown kind, also the kind internal', async () => {
-    await expect(store.secrets.put('x', 'other' as never, 'v', admin)).rejects.toMatchObject({ code: 'invalid_input' });
-    await expect(store.secrets.put('x', 'internal' as never, 'v', admin)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.secrets.put('x', 'other' as never, { ref: 'v' }, admin)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.secrets.put('x', 'internal' as never, { ref: 'v' }, admin)).rejects.toMatchObject({ code: 'invalid_input' });
   });
 
   it('reads a changed reference on another instance through NOTIFY zelkova_secrets, and tells each onChange listener once', async () => {
@@ -237,7 +237,7 @@ describe('SecretStore', () => {
     const other = await openSystemStore(harness.options);
     other.attachLogger(fakeLogger);
     try {
-      await store.secrets.put('model.openai', 'model', 'vault/a', admin);
+      await store.secrets.put('model.openai', 'model', { ref: 'vault/a' }, admin);
       await settle();
       expect(await other.secrets.use('model.openai')).toBe('old');
       const seen: string[] = [];
@@ -246,7 +246,7 @@ describe('SecretStore', () => {
       });
       const remove = other.secrets.onChange((name) => seen.push(name));
 
-      await store.secrets.put('model.openai', 'model', 'vault/b', admin);
+      await store.secrets.put('model.openai', 'model', { ref: 'vault/b' }, admin);
       await settle();
       expect(await other.secrets.use('model.openai')).toBe('new');
       expect(seen).toEqual(['model.openai']);
@@ -269,12 +269,12 @@ describe('SecretStore', () => {
     other.attachLogger(fakeLogger);
     try {
       const before = reads();
-      await store.secrets.put('model.openai', 'model', 'vault/a', admin);
+      await store.secrets.put('model.openai', 'model', { ref: 'vault/a' }, admin);
       await settle();
       // One read on this instance, and one on the other instance through its listener.
       expect(reads() - before).toBe(2);
 
-      await other.secrets.put('model.openai', 'model', 'vault/b', admin);
+      await other.secrets.put('model.openai', 'model', { ref: 'vault/b' }, admin);
       await settle();
       expect(reads() - before).toBe(4);
       expect(await store.secrets.use('model.openai')).toBe('two');
@@ -285,7 +285,7 @@ describe('SecretStore', () => {
 
   it('reloads every reference on each instance, and the instance of the reload reads once', async () => {
     harness.secretStore.set('vault/a', 'one');
-    await store.secrets.put('model.openai', 'model', 'vault/a', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/a' }, admin);
     const other = await openSystemStore(harness.options);
     other.attachLogger(fakeLogger);
     try {
@@ -312,7 +312,7 @@ describe('SecretStore', () => {
 
   it('fails a reload with the code of a whole failure, and then sends no NOTIFY and writes no admin entry', async () => {
     harness.secretStore.set('vault/a', 'one');
-    await store.secrets.put('model.openai', 'model', 'vault/a', admin);
+    await store.secrets.put('model.openai', 'model', { ref: 'vault/a' }, admin);
     const entries = (await readFakeLogs(store)).length;
     harness.secretStore.reachable = false;
 

@@ -8,6 +8,7 @@ import type { Clock } from '../contracts/index.js';
 
 import type { Database } from './database.js';
 import { copyInternalSecrets } from './internal-keys.js';
+import { referenceStoredSecrets } from './legacy-secrets.js';
 import { advisoryLockKey } from './locks.js';
 import type { CodeMigration, Migration, SqlMigration, StoreContribution } from './types.js';
 
@@ -82,9 +83,17 @@ export const storeMigrations: Migration[] = [
 /**
  * The contribution of the system store. `migrate` and the startup check add it first.
  * Its upgrade hook runs before each other hook, so the internal keys of v0.8.0 are in
- * `internal_keys` before identity and the runtime look for them.
+ * `internal_keys` before identity and the runtime look for them. The hook also gives each
+ * value of `secrets` the reference of the `database` store (#712).
  */
-export const storeContribution: StoreContribution = { module: STORE_MODULE, migrations: storeMigrations, upgrade: copyInternalSecrets };
+export const storeContribution: StoreContribution = {
+  module: STORE_MODULE,
+  migrations: storeMigrations,
+  async upgrade(store) {
+    await copyInternalSecrets(store);
+    await referenceStoredSecrets(store.db);
+  },
+};
 
 /**
  * The SHA-256 of the migration's source, in hexadecimal. The source is the SQL

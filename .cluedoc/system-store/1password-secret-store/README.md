@@ -38,13 +38,14 @@ The 1Password secret store is a secret store adapter in a separate package. It r
 
 ## Introduction
 
-From milestone 7, Zelkova keeps no credential that an administrator sets. The system store keeps only the name and the reference of each secret. A production deployment selects this adapter with an environment variable, and gives the token of the service account in a second variable.
+With this adapter, Zelkova keeps no credential that an administrator sets. The system store keeps only the name and the reference of each secret. A production deployment selects this adapter with an environment variable, and gives the token of the service account in a second variable.
 
 The trial of decision record 0009 chose the official SDK of 1Password with a service account. A Connect server needs added containers in each deployment, so the adapter does not use it.
 
 ## Related Work
 
 - [System store](../README.md) — the parent paper: it loads the adapter, keeps the values in memory and runs the checks.
+- [Database secret store](../database-secret-store/README.md) — the default store, which keeps each value in the database.
 - [Adapter kit](../../adapter-kit/README.md) — holds the contract of a secret store adapter, and the fake store of the tests of the core.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter gives.
 

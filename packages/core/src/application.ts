@@ -29,6 +29,7 @@ import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
 import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
+import type { SecretStoreChoice } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
@@ -90,7 +91,7 @@ export interface CreateOptions {
   masterKeyProvider?: MasterKeyProvider;
   /**
    * The secret store adapter. The default reads `ZELKOVA_SECRET_STORE` from the
-   * environment, and an unset variable means the `env` store. A test gives a fake store,
+   * environment, and an unset variable means the `database` store. A test gives a fake store,
    * and the core then loads no package.
    */
   secretStore?: SecretStoreAdapter;
@@ -217,7 +218,7 @@ export const Zelkova = {
  * @throws {StartupError} at step 1 for the `env` store in production, an unknown store,
  *   or a project without the package of the store.
  */
-async function secretStoreOf(env: Environment, cwd: string): Promise<SecretStoreAdapter> {
+async function secretStoreOf(env: Environment, cwd: string): Promise<SecretStoreChoice> {
   try {
     return await readSecretStore(env, cwd);
   } catch (error) {
@@ -440,7 +441,7 @@ interface ApplicationParts {
   options: CreateOptions;
   config: Configuration;
   access: StoreAccess;
-  secretStore: SecretStoreAdapter;
+  secretStore: SecretStoreChoice;
   registries: Registries;
   version: string;
   /** `ZELKOVA_INSTANCE_ID`, else an ID from the host name and the project root. */

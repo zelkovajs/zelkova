@@ -23,9 +23,10 @@ function parse(args: readonly string[], options: { out?: { type: 'string' }; for
 }
 
 /**
- * `zelkova secrets <command>`: `export` and `purge`, for the upgrade from v0.8.0 only.
- * SPECS.md, section "System store", part "Upgrade from v0.8.0", states the steps. The
- * release after milestone 7 removes both commands.
+ * `zelkova secrets <command>`: `export` and `purge`, for a move of the values of the
+ * table `secrets` to a different store, from v0.8.0 or from the `database` store.
+ * SPECS.md, section "System store", parts "Upgrade from v0.8.0" and "A move to a
+ * different store", state the steps.
  */
 export async function secretsCommand(args: readonly string[], context: CliContext): Promise<number> {
   const [sub, ...rest] = args;
@@ -33,11 +34,15 @@ export async function secretsCommand(args: readonly string[], context: CliContex
     const { values } = parse(rest, { out: { type: 'string' } }) as { values: { out?: string } };
     if (values.out === undefined || values.out === '') throw usageError('zelkova secrets export needs --out.');
     const { config, access } = await bootstrap(context);
-    const names = await refuseAsStartup(() =>
+    const { names, skipped } = await refuseAsStartup(() =>
       exportSecretsApplication({ config, access, env: context.env, file: values.out!, out: context.out ?? silent }),
     );
     context.print(`Wrote ${names.length} secret value(s) to ${values.out}:`);
     for (const name of names) context.print(`  ${name}`);
+    if (skipped.length > 0) {
+      context.print(`Skipped ${skipped.length} secret value(s), because their data key is lost:`);
+      for (const name of skipped) context.print(`  ${name}`);
+    }
     context.print('Put each value in the secret store. Then delete the file.');
     return 0;
   }

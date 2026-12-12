@@ -60,8 +60,11 @@ export const listLogsQuery = z.object({
 /** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
 export const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 export const secretParams = z.object({ name: z.string().min(1).max(256) });
-// Milestone 7: the body holds the reference in the secret store, never a value.
-export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), ref: z.string().min(1).max(1024) }).strict();
+// Milestone 7: the body holds the reference in the secret store. #712: with the `database`
+// store, it holds the value in place of the reference. The handler refuses a body with both or neither.
+export const secretBody = z
+  .object({ kind: z.enum(['connection', 'model', 'adapter']), ref: z.string().min(1).max(1024).optional(), value: z.string().min(1).optional() })
+  .strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });
 export const credentialParams = z.object({ id: z.string().min(1).max(128) });
@@ -347,7 +350,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'SecretReload',
   },
   'PUT /admin/secrets/:name': {
-    summary: 'Store the reference of a secret in the secret store.',
+    summary: 'Store the reference of a secret, or its value with the database secret store.',
     session: true,
     permissions: [SECRETS_PERMISSION],
     params: secretParams,

@@ -77,6 +77,9 @@ describe('zelkova dev', () => {
     expect(setup.env['ZELKOVA_MASTER_KEY']).toBe((await readFile(keyFile, 'utf8')).trim());
     // The application process allows each new model.
     expect(setup.env['ZELKOVA_DEV']).toBe('1');
+    // zelkova dev keeps the env secret store as its default, and keeps a store that the person names.
+    expect(setup.env['ZELKOVA_SECRET_STORE']).toBe('env');
+    expect((await devSetup(context({ env: { ...context().env, ZELKOVA_SECRET_STORE: 'database' } }))).env['ZELKOVA_SECRET_STORE']).toBe('database');
 
     // The second run reuses the key and applies nothing. The owner is still invited only.
     const again = await devSetup(context());

@@ -13,6 +13,7 @@ columns hold the content that a person or a program gives to Zelkova:
 | Table | Encrypted columns | What they hold |
 | --- | --- | --- |
 | `internal_keys` | `key_enc` | The two keys that Zelkova makes for itself: the auth secret of the sessions and the key of the idempotency hashes |
+| `secrets` | `value_enc` | The value of each secret of the `database` secret store |
 | `runs` | `input_enc`, `result_enc`, `error_message_enc` | The input, the result and the error message of each run |
 | `run_waits` | `question_enc`, `default_answer_enc`, `answer_enc` | The question, the default answer and the answer of each wait |
 | `logs` | `data_enc` | The data of each log entry |
@@ -24,10 +25,12 @@ The workflow engine also saves the result and the error message of each step. Th
 instance encrypts each of them before the engine saves it. So the tables of the
 engine hold only ciphertext for these values.
 
-The database holds no credential that an administrator sets, such as a database
-password or a model API key. A secret store outside Zelkova holds each one, and the
-instance keeps the value only in memory. [Secrets and connections](./secrets-and-connections.md)
-explains the secret store.
+A credential that an administrator sets, such as a database password or a model API
+key, is a secret. With the default `database` secret store, the table `secrets` keeps
+each value, and a data key encrypts it. With a secret store outside Zelkova, such as
+1Password, the database holds no secret value. Then the instance keeps each value only
+in memory. [Secrets and connections](./secrets-and-connections.md) explains the secret
+store.
 
 ## What stays plain
 

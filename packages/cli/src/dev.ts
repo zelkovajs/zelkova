@@ -63,8 +63,10 @@ export async function devSetup(context: CliContext, options: DevOptions = {}): P
   }
   const { key, created } = await devKey(context.cwd);
   // `ZELKOVA_DEV` tells the application to allow each new model. See `devMode` of the core package.
+  // `zelkova dev` keeps the `env` secret store as its default. An instance uses `database` when the variable is not set.
   const env = {
     ...context.env,
+    ZELKOVA_SECRET_STORE: context.env['ZELKOVA_SECRET_STORE'] || 'env',
     ZELKOVA_DEV: '1',
     ZELKOVA_MASTER_KEY_PROVIDER: 'env',
     ZELKOVA_MASTER_KEY: key.toString('base64'),

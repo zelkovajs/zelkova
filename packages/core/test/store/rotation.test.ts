@@ -315,10 +315,10 @@ describe('health of the key service', () => {
     try {
       harness.secretStore.set('vault/crm', 'value');
       harness.secretStore.set('vault/other', 'other');
-      await store.secrets.put('connection.crm-db', 'connection', 'vault/crm', admin);
+      await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/crm' }, admin);
       provider.reachable = false;
       expect(await store.secrets.use('connection.crm-db')).toBe('value');
-      await store.secrets.put('connection.other', 'connection', 'vault/other', admin);
+      await store.secrets.put('connection.other', 'connection', { ref: 'vault/other' }, admin);
       expect(await store.secrets.use('connection.other')).toBe('other');
       expect(await store.health()).toMatchObject({ ok: true, checks: { masterKey: 'unavailable' } });
     } finally {

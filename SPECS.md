@@ -681,7 +681,7 @@ Production refuses the `env` store for the same reason that it refuses the `env`
 
 **The `database` secret store (#712).** Its ID is `database`. It keeps each value in `secrets.value_enc`, encrypted with the data keys. A small organization then needs no secret service outside Zelkova. The store is a `SecretStoreAdapter`, and the core keeps it as it keeps `env`:
 
-- A reference is the name of the secret, for example `connection.crm-db`. `validate` refuses each other reference with `invalid_input`.
+- A reference is the name of the secret, for example `connection.crm-db`. `validate` refuses each other reference with `invalid_input`. `validate` gets no row, so it refuses each reference that does not match `SECRET_NAME_PATTERN` (#713). A reference of the `env` store or the `1password` store never matches it.
 - `read` reads the rows of the names in one query, and decrypts each value. It skips each row of kind `internal`. A name with no row gives `not_found`. A value of a lost data key gives `non_retryable` with `details.reason = 'data_key_lost'`, for that name only. A failed query fails the whole call with `source_unavailable`.
 - `revision()` gives a hash of the name and the `updated_at` of each row that is not of kind `internal`, from one query. So each write and each delete changes it, also a write of a v0.8.0 instance. A difference between the clocks of two instances does not hide a change.
 - `status()` gives the result of its last query, as each adapter does.

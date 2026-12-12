@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { fakeKeyProvider } from '@zelkovajs/adapter-kit/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +10,7 @@ import { MIGRATE_ACTOR, ZelkovaError, createIdGenerator, systemClock } from '../
 import type { AccountId, RequestId, RunId } from '../src/contracts/index.js';
 import { Zelkova, loadConfig, resetApplication, rewrapApplication } from '../src/index.js';
 import type { StartedApplication } from '../src/index.js';
+import { exportSecretsApplication } from '../src/bootstrap.js';
 import { envMasterKeyProvider } from '../src/store/index.js';
 import type { MasterKeyProvider } from '../src/store/index.js';
 import { AppModule, BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from './support/app.js';
@@ -211,6 +215,51 @@ describe('zelkova keys reset', () => {
     const rewrapped = await rewrapApplication({ access: { connection: db.connection, masterKeyProvider: newKey, databaseUrl: null }, newMasterKeyProvider: later, env: {}, out: () => {} });
     expect(rewrapped.rewrapped).toEqual([done.newDataKey]);
     await startWith(later);
+  });
+
+  it('system store acceptance 37: a value of the database store is lost after the reset, export skips it, and a new put replaces it', async () => {
+    await migrated(db, made.dir);
+    const first = await startWith(db.masterKeyProvider);
+    const alice = ids('acc') as AccountId;
+    await db.pg.query(
+      `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', 'alice@example.com', 'active', 'owner')`,
+      [alice],
+    );
+    await first.modules()!.store.secrets.put('connection.crm-db', 'connection', { value: 'old-password' }, alice);
+    await stop(first);
+
+    // The master key is lost.
+    const newKey = envMasterKeyProvider(randomBytes(32));
+    await reset(newKey, true);
+    const second = await startWith(newKey);
+    const store = second.modules()!.store;
+    await expect(store.secrets.use('connection.crm-db')).rejects.toMatchObject({
+      code: 'source_unavailable',
+      details: { reason: 'data_key_lost' },
+    });
+    expect((await store.secrets.list())[0]).toMatchObject({
+      name: 'connection.crm-db',
+      hasValue: false,
+      lastRead: { code: 'non_retryable', reason: 'data_key_lost' },
+    });
+
+    // zelkova secrets export skips the lost value, and names it.
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-export-'));
+    try {
+      const exported = await exportSecretsApplication({
+        config: await loadConfig({ cwd: made.dir, env: {} }),
+        access: { connection: db.connection, masterKeyProvider: newKey, databaseUrl: null },
+        env: {},
+        file: join(dir, 'secrets.jsonl'),
+      });
+      expect(exported).toEqual({ names: [], skipped: ['connection.crm-db'] });
+      expect(await readFile(join(dir, 'secrets.jsonl'), 'utf8')).toBe('');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+
+    await store.secrets.put('connection.crm-db', 'connection', { value: 'new-password' }, alice);
+    expect(await store.secrets.use('connection.crm-db')).toBe('new-password');
   });
 
   it('keeps each data key that the master key still unwraps, and zelkova migrate runs after the reset', async () => {

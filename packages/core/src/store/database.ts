@@ -24,9 +24,9 @@ export interface DataKeysTable {
 }
 
 /**
- * The table of the database secret store of v0.8.0. Milestone 7 stops all use of it,
- * except the upgrade hook of the store, `zelkova secrets export` and `zelkova secrets purge`.
- * The release after milestone 7 drops it.
+ * The values of the `database` secret store, and of v0.8.0. The table stays (#712). The
+ * upgrade hook of the store, `SecretStore.delete`, `zelkova secrets export` and
+ * `zelkova secrets purge` use it with each store.
  */
 export interface SecretsTable {
   name: string;

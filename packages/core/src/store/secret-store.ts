@@ -6,19 +6,32 @@ import type { SecretReadResult, SecretStoreAdapter, SecretStoreModule } from '@z
 
 import { ZelkovaError } from '../contracts/index.js';
 
+import { DATABASE_SECRET_STORE } from './database-secret-store.js';
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** The variable that selects the secret store adapter. */
 export const SECRET_STORE_SETTING = 'ZELKOVA_SECRET_STORE';
 
 /**
- * The package of each secret store that the core does not keep. The core keeps `env`.
+ * The secret store of an instance: an adapter, or `database` for the `database` store.
+ * The system store makes the `database` store when it opens, because the store needs
+ * the data keys.
+ */
+export type SecretStoreChoice = SecretStoreAdapter | typeof DATABASE_SECRET_STORE;
+
+/**
+ * The package of each secret store that the core does not keep. The core keeps `database` and `env`.
  * SPECS.md, section "System store", part "4. Behavior", states the rules.
  */
 export const SECRET_STORE_PACKAGES: Readonly<Record<string, string>> = { '1password': '@zelkovajs/secrets-op' };
 
-/** The text of the known secret stores in a message: "env or 1password". */
-export const KNOWN_SECRET_STORES = ['env', ...Object.keys(SECRET_STORE_PACKAGES)].join(' or ');
+/** The text of the known secret stores in a message: "database, env or 1password". */
+export const KNOWN_SECRET_STORES = ((ids: string[]) => `${ids.slice(0, -1).join(', ')} or ${ids.at(-1)}`)([
+  DATABASE_SECRET_STORE,
+  'env',
+  ...Object.keys(SECRET_STORE_PACKAGES),
+]);
 
 /** The form of a reference of the `env` store: the name of an environment variable. */
 export const ENV_SECRET_REF = /^ZELKOVA_SECRET__[A-Z0-9_]+$/;
@@ -66,20 +79,21 @@ export function envSecretStore(env: Env): SecretStoreAdapter {
 }
 
 /**
- * Reads `ZELKOVA_SECRET_STORE` and makes the secret store. An unset variable means `env`.
- * For each other store, it imports the package of the store from the project in `cwd`.
- * The store connects to nothing.
+ * Reads `ZELKOVA_SECRET_STORE` and makes the secret store. An unset variable means
+ * `database`, also in production. For a store of a package, it imports the package from
+ * the project in `cwd`. The store connects to nothing.
  * @throws {ZelkovaError} with the code `invalid_input` for the `env` store when `NODE_ENV`
  *   is `production`, for an unknown store, or for a project that lacks the package.
  */
-export async function readSecretStore(env: Env, cwd: string): Promise<SecretStoreAdapter> {
-  const id = env[SECRET_STORE_SETTING] || 'env';
+export async function readSecretStore(env: Env, cwd: string): Promise<SecretStoreChoice> {
+  const id = env[SECRET_STORE_SETTING] || DATABASE_SECRET_STORE;
+  if (id === DATABASE_SECRET_STORE) return DATABASE_SECRET_STORE;
   if (id === 'env') {
     if (env['NODE_ENV'] === 'production') {
       throw new ZelkovaError(
         'invalid_input',
-        `${SECRET_STORE_SETTING} is "env" or not set, and NODE_ENV is "production". ` +
-          'The env store keeps each credential beside the process in plain text. Use a secret store, such as 1password, in production.',
+        `${SECRET_STORE_SETTING} is "env", and NODE_ENV is "production". ` +
+          'The env store keeps each credential beside the process in plain text. Use database or 1password in production.',
         { setting: SECRET_STORE_SETTING },
       );
     }

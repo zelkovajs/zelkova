@@ -534,16 +534,13 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('PUT /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
-    // Milestone 7: Zelkova stores no value. The value goes in the secret store.
-    if (typeof request.body === 'object' && request.body !== null && 'value' in request.body) {
-      throw new ZelkovaError(
-        'invalid_input',
-        'Zelkova stores no secret value. Put the value in the secret store, and send its reference in "ref".',
-        { field: 'value' },
-      );
-    }
     const body = parse(secretBody, request.body, 'body');
-    await store.secrets.put(name, body.kind, body.ref, caller.accountId);
+    if ((body.ref === undefined) === (body.value === undefined)) {
+      throw new ZelkovaError('invalid_input', 'Send either "ref" or "value", not both and not neither.', { field: 'body' });
+    }
+    // The store refuses a `value` for a store outside Zelkova, and a `ref` for the `database` store.
+    const source = body.value !== undefined ? { value: body.value } : { ref: body.ref as string };
+    await store.secrets.put(name, body.kind, source, caller.accountId);
     reply.code(204);
     return null;
   });
