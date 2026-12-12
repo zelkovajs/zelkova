@@ -429,6 +429,11 @@ smallest option that fits SPECS.md and WHITEPAPER.md.
   a package name such as `@zelkovajs/secret-1password` need that consent? The user
   decides, possibly with a question to 1Password.
 
+  Note of 2026-12-12: the user decided the name. The package is
+  `@zelkovajs/secrets-op` (issue #715), and its name holds no 1Password mark. The store
+  ID `1password` of `ZELKOVA_SECRET_STORE` does not change. It names the service that
+  the store reads, not a product of Zelkova.
+
 ## Consequences
 
 - #498 states the contract, the configuration, the references, the watch and the

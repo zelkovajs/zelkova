@@ -13,16 +13,16 @@ production.
 
 ## Install the package
 
-The store is in the package `@zelkovajs/secrets-1password`. Install it in the project:
+The store is in the package `@zelkovajs/secrets-op`. Install it in the project:
 
 ```sh
-npm install @zelkovajs/secrets-1password @zelkovajs/adapter-kit
+npm install @zelkovajs/secrets-op @zelkovajs/adapter-kit
 ```
 
 Without the package, the instance does not start:
 
 ```text
-ZELKOVA_SECRET_STORE is "1password", but the project has no package @zelkovajs/secrets-1password. Install it: pnpm add @zelkovajs/secrets-1password
+ZELKOVA_SECRET_STORE is "1password", but the project has no package @zelkovajs/secrets-op. Install it: pnpm add @zelkovajs/secrets-op
 ```
 
 ## Make a vault and a service account

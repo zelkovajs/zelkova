@@ -1,4 +1,4 @@
-# @zelkovajs/secrets-1password
+# @zelkovajs/secrets-op
 
 The 1Password secret store of Zelkova, a framework for AI agent workflows. The system
 store of Zelkova keeps only the name and the reference of each secret. This store
@@ -11,7 +11,7 @@ reads each value from a 1Password vault, with a service account. It only reads.
 
 ## Install
 
-    npm install @zelkovajs/secrets-1password @zelkovajs/adapter-kit
+    npm install @zelkovajs/secrets-op @zelkovajs/adapter-kit
 
 The package needs `@zelkovajs/adapter-kit` as a peer dependency. The core imports the
 package from the project root, so install it in the project of the application.

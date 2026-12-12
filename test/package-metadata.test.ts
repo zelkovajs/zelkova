@@ -30,7 +30,7 @@ const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : 
 
 // Each integration brings its own third-party dependency. The core holds all the other code.
 // An integration builds on the adapter kit, not on the core. Issue #472 states the rule.
-const integrations = ['adapter-browser', 'adapter-gdrive', 'adapter-http', 'adapter-postgres', 'key-gcp-kms', 'model-anthropic', 'model-openai', 'secrets-1password'];
+const integrations = ['adapter-browser', 'adapter-gdrive', 'adapter-http', 'adapter-postgres', 'key-gcp-kms', 'model-anthropic', 'model-openai', 'secrets-op'];
 // A chat service adapter runs as a separate service. So the adapter kit does not depend on the core.
 const standalone = ['adapter-kit', 'create-zelkova'];
 // A shipped chat service adapter depends only on the adapter kit, not on the core.

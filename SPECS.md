@@ -50,7 +50,7 @@ A module may only read or write tables it owns. To use another module's data, it
 
 A name such as `@zelkovajs/store` in these specs names a module, not an npm package. Each module is a directory under `packages/core/src/`, for example `packages/core/src/store/`. Issue #216 folded the modules into one package.
 
-Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`. Milestone 7 adds a twelfth package, `@zelkovajs/secrets-1password` (#500), and a thirteenth, `@zelkovajs/adapter-browser`.
+Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai` and `@zelkovajs/key-gcp-kms`. Milestone 7 adds a twelfth package, `@zelkovajs/secrets-op` (#500), and a thirteenth, `@zelkovajs/adapter-browser`.
 
 | Package | Holds |
 | --- | --- |
@@ -63,7 +63,7 @@ Zelkova publishes eleven npm packages. Milestone 5 adds `@zelkovajs/model-openai
 | `@zelkovajs/model-anthropic` | The Anthropic model adapter |
 | `@zelkovajs/model-openai` | The OpenAI-compatible model adapter |
 | `@zelkovajs/key-gcp-kms` | The Google Cloud KMS key provider |
-| `@zelkovajs/secrets-1password` | The 1Password secret store adapter (milestone 7) |
+| `@zelkovajs/secrets-op` | The 1Password secret store adapter (milestone 7) |
 | `@zelkovajs/adapter-kit` | The contracts of each adapter kind, and the library of a chat service adapter |
 | `@zelkovajs/adapter-slack` | The Slack chat service adapter |
 | `@zelkovajs/adapter-browser` | The browser adapter, the command `zelkova-browser` and its test helpers (milestone 7) |
@@ -666,11 +666,11 @@ A key provider from a third party, in a package that the core does not name, is 
 
 **The secret store (milestone 7).** `ZELKOVA_SECRET_STORE` selects the secret store adapter: `database`, `env` or `1password` (#712). The environment selects it, as it selects the key provider. An instance uses one store. The loader of the key provider also loads the secret store, with these differences:
 
-- The core keeps the `database` store and the `env` store. `1password` is `@zelkovajs/secrets-1password`.
+- The core keeps the `database` store and the `env` store. `1password` is `@zelkovajs/secrets-op`.
 - An unset `ZELKOVA_SECRET_STORE` means `database`, also in production (#712). `zelkova dev` keeps `env` as its default, and a test instance keeps `fakeSecretStore()`.
 - The core makes the `database` store when the system store opens, after startup step 3, because the store needs the data keys. The `database` store needs no package and no token.
 - The package of each other store exports `secretStore`, a `SecretStoreModule` (section Adapter kit). The core calls `create({ env: process.env })`. `create` connects to nothing.
-- An unknown ID stops startup with `invalid_input`. The message names the known IDs: "Use database, env or 1password." A project without the package stops startup, and the message names `pnpm add @zelkovajs/secrets-1password`.
+- An unknown ID stops startup with `invalid_input`. The message names the known IDs: "Use database, env or 1password." A project without the package stops startup, and the message names `pnpm add @zelkovajs/secrets-op`.
 - An instance refuses the `env` store when `NODE_ENV` is `production`, before it opens the store. The message names `ZELKOVA_SECRET_STORE`, and says to use `database` or `1password`.
 - Only an instance loads the secret store: `zelkova start`, `zelkova dev` and a test instance. `zelkova migrate`, the `zelkova keys` commands and the `zelkova accounts` commands read no user credential, so they do not load it.
 - The option `secretStore` of `Zelkova.create` gives a `SecretStoreAdapter`. A test gives a fake store with it, and the core then loads no package.
@@ -4983,7 +4983,7 @@ The HTTP API, Google Drive and model adapters map a `408` reply to `source_unava
 | Anthropic | `@zelkovajs/model-anthropic` | Model | An API key |
 | OpenAI-compatible | `@zelkovajs/model-openai` | Model | An API key; none for many self-hosted runtimes |
 | Google Cloud KMS (milestone 5) | `@zelkovajs/key-gcp-kms` | Key provider | None: Application Default Credentials of Google Cloud |
-| 1Password (milestone 7) | `@zelkovajs/secrets-1password` | Secret store | The token of a 1Password service account, in `OP_SERVICE_ACCOUNT_TOKEN` |
+| 1Password (milestone 7) | `@zelkovajs/secrets-op` | Secret store | The token of a 1Password service account, in `OP_SERVICE_ACCOUNT_TOKEN` |
 | Slack | `@zelkovajs/adapter-slack` | Chat service adapter, a separate service | Slack's own tokens, held by that service, plus its Zelkova adapter credential |
 | Browser (milestone 7) | `@zelkovajs/adapter-browser` | Database, for a website with no API | The session of its browser connection, which only the browser module writes. No secret of the secret store |
 
@@ -5116,7 +5116,7 @@ The tests of the package use a fake KMS over HTTP, so they need no network. The 
 | 6 | A key without the IAM role | The provider wraps | The call fails at once, and the message names `roles/cloudkms.cryptoKeyEncrypterDecrypter` (#486) |
 | 7 | Data keys under `env` | `zelkova keys rewrap` runs to `gcp-kms` on the fake KMS | Each data key moves, and a second run changes nothing (#486) |
 
-**1Password (milestone 7).** The package `@zelkovajs/secrets-1password` reads each secret from 1Password (#500). Its store ID is `1password`. It exports `secretStore`, a `SecretStoreModule`, with a `default` export condition. Decision record 0009 states the trial. No person has run its manual check against a real vault yet. The rules below that need that run say so.
+**1Password (milestone 7).** The package `@zelkovajs/secrets-op` reads each secret from 1Password (#500). Its store ID is `1password`. It exports `secretStore`, a `SecretStoreModule`, with a `default` export condition. Decision record 0009 states the trial. No person has run its manual check against a real vault yet. The rules below that need that run say so.
 
 - *The client.* The package uses `@1password/sdk` with a service account. It pins the exact version 0.6.0, because a new minor version of a version 0 SDK can break the interface. It does not use a 1Password Connect server. A Connect mode can come later, when a user asks for it.
 - *The credential.* `create` reads `OP_SERVICE_ACCOUNT_TOKEN` from `env`. A missing token fails `create` with `invalid_input`, and the message names the variable. `create` connects to nothing. The first call signs in, and the package keeps one client for the life of the process.

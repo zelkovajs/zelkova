@@ -29,7 +29,7 @@ states the policy and the commands.
 Add the packages of the key service and the secret store to the project:
 
 ```sh
-npm install @zelkovajs/key-gcp-kms @zelkovajs/secrets-1password
+npm install @zelkovajs/key-gcp-kms @zelkovajs/secrets-op
 ```
 
 Build the image, and push it to the registry of the operator.

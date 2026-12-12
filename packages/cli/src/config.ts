@@ -54,7 +54,7 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
   {
     variable: 'ZELKOVA_SECRET_STORE',
     description:
-      'The secret store that holds the value of each secret: `env` or `1password`. The default is `env`. The `env` store reads the variables `ZELKOVA_SECRET__*`, and it does not start when `NODE_ENV` is `production`. The `1password` store needs the package `@zelkovajs/secrets-1password` in the project.',
+      'The secret store that holds the value of each secret: `env` or `1password`. The default is `env`. The `env` store reads the variables `ZELKOVA_SECRET__*`, and it does not start when `NODE_ENV` is `production`. The `1password` store needs the package `@zelkovajs/secrets-op` in the project.',
   },
   {
     variable: 'OP_SERVICE_ACCOUNT_TOKEN',
