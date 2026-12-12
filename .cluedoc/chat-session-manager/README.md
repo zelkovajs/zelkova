@@ -154,7 +154,7 @@ The manager subscribes to `runs.onChange`. For each change of a run in `chat_run
 | `failed` | `failed` | `failed`, with the error code and the message. An `internal` error gets the general message |
 | `cancelled` | `cancelled` | `cancelled`, with the reason |
 
-If a lost data key encrypted the question, the result or the error message, the item states the loss in its text (#732). The item of a lost question has no answer form. So the relay of the run does not fail at each sweep.
+If a lost data key encrypted the question, the result or the error message, the item states the loss in its text (#732). The item of a lost question keeps its answer form, because a person can still answer the wait. So the relay of the run does not fail at each sweep.
 
 The insert uses `on conflict (run_id, event) do nothing`. It runs in a transaction that holds an advisory lock for the adapter. So the items of one adapter commit in `seq` order, and a cursor skips no item. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
 

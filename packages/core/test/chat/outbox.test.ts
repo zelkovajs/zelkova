@@ -156,8 +156,8 @@ describe('the relays', () => {
     const question = await relayLost(waiting, `update run_waits set question_enc = $1 where run_id = $2`);
     expect(question).toMatchObject({ kind: 'question', finished: false });
     expect(question.text).toBe(`The run of send-report waits for an answer, but its question is lost after the loss of its master key.\n${link(waiting)}`);
-    // The item has no answer form, because nobody can read the question.
-    expect(question).not.toHaveProperty('question');
+    // The item keeps its answer form, because a person can still answer the wait (#710).
+    expect(question.question).toMatchObject({ consoleUrl: `${PUBLIC_URL}/runs/${waiting}` });
 
     // A finished run with a lost result, and a finished run with a lost error message.
     const startIn = async (workflow: string, thread: string): Promise<RunId> => {

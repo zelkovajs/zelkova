@@ -552,13 +552,15 @@ export function createChat(options: ChatOptions): ChatSessionManager {
           const text = question === LOST ? reloginQuestion(connection, loginViewUrl(publicUrl, connection)) : question;
           return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text } };
         }
-        // A lost question (#732) gets an item that states the loss, with no answer form. So the relay does not fail at each sweep.
-        if (question === LOST) {
-          const text = `The run of ${row.workflow} waits for an answer, but its question is lost after the loss of its master key.\nOpen the run in the Zelkova console: ${link}`;
-          return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text } };
-        }
         const humanOnly = (wait.answerable_by as AnswerRule).humanOnly === true;
-        const text = humanOnly ? `${question}\nYou can also answer in the Zelkova console: ${link}` : question;
+        // A lost question (#732) gets a text that states the loss. The answer form stays, because a
+        // person can still answer the wait (#710). So the relay does not fail at each sweep.
+        const text =
+          question === LOST
+            ? `The run of ${row.workflow} waits for an answer, but its question is lost after the loss of its master key.\nOpen the run in the Zelkova console: ${link}`
+            : humanOnly
+              ? `${question}\nYou can also answer in the Zelkova console: ${link}`
+              : question;
         return {
           event: `wait:${wait.id}`,
           item: {
