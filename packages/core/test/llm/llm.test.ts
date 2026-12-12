@@ -664,6 +664,24 @@ describe('LLM provider', () => {
     expect(config.opened).toEqual(['key-1']);
   });
 
+  it('opens the adapter again when its key changes while startup opens it (#700)', async () => {
+    const config = scripted([{ text: 'ok' }], {
+      credentials: 'vendor',
+      beforeOpen: async () => {
+        // The key changes after the first open read it, and before the provider ends its startup.
+        if (config.opened === undefined) await putSecret(harness!, 'model.vendor', 'model', 'key-2', harness!.carol);
+      },
+    });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
+
+    await waitUntil(() => config.opened?.length === 2);
+    expect(config.opened).toEqual(['key-1', 'key-2']);
+    await waitUntil(() => config.closed?.length === 1);
+    expect(config.closed).toEqual(['key-1']);
+    await chatClient(provider, sessionCaller(h.alice)).generate({ instructions: 'Chat.', input: 'Hi.' });
+    expect(config.calls.map((call) => call.credential)).toEqual(['key-2']);
+  });
+
   it('times out an adapter call after llm.callTimeout, retries it in place, and then gives the error to the step', async () => {
     const clock = manualClock();
     const config = scripted(['hang', 'hang'], { clock });

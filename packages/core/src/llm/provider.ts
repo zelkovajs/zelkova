@@ -328,6 +328,20 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         : 'A model adapter did not open. The model is unavailable.', fields);
     }
   };
+  const secretChanged = async (secretName: string): Promise<void> => {
+    await Promise.all(
+      [...models.values()]
+        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
+        .map((model) => model.swap.replace()),
+    );
+  };
+  // The subscription starts before the opens, so it loses no change. Access management does the same.
+  const changedAtStartup = new Set<string>();
+  let opened = false;
+  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
+    if (opened) void secretChanged(secretName);
+    else changedAtStartup.add(secretName);
+  });
   await Promise.all(
     Object.entries(options.models).map(async ([name, configured]) => {
       const config: ModelConfig = configured.config ?? {};
@@ -351,16 +365,9 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }),
   );
 
-  const secretChanged = async (secretName: string): Promise<void> => {
-    await Promise.all(
-      [...models.values()]
-        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
-        .map((model) => model.swap.replace()),
-    );
-  };
-  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
-    void secretChanged(secretName);
-  });
+  // A key change can arrive while the adapters open. Each such model reads its key again (#700).
+  opened = true;
+  for (const secretName of changedAtStartup) void secretChanged(secretName);
 
   const sendTurn = async (input: TurnInput): Promise<ModelResponse> => {
     const model = models.get(input.model);
