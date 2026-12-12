@@ -86,11 +86,12 @@ A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a
 - An expired session or an HTTP 401 signs in again once, and that new attempt does not count.
 - The SDK has no timeout of its own, so the 10 s limit of the adapter ends a request with no answer.
 - The adapter drops a failed sign-in and a sign-in with no answer. The next attempt signs in again.
+- The text `you are not authenticated` does not sign in again. A failed sign-in gives this text, and the next call signs in again anyway.
 - The adapter removes the token from each message.
 
 | Failure | Code |
 | --- | --- |
-| A wrong or revoked token, or a second HTTP 401 | unauthenticated |
+| A wrong or revoked token, a second HTTP 401, or a sign-in that fails with `you are not authenticated` | unauthenticated |
 | No permission | permission_denied |
 | A rate limit | rate_limited |
 | A network failure, an unavailable service or an HTTP 5xx | source_unavailable |
