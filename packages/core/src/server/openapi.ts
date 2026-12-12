@@ -283,15 +283,19 @@ const SCHEMAS: Json = {
           properties: {
             name: { type: 'string' },
             kind: { type: 'string' },
-            ref: { type: 'string', description: 'The reference in the secret store. It is not a secret.' },
+            ref: { type: 'string', description: 'The reference in the secret store. It is not a secret. For the database store, it is the name.' },
             usedBy: { type: 'array', items: { type: 'string' } },
             updatedAt: timestamp,
             updatedBy: { type: 'string' },
             hasValue: { type: 'boolean', description: 'True if this instance holds a value for the name.' },
             lastRead: {
               type: ['object', 'null'],
-              required: ['at', 'code'],
-              properties: { at: timestamp, code: { type: ['string', 'null'], description: 'null after a good read.' } },
+              required: ['at', 'code', 'reason'],
+              properties: {
+                at: timestamp,
+                code: { type: ['string', 'null'], description: 'null after a good read.' },
+                reason: { type: ['string', 'null'], description: 'details.reason of a failed read, for example data_key_lost.' },
+              },
             },
           },
         },

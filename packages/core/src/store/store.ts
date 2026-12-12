@@ -11,11 +11,13 @@ import type { Listener, StoreConnection } from './connection.js';
 import { createCrypto } from './crypto.js';
 import type { Database } from './database.js';
 import { openDataKeyring, rewrapDataKeys } from './data-keys.js';
+import { DATABASE_SECRET_STORE, databaseSecretStore } from './database-secret-store.js';
 import type { RewrapResult } from './data-keys.js';
 import { createInternalKeys } from './internal-keys.js';
 import { exportLegacySecrets, purgeLegacySecrets } from './legacy-secrets.js';
 import { applyMigrations, findPendingMigrations, pendingMigrationsError, withStoreContribution } from './migrations.js';
 import type { ApplyResult } from './migrations.js';
+import type { SecretStoreChoice } from './secret-store.js';
 import { SECRETS_CHANNEL, createSecretStore } from './secrets.js';
 import type { AdminLogWriter, SecretStoreInternals } from './secrets.js';
 import { assertMasterKeyProviderAllowed, resolveStoreSettings } from './settings.js';
@@ -26,11 +28,12 @@ export interface StoreOptions {
   connection: StoreConnection;
   masterKeyProvider: MasterKeyProvider;
   /**
-   * The secret store adapter. Only an instance gives it. Without it, the store reads no
-   * secret value, and `put` and `reload` fail. `zelkova migrate` and the other commands
-   * read no user credential, so they give none.
+   * The secret store adapter, or `database` for the `database` store. The store makes
+   * that store after it unwraps the data keys. Only an instance gives it. Without it,
+   * the store reads no secret value, and `put` and `reload` fail. `zelkova migrate` and
+   * the other commands read no user credential, so they give none.
    */
-  secretStore?: SecretStoreAdapter;
+  secretStore?: SecretStoreChoice;
   /** The ID of the instance. A reload sends it to the other instances. The default is a random ID. */
   instanceId?: string;
   /**
@@ -192,12 +195,12 @@ export interface ExportSecretsOptions extends StoreOptions {
 }
 
 /**
- * The logic of `zelkova secrets export`, for the upgrade from v0.8.0 only. It opens the
- * store as `zelkova migrate` does, so it runs before or after the migrations of
- * milestone 7. `exportLegacySecrets` states what it writes.
- * @returns the names of the exported secrets.
+ * The logic of `zelkova secrets export`, for a move of the values of the table `secrets`
+ * to a different store. It opens the store as `zelkova migrate` does, so it runs before
+ * or after the migrations of milestone 7. `exportLegacySecrets` states what it writes.
+ * @returns the names of the exported secrets, and the names of the skipped lost values.
  */
-export async function exportStoredSecrets(options: ExportSecretsOptions): Promise<string[]> {
+export async function exportStoredSecrets(options: ExportSecretsOptions): Promise<{ names: string[]; skipped: string[] }> {
   assertMasterKeyProviderAllowed(options.masterKeyProvider.id, 'nodeEnv' in options ? options.nodeEnv : process.env['NODE_ENV']);
   const settings = resolveStoreSettings(options.settings);
   const clock = options.clock ?? systemClock;
@@ -223,7 +226,7 @@ export interface PurgeSecretsOptions {
 }
 
 /**
- * The logic of `zelkova secrets purge`, for the upgrade from v0.8.0 only. It deletes the
+ * The logic of `zelkova secrets purge`, after a move to a different store. It deletes the
  * user credentials from the table `secrets`. `purgeLegacySecrets` states the rules. The
  * command reads no value, so it needs no master key.
  * @returns the names of the deleted secrets.
@@ -283,7 +286,9 @@ async function buildStore(
   if (!listen) keyring.close();
   const crypto = createCrypto(keyring, out);
   // Only an instance reads secrets. The store of a command gets no adapter.
-  const adapter = listen ? options.secretStore : undefined;
+  const choice = listen ? options.secretStore : undefined;
+  const adapter: SecretStoreAdapter | undefined =
+    choice === DATABASE_SECRET_STORE ? databaseSecretStore(db, crypto, () => clock.now()) : choice;
   const secrets: SecretStoreInternals = createSecretStore({
     db,
     adapter,

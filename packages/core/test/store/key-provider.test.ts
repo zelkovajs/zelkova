@@ -129,6 +129,21 @@ describe('the key provider loader', () => {
 });
 
 describe('the secret store loader', () => {
+  it('uses the database store when ZELKOVA_SECRET_STORE is not set, also in production', async () => {
+    expect(await readSecretStore({}, dir)).toBe('database');
+    expect(await readSecretStore({ NODE_ENV: 'production', ZELKOVA_SECRET_STORE: '' }, dir)).toBe('database');
+    expect(await readSecretStore({ NODE_ENV: 'production', ZELKOVA_SECRET_STORE: 'database' }, dir)).toBe('database');
+  });
+
+  it('refuses the env store in production, and an unknown store', async () => {
+    await expect(readSecretStore({ NODE_ENV: 'production', ZELKOVA_SECRET_STORE: 'env' }, dir)).rejects.toThrow(
+      'ZELKOVA_SECRET_STORE is "env", and NODE_ENV is "production". The env store keeps each credential beside the process in plain text. Use database or 1password in production.',
+    );
+    await expect(readSecretStore({ ZELKOVA_SECRET_STORE: 'vault' }, dir)).rejects.toThrow(
+      'ZELKOVA_SECRET_STORE "vault" is not known. Use database, env or 1password.',
+    );
+  });
+
   it('names the package @zelkovajs/secrets-op when the project lacks it', async () => {
     await expect(readSecretStore({ ZELKOVA_SECRET_STORE: '1password' }, dir)).rejects.toThrow(
       expect.objectContaining({

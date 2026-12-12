@@ -85,7 +85,7 @@ flowchart LR
 
 A key provider wraps and unwraps each data key of the [system store](../system-store/README.md). A key provider package exports a module with its kind and a function that creates the provider. The function gets the key reference and the name of its variable, and it connects to nothing. The core finds the package from the environment, not from the application module.
 
-A secret store adapter reads the value of each secret reference for the [system store](../system-store/README.md). It checks the form of a reference, reads many references in one call, gives a revision for the periodic check, and reports its status. It never writes a value. A secret store package exports a module with its kind and a function that creates the adapter from the environment. The core finds the package from the environment too.
+A secret store adapter reads the value of each secret reference for the [system store](../system-store/README.md). It checks the form of a reference, reads many references in one call, gives a revision for the periodic check, and reports its status. It never writes a value. The core keeps the one exception, the database secret store, and the kit does not export it. A secret store package exports a module with its kind and a function that creates the adapter from the environment. The core finds the package from the environment too.
 
 Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
 

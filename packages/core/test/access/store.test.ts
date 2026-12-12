@@ -105,7 +105,7 @@ async function newHarness(options: HarnessOptions = {}): Promise<Harness> {
   });
   expect(accepted.status).toBe(200);
   const crmValue = options.crmValue === undefined ? 'postgres://crm' : options.crmValue;
-  if (crmValue === null) await store.secrets.put('connection.crm-db', 'connection', 'vault/connection.crm-db', account.id);
+  if (crmValue === null) await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/connection.crm-db' }, account.id);
   else await putSecret({ store, secretStore }, 'connection.crm-db', 'connection', crmValue, account.id);
 
   const access = await createAccess({

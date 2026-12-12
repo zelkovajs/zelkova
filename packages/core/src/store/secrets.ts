@@ -8,6 +8,7 @@ import { ZelkovaError, isSecretName, toZelkovaError, writeLine } from '../contra
 import type { AccountId, Clock, ErrorCode, LogEntry, OutputLine, Timer } from '../contracts/index.js';
 
 import type { Database, Transaction } from './database.js';
+import { isDatabaseSecretStore } from './database-secret-store.js';
 import type { SecretInfo, SecretKind, SecretStore, StoreContribution } from './types.js';
 
 /** The channel of the `NOTIFY` that `put`, `delete` and `reload` send. */
@@ -53,22 +54,36 @@ export interface SecretStoreInternals extends SecretStore {
   close(): void;
 }
 
+/** The last read of one name on this instance. `reason` is `details.reason` of a failed read, such as `data_key_lost`. */
+interface LastRead {
+  at: string;
+  code: ErrorCode | null;
+  reason: string | null;
+}
+
+/** The code and `details.reason` of a failed read. */
+function failureOf(error: unknown, at: string): LastRead {
+  const mapped = toZelkovaError(error);
+  const reason = mapped.details?.['reason'];
+  return { at, code: mapped.code, reason: typeof reason === 'string' ? reason : null };
+}
+
 /** The SHA-256 of a value. The store compares it to find a changed value. */
 function digestOf(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
 /**
- * The secret store of milestone 7. A secret store adapter outside Zelkova holds each
- * value. The table `secret_refs` keeps the name, the kind and the reference of each
- * secret. The store keeps the last good value of each name in memory, and reads the
+ * The secret store of milestone 7. A secret store adapter holds each value: the
+ * `database` store of the core, or a store outside Zelkova. The table `secret_refs`
+ * keeps the name, the kind and the reference of each secret. The store keeps the last good value of each name in memory, and reads the
  * values again after a change, as SPECS.md, section "System store", part "The watch of
  * the secrets", states.
  */
 export function createSecretStore(options: SecretStoreOptions): SecretStoreInternals {
   const { db, adapter, clock, out } = options;
   const values = new Map<string, { value: string; digest: string }>();
-  const lastReads = new Map<string, { at: string; code: ErrorCode | null }>();
+  const lastReads = new Map<string, LastRead>();
   const listeners = new Set<(name: string) => void>();
   // The row that the last put of this instance wrote, for each name. The listener of this
   // instance gets the NOTIFY of that put too, and the put reads the reference itself.
@@ -100,18 +115,30 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
 
   /**
    * Reads the references of `rows` in one call, and keeps each good value. Returns the
-   * names whose value changed or got its first value.
+   * names whose value changed or got its first value. A reference that `validate`
+   * refuses, such as a reference of a different store, gets that error and no read.
    * @throws {ZelkovaError} for a failure of the whole call. The old values stay in use.
    */
-  const readRows = async (rows: readonly { name: string; ref: string }[]): Promise<string[]> => {
-    if (adapter === undefined || rows.length === 0 || closed) return [];
+  const readRows = async (all: readonly { name: string; ref: string }[]): Promise<string[]> => {
+    if (adapter === undefined || all.length === 0 || closed) return [];
     const at = clock.now().toISOString();
+    const rows: { name: string; ref: string }[] = [];
+    for (const row of all) {
+      try {
+        adapter.validate(row.ref);
+        rows.push(row);
+      } catch (error) {
+        lastReads.set(row.name, failureOf(error, at));
+      }
+    }
+    if (rows.length === 0) return [];
     let results;
     try {
       results = await adapter.read([...new Set(rows.map((row) => row.ref))]);
     } catch (error) {
-      const code = toZelkovaError(error).code;
-      for (const row of rows) lastReads.set(row.name, { at, code });
+      const failure = failureOf(error, at);
+      const code = failure.code;
+      for (const row of rows) lastReads.set(row.name, failure);
       // The message can hold a vendor reply, so the line holds the code only.
       writeLine(out, 'store', 'warn', 'The read of the secret store failed. Each old value stays in use.', { errorCode: code });
       throw toZelkovaError(error);
@@ -124,9 +151,9 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
         const digest = digestOf(result.value);
         if (values.get(row.name)?.digest !== digest) changed.push(row.name);
         values.set(row.name, { value: result.value, digest });
-        lastReads.set(row.name, { at, code: null });
+        lastReads.set(row.name, { at, code: null, reason: null });
       } else {
-        lastReads.set(row.name, { at, code: result === undefined ? 'not_found' : toZelkovaError(result.error).code });
+        lastReads.set(row.name, result === undefined ? { at, code: 'not_found', reason: null } : failureOf(result.error, at));
       }
     }
     return changed;
@@ -292,21 +319,50 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       timer = undefined;
     },
 
-    async put(name, kind, ref, actor) {
+    async put(name, kind, source, actor) {
       checkNewName(name);
       if (!SECRET_KINDS.includes(kind)) {
         throw new ZelkovaError('invalid_input', `The secret kind "${String(kind)}" is not known.`, { kind });
       }
-      if (typeof ref !== 'string' || ref === '') {
-        throw new ZelkovaError('invalid_input', 'A secret needs a reference in the secret store.');
+      const target = requireAdapter();
+      const hasValue = typeof source === 'object' && source !== null && 'value' in source;
+      const hasRef = typeof source === 'object' && source !== null && 'ref' in source;
+      // The `database` store takes the value, and its reference is the name. Each other store takes only a reference.
+      const database = isDatabaseSecretStore(target) ? target : null;
+      let ref: string;
+      let value: string | null = null;
+      if (database !== null) {
+        if (hasRef || !hasValue) {
+          throw new ZelkovaError('invalid_input', 'The database secret store keeps the value. Send the value in "value", not a reference.', {
+            field: 'ref',
+          });
+        }
+        value = (source as { value: unknown }).value as string;
+        if (typeof value !== 'string' || value === '') {
+          throw new ZelkovaError('invalid_input', 'A secret value must be a string that is not empty.', { field: 'value' });
+        }
+        ref = name;
+      } else {
+        if (hasValue) {
+          throw new ZelkovaError(
+            'invalid_input',
+            'Zelkova stores no secret value. Put the value in the secret store, and send its reference in "ref".',
+            { field: 'value' },
+          );
+        }
+        ref = hasRef ? ((source as { ref: unknown }).ref as string) : '';
+        if (typeof ref !== 'string' || ref === '') {
+          throw new ZelkovaError('invalid_input', 'A secret needs a reference in the secret store.');
+        }
       }
-      requireAdapter().validate(ref);
+      target.validate(ref);
       const logger = requireLogger();
       const now = clock.now();
       // The NOTIFY can reach the listener before the commit returns, so the mark comes first.
       ownPuts.set(name, { ref, at: now.getTime() });
       try {
         await db.transaction().execute(async (tx) => {
+          if (database !== null && value !== null) await database.write(tx, { name, kind, value, at: now, actor });
           await tx
             .insertInto('secret_refs')
             .values({ name, kind, ref, updated_at: now, updated_by: actor })
@@ -331,12 +387,13 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       if (row === undefined) {
         throw new ZelkovaError('not_found', `The secret "${name}" does not exist.`, { secret: name });
       }
-      const code = lastReads.get(name)?.code;
-      // A failure of the secret store never reaches a caller as 401 or 403.
+      const last = lastReads.get(name);
+      // A failure of the secret store never reaches a caller as 401 or 403. A reason such as `data_key_lost` replaces the code.
+      const reason = last?.reason ?? last?.code ?? null;
       throw new ZelkovaError('source_unavailable', `The secret "${name}" has no value from the secret store.`, {
         secret: name,
         source: 'secret-store',
-        ...(code !== undefined && code !== null ? { reason: code } : {}),
+        ...(reason !== null ? { reason } : {}),
       });
     },
 
@@ -373,6 +430,8 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
         if (deleted === undefined) {
           throw new ZelkovaError('not_found', `The secret "${name}" does not exist.`, { secret: name });
         }
+        // With each store: otherwise the upgrade hook of the next `zelkova migrate` adds the reference again.
+        await tx.deleteFrom('secrets').where('name', '=', name).where('kind', '<>', 'internal').execute();
         await sql`select pg_notify(${SECRETS_CHANNEL}, ${name})`.execute(tx);
         await logger.writeInTx(tx, adminEntry('secret.delete', actor, { secret: name, secretKind: deleted.kind, ref: deleted.ref }));
       });

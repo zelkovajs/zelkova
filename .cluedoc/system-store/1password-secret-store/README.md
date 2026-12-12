@@ -45,6 +45,7 @@ The trial of decision record 0009 chose the official SDK of 1Password with a ser
 ## Related Work
 
 - [System store](../README.md) — the parent paper: it loads the adapter, keeps the values in memory and runs the checks.
+- [Database secret store](../database-secret-store/README.md) — the default store, which keeps each value in the database.
 - [Adapter kit](../../adapter-kit/README.md) — holds the contract of a secret store adapter, and the fake store of the tests of the core.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter gives.
 

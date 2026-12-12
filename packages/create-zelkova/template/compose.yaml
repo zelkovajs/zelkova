@@ -32,8 +32,9 @@ services:
       # service, set ZELKOVA_MASTER_KEY_PROVIDER in compose.override.yaml, and leave this empty.
       ZELKOVA_MASTER_KEY: ${ZELKOVA_MASTER_KEY:-}
       ZELKOVA__APP__DB__HOST: db
-      ZELKOVA_SECRET__APP_DB: ${ZELKOVA_SECRET__APP_DB:-}
-      ZELKOVA_SECRET__ANTHROPIC: ${ZELKOVA_SECRET__ANTHROPIC:-}
+      # ZELKOVA_SECRET_STORE is not set, so the instance uses the `database` secret store.
+      # It keeps each secret value in PostgreSQL, encrypted with the data keys. After the
+      # first start, an administrator sets each value through the instance.
       # For a browser adapter, remove the two `#` below, and start with `--profile browser`.
       # ZELKOVA__BROWSER__WORKER_URL: ws://browser-worker:3000/
       # ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:?Set ZELKOVA_BROWSER_WORKER_SECRET.}

@@ -222,6 +222,7 @@ export interface LinkCode {
 export interface SecretView {
   name: string;
   kind: 'connection' | 'model' | 'adapter';
+  /** The reference in the secret store. For the `database` store, it is the name of the secret. */
   ref: string;
   /** The modules that use the secret, for example `adapter:crm-db`. */
   usedBy: string[];
@@ -229,8 +230,11 @@ export interface SecretView {
   updatedBy: AccountId;
   /** True if this instance holds a value for the name. */
   hasValue: boolean;
-  /** The last read on this instance. `code` is `null` after a good read. */
-  lastRead: { at: Timestamp; code: ErrorCode | null } | null;
+  /**
+   * The last read on this instance. `code` is `null` after a good read. `reason` is
+   * `details.reason` of a failed read, for example `data_key_lost`, else `null`.
+   */
+  lastRead: { at: Timestamp; code: ErrorCode | null; reason: string | null } | null;
 }
 
 /** The ID of the secret store adapter and the result of its last call. `none` for a store with no adapter. */

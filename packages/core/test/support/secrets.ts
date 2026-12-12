@@ -15,5 +15,5 @@ export async function putSecret(
   actor: AccountId,
 ): Promise<void> {
   target.secretStore.set(`vault/${name}`, value);
-  await target.store.secrets.put(name, kind, `vault/${name}`, actor);
+  await target.store.secrets.put(name, kind, { ref: `vault/${name}` }, actor);
 }

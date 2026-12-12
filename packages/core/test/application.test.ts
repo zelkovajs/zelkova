@@ -104,9 +104,24 @@ describe('the application', () => {
     expect(ready.statusCode).toBe(200);
   });
 
-  it('system store acceptance 23: with ZELKOVA_SECRET_STORE unset and NODE_ENV=production, the instance exits before it opens the store', async () => {
+  it('system store acceptance 33: with ZELKOVA_SECRET_STORE unset and NODE_ENV=production, the instance starts with the database store', async () => {
     const { dir } = await project(BASE_CONFIG);
-    const failure = await Zelkova.create(AppModule, { ...testOptions({ ...db, masterKeyProvider: fakeKeyProvider() }, dir, { NODE_ENV: 'production' }) }).catch(
+    db = { ...db, masterKeyProvider: fakeKeyProvider() };
+    await migrated(db, dir);
+    const app = await Zelkova.create(AppModule, testOptions(db, dir, { NODE_ENV: 'production' }));
+    apps.push(app);
+    await app.start();
+    const { store } = app.modules()!;
+    // `GET /v1/admin/secrets` gives this status as `store`.
+    expect(store.secretStoreStatus()).toMatchObject({ id: 'database', state: 'ok' });
+    expect((await store.health()).checks['secretStore']).toBe('ok');
+  });
+
+  it('system store acceptance 23: with ZELKOVA_SECRET_STORE=env and NODE_ENV=production, the instance exits before it opens the store', async () => {
+    const { dir } = await project(BASE_CONFIG);
+    const failure = await Zelkova.create(AppModule, {
+      ...testOptions({ ...db, masterKeyProvider: fakeKeyProvider() }, dir, { NODE_ENV: 'production', ZELKOVA_SECRET_STORE: 'env' }),
+    }).catch(
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(StartupError);

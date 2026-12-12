@@ -96,6 +96,8 @@ export interface ServerHarness {
   executor: TestExecutor;
   server: RunningServer;
   contributions: StoreContribution[];
+  /** The options of `store`. A test opens a second store on the same database with them. */
+  storeOptions: StoreOptions;
   /** Each standard output line of the server, parsed. */
   lines: Record<string, unknown>[];
   /** The owner Alice, with the role `reporter`. */
@@ -207,6 +209,7 @@ export async function newServerHarness(): Promise<ServerHarness> {
   return {
     pg,
     store,
+    storeOptions,
     secretStore,
     logger,
     identity,

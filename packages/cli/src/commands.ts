@@ -184,21 +184,28 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: 'secrets export',
-    usage: ['Write the stored secret values of v0.8.0 to a file', '(the upgrade from v0.8.0 only)'],
+    usage: ['Write the stored secret values to a file', '(a move to a different secret store)'],
     description:
-      'Decrypts each user credential in the table `secrets` of v0.8.0, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "kind", "value" }` on each line. The command writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store. The next release removes the command.',
+      'Decrypts each user credential in the table `secrets`, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "kind", "value" }` on each line. The table holds the values of v0.8.0 and of the `database` secret store. The command skips each value whose data key is lost, and prints its name. It writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store.',
     options: [{ name: '--out', value: '<file>', required: true, description: 'The path of the new file.' }],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
     exitCodes: { 2: 'The command line or the configuration is not valid, or the file exists.' },
   },
   {
     name: 'secrets purge',
-    usage: ['Delete the stored secret values of v0.8.0', '(after the last v0.8.0 instance stops)'],
+    usage: ['Delete the stored secret values', '(after a move to a different secret store)'],
     description:
-      'Deletes each user credential from the table `secrets` of v0.8.0, and writes one `secrets.purge` admin entry with the names. The internal keys stay. Run it after `zelkova migrate` and after the last v0.8.0 instance stops. The command refuses while a credential has no reference in the secret store. The next release removes the command.',
-    options: [{ name: '--force', description: 'Delete also each credential that has no reference in the secret store.' }],
+      'Deletes each user credential from the table `secrets`, and writes one `secrets.purge` admin entry with the names. The internal keys stay. Run it after `zelkova migrate`, after the move to a different secret store and after the last v0.8.0 instance stops. The command refuses while a credential has no reference in the secret store, or while the `database` secret store uses it.',
+    options: [
+      {
+        name: '--force',
+        description: 'Delete also each credential that has no reference, or that the `database` secret store uses. Its value is then lost.',
+      },
+    ],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
-    exitCodes: { 2: 'The command line or the configuration is not valid, the migrations are not applied, or a credential has no reference.' },
+    exitCodes: {
+      2: 'The command line or the configuration is not valid, the migrations are not applied, or a credential has no reference or is in use by the `database` secret store.',
+    },
   },
 ];
 

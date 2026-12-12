@@ -5,6 +5,7 @@ sources:
   - packages/key-gcp-kms/  # the gcp-kms key provider
   - packages/adapter-kit/src/secret-store.ts  # the secret store contract
   - packages/secrets-op/  # the 1password secret store adapter
+  - packages/core/src/store/database-secret-store.ts  # the database secret store adapter
   - packages/cli/src/secrets.ts  # secrets export and purge
   - packages/core/src/keys-reset.ts  # the reset after a lost master key
   - packages/cli/src/keys.ts  # keys rewrap and keys reset
@@ -48,7 +49,7 @@ flowchart TB
 
 ## Abstract
 
-The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part and encrypts sensitive values. It reads the secrets from a secret store outside Zelkova, and it keeps no credential in the database. A master key, which stays outside the database, protects each data key.
+The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part and encrypts sensitive values. It reads the secrets through a secret store adapter. The default adapter keeps each secret value encrypted in the database, and a store outside Zelkova can hold the values instead. A master key, which stays outside the database, protects each data key.
 
 ## Introduction
 
@@ -61,7 +62,8 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Zelkova](../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
-- [1Password secret store](./1password-secret-store/README.md) — the child paper: the secret store adapter for production.
+- [Database secret store](./database-secret-store/README.md) — the child paper: the default secret store adapter, which keeps each value encrypted in the database.
+- [1Password secret store](./1password-secret-store/README.md) — the child paper: the secret store adapter that reads each value from 1Password.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret as an internal key.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys as an internal key.
@@ -270,7 +272,7 @@ The new internal keys end each session, so each person signs in again. Each TOTP
 
 ### Secrets
 
-The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store outside Zelkova holds each value. The store reads the values through a secret store adapter, and it keeps them only in memory.
+The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store adapter holds each value. The store reads the values through the adapter, and it keeps them in memory.
 
 ```mermaid
 flowchart LR
@@ -282,10 +284,14 @@ flowchart LR
     mem -->|"changed names"| listeners["Change listeners"]
 ```
 
-- An environment variable selects the secret store adapter of an instance. The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
+- An environment variable selects the secret store adapter of an instance. An instance uses one adapter. Without the variable, an instance uses the `database` adapter, also in production. The development command keeps the `env` adapter, and a test instance keeps a fake adapter.
+- The `database` adapter keeps each value encrypted in the database. An administrator writes each value through Zelkova. The [Database secret store](./database-secret-store/README.md) paper states it.
+- The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
 - The `1password` adapter comes from a separate package. The instance loads that package from the project. The [1Password secret store](./1password-secret-store/README.md) paper states it.
+- Before each read, the store checks the form of each reference with the adapter. The adapter does not read a reference that it refuses, such as a reference of a different store.
 - A part reads a value from memory. So a read makes no call to the secret store.
-- If a secret has a reference but no value, the read fails with `source_unavailable`. If a secret has no reference, the read fails with `not_found`.
+- If a secret has a reference but no value, the read fails with `source_unavailable`. The error gives the reason of the last read, such as a lost data key. If a secret has no reference, the read fails with `not_found`.
+- A delete of a secret also deletes its value from the database, with each adapter.
 - The store reads all the references in one batch, and only one read runs at a time.
 - A change of the value or a first value calls each change listener. The store compares a SHA-256 digest, so an unchanged value calls no listener.
 
@@ -311,7 +317,9 @@ Zelkova makes two keys for its own use: the sign-in secret of identity and the H
 
 ### The upgrade from version 0.8
 
-Version 0.8 kept each secret value encrypted in the database. The upgrade moves the internal keys and leaves the credentials for the operator, because Zelkova only reads the secret store.
+Version 0.8 kept each secret value encrypted in the database. The `database` adapter reads these values as they are. So the default upgrade copies no value. The upgrade hook of each migrate gives each old value a reference, its own name, and sends a notification for each new reference. The hook also moves the internal keys.
+
+For a store outside Zelkova, the operator copies each value, because Zelkova only reads that store. The same steps move the values of the `database` adapter to a different store later.
 
 ```mermaid
 sequenceDiagram
@@ -329,10 +337,10 @@ sequenceDiagram
     P->>P: delete the old credentials, one admin log entry
 ```
 
-- The export command refuses a file that exists. It writes the names to the admin log, and never the values.
-- The purge command refuses while a credential has no reference. The force option skips this check. The command also refuses before the migration.
+- The export command refuses a file that exists. It skips each value of a lost data key, and names it. It writes the names to the admin log, and never the values.
+- The purge command refuses while a credential has no reference, or while the `database` adapter uses the value. The force option skips these checks. The command also refuses before the migration.
 - The purge command deletes the rows and writes its admin log entry in one transaction.
-- The old table stays until the next version. So the data stays safe until the operator purges it.
+- The table of the values stays, because the `database` adapter uses it.
 
 ### Health
 

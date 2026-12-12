@@ -250,12 +250,15 @@ export interface LegacySecretsApplicationOptions {
 }
 
 /**
- * The logic of `zelkova secrets export`, for the upgrade from v0.8.0 only. It writes the
+ * The logic of `zelkova secrets export`, for a move to a different store. It writes the
  * user credentials of the table `secrets` to a new file with the mode `0600`, and one
- * `secrets.export` admin entry. The entry and the standard output hold no value.
- * @returns the names of the exported secrets.
+ * `secrets.export` admin entry. It skips each value of a lost data key. The entry and
+ * the standard output hold no value.
+ * @returns the names of the exported secrets, and the names of the skipped lost values.
  */
-export async function exportSecretsApplication(options: LegacySecretsApplicationOptions & { file: string }): Promise<string[]> {
+export async function exportSecretsApplication(
+  options: LegacySecretsApplicationOptions & { file: string },
+): Promise<{ names: string[]; skipped: string[] }> {
   const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
   const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
   try {
@@ -276,7 +279,7 @@ export async function exportSecretsApplication(options: LegacySecretsApplication
 }
 
 /**
- * The logic of `zelkova secrets purge`, for the upgrade from v0.8.0 only. It deletes the
+ * The logic of `zelkova secrets purge`, after a move to a different store. It deletes the
  * user credentials from the table `secrets`, and writes one `secrets.purge` admin entry.
  * @returns the names of the deleted secrets.
  */

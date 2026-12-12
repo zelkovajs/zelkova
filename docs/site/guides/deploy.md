@@ -9,10 +9,12 @@ The `env` master key provider does not start when `NODE_ENV` is `production`. A
 production deployment keeps the master key in Google Cloud KMS, with the provider
 `gcp-kms`. [The master key](./master-key.md) explains the rule.
 
-The `env` secret store also does not start when `NODE_ENV` is `production`. A
-production deployment reads each secret from 1Password, with the store `1password`.
-[Secrets and connections](../concepts/secrets-and-connections.md) explains the rule.
-[Read secrets from 1Password](./1password.md) shows how to set up the store.
+The `env` secret store also does not start when `NODE_ENV` is `production`. Without
+`ZELKOVA_SECRET_STORE`, a production deployment uses the `database` store.
+That store keeps each secret value in the database of the instance, encrypted with the
+data keys. To keep the values in 1Password, use the store `1password`.
+[Secrets and connections](../concepts/secrets-and-connections.md) explains the stores.
+[Read secrets from 1Password](./1password.md) shows how to set up that store.
 :::
 
 ## What you need
@@ -119,15 +121,20 @@ Each instance needs these variables:
 export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
 export ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms
 export ZELKOVA_MASTER_KEY_REF=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>
-export ZELKOVA_SECRET_STORE=1password
-export OP_SERVICE_ACCOUNT_TOKEN=<the token of the 1Password service account>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
 
+The instance then uses the `database` secret store. An administrator sets each secret
+value through Zelkova after the first start. To keep the values in 1Password, also set
+these variables:
+
+```sh
+export ZELKOVA_SECRET_STORE=1password
+export OP_SERVICE_ACCOUNT_TOKEN=<the token of the 1Password service account>
+```
+
 For a trial deployment without KMS, set `ZELKOVA_MASTER_KEY=<the master key>` in place
-of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`. For
-a trial deployment without 1Password, do not set `ZELKOVA_SECRET_STORE`. Then put
-each credential in a `ZELKOVA_SECRET__*` variable.
+of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`.
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
 The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
@@ -545,9 +552,21 @@ fixed `ZELKOVA_INSTANCE_ID` gives it that ID.
 ### Upgrade from version 0.8: the secret store
 
 Version 0.8 keeps each secret value encrypted in its own database, in the table
-`secrets`. Later versions keep no credential in the database. A secret store outside
-Zelkova holds each value, and Zelkova only reads it. So Zelkova cannot copy a value
-to the secret store. You copy each value.
+`secrets`. The `database` secret store of later versions reads these values as they
+are. So with the `database` store, the upgrade copies no value:
+
+1. Remove the setting `store.secretCacheTtl` from each configuration file. Later
+   versions refuse it.
+2. Run `npx zelkova migrate` once. The migration adds the tables `secret_refs` and
+   `internal_keys`. It gives each secret of version 0.8 a reference, its own name.
+3. Restart the instances with the new build. Do not set `ZELKOVA_SECRET_STORE`. Each
+   new instance reads the values of version 0.8 at its start.
+4. After the last old instance stops, run `npx zelkova migrate` again. An old
+   instance can add a new secret during the restart, and this run gives it a
+   reference.
+
+With a store outside Zelkova, Zelkova only reads the store. So Zelkova cannot copy a
+value to that store. You copy each value:
 
 1. Before the upgrade, put each credential in the secret store. Take each value from
    its source, or issue a new credential there. `GET /v1/admin/secrets` of version
@@ -559,14 +578,16 @@ to the secret store. You copy each value.
    versions refuse it.
 4. Run `npx zelkova migrate` once. The migration adds the tables `secret_refs` and
    `internal_keys`. It copies the two internal keys of version 0.8 with their values,
-   so each session stays valid.
+   so each session stays valid. It also gives each secret its name as its reference.
+   The 1Password store refuses that reference, so the adapter of the secret stays
+   unavailable until step 6.
 5. Restart the instances with the new build, `ZELKOVA_SECRET_STORE=1password` and
    `OP_SERVICE_ACCOUNT_TOKEN`.
 6. Set the reference of each secret with `PUT /v1/admin/secrets/<name>` and the body
    `{ "kind": "...", "ref": "op://..." }`. An instance of version 0.8 refuses this
    body, so wait until the last old instance stops.
 7. Run `npx zelkova secrets purge`. The command deletes each credential from the
-   table `secrets`. It refuses while a credential has no reference.
+   table `secrets`. It refuses while a credential has no 1Password reference.
 
 Between steps 5 and 6, each adapter and each model that needs a secret is
 unavailable. Each operation and each model call then fails with `source_unavailable`,
@@ -574,8 +595,13 @@ and its step tries again. So plan a short window for the upgrade, and do step 6
 immediately after the restart.
 
 A backup from before step 7 still holds the credentials. Rotate each credential that
-such a backup can expose. The next version removes `zelkova secrets export`,
-`zelkova secrets purge` and the table `secrets`.
+such a backup can expose.
+
+To move later from the `database` store to 1Password, do steps 1, 2 and 5 to 7. Do
+not run `zelkova migrate`. To move from 1Password to the `database` store, restart the
+instances without `ZELKOVA_SECRET_STORE`. Then set the value of each secret with
+`PUT /v1/admin/secrets/<name>` and the body `{ "kind": "...", "value": "..." }`. Until
+then, each adapter whose secret has no value is unavailable.
 
 ### Upgrade from version 0.8 or earlier: the second factor
 

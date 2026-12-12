@@ -47,6 +47,7 @@ import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
 import { createWaitStore } from '../../src/runtime/waits.js';
+import { openSystemStore } from '../../src/store/index.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer, ServerOptions } from '../../src/server/index.js';
@@ -806,6 +807,54 @@ describe('the secrets endpoints', () => {
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('secret store') } });
     expect(response.body).not.toContain('postgres-password-123');
     expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.crm-db');
+  });
+
+  it('refuses a body with both a ref and a value, or with neither', async () => {
+    const h = await open();
+    for (const body of [{ kind: 'connection', ref: 'vault/crm', value: 'postgres-password-123' }, { kind: 'connection' }]) {
+      const response = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'PUT', cookie: h.alice.cookie, body });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+      expect(response.body).not.toContain('postgres-password-123');
+    }
+  });
+
+  it('system store acceptance 34: the database store takes the value, never returns it, and refuses a ref', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const marker = 'MARKER-api-db-password';
+    const store = await openSystemStore({ ...h.storeOptions, secretStore: 'database' });
+    store.attachLogger(h.logger);
+    const server = h.serverWith({ store });
+    try {
+      const refused = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', ref: 'vault/api' } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('keeps the value') } });
+      expect((await store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.api-db');
+
+      const put = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', value: marker } });
+      expect(put.statusCode).toBe(204);
+      expect(put.body).not.toContain(marker);
+      expect(await store.secrets.use('connection.api-db')).toBe(marker);
+
+      const list = await send(h, '/v1/admin/secrets', { server, cookie });
+      expect(list.body).not.toContain(marker);
+      const body = list.json<{ items: { name: string }[]; store: unknown }>();
+      expect(body.items.find((item) => item.name === 'connection.api-db')).toMatchObject({
+        ref: 'connection.api-db',
+        hasValue: true,
+        lastRead: { code: null, reason: null },
+      });
+      expect(body.store).toMatchObject({ id: 'database', state: 'ok' });
+      await h.logger.flush();
+      expect(JSON.stringify((await h.pg.query('select * from logs')).rows)).not.toContain(marker);
+
+      const removed = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'DELETE', server, cookie });
+      expect(removed.statusCode).toBe(204);
+      expect((await h.pg.query(`select name from secrets where name = 'connection.api-db'`)).rows).toEqual([]);
+    } finally {
+      await store.close();
+    }
   });
 
   it('answers the code of a reload that fails as a whole', async () => {

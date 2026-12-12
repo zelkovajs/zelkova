@@ -81,7 +81,7 @@ Zelkova makes some trade-offs on purpose, so that it stays small.
 | Area | Limit | Reason |
 | --- | --- | --- |
 | Data access | An adapter reaches each system with one connection secret. The permissions of Zelkova are the only check for each person | Identity stays small, and a run needs no sign-in of a person at its time of execution |
-| Secrets | A production deployment needs a secret store outside Zelkova, such as 1Password. Zelkova only reads it | Zelkova keeps no credential that an administrator sets, so a copy of the database gives none |
+| Secrets | The default `database` secret store keeps each value in the database, encrypted with the data keys. Each instance of a deployment uses one store | A small organization needs no secret service. A store outside Zelkova, such as 1Password, keeps the credentials out of a copy of the database |
 | Tenancy | One deployment serves one organization | The data of each organization stays in a deployment of its own |
 | Execution | One process serves the requests and executes the runs. A long run keeps its place for its full time | You build, deploy and monitor one image |
 | System store | PostgreSQL only | The queue, the saved steps and the stored results need its features |

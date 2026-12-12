@@ -72,7 +72,7 @@ describe('the 1password secret store', () => {
       const first = await openSystemStore(options);
       first.attachLogger(fakeLogger);
       for (const [name, ref] of Object.entries(refs)) {
-        await first.secrets.put(name, name.split('.')[0] as 'connection' | 'model' | 'adapter', ref, admin);
+        await first.secrets.put(name, name.split('.')[0] as 'connection' | 'model' | 'adapter', { ref }, admin);
       }
       await first.close();
 
