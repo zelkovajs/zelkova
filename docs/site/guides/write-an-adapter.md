@@ -79,6 +79,8 @@ unavailable until `open` ends, and the instance prints a warning line for it.
 An adapter throws only `ZelkovaError`, from `@zelkovajs/adapter-kit/contracts`. The code of
 the error tells Zelkova what to do next. For example, a step retries
 `source_unavailable` and `rate_limited`, and it does not retry `invalid_input`.
+A step also does not retry a `timeout` from an adapter call, because the call already
+waited its full limit.
 
 | Situation in the system | Code | `details` |
 | --- | --- | --- |

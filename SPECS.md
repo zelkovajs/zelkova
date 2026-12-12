@@ -366,7 +366,7 @@ export class ZelkovaError extends Error {
 | `approval_refused` | No | — | A person declined a model's call to an action tool. Returned to the model as the tool's result; the run continues |
 | `source_unavailable` | Yes | 503 | An adapter could not reach its system |
 | `rate_limited` | Yes | 429 | A system or model provider asked Zelkova to slow down |
-| `timeout` | Yes, for a step timeout | 504 | A step or call took too long; a run or wait timeout fails the run without retrying |
+| `timeout` | Yes, for a step timeout | 504 | A step or call took too long. A step retries only its own step timeout. It does not retry a `timeout` that an adapter call or the code of the step throws. A run or wait timeout fails the run without retrying |
 | `cancelled` | No | — | The run was cancelled; never shown as a failure |
 | `non_retryable` | No | 500 | Thrown by workflow or tool code to stop retries, or by a `repeatSafe: false` tool that was interrupted |
 | `unsupported_client` | No | 400 | An MCP client without the Tasks extension called a workflow tool |
@@ -2029,6 +2029,7 @@ DBOS's own step retries are turned off; this loop replaces them, because only it
 | --- | --- |
 | `ZelkovaError` whose code the contracts mark as retried | Retryable |
 | A step timeout | Retryable, as `timeout` |
+| A `timeout` that `fn` throws, for example from an adapter call | Permanent |
 | `NonRetryableError`, or a `ZelkovaError` whose code is not retried | Permanent |
 | Anything else | Permanent, as `internal`: adapters and tools must turn transient failures into `source_unavailable`, `rate_limited`, or `timeout` |
 
@@ -2077,7 +2078,7 @@ The wait has the name `relogin:<connection>:<k>`. `k` counts the `#open` steps o
 
 **Timeouts.**
 
-- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, its eventual result is discarded, and the error is `timeout`, retried like any other.
+- Step timeout: default `runtime.defaultStepTimeout`. The attempt's signal aborts, and the step discards its eventual result. The error is `timeout`, and the step retries it like each other retryable error. A `timeout` that an adapter call throws is not a step timeout, and the step does not retry it. That call already waited its full limit, so a retry would multiply the wait.
 - Run timeout: `active_ms` counts time spent running, not time queued or waiting. The executor adds to it at every step boundary and before every wait, and checks it there and on a timer while a step runs. Once it passes the workflow's `timeout`, the signal aborts and the run fails with `timeout` without retrying.
 - Wait timeout: handled in the wait itself, as above.
 
@@ -2475,7 +2476,7 @@ Direct calls from workflow code need no approval, whatever the effect.
 
 1. **Check**, in a saved sub-step. `check` does steps 2 and 3 above, but returns problems to the model as results. It does not throw them, so the model can correct itself. An unknown tool or an invalid input returns `invalid_input` with the zod issues as the message. A missing permission returns `permission_denied`: the run's starter does not have it, so asking a person would not help. For an action tool that is not in the workflow's `autoApprove`, `check` returns the approval to ask for. Its question names the tool, quotes its description, and shows the input as indented JSON cut at 2,000 characters. The question ends with "Do you approve this call?". Its rule is `options.approval.from` or the starter, always with `humanOnly: true`.
 2. **Approval**, between the two sub-steps, only when `check` asked for one. The tool loop opens the wait through `RunHooks.approval`. The answer schema is `{ approve: boolean, note?: string }`, with `note` at most 500 characters. A refusal goes back to the model as `approval_refused`, and the tool does not run. If the person gave a note, the note becomes the message. `RunHooks.approval` also returns the account that answered, and the loop gives it to `run` as `approver`.
-3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned, so the sub-step retries as the runtime spec describes.
+3. **Run**, in a second saved sub-step. `run` checks the permission again, because roles may have changed while the run waited, then does steps 4 to 6 above. Errors the step should handle, such as `source_unavailable` or `timeout`, are thrown, not returned. The sub-step then applies the retry rule of the error code, as the runtime spec describes. It retries `source_unavailable`, and it does not retry a `timeout` of an adapter call.
 
 **Effects are enforced.** A read tool's call scope refuses write operations: if a read tool, or a context operation called from one, reaches an operation with `effect: 'write'`, the call throws `internal`. `fromOperation` makes a write operation an action tool and a read operation a read tool. A class tool must declare `effect: 'action'` if it calls any write operation.
 
@@ -2526,7 +2527,7 @@ A database adapter runs only the operations it lists in `operations()`, so neith
 | A read tool reaches a write operation | `internal`, naming the tool and the operation |
 | An operation proxy is called outside a tool's call scope | `internal` |
 | An adapter client is called outside an operation, or for an adapter the context did not declare | `internal` |
-| An adapter is unavailable, slow, or throttled, in a `'fail'` operation | `source_unavailable`, `timeout`, or `rate_limited`, retried by the step |
+| An adapter is unavailable, slow, or throttled, in a `'fail'` operation | `source_unavailable`, `timeout`, or `rate_limited`. The step retries `source_unavailable` and `rate_limited`. It does not retry `timeout` |
 | The same, in a `'partial'` operation | The operation succeeds with `incomplete: true` and the adapter in `unavailable` |
 | A file path that fails the path checks | `invalid_input` |
 | `put` or `delete` on a read-only route | `invalid_input`, naming the route |
@@ -2804,7 +2805,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 
 **Structured output.** When `output` is given and the adapter supports structured output, its JSON Schema is sent as `responseSchema`; otherwise the instructions ask for JSON matching the schema. The final text is parsed and validated with zod. If it fails, one more turn tells the model what was wrong. If that also fails, the call fails with `non_retryable` and `details.reason = 'invalid_model_output'`. Retrying the step would not help, because it would replay the same saved turns.
 
-**Retries and timeouts.** Each adapter call has a timeout of `llm.callTimeout`. A `rate_limited`, `source_unavailable`, or `timeout` error is retried in place, up to `llm.retry.attempts` times, waiting `details.retryAfter` when given (at most 60 seconds) and otherwise backing off from 1 second. Errors that remain go to the step, which retries by the runtime's rules, replaying saved turns. A context-length error from the adapter is `invalid_input` with `details.reason = 'context_too_long'` and is not retried.
+**Retries and timeouts.** Each adapter call has a timeout of `llm.callTimeout`. The provider retries a `rate_limited`, `source_unavailable`, or `timeout` error in place, up to `llm.retry.attempts` times. It waits `details.retryAfter` when given (at most 60 seconds), and otherwise backs off from 1 second. Errors that remain go to the step, which retries by the runtime's rules and replays the saved turns. So the step retries a remaining `rate_limited` or `source_unavailable`, and it does not retry a remaining `timeout`. A context-length error from the adapter is `invalid_input` with `details.reason = 'context_too_long'`, and nothing retries it.
 
 **Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
 
@@ -2836,7 +2837,7 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 | The run has read a restricted context that does not approve the model | `model_not_allowed`, `details.reason = 'restricted'`, even partway through a tool loop |
 | A budget is spent | `budget_exceeded`, not retried; the step fails so a person can raise the limit or rerun later |
 | The model's key is missing, or its adapter failed to open | `source_unavailable`, retried |
-| The provider throttles or fails | Retried in place, then by the step |
+| The provider throttles or fails | Retried in place. Then the step retries `rate_limited` and `source_unavailable`, and it does not retry `timeout` |
 | The request is longer than the model's context | `invalid_input`, `details.reason = 'context_too_long'` |
 | Tools requested from a model without tool support | `invalid_input` |
 | The model asks for a tool it was not offered | Returned to the model as `invalid_input`; the loop continues |
