@@ -27,7 +27,8 @@ import type { AnswerRule } from '../access/index.js';
 import type { Links } from '../identity/index.js';
 import type { ChatClient } from '../llm/index.js';
 import type { Message } from '@zelkovajs/adapter-kit/contracts';
-import { INTERNAL_MESSAGE, reloginConnection, waitEncContext } from '../runtime/index.js';
+import { INTERNAL_MESSAGE, loginViewUrl, reloginConnection, waitEncContext } from '../runtime/index.js';
+import { reloginQuestion } from '../runtime/relogins.js';
 import type { Router, RunRecords, RunRow, Runs } from '../runtime/index.js';
 import { LOST, advisoryLockKey, unlessLost } from '../store/index.js';
 import type { StoreContribution, SystemStore } from '../store/index.js';
@@ -538,14 +539,19 @@ export function createChat(options: ChatOptions): ChatSessionManager {
           .executeTakeFirst();
         if (wait === undefined) return null;
         const question = await unlessLost(store.crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)));
+        // Only a login ends a re-login wait. The question holds the login view link, and the
+        // item has no `question` field, so an adapter shows no answer form for it. The
+        // connection gives the same question again if the question is lost (#732).
+        const connection = reloginConnection(wait.name);
+        if (connection !== undefined) {
+          const text = question === LOST ? reloginQuestion(connection, loginViewUrl(publicUrl, connection)) : question;
+          return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text } };
+        }
         // A lost question (#732) gets an item that states the loss, with no answer form. So the relay does not fail at each sweep.
         if (question === LOST) {
           const text = `The run of ${row.workflow} waits for an answer, but its question is lost after the loss of its master key.\nOpen the run in the Zelkova console: ${link}`;
           return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text } };
         }
-        // Only a login ends a re-login wait. The question holds the login view link, and the
-        // item has no `question` field, so an adapter shows no answer form for it.
-        if (reloginConnection(wait.name) !== undefined) return { event: `wait:${wait.id}`, item: { ...base, kind: 'question', text: question } };
         const humanOnly = (wait.answerable_by as AnswerRule).humanOnly === true;
         const text = humanOnly ? `${question}\nYou can also answer in the Zelkova console: ${link}` : question;
         return {
