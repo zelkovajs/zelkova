@@ -87,17 +87,25 @@ export class AnthropicModel implements ModelAdapter {
       maxRetries: 0,
       timeout: SDK_TIMEOUT_MS,
     });
+    // A signal, not the SDK timeout: the SDK timeout ends when the headers arrive, and the
+    // signal also covers the read of the body.
+    const limit = new AbortController();
+    const timer = setTimeout(() => {
+      limit.abort(new ZelkovaError('source_unavailable', `The Anthropic API did not answer in ${OPEN_TIMEOUT_MS / 1000} seconds.`, { reason: 'timeout' }));
+    }, OPEN_TIMEOUT_MS);
     let info: Anthropic.ModelInfo;
     try {
-      info = await client.models.retrieve(this.config.model, null, { timeout: OPEN_TIMEOUT_MS });
+      info = await client.models.retrieve(this.config.model, null, { signal: limit.signal });
     } catch (error) {
-      const mapped = mapError(error, undefined);
+      const mapped = mapError(error, limit.signal);
       // `open` reports each failure as `source_unavailable`. The model is then unavailable.
       if (mapped.code === 'source_unavailable') throw mapped;
       throw new ZelkovaError('source_unavailable', `The Anthropic model "${this.config.model}" did not open: ${mapped.message}`, {
         ...mapped.details,
         reason: mapped.details?.reason ?? (mapped.code === 'not_found' ? 'model_not_found' : mapped.code),
       }, { cause: error });
+    } finally {
+      clearTimeout(timer);
     }
     this.capabilities = {
       tools: true,

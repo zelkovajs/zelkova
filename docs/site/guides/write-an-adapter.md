@@ -74,6 +74,11 @@ The startup of a data, storage or model adapter waits at most 5 seconds for `ope
 `open` takes more time, the instance starts without the adapter. The adapter is then
 unavailable until `open` ends, and the instance prints a warning line for it.
 
+After the `open` of a model adapter fails, the instance tries `open` again. It waits 1
+second before the first retry, and it doubles the wait up to 60 seconds. No retry starts
+while an `open` runs. So give `open` a time limit of its own. The shipped model adapters
+end `open` within 30 seconds.
+
 ## Errors
 
 An adapter throws only `ZelkovaError`, from `@zelkovajs/adapter-kit/contracts`. The code of
