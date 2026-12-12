@@ -259,7 +259,7 @@ describe('HttpApiAdapter', () => {
       [401, 'source_unavailable', { reason: 'credential_rejected' }],
       [403, 'source_unavailable', { reason: 'credential_rejected' }],
       [404, 'not_found', {}],
-      [408, 'timeout', {}],
+      [408, 'source_unavailable', { reason: 'request_timeout' }],
       [409, 'conflict', {}],
       [418, 'internal', {}],
       [422, 'invalid_input', {}],

@@ -165,7 +165,8 @@ A write operation sends the idempotency key of the call in a header, so the API 
 | 401 or 403 | source unavailable, with the reason "credential rejected" |
 | The token endpoint refuses the refresh token | source unavailable, with the reason "credential rejected" |
 | 404 | not found |
-| 408, or the timeout | timeout |
+| 408 | source unavailable, with the reason "request timeout". The step retries it |
+| The timeout | timeout. The step does not retry it |
 | 409 | conflict |
 | 429 | rate limited, with the retry delay when the API sends one |
 | 5xx, or a network error | source unavailable |

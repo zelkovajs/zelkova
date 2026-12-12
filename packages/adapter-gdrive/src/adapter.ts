@@ -175,7 +175,7 @@ export class GoogleDriveAdapter implements FileAdapter {
       }
     } catch (error) {
       const failure = toDriveError(error);
-      const later = failure.code === 'rate_limited' || failure.code === 'timeout' || ['unreachable', 'server_error'].includes(String(failure.details?.reason));
+      const later = failure.code === 'rate_limited' || failure.code === 'timeout' || ['unreachable', 'server_error', 'request_timeout'].includes(String(failure.details?.reason));
       if (!later) throw failure;
     }
     this.#api = api;

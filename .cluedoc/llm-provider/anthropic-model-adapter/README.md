@@ -104,6 +104,7 @@ The API alternates the user role and the assistant role. A tool message becomes 
 | Status 429 | rate limited, with the wait that the vendor asks for | — |
 | Status 529, overload, or a status of 500 and more | source unavailable | — |
 | Status 401, a rejected key | source unavailable | credential rejected |
+| Status 408 | source unavailable | request timeout |
 | A prompt that is too long, or status 413 | invalid input | context too long |
 | A different status 400 or 422 | invalid input | — |
 | No connection | source unavailable | connection failed |
