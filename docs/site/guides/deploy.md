@@ -599,8 +599,9 @@ such a backup can expose.
 
 To move later from the `database` store to 1Password, do steps 1, 2 and 5 to 7. Do
 not run `zelkova migrate`. To move from 1Password to the `database` store, restart the
-instances without `ZELKOVA_SECRET_STORE`. Then set the value of each secret with
-`PUT /v1/admin/secrets/<name>` and the body `{ "kind": "...", "value": "..." }`. Until
+instances without `ZELKOVA_SECRET_STORE`. Then set the value of each secret on the
+Secrets page of the console, or with `PUT /v1/admin/secrets/<name>` and the body
+`{ "kind": "...", "value": "..." }`. Until
 then, each adapter whose secret has no value is unavailable.
 
 ### Upgrade from version 0.8 or earlier: the second factor
