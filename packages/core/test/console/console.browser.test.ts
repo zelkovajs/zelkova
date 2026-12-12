@@ -3313,4 +3313,54 @@ describe('console in the browser: the database secret store', () => {
     }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+
+  // Issue 733: a value with more than one line, such as a PEM key, goes from a text area.
+  it('secrets: an owner saves a value with more than one line from the text area; the PUT body keeps each line break', async () => {
+    const LINES = ['-----BEGIN PRIVATE KEY-----', 'pem-line-db-1-MIIEvQIBADANBg', 'pem-line-db-2-kqhkiG9w0BAQEF', '-----END PRIVATE KEY-----'];
+    const PEM = `${LINES.join('\n')}\n`;
+    const { page, problems } = await newTab(stored.url);
+    await page.goto('/sign-in');
+    await signIn(page, stored.alice);
+    await landingHeading(page).waitFor();
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    const value = page.getByLabel('Value', { exact: true });
+    expect(await value.getAttribute('type')).toBe('password');
+    // The check box replaces the password field with a text area.
+    await page.getByRole('checkbox', { name: 'The value has more than one line' }).click();
+    const area = page.locator('textarea#secret-value');
+    await area.waitFor();
+    expect(await page.locator('input#secret-value').count()).toBe(0);
+    expect(await area.getAttribute('spellcheck')).toBe('false');
+    expect(await area.getAttribute('autocomplete')).toBe('off');
+
+    await page.getByLabel('Name', { exact: true }).fill('adapter.pem');
+    await page.getByLabel('Kind', { exact: true }).selectOption('adapter');
+    await area.fill(PEM);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of adapter.pem.').waitFor();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    expect(await area.inputValue()).toBe('');
+    expect(puts).toEqual([{ kind: 'adapter', value: PEM }]);
+
+    // No page holds a line of the value after the save, also after a reload. No response holds one.
+    const items = LINES.slice(1, 3);
+    for (const item of items) expect(await page.content(), item).not.toContain(item);
+    await page.reload();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const item of items) {
+      expect(texts.filter((text) => text.includes(item)), item).toEqual([]);
+      expect(content, item).not.toContain(item);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
 });
