@@ -255,11 +255,15 @@ describe('the 1password secret store', () => {
     fake = fakeVaults();
     fake.fail('vaults.list', sdkError('serverError'), 5);
     expect((await failureOf(store().revision())).message).toBe(`1Password revision failed: ${SDK_TEXTS.serverError}`);
+  });
 
-    // A TypeError with a different text is possibly a defect, not a network failure.
+  it('a TypeError with no network text is a defect: it fails with internal and gets no retry', async () => {
     fake = fakeVaults();
     fake.fail('vaults.list', new TypeError('c.vaults.list is not a function'), 5);
-    expect((await failureOf(store().revision())).message).toBe('1Password revision failed: c.vaults.list is not a function');
+    const error = await failureOf(store().revision());
+    expect(error).toMatchObject({ code: 'internal', details: { attempts: 1 } });
+    expect(error.message).toBe('1Password revision failed: c.vaults.list is not a function');
+    expect(fake.calls).toEqual(['signIn', 'vaults.list']);
   });
 
   it('keeps no failed sign-in and no sign-in with no answer: the next attempt signs in again', async () => {
