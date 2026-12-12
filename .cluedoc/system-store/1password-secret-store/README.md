@@ -101,7 +101,9 @@ A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a
 
 ### The tests
 
-The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. One test starts the real system store on the adapter. It counts the calls of a start and of a check. The fake gives `null` in the field of a read that does not apply, as the real SDK does. No person has run the adapter against a real vault yet.
+The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. One test starts the real system store on the adapter. It counts the calls of a start and of a check. The fake gives `null` in the field of a read that does not apply, as the real SDK does.
+
+On 2026-12-12, a person ran the manual run of the trial against the package and a real vault, and it passed (issue 589). The start made 11 HTTP requests, and a check with no change made 1. Decision record 0009 states the result.
 
 ## Conclusion
 

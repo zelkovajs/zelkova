@@ -6,9 +6,9 @@ The `1password` secret store reads each secret from a 1Password vault. It uses a
 explains the secret store.
 
 ::: warning
-The automated tests of the store use a fake 1Password client. Nobody has run the store
-against a real vault yet. Test it with a vault for tests before you use it in
-production.
+The automated tests of the store use a fake 1Password client. A person ran the store
+against a real vault one time, with version 0.8.0. Test it with a vault for tests
+before you use it in production.
 :::
 
 ## Install the package

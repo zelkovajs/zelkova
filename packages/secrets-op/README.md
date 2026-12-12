@@ -6,8 +6,8 @@ reads each value from a 1Password vault, with a service account. It only reads.
 
 > Zelkova is before version 1.0. The API can change in each minor version until 1.0.
 
-> The automated tests use a fake 1Password client. Nobody has run the store against a
-> real vault yet.
+> The automated tests use a fake 1Password client. A person ran the store against a
+> real vault one time, with version 0.8.0, and the run passed.
 
 ## Install
 
