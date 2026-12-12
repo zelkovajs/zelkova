@@ -10,7 +10,7 @@ import { manualClock } from '../../core/test/logger/support/clock.js';
 import { fakeLogger, newHarness } from '../../core/test/store/support/harness.js';
 import { createOnePasswordSecretStore, secretStore } from '../src/index.js';
 import type { OnePasswordOptions } from '../src/index.js';
-import { FAKE_TOKEN, createFakeOnePassword, sdkError } from './support/fake-1password.js';
+import { FAKE_TOKEN, SDK_TEXTS, createFakeOnePassword, sdkError } from './support/fake-1password.js';
 import type { FakeOnePassword } from './support/fake-1password.js';
 
 const VAULT = 'vaultzelkova00000000000001';
@@ -239,6 +239,27 @@ describe('the 1password secret store', () => {
     fake = fakeVaults();
     fake.fail('vaults.list', sdkError('unavailable'), 5);
     expect(await failureOf(store().revision())).toMatchObject({ code: 'source_unavailable', details: { attempts: 3 } });
+  });
+
+  it('a network failure that stays fails with source_unavailable, and the message states that 1Password is not reachable', async () => {
+    fake = fakeVaults();
+    // The text of the SDK in part 8g of the manual run of 2026-12-12 (issue 723).
+    const text =
+      'error resolving secret reference: unable to retrieve vaults: request library compatibility issue, check that the your environment uses compatible versions: reqwest library: error sending request';
+    fake.fail('resolveAll', new Error(text), 5);
+    const error = await failureOf(store().read(['op://Zelkova/crm-db/password']));
+    expect(error).toMatchObject({ code: 'source_unavailable', details: { attempts: 3 } });
+    expect(error.message).toBe(`1Password read failed: 1Password is not reachable. Detail: ${text}`);
+
+    // 1Password answered with HTTP 5xx, so the message does not state a network failure.
+    fake = fakeVaults();
+    fake.fail('vaults.list', sdkError('serverError'), 5);
+    expect((await failureOf(store().revision())).message).toBe(`1Password revision failed: ${SDK_TEXTS.serverError}`);
+
+    // A TypeError with a different text is possibly a defect, not a network failure.
+    fake = fakeVaults();
+    fake.fail('vaults.list', new TypeError('c.vaults.list is not a function'), 5);
+    expect((await failureOf(store().revision())).message).toBe('1Password revision failed: c.vaults.list is not a function');
   });
 
   it('keeps no failed sign-in and no sign-in with no answer: the next attempt signs in again', async () => {

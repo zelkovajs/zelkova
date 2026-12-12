@@ -97,7 +97,7 @@ function referenceError(ref: string, error: ResolveReferenceError): ZelkovaError
  * Sorts a failure of a whole call. The texts come from @1password/sdk-core 0.6.0. The
  * manual run of issue 497 on 2026-12-12 showed the texts of an HTTP 401 and an HTTP 5xx.
  */
-function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgain?: boolean } {
+function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgain?: boolean; unreachable?: boolean } {
   const message = messageOf(error);
   if (error instanceof RateLimitExceededError || /rate limit exceeded/i.test(message)) return { code: 'rate_limited', retry: false };
   // An HTTP 401 during a session gives "bad credentials ... failed to authenticate". The manual run of 2026-12-12 showed it.
@@ -112,9 +112,12 @@ function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgai
   }
   if (/right permissions/i.test(message)) return { code: 'permission_denied', retry: false };
   if (error instanceof AttemptTimeout || /request timeout/i.test(message)) return { code: 'timeout', retry: true };
-  if (error instanceof TypeError || /temporarily unavailable|fetch failed|error sending request|unexpected status code in response: 5\d\d|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
-    return { code: 'source_unavailable', retry: true };
-  }
+  // A network failure. The SDK text of the manual run of 2026-12-12 asks for a check of
+  // the versions of a request library, so the message names the network failure first (issue 723).
+  // A TypeError with a different text is possibly a defect, so its message does not state the network.
+  const unreachable = /fetch failed|error sending request|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message);
+  if (unreachable || error instanceof TypeError) return { code: 'source_unavailable', retry: true, unreachable };
+  if (/temporarily unavailable|unexpected status code in response: 5\d\d/i.test(message)) return { code: 'source_unavailable', retry: true };
   return { code: 'internal', retry: false };
 }
 
@@ -207,7 +210,8 @@ export function createOnePasswordSecretStore(options: OnePasswordOptions): Secre
           continue;
         }
         last = { state: 'unavailable', code: sorted.code, at: new Date().toISOString() };
-        throw new ZelkovaError(sorted.code, redact(`1Password ${what} failed: ${messageOf(error)}`), {
+        const reason = sorted.unreachable === true ? `1Password is not reachable. Detail: ${messageOf(error)}` : messageOf(error);
+        throw new ZelkovaError(sorted.code, redact(`1Password ${what} failed: ${reason}`), {
           source: 'secret-store',
           attempts: tries,
         });
