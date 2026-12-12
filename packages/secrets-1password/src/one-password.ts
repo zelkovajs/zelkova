@@ -104,6 +104,9 @@ function classify(error: unknown): { code: ErrorCode; retry: boolean; signInAgai
   if (error instanceof AuthExpiredError || /bad credentials|failed to authenticate/i.test(message)) {
     return { code: 'unauthenticated', retry: false, signInAgain: true };
   }
+  // "you are not authenticated" does not sign in again. In the manual run of 2026-12-12,
+  // a failed sign-in gave this text, not a call in a live session. The store does not
+  // keep a failed sign-in, so the next call signs in again (issue 718).
   if (/invalid service account token|service account token had invalid format|not authenticated/i.test(message)) {
     return { code: 'unauthenticated', retry: false };
   }

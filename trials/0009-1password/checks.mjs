@@ -299,6 +299,16 @@ const REFERENCES = new Map([
     check('check 6: "you are not authenticated" fails with unauthenticated, with no retry', error?.code === 'unauthenticated' && error.details.attempts === 1);
   }
   {
+    // The text of the failed sign-in in the manual run of 2026-12-12 (issue 718).
+    const { error, fake, store } = await errorOf((f) => f.fail('signIn', new Error('authentication error: you are not authenticated')));
+    const next = await failureOf(() => store.read([ref]));
+    check(
+      'check 6: a sign-in that fails with "you are not authenticated" gives unauthenticated; the next call signs in again',
+      error?.code === 'unauthenticated' && error.details.attempts === 1 && next === null && JSON.stringify(fake.state.calls) === '["signIn","signIn","resolveAll"]',
+      fake.state.calls,
+    );
+  }
+  {
     const { error, fake } = await errorOf((f) => f.fail('resolveAll', sdkError('authExpired')));
     check('check 6: an expired session signs in again once, and the read succeeds', error === null && fake.state.signIns === 2);
   }

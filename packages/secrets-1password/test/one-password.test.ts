@@ -209,6 +209,17 @@ describe('the 1password secret store', () => {
     expect(await failureOf(store().revision())).toMatchObject({ code: 'permission_denied' });
   });
 
+  it('a sign-in that fails with "you are not authenticated" gives unauthenticated, and the next call signs in again', async () => {
+    fake = fakeVaults();
+    // The text of the failed sign-in in the manual run of 2026-12-12 (issue 718).
+    fake.fail('signIn', new Error('authentication error: you are not authenticated'));
+    const s = store();
+    expect(await failureOf(s.revision())).toMatchObject({ code: 'unauthenticated', details: { attempts: 1 } });
+    expect(fake.calls).toEqual(['signIn']);
+    await s.revision();
+    expect(fake.calls).toEqual(['signIn', 'signIn', 'vaults.list']);
+  });
+
   it('an expired session signs in again once, and the call succeeds', async () => {
     fake = fakeVaults();
     fake.fail('vaults.list', sdkError('authExpired'));
