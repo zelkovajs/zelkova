@@ -266,6 +266,29 @@ describe('the 1password secret store', () => {
     const result = await s.read([good, missing]);
     expect(result.get(good)).toEqual({ value: 'postgres://crm' });
     expect(codeOf(result, missing)).toBe('not_found');
+
+    // The type of the SDK states an absent field. The store also takes that form.
+    const absent = createOnePasswordSecretStore({
+      token: FAKE_TOKEN,
+      createClient: async (config) => {
+        const client = await fake.createClient(config);
+        return {
+          ...client,
+          secrets: {
+            async resolveAll(refs) {
+              const answer = await client.secrets.resolveAll(refs);
+              for (const response of Object.values(answer.individualResponses)) {
+                for (const key of ['content', 'error'] as const) if (response[key] === null) delete response[key];
+              }
+              return answer;
+            },
+          },
+        };
+      },
+    });
+    const other = await absent.read([good, missing]);
+    expect(other.get(good)).toEqual({ value: 'postgres://crm' });
+    expect(codeOf(other, missing)).toBe('not_found');
   });
 
   it('a 401 text ("bad credentials") gives unauthenticated and signs in again one time', async () => {

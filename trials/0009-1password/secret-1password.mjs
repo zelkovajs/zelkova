@@ -140,14 +140,22 @@ export function createOnePasswordSecretStore(options) {
     for (;;) {
       attempt += 1;
       const left = limits.deadlineMs - (Date.now() - started);
+      const limit = Math.min(limits.timeoutMs, Math.max(left, 1));
+      const attemptStarted = Date.now();
       const pending = getClient();
       try {
-        const result = await withTimeout(pending.then(fn), Math.min(limits.timeoutMs, Math.max(left, 1)));
+        let signedIn;
+        try {
+          signedIn = await withTimeout(pending, limit);
+        } catch (error) {
+          // A sign-in with no answer is not kept, so the next attempt signs in again. The package does the same.
+          if (error instanceof TimeoutError && client === pending) client = null;
+          throw error;
+        }
+        const result = await withTimeout(fn(signedIn), Math.max(1, limit - (Date.now() - attemptStarted)));
         last = { state: 'ok', code: null, at: new Date().toISOString() };
         return result;
       } catch (error) {
-        // A sign-in with no answer is not kept, so the next attempt signs in again. The package does the same.
-        if (error instanceof TimeoutError && client === pending) client = null;
         const sorted = classify(error);
         if (sorted.signInAgain && !signedInAgain) {
           // The session of the client ended. Sign in again once with the same token.

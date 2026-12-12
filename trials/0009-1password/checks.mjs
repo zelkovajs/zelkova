@@ -354,6 +354,10 @@ const REFERENCES = new Map([
     check('check 6: a call with no answer times out, and all attempts end within the deadline', error?.code === 'timeout' && ms < 400, { ms, attempts: error?.details?.attempts });
   }
   {
+    const { error, fake } = await errorOf((f) => f.hang(1), { limits: { timeoutMs: 50, deadlineMs: 1000, attempts: 3, backoffMs: 1 } });
+    check('check 6: a read with no answer keeps the signed-in client; the next attempt does not sign in again', error === null && fake.state.signIns === 1, fake.state.calls);
+  }
+  {
     const fake = createFakeOnePassword(VAULTS);
     fake.fail('resolveAll', new Error(`bad request with ${FAKE_TOKEN} in it`));
     const error = await failureOf(() => storeFor(fake).read([ref]));
