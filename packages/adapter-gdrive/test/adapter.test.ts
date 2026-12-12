@@ -266,6 +266,13 @@ describe('GoogleDriveAdapter', () => {
     await expect(later.get('missing.txt', context())).resolves.toBeNull();
   });
 
+  it('opens after a 408 of Drive, and finds the shared drive at the first call', async () => {
+    const later = new GoogleDriveAdapter({ sharedDrive: 'Reports', credentials: 'gdrive' }, { fetch: drive.fetch });
+    drive.failNext({ status: 408, reason: 'requestTimeout' });
+    await later.open(drive.key);
+    await expect(later.get('missing.txt', context())).resolves.toBeNull();
+  });
+
   describe('the service account key', () => {
     const privateKeyOf = (json: string): string => (JSON.parse(json) as { private_key: string }).private_key;
     /** The base64 lines of the private key, without the PEM frame. */
