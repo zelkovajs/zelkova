@@ -206,7 +206,7 @@ A chat call has no run, so the restricted models and the budgets of a workflow o
 
 ### Timeouts and retries in place
 
-Each adapter call has a timeout. If the adapter replies with "rate limited", "source unavailable" or "timeout", the provider tries the call again inside the same turn. It waits the time that the adapter asks for, at most 60 seconds. If the adapter asks for no time, the wait starts at 1 second and doubles. After the last attempt, the error goes to the step, and the step applies the retry rules of the run.
+Each adapter call has a timeout. If the adapter replies with "rate limited", "source unavailable" or "timeout", the provider tries the call again inside the same turn. It waits the time that the adapter asks for, at most 60 seconds. If the adapter asks for no time, the wait starts at 1 second and doubles. After the last attempt, the error goes to the step, and the step applies the retry rules of the run. The step retries "rate limited" and "source unavailable". It does not retry "timeout".
 
 If the model is unavailable, the turn fails with "source unavailable". The step can then retry the turn.
 
