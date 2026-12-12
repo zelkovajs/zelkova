@@ -7,8 +7,8 @@ explains the secret store.
 
 ::: warning
 The automated tests of the store use a fake 1Password client. A person ran the store
-against a real vault one time, with version 0.8.0. Test it with a vault for tests
-before you use it in production.
+against a real vault one time, before its first release. Test it with a vault for
+tests before you use it in production.
 :::
 
 ## Install the package
