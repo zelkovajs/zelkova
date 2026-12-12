@@ -267,6 +267,7 @@ A view does not fail because of one lost value (#683). The store gives one share
 | A chat session | the messages or the proposal | the session ends |
 | The view of a waiting run | the question of its open wait | an empty question (#710) |
 | A step of a run | the result | no result (#710) |
+| The chat outbox item of a run | the question, the result or the error message | a text that states the loss (#732) |
 
 Each other read of a lost value still fails with the error, for example the input of a run.
 

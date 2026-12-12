@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller, Reply, RunId, RunOutboxItem, ThreadRef } from '../../src/contracts/index.js';
+import { RELOGIN_PREFIX } from '../../src/contracts/index.js';
 import { chatContribution } from '../../src/chat/index.js';
-import { runRetention } from '../../src/store/index.js';
+import { encodeBlob, runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
 import type { ChatHarness } from './support/harness.js';
 
@@ -124,6 +125,66 @@ describe('the relays', () => {
     const [cancelled] = await next(h, question!.id);
     expect(cancelled).toMatchObject({ runId: started.runId, kind: 'cancelled' });
     expect(cancelled!.text).toContain('user');
+  }, TIMEOUT_MS);
+
+  it('gives an item that states a lost question, result or error message after zelkova keys reset, and the sweep stops (#732)', async () => {
+    const h = await open();
+    // Only the sweep relays a run in this test, so no relay of the listener adds the item before the lost value.
+    h.muteRuns(true);
+    // A data key that zelkova keys reset marked lost, and a value that names it.
+    await h.db.pg.query(
+      `insert into data_keys (id, wrapped_key, master_key_provider, master_key_ref, retired_at, lost_at) values ('dk_lost', '\\x00', 'env', 'lost', now(), now())`,
+    );
+    const lostBlob = encodeBlob({ keyId: 'dk_lost', nonce: Buffer.alloc(12), ciphertext: Buffer.alloc(1), tag: Buffer.alloc(16) });
+    /** Removes the item of the run, puts the lost value in the column, and lets the sweep relay the run again. */
+    const relayLost = async (runId: RunId, update: string): Promise<RunOutboxItem> => {
+      await h.db.pg.query(`delete from chat_outbox where run_id = $1`, [runId]);
+      await h.db.pg.query(`update chat_runs set finished_at = null, purge_after = null where run_id = $1`, [runId]);
+      await h.db.pg.query(update, [lostBlob, runId]);
+      await h.modules.chat.sweep();
+      await h.modules.chat.sweep();
+      const items = (await rows(h, 'select seq from chat_outbox where run_id = $1', [runId])).length;
+      expect(items).toBe(1);
+      const [chatRun] = await rows(h, 'select finished_at from chat_runs where run_id = $1', [runId]);
+      return Object.assign((await next(h)).find((item) => item.runId === runId)!, { finished: chatRun.finished_at !== null });
+    };
+    const relayWarnings = () => h.lines.filter((line) => line.includes('The chat relay did not add an outbox item')).length;
+    const link = (runId: RunId) => `Open the run in the Zelkova console: ${PUBLIC_URL}/runs/${runId}`;
+
+    // A waiting run with a readable input and a lost question.
+    const { alice, runId: waiting } = await startFromChat(h, 'send-report');
+    await h.modules.access.scope(() => h.modules.runtime.runs.settle(alice, waiting, POLL_MS));
+    const question = await relayLost(waiting, `update run_waits set question_enc = $1 where run_id = $2`);
+    expect(question).toMatchObject({ kind: 'question', finished: false });
+    expect(question.text).toBe(`The run of send-report waits for an answer, but its question is lost after the loss of its master key.\n${link(waiting)}`);
+    // The item keeps its answer form, because a person can still answer the wait (#710).
+    expect(question.question).toMatchObject({ consoleUrl: `${PUBLIC_URL}/runs/${waiting}` });
+
+    // A re-login wait with a lost question gets its usual question again, with no answer form.
+    await h.db.pg.query(`update run_waits set name = $1 where run_id = $2`, [`${RELOGIN_PREFIX}supplier-portal:1`, waiting]);
+    const relogin = await relayLost(waiting, `update run_waits set question_enc = $1 where run_id = $2`);
+    expect(relogin.text).toBe(`Log in to supplier-portal again. ${PUBLIC_URL}/connections/supplier-portal/login`);
+    expect(relogin).not.toHaveProperty('question');
+
+    // A finished run with a lost result, and a finished run with a lost error message.
+    const startIn = async (workflow: string, thread: string): Promise<RunId> => {
+      script.replies.push(say({ action: 'propose', workflow, input: {} }));
+      await h.send(alice, { adapterId: h.adapterId, thread }, { kind: 'text', text: `run ${workflow}` });
+      const started = (await h.send(alice, { adapterId: h.adapterId, thread }, { kind: 'text', text: 'yes' })) as Extract<Reply, { kind: 'started' }>;
+      await h.modules.access.scope(() => h.modules.runtime.runs.settle(alice, started.runId, POLL_MS));
+      return started.runId;
+    };
+    const succeeded = await startIn('export-data', 'C1:2');
+    const result = await relayLost(succeeded, `update runs set result_enc = $1 where id = $2`);
+    expect(result).toMatchObject({ kind: 'result', finished: true });
+    expect(result.text).toBe(`The run of export-data succeeded, but its result is lost after the loss of its master key.\n\n${link(succeeded)}`);
+    const failed = await startIn('broken-job', 'C1:3');
+    const failure = await relayLost(failed, `update runs set error_message_enc = $1 where id = $2`);
+    expect(failure).toMatchObject({ kind: 'failed', finished: true });
+    expect(failure.text).toBe(
+      `The run of broken-job failed with the error non_retryable: The error message is lost after the loss of its master key.\n${link(failed)}`,
+    );
+    expect(relayWarnings()).toBe(0);
   }, TIMEOUT_MS);
 
   it('gives no item for a run that a web thread started', async () => {
