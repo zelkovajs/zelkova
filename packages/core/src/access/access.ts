@@ -25,6 +25,12 @@ export const ACCESS_MODULE = 'access';
 /** The most characters of `meta.missing` in an `access.denied` entry. The entry `data` holds the full list. */
 const MISSING_META_MAX = 256;
 
+/**
+ * The longest time that startup waits for the first open of an adapter. A host that
+ * gives no answer holds an open until the connection timeout of the adapter (#690).
+ */
+const ADAPTER_OPEN_WAIT_MS = 5_000;
+
 /** The settings of SPECS.md, section "Access management", part "6. Configuration". */
 export interface AccessSettingsInput {
   /** `access.credentialDrainTimeout`: the longest time an old adapter stays open for its operations after a credential changes. */
@@ -161,8 +167,10 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     });
   }
 
-  // Startup step 5: read each credential and open each adapter. A change of a
-  // credential later opens a fresh adapter, as part "Connection credentials" states.
+  // Startup step 5: read each credential and open each adapter. Startup waits at most
+  // ADAPTER_OPEN_WAIT_MS for the opens. An adapter whose open has not ended then is
+  // unavailable until the open ends. A change of a credential later opens a fresh
+  // adapter, as part "Connection credentials" states.
   const drainTimeoutMs = positiveDuration(
     'access.credentialDrainTimeout',
     options.settings?.credentialDrainTimeout ?? ACCESS_SETTING_DEFAULTS.credentialDrainTimeout,
@@ -208,8 +216,15 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         create: () => boundInstance(binding),
         drainTimeoutMs,
         clock,
+        firstOpenWaitMs: ADAPTER_OPEN_WAIT_MS,
         onFailure: failure(state),
       });
+      // An open that still runs after the wait gives no failure line, so this line tells the operator.
+      if (!state.swap.available && state.lastErrorCode === null) {
+        writeLine(out, 'access', 'warn', `An adapter did not open in ${ADAPTER_OPEN_WAIT_MS / 1000} seconds. The adapter is unavailable until the open ends.`, {
+          adapter: binding.adapter,
+        });
+      }
     }),
   );
   // A change can arrive while the adapters open. Each such adapter reads its credential again.

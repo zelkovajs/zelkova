@@ -76,6 +76,8 @@ Access management checks the roles file at startup. It reports each problem that
 4. If an account holds a role that the roles file does not define, access management logs a warning and ignores the role.
 5. Each adapter reads its credential and opens. If this step fails, the adapter is unavailable, but the instance still starts.
 
+Startup waits at most 5 seconds for the opens of step 5. A host that gives no answer can hold an open until its connection timeout, for example 30 seconds for PostgreSQL. An adapter whose open has not ended after 5 seconds is unavailable until the open ends. Startup continues, so the server listens without that wait.
+
 If check 1, 2 or 3 fails, the instance does not start.
 
 ### Effective permissions

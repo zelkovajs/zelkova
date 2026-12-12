@@ -29,6 +29,12 @@ export interface CredentialSwapOptions<T extends CredentialInstance> {
   drainTimeoutMs: number;
   clock: Clock;
   /**
+   * The longest time to wait for the first open. After this time, `openCredentialSwap`
+   * returns with no instance, and the open continues in the background. The default is
+   * no limit.
+   */
+  firstOpenWaitMs?: number;
+  /**
    * Receives each failure. `replacing` is false at the first open. The error can hold
    * the credential or a vendor reply, so do not write its message.
    */
@@ -56,7 +62,10 @@ export interface CredentialSwap<T extends CredentialInstance> {
    * drain of the old one. If the read or the open fails, the old instance stays in use.
    */
   replace(): Promise<void>;
-  /** Closes each instance at once, also an instance with running calls. Used at shutdown. */
+  /**
+   * Closes each instance at once, also an instance with running calls. Used at shutdown.
+   * It does not wait for an open that runs. That open closes its instance when it ends.
+   */
   close(): Promise<void>;
 }
 
@@ -73,6 +82,8 @@ interface Entry<T> {
 /**
  * Opens the first instance, and returns the swap. A missing secret or a failed open
  * goes to `onFailure`, and the swap then has no instance until a `replace` succeeds.
+ * With `firstOpenWaitMs`, the swap can return before the first open ends. It then has
+ * no instance until that open ends.
  */
 export async function openCredentialSwap<T extends CredentialInstance>(options: CredentialSwapOptions<T>): Promise<CredentialSwap<T>> {
   const { secret, secrets, create, drainTimeoutMs, clock } = options;
@@ -122,6 +133,8 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       report('secret', error, replacing);
       return undefined;
     }
+    // close() does not wait for an open that runs, so a read that ends after close() opens nothing.
+    if (closed) return undefined;
     const digest = createHash('sha256').update(credential ?? '').digest('hex');
     if (digest === skipDigest) return 'same';
     let instance: T | undefined;
@@ -139,8 +152,11 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
     return { instance: instance!, digest, leases: 0, draining: false, closed: false, timer: undefined };
   };
 
+  // False until the first open ends. `onFailure` gets it as `replacing`.
+  let attempted = false;
   const swapOnce = async (): Promise<void> => {
-    const fresh = await openFresh(true, current?.digest);
+    const fresh = await openFresh(attempted, current?.digest);
+    attempted = true;
     if (fresh === undefined || fresh === 'same') return;
     if (closed) {
       await closeEntry(fresh);
@@ -151,8 +167,33 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
     if (old !== undefined) drain(old);
   };
 
-  const first = await openFresh(false);
-  if (first !== undefined && first !== 'same') current = first;
+  const run = (): Promise<void> => {
+    if (closed) return Promise.resolve();
+    // Two changes can arrive close together. The second change waits, and then it reads the latest value.
+    if (running !== undefined) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await swapOnce();
+      } while (again && !closed);
+    })().finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+
+  const first = run();
+  const waitMs = options.firstOpenWaitMs;
+  if (waitMs === undefined) {
+    await first;
+  } else {
+    let timer: Timer | undefined;
+    await Promise.race([first, new Promise<void>((resolve) => (timer = clock.setTimeout(resolve, waitMs)))]);
+    timer?.cancel();
+  }
 
   return {
     get available() {
@@ -177,28 +218,13 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       };
     },
 
-    replace() {
-      if (closed) return Promise.resolve();
-      // Two changes can arrive close together. The second change waits, and then it reads the latest value.
-      if (running !== undefined) {
-        again = true;
-        return running;
-      }
-      running = (async () => {
-        do {
-          again = false;
-          await swapOnce();
-        } while (again && !closed);
-      })().finally(() => {
-        running = undefined;
-      });
-      return running;
-    },
+    replace: run,
 
     async close() {
       if (closed) return;
       closed = true;
-      await running?.catch(() => {});
+      // An open to a host that gives no answer can run until its connection timeout, so
+      // the close does not wait for it. `swapOnce` closes the instance of that open (#690).
       const entries = [...draining];
       if (current !== undefined) entries.push(current);
       current = undefined;

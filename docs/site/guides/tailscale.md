@@ -157,6 +157,10 @@ The instance can start before the sidecar has its routes. An adapter that fails 
 open is then unavailable. In kernel mode, a later call of `adapter-postgres` connects
 again.
 
+A host with no grant gives no answer. The instance then waits at most 5 seconds for
+the adapter at startup, and starts without it. The adapter is unavailable until its
+connection timeout ends.
+
 ## 4. Userspace mode
 
 Use userspace mode only on a platform with no TUN device, such as Cloud Run. In this
