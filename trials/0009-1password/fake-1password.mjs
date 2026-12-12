@@ -23,6 +23,9 @@ export const SDK_TEXTS = {
   rateLimit: 'rate limit exceeded',
   unavailable: 'the service is temporarily unavailable',
   timeout: 'request timeout',
+  // The texts of an HTTP 401 and an HTTP 503 in the manual run of 2026-12-12.
+  badCredentials: 'bad credentials, please retry: failed to authenticate',
+  serverError: 'unexpected status code in response: 503 Service Unavailable',
 };
 
 /** Makes an error as the SDK throws it for each kind. */
@@ -111,7 +114,13 @@ export function createFakeOnePassword(vaults) {
       return {
         secrets: {
           resolveAll: (refs) =>
-            run('resolveAll', () => ({ individualResponses: Object.fromEntries(refs.map((ref) => [ref, resolveOne(ref)])) })),
+            run('resolveAll', () => ({
+              // The real SDK sets the field that does not apply to null. It does not leave it out.
+              individualResponses: Object.fromEntries(refs.map((ref) => {
+                const { content = null, error = null } = resolveOne(ref);
+                return [ref, { content, error }];
+              })),
+            })),
           async resolve(ref) {
             const answer = await this.resolveAll([ref]);
             const response = answer.individualResponses[ref];

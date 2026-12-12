@@ -241,4 +241,80 @@ describe('the 1password secret store', () => {
     await store({ timeoutMs: 50 }).revision();
     expect(fake.calls).toEqual(['signIn', 'signIn', 'vaults.list']);
   });
+
+  it('takes error: null as a good read and content: null as no value, as the real SDK gives them', async () => {
+    fake = fakeVaults();
+    const s = createOnePasswordSecretStore({
+      token: FAKE_TOKEN,
+      createClient: async (config) => {
+        const client = await fake.createClient(config);
+        return {
+          ...client,
+          secrets: {
+            async resolveAll(refs) {
+              const answer = await client.secrets.resolveAll(refs);
+              // Show that the fake gives both fields, as the real SDK does.
+              for (const response of Object.values(answer.individualResponses)) expect(Object.keys(response).sort()).toEqual(['content', 'error']);
+              return answer;
+            },
+          },
+        };
+      },
+    });
+    const good = 'op://Zelkova/crm-db/password';
+    const missing = 'op://Zelkova/crm-db/no-such-field';
+    const result = await s.read([good, missing]);
+    expect(result.get(good)).toEqual({ value: 'postgres://crm' });
+    expect(codeOf(result, missing)).toBe('not_found');
+
+    // The type of the SDK states an absent field. The store also takes that form.
+    const absent = createOnePasswordSecretStore({
+      token: FAKE_TOKEN,
+      createClient: async (config) => {
+        const client = await fake.createClient(config);
+        return {
+          ...client,
+          secrets: {
+            async resolveAll(refs) {
+              const answer = await client.secrets.resolveAll(refs);
+              for (const response of Object.values(answer.individualResponses)) {
+                for (const key of ['content', 'error'] as const) if (response[key] === null) delete response[key];
+              }
+              return answer;
+            },
+          },
+        };
+      },
+    });
+    const other = await absent.read([good, missing]);
+    expect(other.get(good)).toEqual({ value: 'postgres://crm' });
+    expect(codeOf(other, missing)).toBe('not_found');
+  });
+
+  it('a 401 text ("bad credentials") gives unauthenticated and signs in again one time', async () => {
+    fake = fakeVaults();
+    fake.fail('vaults.list', sdkError('badCredentials'));
+    await store().revision();
+    expect(fake.calls).toEqual(['signIn', 'vaults.list', 'signIn', 'vaults.list']);
+
+    fake = fakeVaults();
+    fake.fail('vaults.list', sdkError('badCredentials'), 2);
+    expect(await failureOf(store().revision())).toMatchObject({ code: 'unauthenticated', details: { attempts: 1 } });
+    expect(fake.calls).toEqual(['signIn', 'vaults.list', 'signIn', 'vaults.list']);
+  });
+
+  it('a 5xx text gives source_unavailable, with a retry', async () => {
+    fake = fakeVaults();
+    fake.fail('resolveAll', sdkError('serverError'));
+    const result = await store().read(['op://Zelkova/crm-db/password']);
+    expect(valueOf(result, 'op://Zelkova/crm-db/password')).toBe('postgres://crm');
+    expect(fake.calls).toEqual(['signIn', 'resolveAll', 'resolveAll']);
+
+    fake = fakeVaults();
+    fake.fail('resolveAll', sdkError('serverError'), 5);
+    expect(await failureOf(store().read(['op://Zelkova/crm-db/password']))).toMatchObject({
+      code: 'source_unavailable',
+      details: { attempts: 3 },
+    });
+  });
 });

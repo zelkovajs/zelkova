@@ -77,7 +77,11 @@ globalThis.fetch = (input, init) => {
   if (fetchMode === 'throw') return Promise.reject(new TypeError('fetch failed'));
   if (fetchMode === 'hang') return new Promise(() => {});
   if (typeof fetchMode === 'number') {
-    return Promise.resolve(new Response(JSON.stringify({ status: fetchMode }), { status: fetchMode, headers: { 'content-type': 'application/json' } }));
+    const answer = new Response(JSON.stringify({ status: fetchMode }), { status: fetchMode, headers: { 'content-type': 'application/json' } });
+    // A Response that the script makes has an empty url. The SDK parses the url of each
+    // answer, and an empty one makes its WebAssembly code throw outside the promise.
+    Object.defineProperty(answer, 'url', { value: url.href });
+    return Promise.resolve(answer);
   }
   return realFetch(input, init);
 };
@@ -258,7 +262,7 @@ async function main() {
       attempts: hang.result?.details?.attempts,
     });
     const own = await time(() =>
-      Promise.race([failureOf(() => sdkRead(ref)), new Promise((resolve) => setTimeout(() => resolve('no answer in 65 s'), 65_000).unref())]),
+      Promise.race([failureOf(() => sdkRead(ref)), new Promise((resolve) => setTimeout(() => resolve('no answer in 65 s'), 65_000))]),
     );
     fetchMode = 'real';
     take();

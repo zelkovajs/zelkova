@@ -6,8 +6,8 @@
 //
 // - `secrets.resolveAll` and `vaults.list` answer from vaults in memory.
 // - The names of vaults, items, sections and fields match without case.
-// - The error texts are those of @1password/sdk-core 0.6.0. The manual run of decision
-//   0009 still has to show the texts of a real run.
+// - The error texts are those of @1password/sdk-core 0.6.0. The manual run of issue 497
+//   on 2026-12-12 showed the texts of an HTTP 401 and an HTTP 503.
 import { AuthExpiredError, RateLimitExceededError, Secrets } from '@1password/sdk';
 import type { ResolveReferenceError, ResolvedReference, Response } from '@1password/sdk';
 
@@ -22,6 +22,8 @@ export const SDK_TEXTS = {
   permission: "you don't have the right permissions to access this resource",
   rateLimit: 'rate limit exceeded',
   unavailable: 'the service is temporarily unavailable',
+  badCredentials: 'bad credentials, please retry: failed to authenticate',
+  serverError: 'unexpected status code in response: 503 Service Unavailable',
 } as const;
 
 export type FakeErrorKind = keyof typeof SDK_TEXTS | 'authExpired' | 'network';
@@ -125,7 +127,13 @@ export function createFakeOnePassword(vaults: FakeVault[]): FakeOnePassword {
       return {
         secrets: {
           resolveAll: (refs) =>
-            run('resolveAll', () => ({ individualResponses: Object.fromEntries(refs.map((ref) => [ref, resolveOne(ref)])) })),
+            run('resolveAll', () => ({
+              // The real SDK sets the field that does not apply to null. It does not leave it out,
+              // although its type says so.
+              individualResponses: Object.fromEntries(
+                refs.map((ref) => [ref, { content: null, error: null, ...resolveOne(ref) } as unknown as Response<ResolvedReference, ResolveReferenceError>]),
+              ),
+            })),
         },
         vaults: {
           list: () => run('vaults.list', () => state.map(({ id, contentVersion }) => ({ id, contentVersion }))),

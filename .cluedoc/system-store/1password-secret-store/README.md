@@ -81,25 +81,26 @@ A reference has the form `op://<vault>/<item>/[section/]<field>`. Each part is a
            └──────────────────────── all attempts end within 30 s ─────────────────────┘
 ```
 
-- Only a timeout, a network failure and an unavailable service get a retry. The wait doubles at each attempt, with jitter.
+- Only a timeout, a network failure, an unavailable service and an HTTP 5xx get a retry. The wait doubles at each attempt, with jitter.
 - A rate limit gets no retry, because the hourly window of 1Password resets only after one hour.
-- An expired session signs in again once, and that new attempt does not count.
+- An expired session or an HTTP 401 signs in again once, and that new attempt does not count.
+- The SDK has no timeout of its own, so the 10 s limit of the adapter ends a request with no answer.
 - The adapter drops a failed sign-in and a sign-in with no answer. The next attempt signs in again.
 - The adapter removes the token from each message.
 
 | Failure | Code |
 | --- | --- |
-| A wrong or revoked token | unauthenticated |
+| A wrong or revoked token, or a second HTTP 401 | unauthenticated |
 | No permission | permission_denied |
 | A rate limit | rate_limited |
-| A network failure or an unavailable service | source_unavailable |
+| A network failure, an unavailable service or an HTTP 5xx | source_unavailable |
 | No answer | timeout |
 | A missing vault, item, section or field, for one reference | not_found |
 | Two matches for a name, for one reference | conflict |
 
 ### The tests
 
-The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. One test starts the real system store on the adapter. It counts the calls of a start and of a check. No person has run the adapter against a real vault yet.
+The tests use a fake SDK client, because the SDK signs in with SRP and decrypts the vault data itself. A fake server over HTTP cannot answer it. One test starts the real system store on the adapter. It counts the calls of a start and of a check. The fake gives `null` in the field of a read that does not apply, as the real SDK does. No person has run the adapter against a real vault yet.
 
 ## Conclusion
 
