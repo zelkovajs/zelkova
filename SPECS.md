@@ -5107,7 +5107,7 @@ In userspace mode, these rules apply:
 - The tag `tag:zelkova` for the instances, and the tag `tag:office-router` for the office device. `autogroup:admin` owns both tags, so the invited staff can make auth keys for them.
 - One grant from `tag:zelkova` to each office host and port that an adapter uses. No other grant has `tag:zelkova` as its source.
 - No grant from the office to `tag:zelkova`. Zelkova needs no inbound connection from the tailnet.
-- The approval of the route of the office device by an administrator in the admin console. `autoApprovers` for `tag:office-router` can also approve it (not checked on a tailnet).
+- The approval of the route of the office device by an administrator in the admin console. The policy can also hold `autoApprovers` for `tag:office-router`. In the manual run of milestone 6 (#618), `autoApprovers` did not approve the route. No run found the cause. So the operator checks the route in **Machines**, and approves it by hand if it waits.
 - No rule that allows all traffic. The default policy of a new tailnet has such a rule. With it, `tag:zelkova` reaches each port of each office host, and the grants limit nothing.
 
 A tagged auth key makes a device that belongs to the tag, not to a person. So a person who leaves the organization does not take the device away. A tagged device has no key expiry by default.

@@ -170,8 +170,14 @@ Start the stand-in office. Paste the router key, and press Enter:
     docker compose exec -T office-db psql -U trial -d office -v ON_ERROR_STOP=1 \
       < "$REPO/examples/monthly-sales-report/sql/sales.sql"
 
+The run of 2026-12-11 saw no automatic approval of the route. The policy held the
+`autoApprovers` entry before the router started, and the router key had the tag. No run
+found the cause. If the route waits for an approval, approve it by hand. In **Machines**,
+open the menu of `trial-office-router`, and select **Edit route settings**.
+
 - [ ] **Machines** shows `trial-office-router` with the tag `tag:zelkova-trial-router`.
 - [ ] **Machines** shows its route `10.210.0.0/24` as approved.
+- [ ] The result records who approved the route: `autoApprovers` or a person.
 
 ## 5. Start PostgreSQL and Ollama
 
