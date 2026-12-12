@@ -109,6 +109,25 @@ Each instance checks on its own. Three instances at `5m` make 864 checks each da
 is near the limit of 1,000. If your plan has no higher limit, keep the default
 interval.
 
+::: warning A restart loop
+An instance signs in to 1Password at each start. In two tests against a real vault, a
+start made 9 and 11 HTTP requests. Assume 11 requests for each start.
+
+An instance that fails at startup and restarts each 10 seconds uses 1,000 requests in
+about 15 to 19 minutes. That is the hourly limit of each token on the Teams, Families
+and Individual plans. On the Families and Individual plans, it is also the daily limit
+of the account. Each deployment of the account then cannot read 1Password until the
+daily window resets.
+:::
+
+To prevent this loss of access, do these steps:
+
+1. In the restart policy of your platform, set a delay between restarts or a maximum
+   number of restarts.
+2. After each deployment, make sure that the instance started. If it restarts again
+   and again, stop it. Then find the cause in its log.
+3. To see the use of each limit, run `op service-account ratelimit`.
+
 ## Errors
 
 `GET /v1/admin/secrets` gives the code of the last read of each secret. A failed read
