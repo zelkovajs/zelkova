@@ -388,6 +388,22 @@ that holds #415:
 
 ## A later release
 
+Before the tag push, add a trusted publisher to each package that a maintainer
+published by hand in the last release. Without it, `Stage on npm` fails with `E401`
+for that package. After `v0.9.0`, these packages need it:
+
+    for name in @zelkovajs/adapter-browser @zelkovajs/key-gcp-kms \
+        @zelkovajs/model-openai @zelkovajs/secrets-op; do
+      npm trust github "$name" --repo zelkovajs/zelkova --file release.yml --allow-stage-publish --yes
+      sleep 2
+    done
+
+Do this only when the release is ready. npm expires a new trusted publisher after
+about 48 hours without a publish from the workflow.
+
+`npm trust` asks for a one-time password, also for `npm trust list`. So no script or
+workflow can check this step. Run the loop by hand, in an interactive terminal.
+
 1. Do the GitHub steps of the release, with the tag push.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass.
 3. Open the Staged Packages tab on npmjs.com, or run `npm stage list`.
@@ -451,3 +467,10 @@ The `E401` of `v0.8.0` came from wrong trusted publishers. The repository moved 
 publishers on npm still named the old repository. So in attempt 1 of run 47643367531,
 the job failed with `E401` for each of the 7 packages on npm. The maintainer changed
 the trusted publisher of each package on npmjs.com. Then `gh run rerun 47643367531 --failed` staged all 7 packages.
+
+The `E401` of `v0.9.0` came from two packages with no trusted publisher. A maintainer published
+the first version of `@zelkovajs/adapter-kit` and `@zelkovajs/adapter-slack` by hand
+at `v0.8.0`. Nobody added their trusted publishers after that release. So in attempt
+1 of run 49108007529, the job failed with `E401` for these 2 packages and staged the
+other 7. The maintainer added the 2 trusted publishers and rejected the 7 staged
+versions. Then `gh run rerun 49108007529 --failed` staged all 9 packages.
