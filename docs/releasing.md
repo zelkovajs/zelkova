@@ -388,14 +388,21 @@ that holds #415:
 
 ## A later release
 
-Before the tag push, check the packages that a maintainer published by hand in the
-last release. Each one needs a trusted publisher, or `Stage on npm` fails with `E401`
-for it. Step 1 of "Set up the trusted publishers" states the command. After `v0.9.0`,
-these packages need it: `@zelkovajs/adapter-browser`, `key-gcp-kms`, `model-openai`
-and `secrets-op`.
+Before the tag push, add a trusted publisher to each package that a maintainer
+published by hand in the last release. Without it, `Stage on npm` fails with `E401`
+for that package. After `v0.9.0`, these packages need it:
 
-`npm trust list` needs a one-time password, so no script or workflow can check this
-step. Do it by hand, in an interactive terminal.
+    for name in @zelkovajs/adapter-browser @zelkovajs/key-gcp-kms \
+        @zelkovajs/model-openai @zelkovajs/secrets-op; do
+      npm trust github "$name" --repo zelkovajs/zelkova --file release.yml --allow-stage-publish --yes
+      sleep 2
+    done
+
+Do this only when the release is ready. npm expires a new trusted publisher after
+about 48 hours without a publish from the workflow.
+
+`npm trust` asks for a one-time password, also for `npm trust list`. So no script or
+workflow can check this step. Run the loop by hand, in an interactive terminal.
 
 1. Do the GitHub steps of the release, with the tag push.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass.
